@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # Pull requests share one group per ref, so a newer push cancels the superseded run. Every other
+  # event (push to main, workflow_dispatch) gets a group unique to its commit: with a shared group
+  # GitHub replaces a *pending* run even when cancel-in-progress is false, which would silently
+  # skip intermediate pushes to main.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  PLUGINVAL_VERSION: v1.0.4
+  # SHA-256 of pluginval_Windows.zip from the v1.0.4 release.
+  PLUGINVAL_WINDOWS_SHA256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+
+jobs:
+  windows:
+    name: Windows (build, test, pluginval)
+    # CMakePresets.json hardcodes the "Visual Studio 17 2022" generator, so the image must ship
+    # Visual Studio 2022. Per the actions/runner-images README, windows-latest and windows-2025
+    # now point at the Visual Studio 2026 image (no VS 2022), while windows-2022 ships VS 2022
+    # 17.14. Move to a VS 2026 image only together with the generator in CMakePresets.json.
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check core include boundary
+        shell: bash
+        run: |
+          # src/core may include only juce_core and its own headers: never another JUCE module,
+          # JuceHeader.h, or a plugin/ or ui/ header (including relative forms such as
+          # "../ui/Foo.h"). Every file under src/core is scanned except CMake files and *.in
+          # templates, whatever its extension (.h, .hpp, .cpp, .cc, .cxx, .mm, .inl, ...).
+          test -d src/core || { echo "::error::src/core does not exist"; exit 1; }
+
+          include='^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*[<"]'
+          status=0
+
+          # Sets $hits to the lines of src/core matching the ERE in $1. grep exits with 1 when
+          # nothing matches (fine) and 2 or more on a real error, which must fail the job.
+          scan() {
+            local rc=0
+            hits=$(grep -rEn --exclude='CMakeLists.txt' --exclude='*.cmake' --exclude='*.in' \
+              "$1" src/core) || rc=$?
+            if [ "$rc" -ge 2 ]; then
+              echo "::error::grep failed (exit status $rc) while scanning src/core"
+              exit 1
+            fi
+          }
+
+          # Any juce_* module or JuceHeader.h, minus the one allowed module, juce_core.
+          scan "${include}(juce_|JuceHeader\.h)"
+          bad=$(printf '%s\n' "$hits" | grep -Ev '^$|[<"]juce_core/') || [ $? -eq 1 ]
+          if [ -n "$bad" ]; then
+            echo "$bad"
+            echo "::error::src/core includes a JUCE module other than juce_core"
+            status=1
+          fi
+
+          # plugin/ or ui/ as a path component, with or without a relative prefix.
+          scan "${include}([^>\"]*/)?(plugin|ui)/"
+          if [ -n "$hits" ]; then
+            echo "$hits"
+            echo "::error::src/core includes a plugin/ or ui/ header"
+            status=1
+          fi
+
+          exit "$status"
+
+      - name: Configure
+        run: cmake --preset windows
+
+      - name: Build (Release)
+        run: cmake --build --preset windows-release -- -m
+
+      - name: Test (Release)
+        run: ctest --preset windows-release
+
+      - name: Download pluginval
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'pluginval_Windows.zip'
+          $url = "https://github.com/Tracktion/pluginval/releases/download/$env:PLUGINVAL_VERSION/pluginval_Windows.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash
+          if ($actual -ne $env:PLUGINVAL_WINDOWS_SHA256.ToUpperInvariant()) {
+            throw "pluginval checksum mismatch: $actual"
+          }
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'pluginval')
+
+      - name: Validate VST3 with pluginval
+        run: |
+          $pluginval = Join-Path $env:RUNNER_TEMP 'pluginval/pluginval.exe'
+          $vst3 = Resolve-Path 'build/windows/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3'
+          $logDir = Join-Path $env:RUNNER_TEMP 'pluginval-logs'
+          New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+          & $pluginval --strictness-level 5 --skip-gui-tests --timeout-ms 120000 `
+            --output-dir $logDir --validate $vst3.Path
+          if ($LASTEXITCODE -ne 0) {
+            throw "pluginval reported failures (exit code $LASTEXITCODE)"
+          }
+
+      - name: Upload pluginval logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pluginval-logs
+          path: ${{ runner.temp }}/pluginval-logs
+          if-no-files-found: ignore
+
+  macos:
+    name: macOS (build, test)
+    # macOS minutes are billed at a higher rate on private repositories, so skip pull requests.
+    if: github.event_name != 'pull_request'
+    # Pinned instead of macos-latest so a runner image migration cannot change the Xcode and CMake
+    # versions under us. macos-26 is the Apple Silicon image that macos-latest points at today.
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Ensure Ninja is available
+        run: command -v ninja >/dev/null || brew install ninja
+
+      - name: Configure
+        run: cmake --preset macos
+
+      - name: Build (Release)
+        run: cmake --build --preset macos-release
+
+      - name: Test (Release)
+        run: ctest --preset macos-release

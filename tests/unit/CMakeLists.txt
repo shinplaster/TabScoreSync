@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Shin-plaster
+
+include(Catch)
+
+# Linking only ScoreSyncCore (which exposes juce_core and nothing else) means that core code using
+# symbols from other JUCE modules fails to LINK here. It does not stop core from merely including
+# other JUCE headers (JUCE exposes one modules/ include directory); that include boundary is
+# enforced by a CI check. Core and juce_core are compiled once into this binary, which is why
+# ScoreSyncCore must be linked PRIVATE (see src/core/CMakeLists.txt).
+add_executable(ScoreSyncTests
+    VersionTests.cpp
+)
+
+target_compile_definitions(ScoreSyncTests PRIVATE
+    TSS_TEST_EXPECTED_VERSION="${PROJECT_VERSION}"
+)
+
+target_link_libraries(ScoreSyncTests
+    PRIVATE
+        ScoreSyncCore
+        juce::juce_core
+        Catch2::Catch2WithMain
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+)
+
+# Console binary: no window, no audio device, so it runs headless on CI.
+catch_discover_tests(ScoreSyncTests)

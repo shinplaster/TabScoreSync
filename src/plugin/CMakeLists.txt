@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Shin-plaster
+
+# Plugin formats to build. Adding AU later is a one-word change: append "AU" here
+# (JUCE only enables AU when building on macOS).
+set(tssPluginFormats VST3 Standalone)
+
+# Optional post-build copy of the VST3 bundle (for local DAW testing).
+set(tssCopyArgs "")
+if(TSS_VST3_COPY_DIR)
+    list(APPEND tssCopyArgs COPY_PLUGIN_AFTER_BUILD TRUE VST3_COPY_DIR "${TSS_VST3_COPY_DIR}")
+endif()
+
+# NOTE: PLUGIN_MANUFACTURER_CODE and PLUGIN_CODE identify the plugin to hosts and saved projects.
+# They must never change after the first public release.
+juce_add_plugin(TabScoreSync
+    PRODUCT_NAME "TabScoreSync"
+    COMPANY_NAME "Shin-plaster"
+    BUNDLE_ID com.shinplaster.TabScoreSync
+    DESCRIPTION "Guitar Pro score viewer that follows the DAW transport"
+    PLUGIN_MANUFACTURER_CODE Shpl
+    PLUGIN_CODE Tbss
+    FORMATS ${tssPluginFormats}
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Fx Tools
+    # The Standalone app opens the audio input; without this macOS terminates it on device access.
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "TabScoreSync needs access to your audio input so the standalone app can pass audio through."
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE
+    ${tssCopyArgs}
+)
+
+target_sources(TabScoreSync PRIVATE
+    PluginProcessor.cpp
+    PluginProcessor.h
+    ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.h
+)
+
+# Resolve "plugin/..." and "ui/..." includes from our own sources directly instead of relying on
+# the INTERFACE include directory that ScoreSyncCore happens to export.
+target_include_directories(TabScoreSync PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+target_compile_definitions(TabScoreSync PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_USE_FLAC=0
+    JUCE_USE_OGGVORBIS=0
+    JUCE_USE_MP3AUDIOFORMAT=0
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=0
+)
+
+target_link_libraries(TabScoreSync
+    PRIVATE
+        ScoreSyncCore
+        juce::juce_audio_utils
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags
+)

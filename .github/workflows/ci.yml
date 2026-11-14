@@ -102,16 +102,16 @@ jobs:
           Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'pluginval')
 
       - name: Validate VST3 with pluginval
+        # pluginval.exe is a GUI-subsystem executable: PowerShell does not wait for it and leaves
+        # $LASTEXITCODE empty, so run it from bash, which waits and propagates the real exit code.
+        shell: bash
         run: |
-          $pluginval = Join-Path $env:RUNNER_TEMP 'pluginval/pluginval.exe'
-          $vst3 = Resolve-Path 'build/windows/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3'
-          $logDir = Join-Path $env:RUNNER_TEMP 'pluginval-logs'
-          New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-          & $pluginval --strictness-level 5 --skip-gui-tests --timeout-ms 120000 `
-            --output-dir $logDir --validate $vst3.Path
-          if ($LASTEXITCODE -ne 0) {
-            throw "pluginval reported failures (exit code $LASTEXITCODE)"
-          }
+          temp_dir=$(cygpath -u "$RUNNER_TEMP")
+          log_dir="$temp_dir/pluginval-logs"
+          mkdir -p "$log_dir"
+          "$temp_dir/pluginval/pluginval.exe" --strictness-level 5 --skip-gui-tests --timeout-ms 120000 \
+            --output-dir "$(cygpath -w "$log_dir")" \
+            --validate "$(cygpath -w "$PWD/build/windows/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3")"
 
       - name: Upload pluginval logs
         if: always()

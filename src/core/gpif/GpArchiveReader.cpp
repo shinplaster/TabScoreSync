@@ -14,6 +14,7 @@ namespace
 {
 
 constexpr const char* kScoreEntryName = "Content/score.gpif";
+constexpr const char* kCancelledMessage = "The load was cancelled.";
 
 ArchiveResult makeError(LoadError error, std::string message)
 {
@@ -42,11 +43,15 @@ template<typename Body> ArchiveResult guarded(Body&& body)
 
 } // namespace
 
-ArchiveResult GpArchiveReader::readScoreXml(const juce::File& file)
+ArchiveResult GpArchiveReader::readScoreXml(const juce::File& file, const CancellationToken* cancel)
 {
     return guarded(
         [&]() -> ArchiveResult
         {
+            if (isCancelled(cancel))
+                return makeError(LoadError::Cancelled, kCancelledMessage);
+
+            // Note: the stat below may block on a slow volume; it cannot be interrupted.
             if (!file.existsAsFile())
                 return makeError(LoadError::FileNotFound, "File not found: " + file.getFullPathName().toStdString());
 
@@ -61,11 +66,11 @@ ArchiveResult GpArchiveReader::readScoreXml(const juce::File& file)
                 return makeError(LoadError::FileNotFound, "Cannot open file: " + file.getFullPathName().toStdString());
 
             juce::ZipFile zip(std::move(stream));
-            return readScoreXml(zip);
+            return readScoreXml(zip, cancel);
         });
 }
 
-ArchiveResult GpArchiveReader::readScoreXml(const void* data, std::size_t size)
+ArchiveResult GpArchiveReader::readScoreXml(const void* data, std::size_t size, const CancellationToken* cancel)
 {
     return guarded(
         [&]() -> ArchiveResult
@@ -77,12 +82,15 @@ ArchiveResult GpArchiveReader::readScoreXml(const void* data, std::size_t size)
 
             juce::MemoryInputStream stream(data, size, false);
             juce::ZipFile zip(stream);
-            return readScoreXml(zip);
+            return readScoreXml(zip, cancel);
         });
 }
 
-ArchiveResult GpArchiveReader::readScoreXml(juce::ZipFile& zip)
+ArchiveResult GpArchiveReader::readScoreXml(juce::ZipFile& zip, const CancellationToken* cancel)
 {
+    if (isCancelled(cancel))
+        return makeError(LoadError::Cancelled, kCancelledMessage);
+
     if (zip.getNumEntries() <= 0)
         return makeError(LoadError::NotAZip, "Not a Guitar Pro 7/8 file (.gp): the file is not a ZIP archive. "
                                              "Older formats such as .gpx and .gp5 are not supported.");
@@ -106,6 +114,8 @@ ArchiveResult GpArchiveReader::readScoreXml(juce::ZipFile& zip)
     std::int64_t total = 0;
     for (;;)
     {
+        if (isCancelled(cancel))
+            return makeError(LoadError::Cancelled, kCancelledMessage);
         buffer.resize(static_cast<std::size_t>(total) + kChunk);
         const int got = in->read(buffer.data() + total, kChunk);
         if (got <= 0)

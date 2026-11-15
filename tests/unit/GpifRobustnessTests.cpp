@@ -7,10 +7,12 @@
 #include "TestSupport.h"
 
 #include "core/gpif/Utf8Text.h"
+#include "core/timeline/RepeatExpander.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <random>
@@ -811,4 +813,62 @@ TEST_CASE("truncation never splits a multi-byte character in names", "[gpif][rob
     CHECK(isValidUtf8(name));
     for (const auto& warning : r.warnings)
         CHECK(isValidUtf8(warning));
+}
+
+TEST_CASE("duplicate jumps and targets of a master bar are collapsed", "[gpif][robustness]")
+{
+    GpifBuilder g;
+    g.masterBars = "<MasterBar><Time>4/4</Time><Bars>0</Bars><Directions>"
+                   "<Target>Segno</Target><Target>Coda</Target><Target>Segno</Target><Target>Coda</Target>"
+                   "<Jump>DaCapo</Jump><Jump>DaCoda</Jump><Jump>DaCapo</Jump><Jump>DaSegno</Jump><Jump>DaCoda</Jump>"
+                   "</Directions></MasterBar>";
+    const auto r = loadFromZip(g.str());
+    REQUIRE(r.ok());
+    const auto& mb = r.score->masterBars[0];
+    // First-occurrence order is kept.
+    CHECK(mb.targets == std::vector<DirectionTarget>{DirectionTarget::Segno, DirectionTarget::Coda});
+    CHECK(mb.jumps == std::vector<DirectionJump>{DirectionJump::DaCapo, DirectionJump::DaCoda, DirectionJump::DaSegno});
+}
+
+TEST_CASE("hundreds of thousands of repeated jumps neither bloat the model nor slow the expansion",
+          "[gpif][robustness]")
+{
+    GpifBuilder g;
+    g.masterBars = "<MasterBar><Time>4/4</Time><Bars>0</Bars><Directions>" + repeated("<Jump>DaCoda</Jump>", 200000) +
+                   repeated("<Target>Coda</Target>", 200000) + "</Directions></MasterBar>" +
+                   "<MasterBar><Time>4/4</Time><Bars>0</Bars></MasterBar>";
+
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = loadFromZip(g.str());
+    REQUIRE(r.ok());
+    CHECK(r.score->masterBars[0].jumps == std::vector<DirectionJump>{DirectionJump::DaCoda});
+    CHECK(r.score->masterBars[0].targets == std::vector<DirectionTarget>{DirectionTarget::Coda});
+
+    const auto expansion = expandRepeats(*r.score);
+    CHECK_FALSE(expansion.truncated);
+    CHECK(expansion.bars.size() == 2);
+
+    // The unfixed code needed seconds for 1.4M entries; allow a very generous bound for slow CI.
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start);
+    CHECK(elapsed.count() < 20);
+}
+
+TEST_CASE("an attribute made of entities is rejected before juce::XmlDocument sees it", "[gpif][robustness][xml]")
+{
+    // juce::XmlDocument parses such a value in quadratic time (about 4 s for 2 MiB, tens of minutes
+    // for 32 MiB) and cannot be cancelled, so the pre-scan has to refuse it quickly.
+    for (const std::size_t mib : {std::size_t{1}, std::size_t{30}})
+    {
+        const std::string xml = "<GPIF><a b=\"" + repeated("&amp;", mib * 1024 * 1024 / 5) + "\"/></GPIF>";
+        const auto start = std::chrono::steady_clock::now();
+        const auto result = GpifParser::parse(xml);
+        const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        CAPTURE(mib, seconds);
+        CHECK(result.error == LoadError::TooComplex);
+        CHECK(seconds < 2.0);
+    }
+
+    // A plain oversize value (no entities) is refused as well.
+    const std::string longValue = "<GPIF><a b=\"" + std::string(1024 * 1024, 'x') + "\"/></GPIF>";
+    CHECK(GpifParser::parse(longValue).error == LoadError::TooComplex);
 }

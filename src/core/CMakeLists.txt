@@ -28,6 +28,9 @@ add_library(ScoreSyncCore INTERFACE)
 add_library(tss::core ALIAS ScoreSyncCore)
 
 target_sources(ScoreSyncCore INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/CancellationToken.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/HostName.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/HostName.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Version.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Version.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpArchiveReader.cpp
@@ -46,6 +49,33 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.h
     ${CMAKE_CURRENT_SOURCE_DIR}/model/ScoreModel.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/score/LoadedScore.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/score/LoadedScore.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginState.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginState.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginStateBytes.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginStateBytes.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/RestorePathPolicy.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/RestorePathPolicy.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/CursorEstimator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/CursorEstimator.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncAnchor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncAnchor.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncMapper.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncMapper.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/TransportSnapshot.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/TransportState.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/text/DisplayText.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/text/DisplayText.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/text/ParseInteger.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/text/ParseInteger.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/PlaybackTimeline.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/PlaybackTimeline.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/RepeatExpander.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/RepeatExpander.h
 )
 
 target_include_directories(ScoreSyncCore INTERFACE

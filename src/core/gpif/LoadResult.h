@@ -36,6 +36,7 @@ enum class LoadError
     TooComplex,        // nesting, element count or model size beyond the safety limits
     EmptyScore,        // GPIF without any usable master bar
     OutOfMemory,       // an allocation failed while loading
+    Cancelled,         // the caller cancelled the load through a CancellationToken
     InternalError      // unexpected failure (a bug); the load was abandoned
 };
 
@@ -64,6 +65,8 @@ inline const char* toString(LoadError error) noexcept
         return "EmptyScore";
     case LoadError::OutOfMemory:
         return "OutOfMemory";
+    case LoadError::Cancelled:
+        return "Cancelled";
     case LoadError::InternalError:
         return "InternalError";
     }

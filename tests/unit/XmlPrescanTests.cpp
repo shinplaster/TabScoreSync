@@ -218,3 +218,53 @@ TEST_CASE("UTF-8 sanitizing and truncation", "[utf8]")
     CHECK(isValidUtf8(previewForMessage(repeated("\xE3\x81\x82", 100), 20)));
     CHECK(isValidUtf8(previewForMessage("\xFF\xFE\xFD", 20)));
 }
+
+TEST_CASE("prescan limits the length of an attribute value", "[xml][prescan]")
+{
+    const XmlLimits limits; // 16 KiB
+    const auto doc = [](std::size_t length) { return "<GPIF><a b=\"" + std::string(length, 'x') + "\"/></GPIF>"; };
+
+    check({"value at the limit", doc(limits.maxAttributeValueBytes), LoadError::None});
+    check({"value one byte over", doc(limits.maxAttributeValueBytes + 1), LoadError::TooComplex});
+    check({"huge value", doc(8 * 1024 * 1024), LoadError::TooComplex});
+
+    // Single-quoted values and values on a later attribute follow the same rule.
+    check({"single quotes", "<GPIF><a c=\"1\" b='" + std::string(limits.maxAttributeValueBytes + 1, 'x') + "'/></GPIF>",
+           LoadError::TooComplex});
+
+    // Custom limits are honoured.
+    XmlLimits tight;
+    tight.maxAttributeValueBytes = 8;
+    check({"tight ok", "<GPIF><a b=\"12345678\"/></GPIF>", LoadError::None}, tight);
+    check({"tight over", "<GPIF><a b=\"123456789\"/></GPIF>", LoadError::TooComplex}, tight);
+}
+
+TEST_CASE("prescan limits the references in an attribute value", "[xml][prescan]")
+{
+    const XmlLimits limits; // 256 references
+    const auto doc = [](std::size_t references, const char* reference = "&amp;")
+    {
+        std::string value;
+        for (std::size_t i = 0; i < references; ++i)
+            value += reference;
+        return "<GPIF><a b=\"" + value + "\"/></GPIF>";
+    };
+
+    check({"references at the limit", doc(limits.maxReferencesPerAttributeValue), LoadError::None});
+    check({"one reference too many", doc(limits.maxReferencesPerAttributeValue + 1), LoadError::TooComplex});
+    check({"numeric references", doc(limits.maxReferencesPerAttributeValue + 1, "&#65;"), LoadError::TooComplex});
+    check({"hex references", doc(limits.maxReferencesPerAttributeValue + 1, "&#x41;"), LoadError::TooComplex});
+    // Every '&' counts, valid or not: that is what juce::XmlDocument does too.
+    check({"bare ampersands", doc(limits.maxReferencesPerAttributeValue + 1, "&"), LoadError::TooComplex});
+    check({"unknown entities", doc(limits.maxReferencesPerAttributeValue + 1, "&zz;"), LoadError::TooComplex});
+
+    // The budget is per value, not per document.
+    std::string many = "<GPIF>";
+    for (int i = 0; i < 50; ++i)
+        many += "<a b=\"" + repeated("&amp;", 200) + "\"/>";
+    many += "</GPIF>";
+    check({"many values under the limit", many, LoadError::None});
+
+    // References in text nodes are not limited.
+    check({"text references", "<GPIF><a>" + repeated("&amp;", 100000) + "</a></GPIF>", LoadError::None});
+}

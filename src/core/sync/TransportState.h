@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#pragma once
+
+#include <cstdint>
+
+namespace tss::core
+{
+
+/**
+ * What the audio thread learned about the host transport in one processBlock call. A plain value
+ * type: the audio thread fills it and publishes it through TransportSnapshot.
+ */
+struct TransportState
+{
+    /** Position at the start of the block, in quarter notes. Meaningful only when hasPosition. */
+    double ppq = 0.0;
+    /** Start of the bar that contains ppq, in quarter notes. Meaningful only when hasLastBarStart. */
+    double ppqLastBarStart = 0.0;
+    bool hasLastBarStart = false;
+    double bpm = 120.0;
+    int timeSigNum = 4;
+    int timeSigDen = 4;
+    bool isPlaying = false;
+    bool isLooping = false;
+    /** False when the host provides neither a PPQ position nor a time in seconds. */
+    bool hasPosition = false;
+    /** PositionInfo::getHostTimeNs() when the host provides it, otherwise 0. */
+    std::int64_t hostTimeNs = 0;
+    /** Monotonic clock (steady_clock) in nanoseconds at the moment the state was written. */
+    std::int64_t wallTimeNs = 0;
+    /** Incremented by the writer on every processBlock call. */
+    std::uint64_t blockCounter = 0;
+};
+
+} // namespace tss::core

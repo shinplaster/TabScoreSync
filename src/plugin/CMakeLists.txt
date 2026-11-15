@@ -37,8 +37,17 @@ juce_add_plugin(TabScoreSync
 target_sources(TabScoreSync PRIVATE
     PluginProcessor.cpp
     PluginProcessor.h
+    ScoreLoadService.cpp
+    ScoreLoadService.h
+    ${PROJECT_SOURCE_DIR}/src/ui/ControlPanel.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/ControlPanel.h
+    ${PROJECT_SOURCE_DIR}/src/ui/DisplayModel.h
+    ${PROJECT_SOURCE_DIR}/src/ui/InfoPanel.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/InfoPanel.h
     ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.h
+    ${PROJECT_SOURCE_DIR}/src/ui/PositionDisplay.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/PositionDisplay.h
 )
 
 # Resolve "plugin/..." and "ui/..." includes from our own sources directly instead of relying on

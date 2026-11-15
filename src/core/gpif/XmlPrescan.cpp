@@ -194,8 +194,16 @@ PrescanResult prescanXml(std::string_view s, const XmlLimits& limits)
                 if (j >= n || (s[j] != '"' && s[j] != '\''))
                     return malformed("Attribute value is not quoted.");
                 const char quote = s[j++];
+                const std::size_t valueStart = j;
+                std::size_t references = 0;
                 while (j < n && s[j] != quote && s[j] != '<')
+                {
+                    if (s[j] == '&' && ++references > limits.maxReferencesPerAttributeValue)
+                        return tooComplex("An attribute value contains too many character references.");
+                    if (j - valueStart >= limits.maxAttributeValueBytes)
+                        return tooComplex("An attribute value is too long.");
                     ++j;
+                }
                 if (j >= n || s[j] != quote)
                     return malformed("Unterminated attribute value.");
                 ++j;

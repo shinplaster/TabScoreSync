@@ -9,10 +9,17 @@ include(Catch)
 # enforced by a CI check. Core and juce_core are compiled once into this binary, which is why
 # ScoreSyncCore must be linked PRIVATE (see src/core/CMakeLists.txt).
 add_executable(ScoreSyncTests
+    GpifFixtureTests.cpp
+    GpifRobustnessTests.cpp
+    GpifSyntheticTests.cpp
+    GpifVariantTests.cpp
+    RationalTests.cpp
+    XmlPrescanTests.cpp
     VersionTests.cpp
 )
 
 target_compile_definitions(ScoreSyncTests PRIVATE
+    TSS_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures"
     TSS_TEST_EXPECTED_VERSION="${PROJECT_VERSION}"
 )
 

@@ -30,6 +30,22 @@ add_library(tss::core ALIAS ScoreSyncCore)
 target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Version.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Version.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpArchiveReader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpArchiveReader.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpifParser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpifParser.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/LoadResult.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ScoreLoader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ScoreLoader.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ParseDiagnostics.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ParseDiagnostics.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/Utf8Text.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/Utf8Text.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/model/ScoreModel.h
 )
 
 target_include_directories(ScoreSyncCore INTERFACE

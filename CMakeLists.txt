@@ -33,6 +33,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 option(TSS_BUILD_TESTS "Build the unit tests (fetches Catch2)" ON)
+option(TSS_BUILD_TOOLS "Build developer tools such as gpdump" ON)
 set(TSS_VST3_COPY_DIR "" CACHE STRING
     "If non-empty, copy the built VST3 bundle into this directory after every build")
 
@@ -72,4 +73,10 @@ if(TSS_BUILD_TESTS)
 
     enable_testing()
     add_subdirectory(tests/unit)
+endif()
+
+# Developer tools. Added after the tests block so that their smoke tests can be registered with
+# CTest (enable_testing() has to be in effect first).
+if(TSS_BUILD_TOOLS)
+    add_subdirectory(tools)
 endif()

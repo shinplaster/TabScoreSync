@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#include "core/gpif/GpArchiveReader.h"
+
+#include <memory>
+#include <new>
+#include <utility>
+
+namespace tss::core
+{
+
+namespace
+{
+
+constexpr const char* kScoreEntryName = "Content/score.gpif";
+
+ArchiveResult makeError(LoadError error, std::string message)
+{
+    ArchiveResult result;
+    result.error = error;
+    result.message = std::move(message);
+    return result;
+}
+
+/** Runs `body`, turning every exception into an error result (the public API never throws). */
+template<typename Body> ArchiveResult guarded(Body&& body)
+{
+    try
+    {
+        return body();
+    }
+    catch (const std::bad_alloc&)
+    {
+        return makeError(LoadError::OutOfMemory, "Not enough memory to open the file.");
+    }
+    catch (...)
+    {
+        return makeError(LoadError::InternalError, "Unexpected error while opening the file.");
+    }
+}
+
+} // namespace
+
+ArchiveResult GpArchiveReader::readScoreXml(const juce::File& file)
+{
+    return guarded(
+        [&]() -> ArchiveResult
+        {
+            if (!file.existsAsFile())
+                return makeError(LoadError::FileNotFound, "File not found: " + file.getFullPathName().toStdString());
+
+            // juce::ZipFile may read everything between the central directory offset and the end of
+            // the file into memory, and the offset comes from the file itself.
+            if (file.getSize() > kMaxArchiveSize)
+                return makeError(LoadError::TooLarge, "The file is larger than the supported maximum.");
+
+            // Read through a stream so that the whole archive never has to be held in memory.
+            auto stream = file.createInputStream();
+            if (stream == nullptr)
+                return makeError(LoadError::FileNotFound, "Cannot open file: " + file.getFullPathName().toStdString());
+
+            juce::ZipFile zip(std::move(stream));
+            return readScoreXml(zip);
+        });
+}
+
+ArchiveResult GpArchiveReader::readScoreXml(const void* data, std::size_t size)
+{
+    return guarded(
+        [&]() -> ArchiveResult
+        {
+            if (data == nullptr || size == 0)
+                return makeError(LoadError::NotAZip, "The file is empty.");
+            if (static_cast<std::uint64_t>(size) > static_cast<std::uint64_t>(kMaxArchiveSize))
+                return makeError(LoadError::TooLarge, "The file is larger than the supported maximum.");
+
+            juce::MemoryInputStream stream(data, size, false);
+            juce::ZipFile zip(stream);
+            return readScoreXml(zip);
+        });
+}
+
+ArchiveResult GpArchiveReader::readScoreXml(juce::ZipFile& zip)
+{
+    if (zip.getNumEntries() <= 0)
+        return makeError(LoadError::NotAZip, "Not a Guitar Pro 7/8 file (.gp): the file is not a ZIP archive. "
+                                             "Older formats such as .gpx and .gp5 are not supported.");
+
+    const int index = zip.getIndexOfFileName(kScoreEntryName);
+    const auto* entry = zip.getEntry(index);
+    if (index < 0 || entry == nullptr)
+        return makeError(LoadError::MissingScoreEntry,
+                         std::string("The archive does not contain ") + kScoreEntryName + ".");
+
+    if (entry->uncompressedSize > kMaxScoreBytes)
+        return makeError(LoadError::TooLarge, "The score data is larger than the supported maximum.");
+
+    std::unique_ptr<juce::InputStream> in(zip.createStreamForEntry(index));
+    if (in == nullptr)
+        return makeError(LoadError::NotAZip, "The score entry of the archive cannot be read.");
+
+    // The size in the header is not trusted: enforce the limit while reading.
+    constexpr int kChunk = 64 * 1024;
+    std::string buffer;
+    std::int64_t total = 0;
+    for (;;)
+    {
+        buffer.resize(static_cast<std::size_t>(total) + kChunk);
+        const int got = in->read(buffer.data() + total, kChunk);
+        if (got <= 0)
+            break;
+        total += got;
+        if (total > kMaxScoreBytes)
+            return makeError(LoadError::TooLarge, "The score data is larger than the supported maximum.");
+    }
+    buffer.resize(static_cast<std::size_t>(total));
+
+    if (buffer.empty())
+        return makeError(LoadError::MalformedXml, "The score entry is empty or cannot be decompressed.");
+
+    ArchiveResult result;
+    result.scoreXml = std::move(buffer);
+    return result;
+}
+
+} // namespace tss::core

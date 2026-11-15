@@ -1,0 +1,1815 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#include "core/gpif/GpifParser.h"
+
+#include "core/gpif/ParseDiagnostics.h"
+#include "core/gpif/Utf8Text.h"
+#include "core/gpif/XmlPrescan.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <new>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <juce_core/juce_core.h>
+
+namespace tss::core
+{
+
+namespace
+{
+
+// GPIF property/XProperty identifiers.
+constexpr std::int64_t kXPropBeamUnit = 1124139010;
+constexpr std::int64_t kXPropBeamGroupFirst = 1124139264; // sizes of the groups: first id + k
+constexpr std::int64_t kXPropBeamGroupCount = 64;
+
+constexpr int kMaxFret = 127;
+constexpr int kMaxCapo = 36;
+constexpr int kMaxDots = 4;
+constexpr int kMaxTuplet = 99;
+constexpr int kMaxRepeatCount = 999;
+constexpr int kMaxArticulations = 4096;
+constexpr double kMaxBpm = 10000.0;
+
+// ---------------------------------------------------------------------------------------------
+// Text helpers
+// ---------------------------------------------------------------------------------------------
+
+bool isSpace(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+std::string_view trimView(std::string_view s)
+{
+    while (!s.empty() && isSpace(s.front()))
+        s.remove_prefix(1);
+    while (!s.empty() && isSpace(s.back()))
+        s.remove_suffix(1);
+    return s;
+}
+
+/** Parses a whole decimal integer; saturates instead of overflowing. nullopt when not a number. */
+std::optional<std::int64_t> parseInteger(std::string_view s)
+{
+    s = trimView(s);
+    std::size_t i = 0;
+    bool negative = false;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+'))
+    {
+        negative = s[i] == '-';
+        ++i;
+    }
+    if (i >= s.size())
+        return std::nullopt;
+
+    constexpr std::int64_t kMax = std::numeric_limits<std::int64_t>::max();
+    std::int64_t value = 0;
+    for (; i < s.size(); ++i)
+    {
+        if (s[i] < '0' || s[i] > '9')
+            return std::nullopt;
+        const int digit = s[i] - '0';
+        if (value > (kMax - digit) / 10)
+            value = kMax;
+        else
+            value = value * 10 + digit;
+    }
+    return negative ? -value : value;
+}
+
+/** Integer clamped to the int range; nullopt when not a number. */
+std::optional<int> parseInt(std::string_view s)
+{
+    const auto v = parseInteger(s);
+    if (!v)
+        return std::nullopt;
+    constexpr std::int64_t kLow = std::numeric_limits<int>::min();
+    constexpr std::int64_t kHigh = std::numeric_limits<int>::max();
+    return static_cast<int>(std::clamp(*v, kLow, kHigh));
+}
+
+/**
+ * Finite floating point number in plain decimal or scientific notation. Degenerate tokens such as
+ * "e", "-", "." or "1e" are rejected (nullopt), as are "nan" and "inf".
+ */
+std::optional<double> parseNumber(std::string_view s)
+{
+    s = trimView(s);
+    if (s.empty() || s.size() > 64)
+        return std::nullopt;
+
+    std::size_t i = 0;
+    const auto digits = [&]
+    {
+        std::size_t count = 0;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9')
+        {
+            ++i;
+            ++count;
+        }
+        return count;
+    };
+
+    if (s[i] == '-' || s[i] == '+')
+        ++i;
+    std::size_t mantissaDigits = digits();
+    if (i < s.size() && s[i] == '.')
+    {
+        ++i;
+        mantissaDigits += digits();
+    }
+    if (mantissaDigits == 0)
+        return std::nullopt;
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E'))
+    {
+        ++i;
+        if (i < s.size() && (s[i] == '-' || s[i] == '+'))
+            ++i;
+        if (digits() == 0)
+            return std::nullopt;
+    }
+    if (i != s.size())
+        return std::nullopt;
+
+    const double v = juce::String(juce::CharPointer_UTF8(std::string(s).c_str())).getDoubleValue();
+    if (!std::isfinite(v))
+        return std::nullopt;
+    return v;
+}
+
+/** Calls f(token) for every whitespace-separated token; stops when f returns false. */
+template<typename F> void forEachToken(std::string_view text, F&& f)
+{
+    std::size_t i = 0;
+    const std::size_t n = text.size();
+    while (i < n)
+    {
+        while (i < n && isSpace(text[i]))
+            ++i;
+        const std::size_t start = i;
+        while (i < n && !isSpace(text[i]))
+            ++i;
+        if (i > start && !f(text.substr(start, i - start)))
+            return;
+    }
+}
+
+std::string lowerAscii(std::string s)
+{
+    for (auto& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
+std::string textOf(const juce::XmlElement* e)
+{
+    if (e == nullptr)
+        return {};
+    return sanitizeUtf8(std::string(trimView(e->getAllSubText().toStdString())));
+}
+
+std::string childText(const juce::XmlElement& parent, const char* name)
+{
+    return textOf(parent.getChildByName(name));
+}
+
+/** childText cut to at most maxBytes (file-controlled text must not be copied around unbounded). */
+std::string limitedChildText(const juce::XmlElement& parent, const char* name, std::size_t maxBytes)
+{
+    return truncateUtf8(childText(parent, name), maxBytes);
+}
+
+/** Text of an element as raw (unsanitized) UTF-8; only for lists of numbers. */
+class RawText
+{
+public:
+    explicit RawText(const juce::XmlElement* e)
+        : text(e != nullptr ? e->getAllSubText() : juce::String())
+    {
+    }
+
+    std::string_view view() const
+    {
+        return std::string_view(text.toRawUTF8(), text.getNumBytesAsUTF8());
+    }
+
+private:
+    juce::String text;
+};
+
+bool attributeIsTrue(const juce::XmlElement& e, const char* name)
+{
+    return lowerAscii(std::string(trimView(e.getStringAttribute(name).toStdString()))) == "true";
+}
+
+// ---------------------------------------------------------------------------------------------
+// Intermediate tables (pass 1). References between them are resolved to pointers while they are
+// read, so pass 2 never has to look anything up or deal with unknown ids.
+// ---------------------------------------------------------------------------------------------
+
+struct RhythmDef
+{
+    Rational noteValue = Rational(1, 4);
+    int dots = 0;
+    int tupletNum = 1;
+    int tupletDen = 1;
+    Rational duration = Rational(1, 4);
+};
+
+struct NoteDef
+{
+    int id = 0;
+    std::optional<int> gpifString; // 0-based from the LOWEST string
+    std::optional<int> fret;
+    std::optional<int> midi;
+    int articulation = 0;
+    TieState tie = TieState::None;
+    NoteEffects effects;
+};
+
+struct BeatDef
+{
+    int id = 0;
+    const RhythmDef* rhythm = nullptr; // nullptr: unresolvable, the beat is unusable
+    std::vector<const NoteDef*> notes;
+    GraceType grace = GraceType::None;
+    Dynamic dynamic = Dynamic::F;
+    std::string text; // already cut to GpifParser::kMaxFreeTextBytes
+};
+
+struct VoiceDef
+{
+    int id = 0;
+    std::vector<const BeatDef*> beats; // only usable beats
+};
+
+struct BarDef
+{
+    int id = 0;
+    Clef clef = Clef::G2;
+    std::vector<const VoiceDef*> voices; // nullptr: unused slot
+};
+
+struct StaffDef
+{
+    std::vector<int> tuningLowestFirst; // as in GPIF; empty when absent or all zero
+    int capo = 0;
+};
+
+struct TrackDef
+{
+    int id = 0;
+    std::string name;
+    std::string shortName;
+    InstrumentKind kind = InstrumentKind::Other;
+    std::vector<int> articulationMidi;
+    std::vector<StaffDef> staves;
+};
+
+struct TempoDef
+{
+    int bar = 0;
+    double position = 0.0;
+    double bpmQuarter = 120.0;
+    int unitRaw = 2;
+    bool linear = false;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Value mappers
+// ---------------------------------------------------------------------------------------------
+
+std::optional<Rational> noteValueFromName(const std::string& name)
+{
+    if (name == "Whole")
+        return Rational(1, 1);
+    if (name == "Half")
+        return Rational(1, 2);
+    if (name == "Quarter")
+        return Rational(1, 4);
+    if (name == "Eighth")
+        return Rational(1, 8);
+    if (name == "16th")
+        return Rational(1, 16);
+    if (name == "32nd")
+        return Rational(1, 32);
+    if (name == "64th")
+        return Rational(1, 64);
+    if (name == "128th")
+        return Rational(1, 128);
+    if (name == "256th")
+        return Rational(1, 256);
+    return std::nullopt;
+}
+
+std::optional<Dynamic> dynamicFromName(const std::string& name)
+{
+    static const std::pair<const char*, Dynamic> kTable[] = {
+        {"PPP", Dynamic::PPP}, {"PP", Dynamic::PP}, {"P", Dynamic::P},   {"MP", Dynamic::MP},
+        {"MF", Dynamic::MF},   {"F", Dynamic::F},   {"FF", Dynamic::FF}, {"FFF", Dynamic::FFF}};
+    for (const auto& [text, value] : kTable)
+        if (name == text)
+            return value;
+    return std::nullopt;
+}
+
+std::optional<Clef> clefFromName(const std::string& name)
+{
+    if (name == "G2")
+        return Clef::G2;
+    if (name == "F4")
+        return Clef::F4;
+    if (name == "C3")
+        return Clef::C3;
+    if (name == "C4")
+        return Clef::C4;
+    if (name == "Neutral")
+        return Clef::Neutral;
+    return std::nullopt;
+}
+
+std::optional<TripletFeel> tripletFeelFromName(const std::string& name)
+{
+    if (name == "None")
+        return TripletFeel::None;
+    if (name == "Triplet8th")
+        return TripletFeel::Triplet8th;
+    if (name == "Triplet16th")
+        return TripletFeel::Triplet16th;
+    if (name == "Dotted8th")
+        return TripletFeel::Dotted8th;
+    if (name == "Dotted16th")
+        return TripletFeel::Dotted16th;
+    if (name == "Scottish8th")
+        return TripletFeel::Scottish8th;
+    if (name == "Scottish16th")
+        return TripletFeel::Scottish16th;
+    return std::nullopt;
+}
+
+std::optional<DirectionTarget> targetFromName(const std::string& name)
+{
+    if (name == "Coda")
+        return DirectionTarget::Coda;
+    if (name == "DoubleCoda")
+        return DirectionTarget::DoubleCoda;
+    if (name == "Segno")
+        return DirectionTarget::Segno;
+    if (name == "SegnoSegno")
+        return DirectionTarget::SegnoSegno;
+    if (name == "Fine")
+        return DirectionTarget::Fine;
+    return std::nullopt;
+}
+
+std::optional<DirectionJump> jumpFromName(const std::string& name)
+{
+    static const std::pair<const char*, DirectionJump> kTable[] = {
+        {"DaCapo", DirectionJump::DaCapo},
+        {"DaCapoAlCoda", DirectionJump::DaCapoAlCoda},
+        {"DaCapoAlDoubleCoda", DirectionJump::DaCapoAlDoubleCoda},
+        {"DaCapoAlFine", DirectionJump::DaCapoAlFine},
+        {"DaSegno", DirectionJump::DaSegno},
+        {"DaSegnoAlCoda", DirectionJump::DaSegnoAlCoda},
+        {"DaSegnoAlDoubleCoda", DirectionJump::DaSegnoAlDoubleCoda},
+        {"DaSegnoAlFine", DirectionJump::DaSegnoAlFine},
+        {"DaSegnoSegno", DirectionJump::DaSegnoSegno},
+        {"DaSegnoSegnoAlCoda", DirectionJump::DaSegnoSegnoAlCoda},
+        {"DaSegnoSegnoAlDoubleCoda", DirectionJump::DaSegnoSegnoAlDoubleCoda},
+        {"DaSegnoSegnoAlFine", DirectionJump::DaSegnoSegnoAlFine},
+        {"DaCoda", DirectionJump::DaCoda},
+        {"DaDoubleCoda", DirectionJump::DaDoubleCoda}};
+    for (const auto& [text, value] : kTable)
+        if (name == text)
+            return value;
+    return std::nullopt;
+}
+
+InstrumentKind classifyInstrument(const std::string& setType)
+{
+    const std::string t = lowerAscii(setType);
+    if (t.find("drum") != std::string::npos || t.find("percussion") != std::string::npos)
+        return InstrumentKind::Drums;
+    if (t.find("bass") != std::string::npos)
+        return InstrumentKind::Bass;
+    if (t.find("guitar") != std::string::npos)
+        return InstrumentKind::Guitar;
+    return InstrumentKind::Other;
+}
+
+/**
+ * Converts the AlternateEndings text of a master bar into a pass mask.
+ *
+ * The encoding is a space-separated list of 1-based pass numbers: "1 2" is a bracket that covers
+ * the first and the second pass. CONFIRMED with a fixture saved by Guitar Pro 8 (8.1.5,
+ * alternate_endings.gp, 2026-11-15): bar 4 holds "1 2" and bar 5 holds "3". It is NOT a bitmask.
+ * Numbers outside 1..32 are ignored with a warning.
+ */
+std::uint32_t alternateEndingsMaskFromText(const std::string& text, ParseDiagnostics& diag)
+{
+    std::uint32_t mask = 0;
+    forEachToken(
+        text,
+        [&](std::string_view token)
+        {
+            const auto pass = parseInteger(token);
+            if (!pass || *pass < 1 || *pass > 32)
+            {
+                diag.warn([&]
+                          { return "Ignored invalid alternate ending number '" + previewForMessage(token, 16) + "'"; });
+                return true;
+            }
+            mask |= std::uint32_t{1} << (*pass - 1);
+            return true;
+        });
+    return mask;
+}
+
+/** Quarter-note BPM from the value and the unit code of a tempo automation (see TempoChange). */
+std::optional<double> unitFactorToQuarter(int unitRaw)
+{
+    switch (unitRaw)
+    {
+    case 1:
+        return 0.5; // eighth note (unverified)
+    case 2:
+        return 1.0; // quarter note (verified)
+    case 3:
+        return 1.5; // dotted quarter (unverified)
+    case 4:
+        return 2.0; // half note (unverified)
+    case 5:
+        return 3.0; // dotted half (unverified)
+    default:
+        return std::nullopt;
+    }
+}
+
+BendKind classifyBend(double origin, double middle, double destination)
+{
+    constexpr double kEps = 0.01;
+    if (origin > kEps)
+    {
+        if (destination < origin - kEps)
+            return BendKind::PreBendRelease;
+        if (std::abs(destination - origin) <= kEps && std::abs(middle - origin) <= kEps)
+            return BendKind::PreBend;
+        return BendKind::Custom;
+    }
+    if (destination > kEps && middle <= destination + kEps)
+        return BendKind::Bend;
+    if (middle > destination + kEps)
+        return BendKind::BendRelease;
+    return BendKind::Custom;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The parser
+// ---------------------------------------------------------------------------------------------
+
+class Parser
+{
+public:
+    explicit Parser(LoadResult& resultToFill)
+        : result(resultToFill)
+        , diag(resultToFill.warnings)
+    {
+    }
+
+    void run(const juce::XmlElement& root)
+    {
+        ScoreModel model;
+        readMetadata(root, model.metadata);
+
+        readRhythms(root);
+        readNotes(root);
+        readBeats(root);
+        readVoices(root);
+        readBars(root);
+        readTracks(root);
+        readTempoAutomations(root);
+        if (failed)
+            return;
+
+        const auto* masterBars = root.getChildByName("MasterBars");
+        if (masterBars == nullptr)
+        {
+            fail(LoadError::EmptyScore, "The score has no master bars.");
+            return;
+        }
+
+        std::vector<std::vector<int>> barIds;
+        if (!readMasterBars(*masterBars, model, barIds))
+            return;
+        if (model.masterBars.empty())
+        {
+            fail(LoadError::EmptyScore, "The score has no master bars.");
+            return;
+        }
+
+        buildTracks(model, barIds);
+        if (failed)
+            return;
+
+        finishTempos(model);
+
+        result.score = std::move(model);
+    }
+
+    void finish()
+    {
+        diag.finish();
+    }
+
+    bool hasFailed() const
+    {
+        return failed;
+    }
+
+private:
+    LoadResult& result;
+    ParseDiagnostics diag;
+    bool failed = false;
+
+    // Tables. unordered_map nodes are stable, so the pointers stored in the defs stay valid.
+    std::unordered_map<int, RhythmDef> rhythms;
+    std::unordered_map<int, NoteDef> notes;
+    std::unordered_map<int, BeatDef> beats;
+    std::unordered_map<int, VoiceDef> voices;
+    std::unordered_map<int, BarDef> bars;
+    std::vector<TrackDef> tracks; // in score order
+    std::vector<TempoDef> tempoDefs;
+
+    std::size_t tableRefs = 0;
+    std::size_t workUnits = 0;
+    std::size_t modelBytes = 0;
+    std::size_t duplicateIds = 0;
+    bool positionOverflowWarned = false;
+
+    void fail(LoadError error, std::string message)
+    {
+        if (!failed)
+        {
+            failed = true;
+            result.error = error;
+            result.message = std::move(message);
+        }
+    }
+
+    /** Accounts for pass 1 references. Returns false (and fails) beyond the budget. */
+    bool chargeRefs(std::size_t count)
+    {
+        tableRefs += count;
+        if (tableRefs > GpifParser::kMaxTableRefs)
+            fail(LoadError::TooComplex, "The score has too many references.");
+        return !failed;
+    }
+
+    /** Accounts for pass 2 work and (approximate) model memory. Returns false beyond the budget. */
+    bool charge(std::size_t work, std::size_t bytes)
+    {
+        workUnits += work;
+        modelBytes += bytes;
+        if (workUnits > GpifParser::kMaxWorkUnits || modelBytes > GpifParser::kMaxModelBytes)
+            fail(LoadError::TooComplex, "The score is too large.");
+        return !failed;
+    }
+
+    // ----- generic helpers -------------------------------------------------------------------
+
+    /** Reads the "id" attribute; warns and returns nullopt when it is missing or invalid. */
+    std::optional<int> readId(const juce::XmlElement& e, const char* what)
+    {
+        const auto id = parseInt(e.getStringAttribute("id").toStdString());
+        if (!id)
+            diag.warn([&] { return std::string(what) + " without a valid id was skipped"; });
+        return id;
+    }
+
+    template<typename Map, typename Value>
+    typename Map::mapped_type* insertUnique(Map& map, int id, Value&& value, const char* what)
+    {
+        const auto [it, inserted] = map.emplace(id, std::forward<Value>(value));
+        if (!inserted)
+        {
+            if (++duplicateIds > 5)
+                diag.countSuppressed();
+            else
+                diag.warn(
+                    [&]
+                    {
+                        return std::string("Duplicate ") + what + " id " + std::to_string(id) +
+                               "; the first definition is kept";
+                    });
+            return nullptr;
+        }
+        return &it->second;
+    }
+
+    /** Integers of a list element; stops after maxCount tokens. */
+    std::vector<int> intList(const juce::XmlElement* e, std::size_t maxCount, bool invalidAsMinusOne, bool* truncated)
+    {
+        std::vector<int> out;
+        const RawText text(e);
+        forEachToken(text.view(),
+                     [&](std::string_view token)
+                     {
+                         if (out.size() >= maxCount)
+                         {
+                             if (truncated != nullptr)
+                                 *truncated = true;
+                             return false;
+                         }
+                         const auto v = parseInt(token);
+                         if (v)
+                             out.push_back(*v);
+                         else if (invalidAsMinusOne)
+                             out.push_back(-1);
+                         return true;
+                     });
+        return out;
+    }
+
+    // ----- metadata --------------------------------------------------------------------------
+
+    void readMetadata(const juce::XmlElement& root, ScoreMetadata& meta)
+    {
+        meta.formatVersion = childText(root, "GPVersion");
+        const auto* score = root.getChildByName("Score");
+        if (score == nullptr)
+            return;
+        const auto field = [&](const char* name)
+        { return limitedChildText(*score, name, GpifParser::kMaxMetadataBytes); };
+        meta.title = field("Title");
+        meta.subTitle = field("SubTitle");
+        meta.artist = field("Artist");
+        meta.album = field("Album");
+        meta.words = field("Words");
+        meta.music = field("Music");
+        meta.copyright = field("Copyright");
+        meta.tabber = field("Tabber");
+    }
+
+    // ----- pass 1: tables --------------------------------------------------------------------
+
+    void readRhythms(const juce::XmlElement& root)
+    {
+        const auto* container = root.getChildByName("Rhythms");
+        if (container == nullptr)
+            return;
+        for (const auto* e : container->getChildWithTagNameIterator("Rhythm"))
+        {
+            const auto id = readId(*e, "Rhythm");
+            if (!id)
+                continue;
+
+            const auto value = noteValueFromName(childText(*e, "NoteValue"));
+            if (!value)
+            {
+                diag.warn([&]
+                          { return "Rhythm " + std::to_string(*id) + " has an unknown note value and was skipped"; });
+                continue;
+            }
+
+            RhythmDef def;
+            def.noteValue = *value;
+
+            if (const auto* dot = e->getChildByName("AugmentationDot"))
+            {
+                const int count = parseInt(dot->getStringAttribute("count").toStdString()).value_or(0);
+                def.dots = std::clamp(count, 0, kMaxDots);
+                if (count != def.dots)
+                    diag.warn(
+                        [&]
+                        {
+                            return "Rhythm " + std::to_string(*id) + ": dot count " + std::to_string(count) +
+                                   " out of range";
+                        });
+            }
+            if (const auto* tuplet = e->getChildByName("PrimaryTuplet"))
+            {
+                const int num = parseInt(tuplet->getStringAttribute("num").toStdString()).value_or(0);
+                const int den = parseInt(tuplet->getStringAttribute("den").toStdString()).value_or(0);
+                if (num >= 1 && num <= kMaxTuplet && den >= 1 && den <= kMaxTuplet)
+                {
+                    def.tupletNum = num;
+                    def.tupletDen = den;
+                }
+                else
+                {
+                    diag.warn(
+                        [&]
+                        {
+                            return "Rhythm " + std::to_string(*id) + ": invalid tuplet " + std::to_string(num) + ":" +
+                                   std::to_string(den) + " ignored";
+                        });
+                }
+            }
+
+            // value * (2 - 2^-dots) * den / num. The limits above guarantee that this fits.
+            const Rational dotFactor((std::int64_t{1} << (def.dots + 1)) - 1, std::int64_t{1} << def.dots);
+            def.duration = def.noteValue * dotFactor * Rational(def.tupletDen, def.tupletNum);
+            insertUnique(rhythms, *id, std::move(def), "rhythm");
+        }
+    }
+
+    void readNoteProperties(const juce::XmlElement& props, NoteDef& def)
+    {
+        double bendOriginValue = 0.0;
+        double bendOriginOffset = 0.0;
+        double bendMiddleValue = 0.0;
+        double bendMiddleOffset1 = 50.0;
+        double bendMiddleOffset2 = 50.0;
+        double bendDestinationValue = 0.0;
+        double bendDestinationOffset = 100.0;
+        bool bended = false;
+        bool harmonicFlag = false;
+
+        for (const auto* p : props.getChildWithTagNameIterator("Property"))
+        {
+            const std::string name = p->getStringAttribute("name").toStdString();
+            const auto* valueElement = p->getFirstChildElement();
+            const std::string value = textOf(valueElement);
+            const bool enabled = p->getChildByName("Enable") != nullptr;
+
+            if (name == "Fret")
+                def.fret = parseInt(value);
+            else if (name == "Midi")
+                def.midi = parseInt(value);
+            else if (name == "String")
+                def.gpifString = parseInt(value);
+            else if (name == "HopoOrigin")
+                def.effects.hammerOnOrigin = enabled;
+            else if (name == "HopoDestination")
+                def.effects.hammerOnDestination = enabled;
+            else if (name == "Slide")
+            {
+                const auto flags = parseInteger(value).value_or(0);
+                const auto known = static_cast<std::uint32_t>(flags & SlideFlag::kAll);
+                if ((flags & ~static_cast<std::int64_t>(SlideFlag::kAll)) != 0)
+                    diag.unknown("slide flag bits in value", value);
+                def.effects.slides |= known;
+            }
+            else if (name == "Bended")
+                bended = enabled;
+            else if (name == "BendOriginValue")
+                bendOriginValue = parseNumber(value).value_or(0.0);
+            else if (name == "BendOriginOffset")
+                bendOriginOffset = parseNumber(value).value_or(0.0);
+            else if (name == "BendMiddleValue")
+                bendMiddleValue = parseNumber(value).value_or(0.0);
+            else if (name == "BendMiddleOffset1")
+                bendMiddleOffset1 = parseNumber(value).value_or(50.0);
+            else if (name == "BendMiddleOffset2")
+                bendMiddleOffset2 = parseNumber(value).value_or(50.0);
+            else if (name == "BendDestinationValue")
+                bendDestinationValue = parseNumber(value).value_or(0.0);
+            else if (name == "BendDestinationOffset")
+                bendDestinationOffset = parseNumber(value).value_or(100.0);
+            else if (name == "PalmMuted")
+                def.effects.palmMute = enabled;
+            else if (name == "Muted")
+                def.effects.deadNote = enabled;
+            else if (name == "Harmonic")
+                harmonicFlag = enabled;
+            else if (name == "HarmonicFret")
+                def.effects.harmonicFret = parseNumber(value).value_or(0.0);
+            else if (name == "HarmonicType")
+            {
+                static const std::pair<const char*, HarmonicType> kTypes[] = {
+                    {"Natural", HarmonicType::Natural}, {"Artificial", HarmonicType::Artificial},
+                    {"Pinch", HarmonicType::Pinch},     {"Tap", HarmonicType::Tap},
+                    {"Semi", HarmonicType::Semi},       {"Feedback", HarmonicType::Feedback}};
+                bool matched = false;
+                for (const auto& [text, type] : kTypes)
+                {
+                    if (value == text)
+                    {
+                        def.effects.harmonic = type;
+                        matched = true;
+                    }
+                }
+                if (!matched)
+                    diag.unknown("harmonic type", value);
+            }
+            else if (name == "ConcertPitch" || name == "TransposedPitch" || name == "Tapped" ||
+                     name == "LeftHandTapped")
+            {
+                // Known, not needed.
+            }
+            else
+                diag.unknown("note property", name);
+        }
+
+        if (harmonicFlag && def.effects.harmonic == HarmonicType::None)
+            def.effects.harmonic = HarmonicType::Natural;
+
+        if (bended)
+        {
+            const auto point = [](double offset, double value)
+            { return BendPoint{std::clamp(offset / 100.0, 0.0, 1.0), std::clamp(value / 25.0, -400.0, 400.0)}; };
+            const BendPoint origin = point(bendOriginOffset, bendOriginValue);
+            const BendPoint middle = point(bendMiddleOffset1, bendMiddleValue);
+            const BendPoint destination = point(bendDestinationOffset, bendDestinationValue);
+            auto& points = def.effects.bendPoints;
+            points.push_back(origin);
+            points.push_back(middle);
+            if (bendMiddleOffset2 != bendMiddleOffset1)
+                points.push_back(point(bendMiddleOffset2, bendMiddleValue));
+            points.push_back(destination);
+            def.effects.bendKind = classifyBend(origin.quarterTones, middle.quarterTones, destination.quarterTones);
+        }
+    }
+
+    void readNotes(const juce::XmlElement& root)
+    {
+        const auto* container = root.getChildByName("Notes");
+        if (container == nullptr)
+            return;
+        for (const auto* e : container->getChildWithTagNameIterator("Note"))
+        {
+            const auto id = readId(*e, "Note");
+            if (!id)
+                continue;
+
+            NoteDef def;
+            def.id = *id;
+            for (const auto* child : e->getChildIterator())
+            {
+                const std::string tag = child->getTagName().toStdString();
+                if (tag == "Properties")
+                    readNoteProperties(*child, def);
+                else if (tag == "Tie")
+                {
+                    const bool origin = attributeIsTrue(*child, "origin");
+                    const bool destination = attributeIsTrue(*child, "destination");
+                    def.tie = origin && destination ? TieState::Both
+                              : origin              ? TieState::Origin
+                              : destination         ? TieState::Destination
+                                                    : TieState::None;
+                }
+                else if (tag == "LetRing")
+                    def.effects.letRing = true;
+                else if (tag == "Vibrato")
+                {
+                    const std::string v = textOf(child);
+                    if (v == "Slight")
+                        def.effects.vibrato = Vibrato::Slight;
+                    else if (v == "Wide")
+                        def.effects.vibrato = Vibrato::Wide;
+                    else
+                        diag.unknown("vibrato type", v);
+                }
+                else if (tag == "Accent")
+                    def.effects.accentRaw = parseInt(textOf(child)).value_or(0);
+                else if (tag == "InstrumentArticulation")
+                    def.articulation = std::max(0, parseInt(textOf(child)).value_or(0));
+                else if (tag == "AntiAccent" || tag == "Trill" || tag == "Ornament" || tag == "LeftFingering" ||
+                         tag == "RightFingering")
+                {
+                    // Known, not needed.
+                }
+                else
+                    diag.unknown("note element", tag);
+            }
+            insertUnique(notes, *id, std::move(def), "note");
+        }
+    }
+
+    void readBeats(const juce::XmlElement& root)
+    {
+        const auto* container = root.getChildByName("Beats");
+        if (container == nullptr)
+            return;
+        for (const auto* e : container->getChildWithTagNameIterator("Beat"))
+        {
+            if (failed)
+                return;
+            const auto id = readId(*e, "Beat");
+            if (!id)
+                continue;
+
+            BeatDef def;
+            def.id = *id;
+            std::vector<int> noteIds;
+            bool noteIdsTruncated = false;
+            bool sawRhythm = false;
+            for (const auto* child : e->getChildIterator())
+            {
+                const std::string tag = child->getTagName().toStdString();
+                if (tag == "Rhythm")
+                {
+                    sawRhythm = true;
+                    const auto ref = parseInt(child->getStringAttribute("ref").toStdString());
+                    const auto it = ref ? rhythms.find(*ref) : rhythms.end();
+                    if (it != rhythms.end())
+                        def.rhythm = &it->second;
+                    else
+                        diag.warn([&]
+                                  { return "Beat " + std::to_string(*id) + " has no valid rhythm and is skipped"; });
+                }
+                else if (tag == "Notes")
+                    noteIds = intList(child, GpifParser::kMaxNotesPerBeat, false, &noteIdsTruncated);
+                else if (tag == "GraceNotes")
+                {
+                    const std::string v = textOf(child);
+                    if (v == "BeforeBeat")
+                        def.grace = GraceType::BeforeBeat;
+                    else if (v == "OnBeat")
+                        def.grace = GraceType::OnBeat;
+                    else
+                        diag.unknown("grace note type", v);
+                }
+                else if (tag == "Dynamic")
+                {
+                    const std::string v = textOf(child);
+                    if (const auto d = dynamicFromName(v))
+                        def.dynamic = *d;
+                    else
+                        diag.unknown("dynamic", v);
+                }
+                else if (tag == "FreeText")
+                    def.text = truncateUtf8(textOf(child), GpifParser::kMaxFreeTextBytes);
+                else if (tag == "Properties")
+                {
+                    for (const auto* p : child->getChildWithTagNameIterator("Property"))
+                    {
+                        const std::string name = p->getStringAttribute("name").toStdString();
+                        if (name != "PrimaryPickupVolume" && name != "PrimaryPickupTone")
+                            diag.unknown("beat property", name);
+                    }
+                }
+                else if (tag == "TransposedPitchStemOrientation" || tag == "ConcertPitchStemOrientation" ||
+                         tag == "XProperties" || tag == "Legato" || tag == "Variation" || tag == "Arpeggio")
+                {
+                    // Known, not needed.
+                }
+                else
+                    diag.unknown("beat element", tag);
+            }
+
+            if (!sawRhythm)
+                diag.warn([&] { return "Beat " + std::to_string(*id) + " has no rhythm and is skipped"; });
+            if (noteIdsTruncated)
+                diag.warn([&] { return "Beat " + std::to_string(*id) + " has too many notes; the rest are ignored"; });
+
+            // Resolve the note references once, here, instead of on every use.
+            std::size_t unresolved = 0;
+            std::optional<int> firstUnresolved;
+            for (const int noteId : noteIds)
+            {
+                const auto it = notes.find(noteId);
+                if (it == notes.end())
+                {
+                    ++unresolved;
+                    if (!firstUnresolved)
+                        firstUnresolved = noteId;
+                    continue;
+                }
+                def.notes.push_back(&it->second);
+            }
+            if (unresolved > 0)
+                diag.warn(
+                    [&]
+                    {
+                        return "Beat " + std::to_string(*id) + " refers to unknown note " +
+                               std::to_string(*firstUnresolved) + " (" + std::to_string(unresolved) +
+                               " unresolved reference(s) dropped)";
+                    });
+            if (!chargeRefs(def.notes.size()))
+                return;
+            insertUnique(beats, *id, std::move(def), "beat");
+        }
+    }
+
+    void readVoices(const juce::XmlElement& root)
+    {
+        const auto* container = root.getChildByName("Voices");
+        if (container == nullptr)
+            return;
+        for (const auto* e : container->getChildWithTagNameIterator("Voice"))
+        {
+            if (failed)
+                return;
+            const auto id = readId(*e, "Voice");
+            if (!id)
+                continue;
+
+            bool truncated = false;
+            const auto ids = intList(e->getChildByName("Beats"), GpifParser::kMaxBeatsPerVoice, false, &truncated);
+            if (truncated)
+                diag.warn([&] { return "Voice " + std::to_string(*id) + " has too many beats; the rest are ignored"; });
+
+            VoiceDef def;
+            def.id = *id;
+            std::size_t unknown = 0;
+            std::optional<int> firstUnknown;
+            for (const int beatId : ids)
+            {
+                const auto it = beats.find(beatId);
+                if (it == beats.end())
+                {
+                    ++unknown;
+                    if (!firstUnknown)
+                        firstUnknown = beatId;
+                    continue;
+                }
+                if (it->second.rhythm == nullptr)
+                    continue; // already reported when the beat was read
+                def.beats.push_back(&it->second);
+            }
+            if (unknown > 0)
+                diag.warn(
+                    [&]
+                    {
+                        return "Voice " + std::to_string(*id) + " refers to unknown beat " +
+                               std::to_string(*firstUnknown) + " (" + std::to_string(unknown) +
+                               " unresolved reference(s) dropped)";
+                    });
+            if (!chargeRefs(def.beats.size()))
+                return;
+            insertUnique(voices, *id, std::move(def), "voice");
+        }
+    }
+
+    void readBars(const juce::XmlElement& root)
+    {
+        const auto* container = root.getChildByName("Bars");
+        if (container == nullptr)
+            return;
+        for (const auto* e : container->getChildWithTagNameIterator("Bar"))
+        {
+            if (failed)
+                return;
+            const auto id = readId(*e, "Bar");
+            if (!id)
+                continue;
+
+            BarDef def;
+            def.id = *id;
+            const std::string clef = childText(*e, "Clef");
+            if (!clef.empty())
+            {
+                if (const auto c = clefFromName(clef))
+                    def.clef = *c;
+                else
+                    diag.unknown("clef", clef);
+            }
+
+            const auto ids = intList(e->getChildByName("Voices"), GpifParser::kMaxVoicesPerBar, true, nullptr);
+            for (const int voiceId : ids)
+            {
+                const auto it = voiceId >= 0 ? voices.find(voiceId) : voices.end();
+                if (it != voices.end())
+                {
+                    def.voices.push_back(&it->second);
+                    continue;
+                }
+                if (voiceId >= 0)
+                    diag.warn(
+                        [&]
+                        {
+                            return "Bar " + std::to_string(*id) + " refers to unknown voice " + std::to_string(voiceId);
+                        });
+                def.voices.push_back(nullptr);
+            }
+            if (!chargeRefs(def.voices.size()))
+                return;
+            insertUnique(bars, *id, std::move(def), "bar");
+        }
+    }
+
+    void readStaffProperties(const juce::XmlElement& props, StaffDef& staff)
+    {
+        for (const auto* p : props.getChildWithTagNameIterator("Property"))
+        {
+            const std::string name = p->getStringAttribute("name").toStdString();
+            if (name == "CapoFret")
+            {
+                const int capo = parseInt(childText(*p, "Fret")).value_or(0);
+                if (capo < 0 || capo > kMaxCapo)
+                {
+                    diag.warn([&] { return "Capo fret " + std::to_string(capo) + " out of range; ignored"; });
+                    staff.capo = 0;
+                }
+                else
+                    staff.capo = capo;
+            }
+            else if (name == "Tuning")
+            {
+                bool truncated = false;
+                auto pitches = intList(p->getChildByName("Pitches"), GpifParser::kMaxStrings, false, &truncated);
+                if (truncated)
+                    diag.warn(
+                        [&]
+                        {
+                            return "Tuning with more than " + std::to_string(GpifParser::kMaxStrings) +
+                                   " strings truncated";
+                        });
+                for (auto& pitch : pitches)
+                {
+                    if (pitch < 0 || pitch > 127)
+                    {
+                        diag.warn([&] { return "Tuning pitch " + std::to_string(pitch) + " out of range; clamped"; });
+                        pitch = std::clamp(pitch, 0, 127);
+                    }
+                }
+                // An all-zero tuning (some files write "0 0 0 ..." for instruments without strings)
+                // carries no information: treat it as "no tuning".
+                const bool allZero = std::all_of(pitches.begin(), pitches.end(), [](int v) { return v == 0; });
+                staff.tuningLowestFirst = allZero ? std::vector<int>() : std::move(pitches);
+            }
+            else if (name == "FretCount" || name == "PartialCapoFret" || name == "PartialCapoStringFlags" ||
+                     name == "ChordCollection" || name == "ChordWorkingSet" || name == "DiagramCollection" ||
+                     name == "DiagramWorkingSet" || name == "TuningFlat")
+            {
+                // Known, not needed.
+            }
+            else
+                diag.unknown("staff property", name);
+        }
+    }
+
+    void readTrack(const juce::XmlElement& e, TrackDef& def)
+    {
+        def.name = limitedChildText(e, "Name", GpifParser::kMaxNameBytes);
+        def.shortName = limitedChildText(e, "ShortName", GpifParser::kMaxNameBytes);
+
+        if (const auto* set = e.getChildByName("InstrumentSet"))
+        {
+            def.kind = classifyInstrument(childText(*set, "Type"));
+            if (const auto* elements = set->getChildByName("Elements"))
+            {
+                for (const auto* element : elements->getChildWithTagNameIterator("Element"))
+                {
+                    const auto* articulations = element->getChildByName("Articulations");
+                    if (articulations == nullptr)
+                        continue;
+                    for (const auto* a : articulations->getChildWithTagNameIterator("Articulation"))
+                    {
+                        if (static_cast<int>(def.articulationMidi.size()) >= kMaxArticulations)
+                            break;
+                        def.articulationMidi.push_back(parseInt(childText(*a, "OutputMidiNumber")).value_or(0));
+                    }
+                }
+            }
+        }
+
+        if (const auto* staves = e.getChildByName("Staves"))
+        {
+            for (const auto* staff : staves->getChildWithTagNameIterator("Staff"))
+            {
+                if (static_cast<int>(def.staves.size()) >= GpifParser::kMaxStavesPerTrack)
+                {
+                    diag.warn(
+                        [&]
+                        {
+                            return "Track '" + previewForMessage(def.name) +
+                                   "' has too many staves; the rest are ignored";
+                        });
+                    break;
+                }
+                StaffDef s;
+                if (const auto* props = staff->getChildByName("Properties"))
+                    readStaffProperties(*props, s);
+                def.staves.push_back(std::move(s));
+            }
+        }
+        if (def.staves.empty())
+        {
+            diag.warn([&] { return "Track '" + previewForMessage(def.name) + "' has no staff; assuming one"; });
+            def.staves.emplace_back();
+        }
+    }
+
+    void readTracks(const juce::XmlElement& root)
+    {
+        std::unordered_map<int, TrackDef> byId;
+        std::vector<int> documentOrder;
+        if (const auto* container = root.getChildByName("Tracks"))
+        {
+            for (const auto* e : container->getChildWithTagNameIterator("Track"))
+            {
+                const auto id = readId(*e, "Track");
+                if (!id)
+                    continue;
+                if (static_cast<int>(byId.size()) >= GpifParser::kMaxTracks)
+                {
+                    diag.warn("Too many tracks; the rest are ignored");
+                    break;
+                }
+                TrackDef def;
+                def.id = *id;
+                readTrack(*e, def);
+                if (byId.emplace(*id, std::move(def)).second)
+                    documentOrder.push_back(*id);
+                else
+                    diag.warn(
+                        [&] { return "Duplicate track id " + std::to_string(*id) + "; the first definition is kept"; });
+            }
+        }
+
+        // The order of the tracks in the score is given by MasterTrack/Tracks.
+        std::vector<int> order;
+        if (const auto* master = root.getChildByName("MasterTrack"))
+            order = intList(master->getChildByName("Tracks"), GpifParser::kMaxTracks * 4, false, nullptr);
+
+        std::vector<int> used;
+        for (const int id : order)
+        {
+            const auto it = byId.find(id);
+            if (it == byId.end())
+            {
+                diag.warn([&] { return "MasterTrack refers to unknown track " + std::to_string(id); });
+                continue;
+            }
+            if (std::find(used.begin(), used.end(), id) != used.end())
+                continue;
+            used.push_back(id);
+            tracks.push_back(it->second);
+        }
+        for (const int id : documentOrder)
+        {
+            if (std::find(used.begin(), used.end(), id) == used.end())
+            {
+                diag.warn([&] { return "Track " + std::to_string(id) + " is not listed in MasterTrack; appended"; });
+                tracks.push_back(byId.at(id));
+            }
+        }
+    }
+
+    void readTempoAutomations(const juce::XmlElement& root)
+    {
+        const auto* master = root.getChildByName("MasterTrack");
+        if (master == nullptr)
+            return;
+        const auto* automations = master->getChildByName("Automations");
+        if (automations == nullptr)
+            return;
+
+        for (const auto* a : automations->getChildWithTagNameIterator("Automation"))
+        {
+            if (childText(*a, "Type") != "Tempo")
+                continue;
+
+            // Value is "<bpm> <unit>".
+            const std::string valueText = childText(*a, "Value");
+            std::optional<double> bpm;
+            std::optional<int> unit;
+            std::size_t index = 0;
+            forEachToken(valueText,
+                         [&](std::string_view token)
+                         {
+                             if (index == 0)
+                                 bpm = parseNumber(token);
+                             else
+                                 unit = parseInt(token);
+                             return ++index < 2;
+                         });
+            if (!bpm || *bpm <= 0.0 || *bpm > kMaxBpm)
+            {
+                diag.warn("Tempo automation with an invalid value was skipped");
+                continue;
+            }
+
+            TempoDef def;
+            def.unitRaw = unit.value_or(2);
+            double factor = 1.0;
+            if (const auto f = unitFactorToQuarter(def.unitRaw))
+                factor = *f;
+            else
+                diag.warn(
+                    [&]
+                    {
+                        return "Unknown tempo reference unit " + std::to_string(def.unitRaw) +
+                               "; assuming quarter note";
+                    });
+            def.bpmQuarter = *bpm * factor;
+            def.bar = parseInt(childText(*a, "Bar")).value_or(0);
+            def.position = std::clamp(parseNumber(childText(*a, "Position")).value_or(0.0), 0.0, 1.0);
+            def.linear = lowerAscii(childText(*a, "Linear")) == "true";
+            tempoDefs.push_back(def);
+        }
+    }
+
+    // ----- pass 2: master bars and model construction ----------------------------------------
+
+    bool readMasterBars(const juce::XmlElement& container, ScoreModel& model, std::vector<std::vector<int>>& barIds)
+    {
+        for (const auto* e : container.getChildWithTagNameIterator("MasterBar"))
+        {
+            if (static_cast<int>(model.masterBars.size()) >= GpifParser::kMaxMasterBars)
+            {
+                fail(LoadError::TooComplex, "The score has too many bars.");
+                return false;
+            }
+            MasterBar mb;
+            std::vector<int> ids;
+            readMasterBar(*e, static_cast<int>(model.masterBars.size()), mb, ids);
+            model.masterBars.push_back(std::move(mb));
+            barIds.push_back(std::move(ids));
+        }
+        return true;
+    }
+
+    void readMasterBar(const juce::XmlElement& e, int index, MasterBar& mb, std::vector<int>& ids)
+    {
+        const std::string where = "Master bar " + std::to_string(index + 1);
+        std::map<std::int64_t, int> groupSizes;
+
+        for (const auto* child : e.getChildIterator())
+        {
+            const std::string tag = child->getTagName().toStdString();
+            if (tag == "Time")
+            {
+                const std::string text = textOf(child);
+                const auto slash = text.find('/');
+                const auto num = slash == std::string::npos ? std::nullopt : parseInt(text.substr(0, slash));
+                const auto den = slash == std::string::npos ? std::nullopt : parseInt(text.substr(slash + 1));
+                const bool denOk = den && *den >= 1 && *den <= 64 && (*den & (*den - 1)) == 0;
+                if (num && *num >= 1 && *num <= 255 && denOk)
+                {
+                    mb.timeSig.numerator = *num;
+                    mb.timeSig.denominator = *den;
+                }
+                else
+                    diag.warn(
+                        [&]
+                        {
+                            return where + ": invalid time signature '" + previewForMessage(text, 16) + "'; using 4/4";
+                        });
+            }
+            else if (tag == "Key")
+            {
+                const int count = parseInt(childText(*child, "AccidentalCount")).value_or(0);
+                mb.keySig.accidentalCount = std::clamp(count, -7, 7);
+                mb.keySig.minor = childText(*child, "Mode") == "Minor";
+            }
+            else if (tag == "Bars")
+                ids = intList(child, GpifParser::kMaxTracks * GpifParser::kMaxStavesPerTrack, true, nullptr);
+            else if (tag == "Repeat")
+            {
+                mb.repeatStart = attributeIsTrue(*child, "start");
+                if (attributeIsTrue(*child, "end"))
+                {
+                    const int count = parseInt(child->getStringAttribute("count").toStdString()).value_or(0);
+                    mb.repeatEndCount = std::clamp(count, 2, kMaxRepeatCount);
+                    if (count != mb.repeatEndCount)
+                        diag.warn(
+                            [&]
+                            {
+                                return where + ": repeat count " + std::to_string(count) + " adjusted to " +
+                                       std::to_string(mb.repeatEndCount);
+                            });
+                }
+            }
+            else if (tag == "AlternateEndings")
+                mb.alternateEndingsMask = alternateEndingsMaskFromText(textOf(child), diag);
+            else if (tag == "Directions")
+            {
+                for (const auto* d : child->getChildIterator())
+                {
+                    const std::string kind = d->getTagName().toStdString();
+                    const std::string name = textOf(d);
+                    if (kind == "Target")
+                    {
+                        if (const auto t = targetFromName(name))
+                            mb.targets.push_back(*t);
+                        else
+                            diag.warn(
+                                [&]
+                                {
+                                    return where + ": unknown direction target '" + previewForMessage(name, 32) +
+                                           "' skipped";
+                                });
+                    }
+                    else if (kind == "Jump")
+                    {
+                        if (const auto j = jumpFromName(name))
+                            mb.jumps.push_back(*j);
+                        else
+                            diag.warn(
+                                [&]
+                                {
+                                    return where + ": unknown direction jump '" + previewForMessage(name, 32) +
+                                           "' skipped";
+                                });
+                    }
+                    else
+                        diag.unknown("direction element", kind);
+                }
+            }
+            else if (tag == "Section")
+            {
+                Section s;
+                s.letter = limitedChildText(*child, "Letter", 32);
+                s.text = limitedChildText(*child, "Text", GpifParser::kMaxNameBytes);
+                mb.section = std::move(s);
+            }
+            else if (tag == "TripletFeel")
+            {
+                const std::string name = textOf(child);
+                if (const auto f = tripletFeelFromName(name))
+                    mb.tripletFeel = *f;
+                else
+                    diag.unknown("triplet feel", name);
+            }
+            else if (tag == "XProperties")
+            {
+                for (const auto* x : child->getChildWithTagNameIterator("XProperty"))
+                {
+                    const auto id = parseInteger(x->getStringAttribute("id").toStdString());
+                    if (!id)
+                        continue;
+                    const auto value = parseInt(childText(*x, "Int"));
+                    if (!value)
+                        continue;
+                    if (*id == kXPropBeamUnit)
+                        mb.beamGroupUnit = std::clamp(*value, 0, 256);
+                    else if (*id >= kXPropBeamGroupFirst && *id < kXPropBeamGroupFirst + kXPropBeamGroupCount)
+                        groupSizes[*id - kXPropBeamGroupFirst] = std::clamp(*value, 0, 255);
+                }
+            }
+            else if (tag == "DoubleBar" || tag == "FreeTime" || tag == "Fermatas" || tag == "Anacrusis")
+            {
+                // Known, not needed.
+            }
+            else
+                diag.unknown("master bar element", tag);
+        }
+
+        for (const auto& [offset, size] : groupSizes)
+            mb.beamGroups.push_back(size);
+    }
+
+    struct StaffRef
+    {
+        std::size_t track = 0;
+        std::size_t staff = 0;
+    };
+
+    void buildTracks(ScoreModel& model, const std::vector<std::vector<int>>& barIds)
+    {
+        std::vector<StaffRef> staffRefs;
+        for (std::size_t t = 0; t < tracks.size(); ++t)
+        {
+            const auto& def = tracks[t];
+            Track track;
+            track.name = def.name;
+            track.shortName = def.shortName;
+            track.instrument = def.kind;
+            track.articulationMidi = def.articulationMidi;
+            track.staves.resize(def.staves.size());
+            if (def.kind != InstrumentKind::Drums)
+            {
+                for (const auto& staff : def.staves)
+                {
+                    if (!staff.tuningLowestFirst.empty())
+                    {
+                        track.tuningMidi.assign(staff.tuningLowestFirst.rbegin(), staff.tuningLowestFirst.rend());
+                        track.capo = staff.capo;
+                        break;
+                    }
+                }
+            }
+            for (std::size_t s = 0; s < def.staves.size(); ++s)
+                staffRefs.push_back({t, s});
+            model.tracks.push_back(std::move(track));
+        }
+
+        // One Bar object per staff and master bar, allocated up front.
+        const std::size_t masterBarCount = model.masterBars.size();
+        if (!charge(0, staffRefs.size() * masterBarCount * sizeof(Bar)))
+            return;
+        for (auto& track : model.tracks)
+            for (auto& staff : track.staves)
+                staff.bars.reserve(masterBarCount);
+
+        bool extraBarsWarned = false;
+        bool missingBarsWarned = false;
+        for (std::size_t m = 0; m < masterBarCount && !failed; ++m)
+        {
+            const auto& ids = barIds[m];
+            if (ids.size() > staffRefs.size() && !extraBarsWarned)
+            {
+                diag.warn(
+                    [&]
+                    {
+                        return "Master bar " + std::to_string(m + 1) +
+                               " lists more bars than there are staves; extras ignored";
+                    });
+                extraBarsWarned = true;
+            }
+            if (ids.size() < staffRefs.size() && !missingBarsWarned)
+            {
+                diag.warn(
+                    [&] { return "Master bar " + std::to_string(m + 1) + " lists fewer bars than there are staves"; });
+                missingBarsWarned = true;
+            }
+
+            for (std::size_t i = 0; i < staffRefs.size(); ++i)
+            {
+                if (!charge(1, 0))
+                    return;
+                const auto& ref = staffRefs[i];
+                const int barId = i < ids.size() ? ids[i] : -1;
+                model.tracks[ref.track].staves[ref.staff].bars.push_back(
+                    buildBar(barId, tracks[ref.track], tracks[ref.track].staves[ref.staff], static_cast<int>(m)));
+                if (failed)
+                    return;
+            }
+        }
+    }
+
+    Bar buildBar(int barId, const TrackDef& track, const StaffDef& staff, int masterBarIndex)
+    {
+        Bar bar;
+        if (track.kind == InstrumentKind::Drums)
+            bar.clef = Clef::Neutral;
+        if (barId < 0)
+            return bar;
+
+        const auto it = bars.find(barId);
+        if (it == bars.end())
+        {
+            diag.warn(
+                [&]
+                {
+                    return "Master bar " + std::to_string(masterBarIndex + 1) + " refers to unknown bar " +
+                           std::to_string(barId);
+                });
+            return bar;
+        }
+        const BarDef& def = it->second;
+        bar.clef = def.clef;
+
+        // Empty voice slots in the middle are kept, so they are part of the model size.
+        if (!charge(def.voices.size(), def.voices.size() * sizeof(Voice)))
+            return bar;
+        bar.voices.reserve(def.voices.size());
+        for (const VoiceDef* voiceDef : def.voices)
+        {
+            Voice voice;
+            buildVoice(voiceDef, track, staff, voice);
+            if (failed)
+                return bar;
+            bar.voices.push_back(std::move(voice));
+        }
+        while (!bar.voices.empty() && bar.voices.back().beats.empty())
+            bar.voices.pop_back();
+        return bar;
+    }
+
+    void buildVoice(const VoiceDef* def, const TrackDef& track, const StaffDef& staff, Voice& voice)
+    {
+        if (def == nullptr || def->beats.empty())
+            return;
+        if (!charge(def->beats.size(), def->beats.size() * sizeof(Beat)))
+            return;
+        voice.beats.reserve(def->beats.size());
+
+        Rational position;
+        for (const BeatDef* bd : def->beats)
+        {
+            const RhythmDef& rd = *bd->rhythm;
+            if (!charge(bd->notes.size(), bd->notes.size() * sizeof(Note) + bd->text.size()))
+                return;
+
+            Beat beat;
+            beat.start = position;
+            beat.duration = rd.duration;
+            beat.noteValue = rd.noteValue;
+            beat.dots = rd.dots;
+            beat.tupletNumerator = rd.tupletNum;
+            beat.tupletDenominator = rd.tupletDen;
+            beat.grace = bd->grace;
+            beat.dynamic = bd->dynamic;
+            beat.effects.text = bd->text;
+
+            beat.notes.reserve(bd->notes.size());
+            for (const NoteDef* nd : bd->notes)
+            {
+                Note note;
+                if (!convertNote(*nd, track, staff, note))
+                    continue;
+                if (!charge(0, note.effects.bendPoints.size() * sizeof(BendPoint)))
+                    return;
+                beat.notes.push_back(std::move(note));
+            }
+            beat.isRest = beat.notes.empty();
+            const Rational duration = beat.duration;
+            const bool isGrace = beat.grace != GraceType::None;
+            voice.beats.push_back(std::move(beat));
+
+            // Grace notes borrow time from their neighbours: they do not advance the position.
+            if (!isGrace)
+            {
+                const auto next = Rational::tryAdd(position, duration);
+                if (!next)
+                {
+                    if (!positionOverflowWarned)
+                    {
+                        positionOverflowWarned = true;
+                        diag.warn("Beat positions overflowed; the rest of the voice was dropped");
+                    }
+                    return;
+                }
+                position = *next;
+            }
+        }
+    }
+
+    bool convertNote(const NoteDef& def, const TrackDef& track, const StaffDef& staff, Note& out)
+    {
+        out.tie = def.tie;
+        out.effects = def.effects;
+        out.articulation = def.articulation;
+
+        if (track.kind == InstrumentKind::Drums)
+        {
+            // The Midi property of a drum note is the INPUT number; the sound is defined by the
+            // articulation, whose OutputMidiNumber is what plays.
+            int midi = -1;
+            const auto idx = static_cast<std::size_t>(def.articulation);
+            if (idx < track.articulationMidi.size() && track.articulationMidi[idx] > 0)
+                midi = track.articulationMidi[idx];
+            else if (def.midi && *def.midi >= 0 && *def.midi <= 127)
+                midi = *def.midi;
+            if (midi < 0)
+            {
+                diag.warn(
+                    [&]
+                    {
+                        return "Drum note " + std::to_string(def.id) +
+                               " has no resolvable articulation and was skipped";
+                    });
+                return false;
+            }
+            out.string = 0;
+            out.fret = 0;
+            out.midiPitch = midi;
+            return true;
+        }
+
+        const bool hasMidi = def.midi && *def.midi >= 0 && *def.midi <= 127;
+        const int stringCount = static_cast<int>(staff.tuningLowestFirst.size());
+        if (def.gpifString && def.fret && stringCount > 0)
+        {
+            const int fret = *def.fret;
+            if (fret < 0 || fret > kMaxFret)
+            {
+                diag.warn(
+                    [&]
+                    {
+                        return "Note " + std::to_string(def.id) + ": fret " + std::to_string(fret) +
+                               " out of range; skipped";
+                    });
+                return false;
+            }
+            const int gpifString = *def.gpifString;
+            if (gpifString < 0 || gpifString >= stringCount)
+            {
+                diag.warn(
+                    [&]
+                    {
+                        return "Note " + std::to_string(def.id) + ": string " + std::to_string(gpifString) +
+                               " out of range; skipped";
+                    });
+                return false;
+            }
+            // GPIF counts from the lowest string (0); the model counts from the highest (1).
+            out.string = stringCount - gpifString;
+            out.fret = fret;
+            out.midiPitch =
+                hasMidi ? *def.midi
+                        : std::clamp(staff.tuningLowestFirst[static_cast<std::size_t>(gpifString)] + staff.capo + fret,
+                                     0, 127);
+            return true;
+        }
+
+        // No usable string/fret (a staff without a tuning, or a standard-notation-only note): the
+        // note is a plain pitch, string and fret stay 0.
+        if (!hasMidi)
+        {
+            diag.warn([&]
+                      { return "Note " + std::to_string(def.id) + " has no usable string/fret or pitch; skipped"; });
+            return false;
+        }
+        out.string = 0;
+        out.fret = 0;
+        out.midiPitch = *def.midi;
+        return true;
+    }
+
+    void finishTempos(ScoreModel& model)
+    {
+        const auto barCount = static_cast<int>(model.masterBars.size());
+        for (const auto& t : tempoDefs)
+        {
+            if (t.bar < 0 || t.bar >= barCount)
+            {
+                diag.warn(
+                    [&]
+                    {
+                        return "Tempo automation at bar " + std::to_string(static_cast<long long>(t.bar) + 1) +
+                               " is outside the score; skipped";
+                    });
+                continue;
+            }
+            TempoChange c;
+            c.barIndex = t.bar;
+            c.positionRatio = t.position;
+            c.bpmQuarter = t.bpmQuarter;
+            c.referenceUnitRaw = t.unitRaw;
+            c.linear = t.linear;
+            model.tempos.push_back(c);
+        }
+        std::stable_sort(model.tempos.begin(), model.tempos.end(),
+                         [](const TempoChange& a, const TempoChange& b)
+                         {
+                             if (a.barIndex != b.barIndex)
+                                 return a.barIndex < b.barIndex;
+                             return a.positionRatio < b.positionRatio;
+                         });
+    }
+};
+
+LoadResult makeError(LoadError error, std::string message)
+{
+    LoadResult result;
+    result.error = error;
+    result.message = std::move(message);
+    return result;
+}
+
+LoadResult parseChecked(const std::string& gpifXml)
+{
+    std::string_view text(gpifXml);
+    if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF")
+        text.remove_prefix(3);
+
+    if (text.empty())
+        return makeError(LoadError::MalformedXml, "The score data is empty.");
+    if (text.size() > static_cast<std::size_t>(kMaxScoreXmlBytes))
+        return makeError(LoadError::TooLarge, "The score data is larger than the supported maximum.");
+
+    // Both checks scan the whole text themselves; nothing below relies on how juce::String treats
+    // NUL bytes or invalid sequences.
+    if (std::memchr(text.data(), 0, text.size()) != nullptr)
+        return makeError(LoadError::MalformedXml, "The score data contains NUL bytes.");
+    if (!isValidUtf8(text))
+        return makeError(LoadError::MalformedXml, "The score data is not valid UTF-8.");
+
+    const auto scan = prescanXml(text);
+    if (scan.error != LoadError::None)
+        return makeError(scan.error, scan.message);
+
+    // The document tree is the only copy of the text that is kept alive; the temporary String
+    // handed to the parser is released as soon as parsing is done.
+    const auto xml = juce::XmlDocument::parse(juce::String::fromUTF8(text.data(), static_cast<int>(text.size())));
+    if (xml == nullptr)
+        return makeError(LoadError::MalformedXml, "The score data is not well-formed XML.");
+    if (!xml->hasTagName("GPIF"))
+        return makeError(LoadError::NotGpif, "The XML document is not a GPIF score (root element is not GPIF).");
+
+    LoadResult result;
+    Parser parser(result);
+    parser.run(*xml);
+    parser.finish();
+    if (parser.hasFailed())
+        result.score.reset();
+    return result;
+}
+
+} // namespace
+
+LoadResult GpifParser::parse(const std::string& gpifXml)
+{
+    try
+    {
+        return parseChecked(gpifXml);
+    }
+    catch (const std::bad_alloc&)
+    {
+        return makeError(LoadError::OutOfMemory, "Not enough memory to load the score.");
+    }
+    catch (...)
+    {
+        return makeError(LoadError::InternalError, "Unexpected error while loading the score.");
+    }
+}
+
+} // namespace tss::core

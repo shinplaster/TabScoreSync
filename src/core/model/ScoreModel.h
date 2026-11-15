@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#pragma once
+
+#include "core/model/Rational.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace tss::core
+{
+
+// ---------------------------------------------------------------------------------------------
+// Enumerations
+// ---------------------------------------------------------------------------------------------
+
+enum class InstrumentKind
+{
+    Guitar,
+    Bass,
+    Drums,
+    Other
+};
+
+enum class Clef
+{
+    Neutral,
+    G2,
+    F4,
+    C3,
+    C4
+};
+
+enum class TripletFeel
+{
+    None,
+    Triplet8th,
+    Triplet16th,
+    Dotted8th,
+    Dotted16th,
+    Scottish8th,
+    Scottish16th
+};
+
+/** Navigation symbols that are jumped TO. */
+enum class DirectionTarget
+{
+    Coda,
+    DoubleCoda,
+    Segno,
+    SegnoSegno,
+    Fine
+};
+
+/** Navigation instructions that jump somewhere ("D.S. al Coda", ...). */
+enum class DirectionJump
+{
+    DaCapo,
+    DaCapoAlCoda,
+    DaCapoAlDoubleCoda,
+    DaCapoAlFine,
+    DaSegno,
+    DaSegnoAlCoda,
+    DaSegnoAlDoubleCoda,
+    DaSegnoAlFine,
+    DaSegnoSegno,
+    DaSegnoSegnoAlCoda,
+    DaSegnoSegnoAlDoubleCoda,
+    DaSegnoSegnoAlFine,
+    DaCoda,
+    DaDoubleCoda
+};
+
+enum class GraceType
+{
+    None,
+    BeforeBeat,
+    OnBeat
+};
+
+enum class Dynamic
+{
+    PPP,
+    PP,
+    P,
+    MP,
+    MF,
+    F,
+    FF,
+    FFF
+};
+
+enum class TieState
+{
+    None,
+    Origin,      // the note is tied to the following note
+    Destination, // the note is the continuation of the preceding note
+    Both         // middle of a chain of ties
+};
+
+enum class Vibrato
+{
+    None,
+    Slight,
+    Wide
+};
+
+enum class HarmonicType
+{
+    None,
+    Natural,
+    Artificial,
+    Pinch,
+    Tap,
+    Semi,
+    Feedback
+};
+
+enum class BendKind
+{
+    None,
+    Bend,           // starts at pitch, bends up
+    BendRelease,    // bends up and returns
+    PreBend,        // note starts already bent and stays
+    PreBendRelease, // note starts already bent and is released
+    Custom          // any other shape; see NoteEffects::bendPoints
+};
+
+/** Bit values of NoteEffects::slides (taken from the Slide property of GPIF). */
+namespace SlideFlag
+{
+inline constexpr std::uint32_t kShift = 1;
+inline constexpr std::uint32_t kLegato = 2;
+inline constexpr std::uint32_t kOutDown = 4;
+inline constexpr std::uint32_t kOutUp = 8;
+inline constexpr std::uint32_t kInFromBelow = 16;
+inline constexpr std::uint32_t kInFromAbove = 32;
+inline constexpr std::uint32_t kAll = kShift | kLegato | kOutDown | kOutUp | kInFromBelow | kInFromAbove;
+} // namespace SlideFlag
+
+// ---------------------------------------------------------------------------------------------
+// Score structure
+// ---------------------------------------------------------------------------------------------
+
+struct ScoreMetadata
+{
+    std::string title;
+    std::string subTitle;
+    std::string artist;
+    std::string album;
+    std::string words;
+    std::string music;
+    std::string copyright;
+    std::string tabber;
+    /** GPVersion element of the file (for diagnostics), e.g. "8.1.5". */
+    std::string formatVersion;
+};
+
+struct TimeSignature
+{
+    int numerator = 4;
+    int denominator = 4;
+
+    /** Length of a bar in whole notes. */
+    Rational duration() const
+    {
+        return Rational(numerator, denominator);
+    }
+};
+
+struct KeySignature
+{
+    /** Number of accidentals: positive = sharps, negative = flats (-7..7). */
+    int accidentalCount = 0;
+    bool minor = false;
+};
+
+struct Section
+{
+    std::string letter;
+    std::string text;
+};
+
+/**
+ * A tempo change taken from MasterTrack/Automations (Type "Tempo").
+ *
+ * GPIF writes the value as "<bpm> <unit>", e.g. "100 2". The second number selects the note value
+ * the BPM refers to. Only the code 2 (quarter note) occurs in the fixtures; the other codes follow
+ * the tempo-unit choices of the Guitar Pro tempo dialog (1 eighth, 3 dotted quarter, 4 half,
+ * 5 dotted half) and are UNVERIFIED. bpmQuarter is the BPM converted to quarter notes.
+ */
+struct TempoChange
+{
+    int barIndex = 0;           // 0-based master bar index
+    double positionRatio = 0.0; // 0..1 within the bar (GPIF "Position")
+    double bpmQuarter = 120.0;  // beats per minute, normalized to quarter notes
+    int referenceUnitRaw = 2;   // raw unit code of the file (2 = quarter note)
+    /**
+     * GPIF "Linear". Confirmed in Guitar Pro 8: the flag is set on the START of a transition and
+     * means that the tempo ramps linearly from THIS change to the NEXT tempo change.
+     */
+    bool linear = false;
+};
+
+struct MasterBar
+{
+    TimeSignature timeSig;
+    KeySignature keySig;
+    bool repeatStart = false;
+    /** 0 = no repeat end; N = total number of times the section is played (GPIF "count"). */
+    int repeatEndCount = 0;
+    /** Bit k set: the bar is played on pass k+1 (alternate ending bracket). 0 = always played. */
+    std::uint32_t alternateEndingsMask = 0;
+    std::vector<DirectionTarget> targets;
+    std::vector<DirectionJump> jumps;
+    std::optional<Section> section;
+    TripletFeel tripletFeel = TripletFeel::None;
+    /**
+     * Beam grouping override of the bar (empty = default). The group sizes are counted in units of
+     * 1/beamGroupUnit notes, e.g. 7/8 grouped 2+2+3 is {2, 2, 3} with beamGroupUnit 8.
+     * Source: MasterBar XProperty ids 1124139264 + k (sizes) and 1124139010 (unit).
+     */
+    std::vector<int> beamGroups;
+    int beamGroupUnit = 0;
+
+    /** Length of the bar in whole notes. */
+    Rational duration() const
+    {
+        return timeSig.duration();
+    }
+};
+
+struct BendPoint
+{
+    double offset = 0.0;       // 0..1 along the note (GPIF stores 0..100)
+    double quarterTones = 0.0; // pitch offset in quarter tones (4 = one whole tone; GPIF 100 = 4)
+};
+
+struct NoteEffects
+{
+    bool hammerOnOrigin = false;      // this note starts a hammer-on / pull-off
+    bool hammerOnDestination = false; // this note is the target of a hammer-on / pull-off
+    std::uint32_t slides = 0;         // SlideFlag bits
+    BendKind bendKind = BendKind::None;
+    std::vector<BendPoint> bendPoints; // origin, middle point(s), destination
+    bool palmMute = false;
+    bool deadNote = false; // GPIF "Muted"
+    bool letRing = false;
+    Vibrato vibrato = Vibrato::None;
+    HarmonicType harmonic = HarmonicType::None;
+    double harmonicFret = 0.0; // GPIF "HarmonicFret" (HFret)
+    /** Raw value of the Accent element (bit meaning not verified), 0 = none. */
+    int accentRaw = 0;
+};
+
+struct Note
+{
+    /**
+     * Pitched tracks: 1-based string number where 1 is the HIGHEST-pitched string (the top line
+     * of the tab), i.e. the reverse of GPIF, which counts from 0 at the lowest string.
+     * Drum tracks and tracks without a tuning: 0.
+     */
+    int string = 0;
+    /** Fret as shown in the tab (relative to the capo). Drum tracks: 0. */
+    int fret = 0;
+    /** Sounding MIDI note number. Drum tracks: OutputMidiNumber of the articulation. */
+    int midiPitch = 0;
+    /** Index into the track's flattened articulation list (InstrumentSet elements in order). */
+    int articulation = 0;
+    TieState tie = TieState::None;
+    NoteEffects effects;
+};
+
+struct BeatEffects
+{
+    std::string text; // free text above the beat
+};
+
+struct Beat
+{
+    /** Offset of the beat within the bar, whole note = 1. Grace beats share the next beat's start. */
+    Rational start;
+    /**
+     * Notated length including dots and tuplets. For grace beats this is the notated value; they do
+     * not advance the position within the voice.
+     */
+    Rational duration;
+    /** Base note value without dots or tuplet (1/4 = quarter note). */
+    Rational noteValue = Rational(1, 4);
+    int dots = 0;
+    int tupletNumerator = 1;   // "num" notes ...
+    int tupletDenominator = 1; // ... in the time of "den" notes (3:2 triplet = 3, 2)
+    bool isRest = false;
+    GraceType grace = GraceType::None;
+    Dynamic dynamic = Dynamic::F;
+    std::vector<Note> notes;
+    BeatEffects effects;
+};
+
+struct Voice
+{
+    std::vector<Beat> beats;
+};
+
+struct Bar
+{
+    Clef clef = Clef::G2;
+    /** Voice slots, trailing empty slots removed; an unused slot in the middle is an empty Voice. */
+    std::vector<Voice> voices;
+};
+
+struct Staff
+{
+    std::vector<Bar> bars; // bars[masterBarIndex]
+};
+
+struct Track
+{
+    std::string name;
+    std::string shortName;
+    InstrumentKind instrument = InstrumentKind::Other;
+    /** String 1 (highest) first. Empty for drums. Taken from the first staff that has a tuning. */
+    std::vector<int> tuningMidi;
+    int capo = 0;
+    /** Flattened OutputMidiNumber of every articulation of the instrument set (drum tracks). */
+    std::vector<int> articulationMidi;
+    std::vector<Staff> staves; // usually 1
+
+    int stringCount() const
+    {
+        return static_cast<int>(tuningMidi.size());
+    }
+};
+
+struct ScoreModel
+{
+    ScoreMetadata metadata;
+    std::vector<Track> tracks;
+    std::vector<MasterBar> masterBars; // index = bar number - 1
+    /** Sorted by (barIndex, positionRatio). May be empty. */
+    std::vector<TempoChange> tempos;
+};
+
+} // namespace tss::core

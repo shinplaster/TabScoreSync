@@ -4,6 +4,8 @@
 #include "ui/PluginEditor.h"
 
 #include "core/Version.h"
+#include "core/layout/CursorMapping.h"
+#include "core/layout/LayoutEngine.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/SyncAnchor.h"
 #include "core/text/DisplayText.h"
@@ -23,17 +25,24 @@ constexpr int kDefaultHeight = 640;
 constexpr int kMaxWidth = 3840;
 constexpr int kMaxHeight = 2160;
 
-constexpr int kMargin = 16;
-constexpr int kTitleHeight = 30;
-constexpr int kPositionHeight = 210;
-constexpr int kControlsHeight = 96;
-constexpr int kSectionGap = 12;
+constexpr int kMargin = 12;
+constexpr int kToolbarPadding = 8;
+constexpr int kToolbarHeight = ControlPanel::kPreferredHeight + 2 * kToolbarPadding;
+constexpr int kInfoPadding = 8;
+// The diagnostics panel needs two columns of kMaxRows / 2 rows each (see InfoPanel), so that nothing
+// (Host, Plugin) is clipped at the bottom.
+constexpr int kInfoHeight = (InfoPanel::kMaxRows / 2) * InfoPanel::kRowHeight + 2 * kInfoPadding;
+constexpr int kFallbackScoreHeight = 160; // the score area's minimum while there is no layout to measure
 
-// The smallest editor that shows every diagnostics row: the info panel needs two columns of
-// kMaxRows / 2 rows each (see InfoPanel), so that nothing (Host, Plugin) is clipped at the bottom.
-constexpr int kMinWidth = InfoPanel::kTwoColumnMinWidth + 2 * kMargin;
-constexpr int kMinHeight = 2 * kMargin + kTitleHeight + kPositionHeight + kControlsHeight + 2 * kSectionGap +
-                           (InfoPanel::kMaxRows / 2) * InfoPanel::kRowHeight;
+// The smallest editor: both toolbar rows fit and, with the info panel open, a few systems stay
+// visible.
+constexpr int kMinWidth = juce::jmax(ControlPanel::kMinWidth, InfoPanel::kTwoColumnMinWidth) + 2 * kMargin;
+
+/** Seconds on a monotonic clock, for the animation of the smooth scroll. */
+double steadySeconds()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 /** No processBlock call for this long: the host is not processing audio (same clock as the audio thread). */
 constexpr double kStaleAfterSeconds = static_cast<double>(core::CursorEstimator::kStaleAfterNs) / 1.0e9;
@@ -96,15 +105,35 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
                         juce::AudioProcessor::getWrapperTypeDescription(owner.wrapperType) + ")")
     , isStandalone(owner.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
     , lastBlockChangeNs(steadyNowNs())
+    , renderer(fonts)
+    , scoreView(renderer)
     , vblank(this, [this] { tick(); })
 {
     // Never take keyboard focus: the host (DAW) must keep receiving its shortcuts, such as space to
     // play/stop. The only exception is the bar number field of the control panel.
     makeNonFocusable(*this);
+    // Tooltips of the toolbar. A child of the editor (no window of its own), so it cannot take the
+    // keyboard focus; it only ever draws.
+    makeNonFocusable(tooltipWindow);
 
-    addAndMakeVisible(positionDisplay);
+    addAndMakeVisible(scoreView);
     addAndMakeVisible(controlPanel);
-    addAndMakeVisible(infoPanel);
+    addAndMakeVisible(statusBar);
+    addChildComponent(infoPanel); // hidden until the Info button is pressed
+
+    scoreView.onLayoutWidthChanged = [this](int) { requestLayout(true); };
+    scoreView.onAutoScrollSuspendedChanged = [this](bool suspended) { controlPanel.setBackToCursorVisible(suspended); };
+    controlPanel.onBackToCursor = [this] { scoreView.resumeAutoScroll(); };
+    controlPanel.onScrollModeChanged = [this](core::AutoScrollMode mode) { scoreView.setAutoScrollMode(mode); };
+    controlPanel.onInfoToggled = [this](bool shown)
+    {
+        infoShown = shown;
+        infoPanel.setVisible(shown);
+        updateSizeLimits();
+        resized();
+    };
+    controlPanel.setScrollMode(scoreView.getAutoScrollMode());
+    controlPanel.setInfoShown(infoShown);
 
     controlPanel.onOpenRequested = [this] { chooseFile(); };
     controlPanel.onLoadFromNetwork = [this] { processor.loadPendingNetworkScore(); };
@@ -126,30 +155,27 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     };
 
     processor.addChangeListener(this);
+    layoutService.addChangeListener(this);
     refreshFromProcessor();
 
     setResizable(true, true);
-    setResizeLimits(kMinWidth, kMinHeight, kMaxWidth, kMaxHeight);
+    updateSizeLimits(); // before the size exists: only the limits
     const auto saved = processor.getSavedEditorSize();
     setSize(saved.x > 0 ? juce::jlimit(kMinWidth, kMaxWidth, saved.x) : kDefaultWidth,
-            saved.y > 0 ? juce::jlimit(kMinHeight, kMaxHeight, saved.y) : kDefaultHeight);
+            saved.y > 0 ? juce::jlimit(appliedMinHeight, kMaxHeight, saved.y) : kDefaultHeight);
 
     tick();
 }
 
 PluginEditor::~PluginEditor()
 {
+    layoutService.removeChangeListener(this);
     processor.removeChangeListener(this);
 }
 
 void PluginEditor::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff1e1e24));
-
-    auto area = getLocalBounds().reduced(kMargin);
-    g.setColour(juce::Colours::white);
-    g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
-    g.drawText(JucePlugin_Name, area.removeFromTop(kTitleHeight), juce::Justification::centredLeft);
 }
 
 void PluginEditor::paintOverChildren(juce::Graphics& g)
@@ -168,13 +194,18 @@ void PluginEditor::paintOverChildren(juce::Graphics& g)
 
 void PluginEditor::resized()
 {
-    auto area = getLocalBounds().reduced(kMargin);
-    area.removeFromTop(kTitleHeight);
-    positionDisplay.setBounds(area.removeFromTop(kPositionHeight));
-    area.removeFromTop(kSectionGap);
-    controlPanel.setBounds(area.removeFromTop(kControlsHeight));
-    area.removeFromTop(kSectionGap);
-    infoPanel.setBounds(area);
+    auto area = getLocalBounds();
+    controlPanel.setBounds(area.removeFromTop(kToolbarHeight).reduced(kMargin, kToolbarPadding));
+    statusBar.setBounds(area.removeFromBottom(StatusBar::kHeight));
+
+    if (infoShown)
+    {
+        // The score keeps at least one system; a small editor shows a clipped info panel instead.
+        const int scoreMinimum = core::minimumScoreAreaHeight(sizeChrome(), systemHeight());
+        const int height = juce::jlimit(0, kInfoHeight, area.getHeight() - scoreMinimum);
+        infoPanel.setBounds(area.removeFromBottom(height).reduced(kMargin, kInfoPadding));
+    }
+    scoreView.setBounds(area);
 
     processor.setEditorSize(getWidth(), getHeight());
 }
@@ -218,23 +249,178 @@ void PluginEditor::fileDragExit(const juce::StringArray&)
 // Settings and processor state
 // ------------------------------------------------------------------------------------------------
 
-void PluginEditor::changeListenerCallback(juce::ChangeBroadcaster*)
+void PluginEditor::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
-    refreshFromProcessor();
+    if (source == &layoutService)
+        applyLayout();
+    else
+        refreshFromProcessor();
 }
 
 void PluginEditor::refreshFromProcessor()
 {
     settings = processor.getSyncSettings();
-    score = processor.getScore();
+    const auto newScore = processor.getScore();
     loading = processor.isLoadingScore();
-    loadError = processor.getLoadErrorText();
+    // The text may contain a file name from a saved state or from the score: make it safe to read.
+    loadError = core::makeDisplaySafe(processor.getLoadErrorText());
     pendingNetworkPath = processor.getPendingNetworkPath();
     controlPanel.setNetworkLoadVisible(pendingNetworkPath.isNotEmpty() && !loading);
 
     controlPanel.setExpandRepeats(settings.expandRepeats);
     controlPanel.setFollow(settings.followEnabled);
     updateBarNumberField();
+
+    if (newScore != score)
+    {
+        // A different score: whatever is on screen belongs to the old one.
+        score = newScore;
+        scoreTitleText.clear();
+        scoreFileNameText.clear();
+        if (score != nullptr)
+        {
+            scoreTitleText = core::makeDisplaySafe(juce::String::fromUTF8(score->model.metadata.title.c_str()));
+            scoreFileNameText = core::makeDisplaySafe(score->file.getFileName());
+        }
+        layout.reset();
+        layoutStatus.reset();
+        scoreView.setLayout(nullptr);
+        requestLayout(false);
+    }
+    updatePlaceholder();
+}
+
+void PluginEditor::requestLayout(bool debounce)
+{
+    if (score == nullptr)
+    {
+        layoutService.clear();
+        return;
+    }
+
+    const int width = scoreView.getLayoutWidth();
+    if (width < 50)
+        return; // the view has not been sized yet; its first resize asks again
+
+    core::LayoutSettings layoutSettings;
+    layoutSettings.trackIndex = core::firstTabTrackIndex(score->model);
+    layoutSettings.zoom = 1.0; // the zoom control comes with Phase 3c
+    layoutSettings.availableWidth = static_cast<double>(width);
+
+    // While a page is on screen a burst of resizes is collapsed into one layout; a first layout starts at once.
+    layoutService.request(score, layoutSettings, fonts.metrics(), debounce && layoutService.getResult() != nullptr);
+}
+
+core::EditorChrome PluginEditor::sizeChrome() const
+{
+    core::EditorChrome chrome;
+    chrome.toolbarHeight = kToolbarHeight;
+    chrome.statusBarHeight = StatusBar::kHeight;
+    chrome.infoHeight = kInfoHeight;
+    chrome.infoVisible = infoShown;
+    chrome.fallbackScoreHeight = kFallbackScoreHeight;
+    return chrome;
+}
+
+std::optional<double> PluginEditor::systemHeight() const
+{
+    if (layout != nullptr && !layout->systems.empty())
+        return static_cast<double>(layout->systems.front().bounds.h);
+    return std::nullopt;
+}
+
+void PluginEditor::updateSizeLimits()
+{
+    // The height depends on the layout only through the height of ONE system, which does not depend on
+    // the width: a layout that is recomputed for a new width gives the same minimum and nothing
+    // happens (no resize, no new layout), so the layout and the size cannot chase each other.
+    const int minimum = core::minimumEditorHeight(sizeChrome(), systemHeight());
+    if (minimum == appliedMinHeight)
+        return;
+    appliedMinHeight = minimum;
+    setResizeLimits(kMinWidth, minimum, kMaxWidth, kMaxHeight);
+
+    // The editor never stays below its minimum: a host window that follows the editor grows with it.
+    if (getHeight() > 0 && getHeight() < minimum)
+        setSize(getWidth(), minimum);
+}
+
+void PluginEditor::applyLayout()
+{
+    const auto result = layoutService.getResult();
+    if (result != nullptr && layoutService.getScore() == score)
+    {
+        layoutStatus = result->status;
+        layout = result->ok() ? result : nullptr;
+    }
+    else
+    {
+        layoutStatus.reset();
+        layout.reset();
+    }
+    scoreView.setLayout(layout);
+    updatePlaceholder();
+    updateSizeLimits();
+}
+
+juce::String PluginEditor::layoutNotice() const
+{
+    if (layoutService.hasFailed() && layout != nullptr)
+        return "Layout failed (out of memory); showing the previous page";
+    if (layout == nullptr || !layout->truncated || layout->systems.empty() || layout->systems.back().bars.empty())
+        return {};
+
+    const auto shown = layout->systems.back().bars.back().masterBarIndex + 1;
+    const auto total = score != nullptr ? static_cast<int>(score->model.masterBars.size()) : shown;
+    if (shown >= total)
+        return "Dense bars were cut short (size limit)"; // every bar is there, but some lost onsets
+    return "Only bars 1-" + juce::String(shown) + " of " + juce::String(total) + " are shown (size limit)";
+}
+
+void PluginEditor::updatePlaceholder()
+{
+    if (layout != nullptr)
+        return; // the page is shown instead
+
+    if (score == nullptr)
+    {
+        if (loading)
+            scoreView.setPlaceholder("Loading" + ellipsis(), {}, Tone::Neutral);
+        else if (loadError.isNotEmpty())
+            scoreView.setPlaceholder("The score could not be opened", loadError, Tone::Error);
+        else if (pendingNetworkPath.isNotEmpty())
+            scoreView.setPlaceholder("The saved score is on a network location",
+                                     core::makeDisplaySafe(pendingNetworkPath) +
+                                         "\n\nPress \"Load from network\" to open it. It is never opened automatically.",
+                                     Tone::Warning);
+        else
+            scoreView.setPlaceholder("No score", "Press Open... or drop a .gp file here.", Tone::Neutral);
+        return;
+    }
+
+    if (!layoutStatus)
+    {
+        if (layoutService.hasFailed())
+            scoreView.setPlaceholder("The score could not be laid out",
+                                     "The computer ran out of memory. Open the score again or enlarge the window.",
+                                     Tone::Error);
+        else
+            scoreView.setPlaceholder("Laying out" + ellipsis(), {}, Tone::Neutral);
+        return;
+    }
+    switch (*layoutStatus)
+    {
+    case core::LayoutStatus::UnsupportedTrack:
+        scoreView.setPlaceholder("No tablature for this track",
+                                 "Drum tracks and tracks without strings are not drawn yet.", Tone::Warning);
+        break;
+    case core::LayoutStatus::InvalidTrack:
+    case core::LayoutStatus::EmptyScore:
+        scoreView.setPlaceholder("Nothing to show", "The score has no bars or no track.", Tone::Warning);
+        break;
+    case core::LayoutStatus::Ok:
+        break;
+    }
 }
 
 void PluginEditor::updateSettings(const core::SyncSettings& next)
@@ -413,8 +599,21 @@ void PluginEditor::tick()
             position = mapped;
     }
 
-    positionDisplay.setModel(buildPositionModel(position));
-    infoPanel.setModel(buildInfoModel(position, nowNs));
+    statusBar.setModel(buildPositionModel(position));
+    if (infoShown)
+        infoPanel.setModel(buildInfoModel(position, nowNs));
+
+    // Where the cursor goes on the page, and the scrolling that follows it. Auto-scroll that the user
+    // suspended by scrolling resumes when the transport starts playing.
+    const bool playing = hasHostPosition && transport.isPlaying;
+    if (playing && !wasPlaying && scoreView.isAutoScrollSuspended())
+        scoreView.resumeAutoScroll();
+    wasPlaying = playing;
+
+    std::optional<core::CursorPlacement> placement;
+    if (layout != nullptr && position)
+        placement = core::locateCursor(*layout, *position);
+    scoreView.update(placement, steadySeconds());
 }
 
 PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePosition>& position) const
@@ -464,7 +663,7 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
     }
     else if (isStandalone)
     {
-        model.status = "No host transport (standalone transport comes in Phase 3)";
+        model.status = "No host transport (the standalone transport comes in Phase 3d)";
         model.statusTone = Tone::Warning;
     }
     else if (!haveTransport || !transport.hasPosition)
@@ -509,12 +708,16 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
         model.detail = "The saved score is on a network location: " + core::makeDisplaySafe(pendingNetworkPath);
         model.detailTone = Tone::Warning;
     }
+    else if (const auto cutOff = layoutNotice(); cutOff.isNotEmpty())
+    {
+        model.detail = cutOff;
+        model.detailTone = Tone::Warning;
+    }
     else if (score != nullptr)
     {
-        const auto& title = score->model.metadata.title;
-        model.detail = juce::String::fromUTF8(title.c_str()).isNotEmpty()
-                           ? juce::String::fromUTF8(title.c_str()) + "  (" + score->file.getFileName() + ")"
-                           : score->file.getFileName();
+        // Title and file name come from the score and the user's files: show them with invisible and
+        // bidirectional control characters made visible.
+        model.detail = scoreTitleText.isNotEmpty() ? scoreTitleText + "  (" + scoreFileNameText + ")" : scoreFileNameText;
     }
 
     return model;
@@ -529,9 +732,8 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
     // Score.
     if (score != nullptr)
     {
-        const auto title = juce::String::fromUTF8(score->model.metadata.title.c_str());
-        add("Score", title.isNotEmpty() ? title : juce::String("(untitled)"));
-        add("File", score->file.getFileName());
+        add("Score", scoreTitleText.isNotEmpty() ? scoreTitleText : juce::String("(untitled)"));
+        add("File", scoreFileNameText);
 
         const auto& timeline = score->timeline(settings.expandRepeats);
         add("Bars", juce::String(static_cast<juce::int64>(score->model.masterBars.size())) + " bars, " +
@@ -555,6 +757,38 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
         add("File", "-");
         add("Bars", "-");
         add("Warnings", "-");
+    }
+
+    // The frame the host gives the plug-in (the editor's parent: the VST3 wrapper) next to the editor's size
+    // and its minimum. A host such as Sonar may show a smaller window than the minimum with its own
+    // scroll bars; the frame then stays at the minimum and this row does not change (see design.md 7.5).
+    if (nowNs - lastHostFrameTextNs >= kPositionTextIntervalNs)
+    {
+        lastHostFrameTextNs = nowNs;
+        if (isStandalone)
+            hostFrameText = "not applicable (Standalone)";
+        else if (const auto* frame = getParentComponent())
+            hostFrameText = juce::String(frame->getWidth()) + "x" + juce::String(frame->getHeight()) + " / editor " +
+                            juce::String(getWidth()) + "x" + juce::String(getHeight()) + ", min " +
+                            juce::String(kMinWidth) + "x" + juce::String(appliedMinHeight) + ", x" +
+                            juce::String(juce::Component::getApproximateScaleFactorForComponent(this), 2);
+        else
+            hostFrameText = "no parent component";
+    }
+    add("Host frame", hostFrameText);
+
+    // The page.
+    {
+        const auto notice = layoutNotice();
+        if (layout != nullptr)
+            add("Layout",
+                notice.isNotEmpty() ? notice
+                                    : juce::String(static_cast<juce::int64>(layout->systems.size())) + " systems",
+                notice.isNotEmpty() ? Tone::Warning : Tone::Neutral);
+        else if (layoutService.hasFailed())
+            add("Layout", "Failed (out of memory)", Tone::Error);
+        else
+            add("Layout", score != nullptr ? "Laying out" + ellipsis() : juce::String("-"));
     }
 
     if (loading)

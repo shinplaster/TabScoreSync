@@ -8,11 +8,17 @@
 namespace tss::ui
 {
 
-/** The big readout: current bar, beat, pass and the follow status. Display only. */
-class PositionDisplay final : public juce::Component
+/**
+ * One line at the bottom of the editor: bar, beat, pass and entry on the left, the follow status in
+ * the middle, the score name or the last error on the right, and a thin progress line through the
+ * current bar along the top edge. Display only.
+ */
+class StatusBar final : public juce::Component
 {
 public:
-    PositionDisplay();
+    static constexpr int kHeight = 28;
+
+    StatusBar();
 
     /** Repaints only if the model differs from the current one. */
     void setModel(const PositionModel& newModel);
@@ -24,8 +30,11 @@ public:
 
 private:
     PositionModel model;
+    // Fonts are made once, not in every paint.
+    juce::Font boldFont;
+    juce::Font plainFont;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PositionDisplay)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StatusBar)
 };
 
 } // namespace tss::ui

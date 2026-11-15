@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#include "core/layout/LayoutDump.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <type_traits>
+
+namespace tss::core
+{
+
+namespace
+{
+
+/** "%.2f" without a negative zero and independent of the locale of the C library user. */
+std::string num(double value)
+{
+    if (!std::isfinite(value))
+        return "nan";
+    if (std::abs(value) < 0.005)
+        value = 0.0;
+    char buffer[48];
+    std::snprintf(buffer, sizeof(buffer), "%.2f", value);
+    return buffer;
+}
+
+const char* statusName(LayoutStatus status)
+{
+    switch (status)
+    {
+    case LayoutStatus::Ok:
+        return "ok";
+    case LayoutStatus::EmptyScore:
+        return "empty-score";
+    case LayoutStatus::InvalidTrack:
+        return "invalid-track";
+    case LayoutStatus::UnsupportedTrack:
+        return "unsupported-track";
+    }
+    return "?";
+}
+
+const char* roleName(TextRole role)
+{
+    switch (role)
+    {
+    case TextRole::FretNumber:
+        return "fret";
+    case TextRole::BarNumber:
+        return "barnum";
+    case TextRole::TuningName:
+        return "tuning";
+    case TextRole::RepeatCount:
+        return "repeat";
+    }
+    return "?";
+}
+
+const char* alignName(TextAlign align)
+{
+    switch (align)
+    {
+    case TextAlign::Left:
+        return "left";
+    case TextAlign::Centre:
+        return "centre";
+    case TextAlign::Right:
+        return "right";
+    }
+    return "?";
+}
+
+std::string hex(std::uint32_t codepoint)
+{
+    char buffer[16];
+    std::snprintf(buffer, sizeof(buffer), "U+%04X", static_cast<unsigned>(codepoint));
+    return buffer;
+}
+
+} // namespace
+
+std::string dumpLayout(const LayoutResult& layout)
+{
+    std::string out;
+    out += "layout status=" + std::string(statusName(layout.status)) + " track=" + std::to_string(layout.trackIndex) +
+           " strings=" + std::to_string(layout.stringCount) + " zoom=" + num(layout.zoom) +
+           " width=" + num(layout.pageWidth) + " height=" + num(layout.totalHeight) +
+           " truncated=" + (layout.truncated ? "1" : "0") + " systems=" + std::to_string(layout.systems.size()) + "\n";
+
+    for (std::size_t s = 0; s < layout.systems.size(); ++s)
+    {
+        const SystemLayout& system = layout.systems[s];
+        out += "system " + std::to_string(s) + " bounds=" + num(system.bounds.x) + "," + num(system.bounds.y) + "," +
+               num(system.bounds.w) + "," + num(system.bounds.h) + " staff=" + num(system.staffTop) + ".." +
+               num(system.staffBottom) + "\n";
+
+        for (const BarLayout& bar : system.bars)
+        {
+            out += "  bar " + std::to_string(bar.masterBarIndex) + " rect=" + num(bar.rect.x) + "," + num(bar.rect.y) +
+                   "," + num(bar.rect.w) + "," + num(bar.rect.h) + " len=" + num(bar.lengthPpq) +
+                   " end=" + num(bar.endX) + " beats=";
+            for (std::size_t i = 0; i < bar.beats.size(); ++i)
+            {
+                if (i > 0)
+                    out += ' ';
+                out += num(bar.beats[i].offsetPpqInBar) + "@" + num(bar.beats[i].x);
+            }
+            out += "\n";
+        }
+
+        for (const Primitive& primitive : system.primitives)
+        {
+            std::visit(
+                [&out](const auto& p)
+                {
+                    using T = std::decay_t<decltype(p)>;
+                    if constexpr (std::is_same_v<T, Line>)
+                    {
+                        out += "  L " + num(p.x1) + " " + num(p.y1) + " " + num(p.x2) + " " + num(p.y2) + " t" +
+                               num(p.thickness) + "\n";
+                    }
+                    else if constexpr (std::is_same_v<T, Rect>)
+                    {
+                        out += std::string("  R ") + (p.role == RectRole::Knockout ? "knockout " : "fill ") +
+                               num(p.rect.x) + " " + num(p.rect.y) + " " + num(p.rect.w) + " " + num(p.rect.h) + "\n";
+                    }
+                    else if constexpr (std::is_same_v<T, Glyph>)
+                    {
+                        out += "  G " + hex(p.codepoint) + " " + num(p.x) + " " + num(p.y) + " size" + num(p.size) +
+                               "\n";
+                    }
+                    else
+                    {
+                        out += std::string("  T ") + roleName(p.role) + " " + alignName(p.align) + " " + num(p.x) + " " +
+                               num(p.y) + " size" + num(p.size) + " \"" + p.utf8 + "\"\n";
+                    }
+                },
+                primitive);
+        }
+    }
+    return out;
+}
+
+} // namespace tss::core

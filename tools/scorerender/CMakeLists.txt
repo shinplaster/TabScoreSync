@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Shin-plaster
+
+# scorerender: draws the tab page of a .gp file into a PNG with the plugin's renderer. Console
+# program. It compiles the core and the renderer sources itself (ScoreSyncCore is an INTERFACE
+# library and must be linked PRIVATE, see src/core/CMakeLists.txt).
+add_executable(scorerender
+    main.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreFonts.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreRenderer.cpp
+)
+
+target_include_directories(scorerender PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+target_link_libraries(scorerender
+    PRIVATE
+        ScoreSyncCore
+        TabScoreSyncFonts
+        juce::juce_gui_basics
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+)

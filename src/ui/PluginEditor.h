@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "core/layout/EditorSize.h"
+#include "core/layout/LayoutResult.h"
 #include "core/score/LoadedScore.h"
 #include "core/sync/CursorEstimator.h"
 #include "core/sync/SyncMapper.h"
@@ -10,7 +12,11 @@
 #include "core/sync/TransportState.h"
 #include "ui/ControlPanel.h"
 #include "ui/InfoPanel.h"
-#include "ui/PositionDisplay.h"
+#include "ui/LayoutService.h"
+#include "ui/ScoreFonts.h"
+#include "ui/ScoreRenderer.h"
+#include "ui/ScoreView.h"
+#include "ui/StatusBar.h"
 
 #include <cstdint>
 #include <memory>
@@ -27,12 +33,17 @@ namespace tss::ui
 {
 
 /**
- * Editor of TabScoreSync: shows where the DAW transport is in the score and lets the user open a
- * score and choose the sync anchor. Message thread only.
+ * Editor of TabScoreSync: the tab score with a cursor that follows the DAW transport, a compact
+ * toolbar above it and a status bar below it. The diagnostics panel is hidden until the Info button
+ * is pressed. Message thread only.
  *
  * It is driven by a VBlankAttachment owned by the editor, so nothing runs while the editor is
- * closed. Every frame it reads the transport snapshot, smooths it with CursorEstimator and maps it
- * to a bar and beat with SyncMapper; the components are only touched when a value changed.
+ * closed. Every frame it reads the transport snapshot, smooths it with CursorEstimator, maps it to a
+ * bar and beat with SyncMapper and the bar to a place on the page with the layout; the components
+ * are only touched when a value changed.
+ *
+ * The layout is computed on a background thread (LayoutService) whenever the score or the width of
+ * the view changes.
  *
  * Keyboard focus: the editor and all components refuse it, except the bar number field while it is
  * being edited. A click anywhere else in the editor releases that focus, so the host keeps its
@@ -62,8 +73,26 @@ private:
 
     /** Re-reads settings, score and load status from the processor. */
     void refreshFromProcessor();
+    /** Starts (or schedules) the layout of the current score for the current width. */
+    void requestLayout(bool debounce);
+    /** Takes over the result of the layout service. */
+    void applyLayout();
+    /** A warning about the page on screen (cut off by a size limit, layout failed), or empty. */
+    juce::String layoutNotice() const;
+    /** The message shown in the score area while there is nothing to draw. */
+    void updatePlaceholder();
     /** One display frame. */
     void tick();
+
+    /** The fixed parts of the editor's height, for the minimum size. */
+    core::EditorChrome sizeChrome() const;
+    /** Height of one system of the layout on screen, or empty. */
+    std::optional<double> systemHeight() const;
+    /**
+     * Sets the resize limits from the toolbar, the status bar, one system of the current layout and (while
+     * shown) the info panel, and grows the editor (and with it the host window) when it is below them.
+     */
+    void updateSizeLimits();
 
     PositionModel buildPositionModel(const std::optional<core::ScorePosition>& position) const;
     InfoModel buildInfoModel(const std::optional<core::ScorePosition>& position, std::int64_t nowNs);
@@ -86,15 +115,28 @@ private:
     // Message-thread copies of what the processor owns.
     core::SyncSettings settings;
     std::shared_ptr<const core::LoadedScore> score;
+    // Title and file name of `score`, made safe to show once when the score changes (not every frame).
+    juce::String scoreTitleText;
+    juce::String scoreFileNameText;
     bool loading = false;
     juce::String loadError;
     // Saved score path on a network location that has not been loaded (needs a click).
     juce::String pendingNetworkPath;
 
+    // The layout that is on screen (null while there is nothing to draw) and why.
+    std::shared_ptr<const core::LayoutResult> layout;
+    std::optional<core::LayoutStatus> layoutStatus;
+    bool infoShown = false;
+    int appliedMinHeight = 0;
+    // Text of the "Host frame" row of the diagnostics panel (rebuilt at most every kPositionTextIntervalNs).
+    juce::String hostFrameText;
+    std::int64_t lastHostFrameTextNs = 0;
+
     // Transport follow state.
     core::CursorEstimator estimator;
     core::TransportState transport;
     bool haveTransport = false;
+    bool wasPlaying = false;
     std::int64_t lastBlockChangeNs = 0;
     double staleSeconds = 0.0;
     double liveDawPpq = 0.0; // smoothed position of the host transport
@@ -111,8 +153,14 @@ private:
     bool fileChooserOpen = false;
     bool dragHighlight = false;
 
-    PositionDisplay positionDisplay;
+    // Drawing. The renderer refers to the fonts, the view to the renderer: keep this order.
+    ScoreFonts fonts;
+    ScoreRenderer renderer;
+    LayoutService layoutService;
+    ScoreView scoreView;
+    juce::TooltipWindow tooltipWindow{this, 700};
     ControlPanel controlPanel;
+    StatusBar statusBar;
     InfoPanel infoPanel;
 
     // Last: it must be destroyed first so that no frame runs on half-destroyed members.

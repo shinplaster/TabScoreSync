@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "core/layout/ScrollPolicy.h"
+
 #include <functional>
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -11,7 +13,11 @@ namespace tss::ui
 {
 
 /**
- * Buttons and inputs: open a score, set the anchor (two ways), expand repeats, follow.
+ * The toolbar, two compact rows.
+ *  - Row 1: Open, Expand repeats, Follow, the auto-scroll mode (Page / Smooth), Back to cursor (only
+ *    while auto-scroll is suspended), and the Info toggle that shows the diagnostics panel.
+ *  - Row 2: the sync anchor (button and bar number field), a message about the last action, and the
+ *    "Load from network" button (only for a saved score on a network path).
  *
  * None of the buttons or toggles takes keyboard focus. The bar number field has to, while the user
  * types; it gives the focus away again on Return, Escape and Apply. Because a click on a
@@ -23,6 +29,12 @@ namespace tss::ui
 class ControlPanel final : public juce::Component
 {
 public:
+    static constexpr int kRowHeight = 28;
+    static constexpr int kRowGap = 8;
+    static constexpr int kPreferredHeight = 2 * kRowHeight + kRowGap;
+    /** The narrowest width at which both rows fit. */
+    static constexpr int kMinWidth = 760;
+
     ControlPanel();
 
     std::function<void()> onOpenRequested;
@@ -33,10 +45,17 @@ public:
     std::function<void(int)> onApplyBarNumber;
     std::function<void(bool)> onExpandRepeatsChanged;
     std::function<void(bool)> onFollowChanged;
+    std::function<void(core::AutoScrollMode)> onScrollModeChanged;
+    std::function<void()> onBackToCursor;
+    std::function<void(bool)> onInfoToggled;
 
     /** Programmatic updates; they never call the callbacks. */
     void setExpandRepeats(bool enabled);
     void setFollow(bool enabled);
+    void setScrollMode(core::AutoScrollMode mode);
+    /** Shows the "Back to cursor" button while auto-scroll is suspended. */
+    void setBackToCursorVisible(bool visible);
+    void setInfoShown(bool shown);
     /** Sets the number field unless the user is editing it right now. */
     void setBarNumberText(const juce::String& text);
     /** Shows or hides the "Load from network" button. */
@@ -50,7 +69,7 @@ public:
 private:
     void applyBarNumber();
 
-    juce::TextButton openButton{"Open .gp..."};
+    juce::TextButton openButton{"Open..."};
     juce::TextButton setCurrentBarButton{"Set current DAW bar as bar 1"};
     juce::TextButton loadNetworkButton{"Load from network"};
     juce::Label barNumberLabel;
@@ -58,6 +77,11 @@ private:
     juce::TextButton applyButton{"Apply"};
     juce::ToggleButton expandRepeatsToggle{"Expand repeats"};
     juce::ToggleButton followToggle{"Follow"};
+    juce::Label scrollLabel;
+    juce::TextButton pageScrollButton{"Page"};
+    juce::TextButton smoothScrollButton{"Smooth"};
+    juce::TextButton backToCursorButton{"Back to cursor"};
+    juce::TextButton infoButton{"Info"};
     juce::Label feedbackLabel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ControlPanel)

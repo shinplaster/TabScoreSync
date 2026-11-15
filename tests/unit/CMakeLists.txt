@@ -9,11 +9,24 @@ include(Catch)
 # enforced by a CI check. Core and juce_core are compiled once into this binary, which is why
 # ScoreSyncCore must be linked PRIVATE (see src/core/CMakeLists.txt).
 add_executable(ScoreSyncTests
+    CancellationTests.cpp
+    CursorEstimatorTests.cpp
+    DisplayTextTests.cpp
     GpifFixtureTests.cpp
     GpifRobustnessTests.cpp
     GpifSyntheticTests.cpp
     GpifVariantTests.cpp
+    LoadedScoreTests.cpp
+    PlaybackTimelineTests.cpp
+    PluginStateTests.cpp
+    ParseIntegerTests.cpp
     RationalTests.cpp
+    RestorePathPolicyTests.cpp
+    RepeatExpanderTests.cpp
+    SyncAnchorTests.cpp
+    StateHandoffTests.cpp
+    SyncMapperTests.cpp
+    TransportSnapshotTests.cpp
     XmlPrescanTests.cpp
     VersionTests.cpp
 )

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/CancellationToken.h"
 #include "core/gpif/LoadResult.h"
 #include "core/gpif/ParseDiagnostics.h"
 #include "core/gpif/XmlPrescan.h"
@@ -40,6 +41,8 @@ public:
     static constexpr std::size_t kMaxDistinctXmlNames = XmlLimits().maxDistinctNames;
     static constexpr int kMaxAttributesPerElement = XmlLimits().maxAttributesPerElement;
     static constexpr std::size_t kMaxXmlNameLength = XmlLimits().maxNameLength;
+    static constexpr std::size_t kMaxAttributeValueBytes = XmlLimits().maxAttributeValueBytes;
+    static constexpr std::size_t kMaxReferencesPerAttributeValue = XmlLimits().maxReferencesPerAttributeValue;
 
     /** Plausibility limits of the content. */
     static constexpr int kMaxMasterBars = 10'000;
@@ -67,8 +70,13 @@ public:
      */
     static constexpr std::size_t kMaxWarnings = ParseDiagnostics::kMaxWarnings;
 
-    /** Parses UTF-8 GPIF text. */
-    static LoadResult parse(const std::string& gpifXml);
+    /**
+     * Parses UTF-8 GPIF text. `cancel` (may be null) is polled between the stages of the parse and
+     * every few table entries or work units; a cancelled parse returns LoadError::Cancelled. The
+     * XML text scan and the XML document parse themselves are not interruptible (they are bounded
+     * by kMaxScoreXmlBytes).
+     */
+    static LoadResult parse(const std::string& gpifXml, const CancellationToken* cancel = nullptr);
 };
 
 } // namespace tss::core

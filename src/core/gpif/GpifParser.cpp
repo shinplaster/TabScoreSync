@@ -6,6 +6,7 @@
 #include "core/gpif/ParseDiagnostics.h"
 #include "core/gpif/Utf8Text.h"
 #include "core/gpif/XmlPrescan.h"
+#include "core/text/ParseInteger.h"
 
 #include <algorithm>
 #include <cmath>
@@ -63,30 +64,7 @@ std::string_view trimView(std::string_view s)
 /** Parses a whole decimal integer; saturates instead of overflowing. nullopt when not a number. */
 std::optional<std::int64_t> parseInteger(std::string_view s)
 {
-    s = trimView(s);
-    std::size_t i = 0;
-    bool negative = false;
-    if (i < s.size() && (s[i] == '-' || s[i] == '+'))
-    {
-        negative = s[i] == '-';
-        ++i;
-    }
-    if (i >= s.size())
-        return std::nullopt;
-
-    constexpr std::int64_t kMax = std::numeric_limits<std::int64_t>::max();
-    std::int64_t value = 0;
-    for (; i < s.size(); ++i)
-    {
-        if (s[i] < '0' || s[i] > '9')
-            return std::nullopt;
-        const int digit = s[i] - '0';
-        if (value > (kMax - digit) / 10)
-            value = kMax;
-        else
-            value = value * 10 + digit;
-    }
-    return negative ? -value : value;
+    return parseDecimalInteger(s);
 }
 
 /** Integer clamped to the int range; nullopt when not a number. */
@@ -483,14 +461,20 @@ BendKind classifyBend(double origin, double middle, double destination)
 class Parser
 {
 public:
-    explicit Parser(LoadResult& resultToFill)
+    static constexpr std::size_t kPollInterval = 64;
+
+    Parser(LoadResult& resultToFill, const CancellationToken* cancelToken)
         : result(resultToFill)
         , diag(resultToFill.warnings)
+        , cancel(cancelToken)
     {
     }
 
     void run(const juce::XmlElement& root)
     {
+        if (stopNow())
+            return;
+
         ScoreModel model;
         readMetadata(root, model.metadata);
 
@@ -501,7 +485,7 @@ public:
         readBars(root);
         readTracks(root);
         readTempoAutomations(root);
-        if (failed)
+        if (stopNow())
             return;
 
         const auto* masterBars = root.getChildByName("MasterBars");
@@ -521,7 +505,7 @@ public:
         }
 
         buildTracks(model, barIds);
-        if (failed)
+        if (stopNow())
             return;
 
         finishTempos(model);
@@ -542,6 +526,8 @@ public:
 private:
     LoadResult& result;
     ParseDiagnostics diag;
+    const CancellationToken* cancel;
+    std::size_t pollCounter = 0;
     bool failed = false;
 
     // Tables. unordered_map nodes are stable, so the pointers stored in the defs stay valid.
@@ -569,13 +555,35 @@ private:
         }
     }
 
+    /**
+     * True when parsing must stop: it has failed, or the caller cancelled. The token is polled only
+     * every kPollInterval calls so that this stays cheap in the hot loops; a cancelled parse fails
+     * with LoadError::Cancelled.
+     */
+    bool shouldStop()
+    {
+        if (failed)
+            return true;
+        if ((++pollCounter % kPollInterval) == 0)
+            return stopNow();
+        return false;
+    }
+
+    /** Polls the token immediately (used between the stages of the parse). */
+    bool stopNow()
+    {
+        if (!failed && isCancelled(cancel))
+            fail(LoadError::Cancelled, "The load was cancelled.");
+        return failed;
+    }
+
     /** Accounts for pass 1 references. Returns false (and fails) beyond the budget. */
     bool chargeRefs(std::size_t count)
     {
         tableRefs += count;
         if (tableRefs > GpifParser::kMaxTableRefs)
             fail(LoadError::TooComplex, "The score has too many references.");
-        return !failed;
+        return !shouldStop();
     }
 
     /** Accounts for pass 2 work and (approximate) model memory. Returns false beyond the budget. */
@@ -585,7 +593,7 @@ private:
         modelBytes += bytes;
         if (workUnits > GpifParser::kMaxWorkUnits || modelBytes > GpifParser::kMaxModelBytes)
             fail(LoadError::TooComplex, "The score is too large.");
-        return !failed;
+        return !shouldStop();
     }
 
     // ----- generic helpers -------------------------------------------------------------------
@@ -672,6 +680,8 @@ private:
             return;
         for (const auto* e : container->getChildWithTagNameIterator("Rhythm"))
         {
+            if (shouldStop())
+                return;
             const auto id = readId(*e, "Rhythm");
             if (!id)
                 continue;
@@ -841,6 +851,8 @@ private:
             return;
         for (const auto* e : container->getChildWithTagNameIterator("Note"))
         {
+            if (shouldStop())
+                return;
             const auto id = readId(*e, "Note");
             if (!id)
                 continue;
@@ -896,7 +908,7 @@ private:
             return;
         for (const auto* e : container->getChildWithTagNameIterator("Beat"))
         {
-            if (failed)
+            if (shouldStop())
                 return;
             const auto id = readId(*e, "Beat");
             if (!id)
@@ -1002,7 +1014,7 @@ private:
             return;
         for (const auto* e : container->getChildWithTagNameIterator("Voice"))
         {
-            if (failed)
+            if (shouldStop())
                 return;
             const auto id = readId(*e, "Voice");
             if (!id)
@@ -1052,7 +1064,7 @@ private:
             return;
         for (const auto* e : container->getChildWithTagNameIterator("Bar"))
         {
-            if (failed)
+            if (shouldStop())
                 return;
             const auto id = readId(*e, "Bar");
             if (!id)
@@ -1203,6 +1215,8 @@ private:
         {
             for (const auto* e : container->getChildWithTagNameIterator("Track"))
             {
+                if (shouldStop())
+                    return;
                 const auto id = readId(*e, "Track");
                 if (!id)
                     continue;
@@ -1262,6 +1276,8 @@ private:
 
         for (const auto* a : automations->getChildWithTagNameIterator("Automation"))
         {
+            if (shouldStop())
+                return;
             if (childText(*a, "Type") != "Tempo")
                 continue;
 
@@ -1311,6 +1327,8 @@ private:
     {
         for (const auto* e : container.getChildWithTagNameIterator("MasterBar"))
         {
+            if (shouldStop())
+                return false;
             if (static_cast<int>(model.masterBars.size()) >= GpifParser::kMaxMasterBars)
             {
                 fail(LoadError::TooComplex, "The score has too many bars.");
@@ -1382,12 +1400,18 @@ private:
             {
                 for (const auto* d : child->getChildIterator())
                 {
+                    if (shouldStop())
+                        break;
                     const std::string kind = d->getTagName().toStdString();
                     const std::string name = textOf(d);
                     if (kind == "Target")
                     {
                         if (const auto t = targetFromName(name))
-                            mb.targets.push_back(*t);
+                        {
+                            // Each kind counts once per bar; the walk and the lookups stay bounded.
+                            if (std::find(mb.targets.begin(), mb.targets.end(), *t) == mb.targets.end())
+                                mb.targets.push_back(*t);
+                        }
                         else
                             diag.warn(
                                 [&]
@@ -1399,7 +1423,10 @@ private:
                     else if (kind == "Jump")
                     {
                         if (const auto j = jumpFromName(name))
-                            mb.jumps.push_back(*j);
+                        {
+                            if (std::find(mb.jumps.begin(), mb.jumps.end(), *j) == mb.jumps.end())
+                                mb.jumps.push_back(*j);
+                        }
                         else
                             diag.warn(
                                 [&]
@@ -1755,11 +1782,14 @@ LoadResult makeError(LoadError error, std::string message)
     return result;
 }
 
-LoadResult parseChecked(const std::string& gpifXml)
+LoadResult parseChecked(const std::string& gpifXml, const CancellationToken* cancel)
 {
     std::string_view text(gpifXml);
     if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF")
         text.remove_prefix(3);
+
+    if (isCancelled(cancel))
+        return makeError(LoadError::Cancelled, "The load was cancelled.");
 
     if (text.empty())
         return makeError(LoadError::MalformedXml, "The score data is empty.");
@@ -1776,6 +1806,8 @@ LoadResult parseChecked(const std::string& gpifXml)
     const auto scan = prescanXml(text);
     if (scan.error != LoadError::None)
         return makeError(scan.error, scan.message);
+    if (isCancelled(cancel))
+        return makeError(LoadError::Cancelled, "The load was cancelled.");
 
     // The document tree is the only copy of the text that is kept alive; the temporary String
     // handed to the parser is released as soon as parsing is done.
@@ -1784,9 +1816,11 @@ LoadResult parseChecked(const std::string& gpifXml)
         return makeError(LoadError::MalformedXml, "The score data is not well-formed XML.");
     if (!xml->hasTagName("GPIF"))
         return makeError(LoadError::NotGpif, "The XML document is not a GPIF score (root element is not GPIF).");
+    if (isCancelled(cancel))
+        return makeError(LoadError::Cancelled, "The load was cancelled.");
 
     LoadResult result;
-    Parser parser(result);
+    Parser parser(result, cancel);
     parser.run(*xml);
     parser.finish();
     if (parser.hasFailed())
@@ -1796,11 +1830,11 @@ LoadResult parseChecked(const std::string& gpifXml)
 
 } // namespace
 
-LoadResult GpifParser::parse(const std::string& gpifXml)
+LoadResult GpifParser::parse(const std::string& gpifXml, const CancellationToken* cancel)
 {
     try
     {
-        return parseChecked(gpifXml);
+        return parseChecked(gpifXml, cancel);
     }
     catch (const std::bad_alloc&)
     {

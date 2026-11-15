@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/CancellationToken.h"
 #include "core/gpif/LoadResult.h"
 
 #include <cstddef>
@@ -29,7 +30,9 @@ struct ArchiveResult
 
 /**
  * Opens a Guitar Pro 7/8 container (a ZIP archive) and extracts Content/score.gpif.
- * Never throws; all failures (including out-of-memory) are reported in the result.
+ * Never throws; all failures (including out-of-memory) are reported in the result. `cancel` (may be
+ * null) is polled before the file is touched and between the chunks of the decompression loop; a
+ * cancelled call returns LoadError::Cancelled.
  */
 class GpArchiveReader
 {
@@ -40,13 +43,13 @@ public:
     /** Upper bound for the size of the archive itself (see kMaxArchiveBytes). */
     static constexpr std::int64_t kMaxArchiveSize = kMaxArchiveBytes;
 
-    static ArchiveResult readScoreXml(const juce::File& file);
+    static ArchiveResult readScoreXml(const juce::File& file, const CancellationToken* cancel = nullptr);
 
     /** Same, for an archive held in memory. The data is only read during the call. */
-    static ArchiveResult readScoreXml(const void* data, std::size_t size);
+    static ArchiveResult readScoreXml(const void* data, std::size_t size, const CancellationToken* cancel = nullptr);
 
 private:
-    static ArchiveResult readScoreXml(juce::ZipFile& zip);
+    static ArchiveResult readScoreXml(juce::ZipFile& zip, const CancellationToken* cancel);
 };
 
 } // namespace tss::core

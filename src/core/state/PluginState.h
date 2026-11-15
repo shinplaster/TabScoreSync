@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#pragma once
+
+#include "core/sync/SyncSettings.h"
+
+#include <cstddef>
+#include <memory>
+#include <optional>
+
+#include <juce_core/juce_core.h>
+
+namespace tss::core
+{
+
+/** Root tag and version of the state document. Version 1 covers Phase 0 (empty) and Phase 2. */
+inline constexpr const char* kPluginStateTag = "TabScoreSyncState";
+inline constexpr int kPluginStateVersion = 1;
+
+/** Limits applied when reading a state. */
+inline constexpr std::size_t kMaxStateBytes = 1024 * 1024; // size of the raw text
+inline constexpr int kMaxStatePathLength = 4096;           // characters
+inline constexpr double kMaxStateDisplayOffsetMs = 2000.0;
+inline constexpr int kMaxStateEditorSize = 8192;
+
+/** Everything the plugin persists between sessions (Phase 2). */
+struct PluginState
+{
+    /** Absolute path of the score file; empty when no score is loaded. */
+    juce::String filePath;
+    SyncSettings sync;
+    /** Size of the editor window in pixels; 0 = not stored, use the default. */
+    int editorWidth = 0;
+    int editorHeight = 0;
+};
+
+/**
+ * Serialises the state:
+ *
+ *   <TabScoreSyncState version="1">
+ *     <File path="..."/>                                   (only when a path is set)
+ *     <Sync anchorPpq=".." expandRepeats="1" displayOffsetMs="0" follow="1"/>
+ *     <Editor width=".." height=".."/>
+ *   </TabScoreSyncState>
+ *
+ * Never throws; returns nullptr when an allocation fails.
+ */
+std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept;
+
+/**
+ * Tolerant reader. Returns std::nullopt only when the root tag is not TabScoreSyncState. Unknown
+ * elements and attributes are ignored, a missing element or attribute yields the default, a
+ * non-finite number yields the default, out-of-range numbers are clamped (anchor +-1e7 quarter
+ * notes, display offset +-2000 ms, editor size 0..8192), and a path longer than 4096 characters is
+ * dropped (a truncated path would point to the wrong file). A newer `version` is read as far as it
+ * is understood. Never throws.
+ */
+std::optional<PluginState> fromXml(const juce::XmlElement& xml);
+
+/**
+ * Parses a state from raw UTF-8 text of untrusted origin. Rejects (std::nullopt) empty input,
+ * input larger than kMaxStateBytes, NUL bytes, anything that does not pass the strict XML pre-scan
+ * (DTDs, deep nesting, too many nodes) and anything juce::XmlDocument cannot parse; otherwise
+ * behaves like fromXml(). Never throws.
+ */
+std::optional<PluginState> parsePluginState(const void* data, std::size_t size);
+
+} // namespace tss::core

@@ -23,20 +23,20 @@ LoadResult failure(LoadError error, std::string message)
     return result;
 }
 
-LoadResult fromArchive(ArchiveResult archive)
+LoadResult fromArchive(ArchiveResult archive, const CancellationToken* cancel)
 {
     if (!archive.ok())
         return failure(archive.error, std::move(archive.message));
-    return GpifParser::parse(archive.scoreXml);
+    return GpifParser::parse(archive.scoreXml, cancel);
 }
 
 } // namespace
 
-LoadResult loadScore(const juce::File& file)
+LoadResult loadScore(const juce::File& file, const CancellationToken* cancel)
 {
     try
     {
-        return fromArchive(GpArchiveReader::readScoreXml(file));
+        return fromArchive(GpArchiveReader::readScoreXml(file, cancel), cancel);
     }
     catch (const std::bad_alloc&)
     {
@@ -48,11 +48,11 @@ LoadResult loadScore(const juce::File& file)
     }
 }
 
-LoadResult loadScore(const void* data, std::size_t size)
+LoadResult loadScore(const void* data, std::size_t size, const CancellationToken* cancel)
 {
     try
     {
-        return fromArchive(GpArchiveReader::readScoreXml(data, size));
+        return fromArchive(GpArchiveReader::readScoreXml(data, size, cancel), cancel);
     }
     catch (const std::bad_alloc&)
     {

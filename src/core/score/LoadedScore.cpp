@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#include "core/score/LoadedScore.h"
+
+#include "core/timeline/RepeatExpander.h"
+
+#include <new>
+#include <utility>
+
+namespace tss::core
+{
+
+std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, LoadResult&& result,
+                                                    const CancellationToken* cancel)
+{
+    if (!result.score.has_value())
+        return nullptr;
+
+    try
+    {
+        auto loaded = std::make_shared<LoadedScore>();
+        loaded->file = file;
+        loaded->model = std::move(*result.score);
+        loaded->parserWarnings = std::move(result.warnings);
+
+        const ExpansionResult expanded = expandRepeats(loaded->model, cancel);
+        if (expanded.cancelled || isCancelled(cancel))
+            return nullptr;
+        loaded->expandedTimeline = PlaybackTimeline(loaded->model, expanded.bars);
+        if (isCancelled(cancel))
+            return nullptr;
+        loaded->expansionWarnings = expanded.warnings;
+        loaded->expansionTruncated = expanded.truncated;
+
+        const ExpansionResult flat = identityExpansion(loaded->model);
+        loaded->flatTimeline = PlaybackTimeline(loaded->model, flat.bars);
+        loaded->expansionWarnings.insert(loaded->expansionWarnings.end(), flat.warnings.begin(), flat.warnings.end());
+        return loaded;
+    }
+    catch (const std::bad_alloc&)
+    {
+        return nullptr;
+    }
+}
+
+} // namespace tss::core

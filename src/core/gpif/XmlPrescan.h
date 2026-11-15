@@ -27,6 +27,14 @@ namespace tss::core
  *    microsecond per name.
  *  - attributes per element: the fixtures never exceed 3.
  *  - name length: the longest name in the fixtures has 30 bytes.
+ *  - attribute value length and references per value: juce::XmlDocument::readQuotedString appends
+ *    every text run and every entity to a juce::String that is reallocated and re-measured at each
+ *    step, so one value costs O(length x references): a 2 MiB value of "&amp;" takes 4 s and the
+ *    32 MiB size limit would allow tens of minutes, in a parser that cannot be cancelled. Measured
+ *    worst case (one long text run followed by the maximum number of references, repeated until the
+ *    32 MiB limit) with 16 KiB / 256: 0.5 s. The fixtures' longest attribute value has 31 bytes and
+ *    none contains a reference. Entities in text nodes are not affected (the text is collected in a
+ *    growing stream: 32 MiB of "&amp;" parse in 0.6 s).
  */
 struct XmlLimits
 {
@@ -35,6 +43,10 @@ struct XmlLimits
     std::size_t maxDistinctNames = 1024;
     int maxAttributesPerElement = 32;
     std::size_t maxNameLength = 128;
+    /** Length of one attribute value in bytes, as written (references are not expanded). */
+    std::size_t maxAttributeValueBytes = 16 * 1024;
+    /** Number of '&' characters in one attribute value (every one starts a reference for JUCE). */
+    std::size_t maxReferencesPerAttributeValue = 256;
 };
 
 struct PrescanResult
@@ -58,7 +70,12 @@ struct PrescanResult
  * rejects: DTDs and entities, '<' inside a start tag or an attribute value, comments or PIs inside
  * a start tag, attributes without a quoted value, mismatched end tags, text or elements outside the
  * single root element (MalformedXml); and nesting, node count, distinct names, attributes per
- * element or name length beyond XmlLimits (TooComplex). The text must not contain NUL bytes;
+ * element, name length, attribute value length or references per attribute value beyond XmlLimits
+ * (TooComplex). The reference count is the number of '&' characters, which is at least as strict
+ * as juce::XmlDocument (it starts a reference at every '&', valid or not, and never counts any
+ * other character as one), so the cost bound holds for whatever the real parser accepts. Values
+ * are checked while they are scanned, so an oversize value is rejected without reading it to the
+ * end. The text must not contain NUL bytes;
  * callers reject them beforehand.
  */
 PrescanResult prescanXml(std::string_view xml, const XmlLimits& limits = XmlLimits());

@@ -3,6 +3,16 @@
 
 #pragma once
 
+#include "core/state/PluginState.h"
+#include "core/state/StateHandoff.h"
+#include "core/sync/SyncSettings.h"
+#include "core/sync/TransportSnapshot.h"
+#include "plugin/ScoreLoadService.h"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 namespace tss::plugin
@@ -10,20 +20,35 @@ namespace tss::plugin
 
 /** Audio processor of TabScoreSync.
 
-    The plugin never touches the audio: buffers are passed through unchanged. It exists only so
-    that a host can load the editor, which follows the host transport.
+    The plugin never touches the audio: buffers are passed through unchanged. processBlock only
+    publishes the host transport to a TransportSnapshot; the editor reads it and follows the
+    transport.
+
+    Threading. The audio thread touches only `transportSnapshot` and `blockCounter` (and, through
+    setStateInformation, the lock-free StateHandoff). Everything else below "message thread" is
+    for the message thread; `stateLock` guards `currentState` because hosts may call
+    getStateInformation on other threads.
+
+    The processor is a ChangeBroadcaster: it sends a change message whenever the score, the load
+    status or the sync settings change, so an open editor can refresh itself.
 */
-class PluginProcessor final : public juce::AudioProcessor
+class PluginProcessor final : public juce::AudioProcessor,
+                              public juce::ChangeBroadcaster,
+                              private juce::ChangeListener,
+                              private juce::Timer
 {
 public:
     PluginProcessor();
-    ~PluginProcessor() override = default;
+    ~PluginProcessor() override;
 
     // juce::AudioProcessor
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
+    /** Bypassed hosts still deliver the transport; publish it and pass the audio through. */
+    void processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
+    using juce::AudioProcessor::processBlockBypassed;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override;
@@ -43,7 +68,99 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    // ---- Message thread API (used by the editor) ----
+
+    /** The transport as written by the last processBlock calls. Safe to read from any thread. */
+    const core::TransportSnapshot& getTransportSnapshot() const noexcept
+    {
+        return transportSnapshot;
+    }
+
+    /** Starts loading a score file in the background and remembers it in the state when done. */
+    void openScore(const juce::File& file);
+
+    std::shared_ptr<const core::LoadedScore> getScore() const noexcept
+    {
+        return loadService.getScore();
+    }
+
+    bool isLoadingScore() const noexcept
+    {
+        return loadService.isLoading();
+    }
+
+    /** User-visible text of the last failed load; empty if there is none. */
+    juce::String getLoadErrorText() const
+    {
+        return loadService.getErrorText();
+    }
+
+    core::SyncSettings getSyncSettings() const;
+    void setSyncSettings(const core::SyncSettings& settings);
+
+    /** Remembers the editor size for the saved state. */
+    void setEditorSize(int width, int height);
+    /** Size from the saved state; {0, 0} when none was stored. */
+    juce::Point<int> getSavedEditorSize() const;
+
+    /** Path of the score in the saved state (may point to a file that failed to load). */
+    juce::String getStatePath() const;
+
+    /**
+     * Path of a score that a restored state points to on a network location (UNC path) and that has
+     * not been loaded; empty otherwise. Such a path is never opened automatically (it could leak
+     * credentials or stall); the editor offers a button that calls loadPendingNetworkScore().
+     */
+    juce::String getPendingNetworkPath() const;
+
+    /** Loads the score named by getPendingNetworkPath() (an explicit user action). */
+    void loadPendingNetworkScore();
+
+    /** Host name for diagnostics, e.g. "Cakewalk Sonar" or "Unknown (LUNA.exe)". */
+    static juce::String getHostDescription();
+
+    /** Number of states that setStateInformation had to drop (busy slot or too large). */
+    std::uint64_t getDroppedStateCount() const noexcept
+    {
+        return stateHandoff.droppedCount();
+    }
+
+    /** Number of times an older pending state could not be discarded before a newer one was applied. */
+    std::uint64_t getDiscardFailureCount() const noexcept
+    {
+        return discardFailures.load(std::memory_order_relaxed);
+    }
+
 private:
+    // Room for a state without an embedded file (a few hundred bytes); never allocated again.
+    static constexpr std::size_t kStateHandoffCapacity = 64 * 1024;
+    static constexpr int kStatePickupHz = 10;
+
+    void changeListenerCallback(juce::ChangeBroadcaster* source) override;
+    void timerCallback() override;
+
+    /** Parses and applies a state on the message thread. Ignores unreadable data. */
+    void applyStateBytes(const void* data, std::size_t size);
+    void applyRuntimeState(const core::PluginState& state);
+    /** Publishes the host transport to transportSnapshot. Audio thread only; no allocation or locks. */
+    void publishTransport() noexcept;
+
+    // Written by the audio thread only.
+    core::TransportSnapshot transportSnapshot;
+    std::uint64_t blockCounter = 0;
+
+    // Hand-off of setStateInformation data from any thread to the message thread.
+    core::StateHandoff stateHandoff{kStateHandoffCapacity};
+    // Number of times a pending block could not be discarded (see applyStateBytes()); diagnostics only.
+    std::atomic<std::uint64_t> discardFailures{0};
+    // Sequence number of the last applied state (see StateHandoff); guarded by stateLock.
+    std::uint64_t lastAppliedSequence = 0;
+
+    mutable juce::CriticalSection stateLock;
+    core::PluginState currentState; // guarded by stateLock
+
+    ScoreLoadService loadService;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginProcessor)
 };
 

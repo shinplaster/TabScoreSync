@@ -3,7 +3,15 @@
 
 #include "plugin/PluginProcessor.h"
 
+#include "core/HostName.h"
+#include "core/state/PluginStateBytes.h"
+#include "core/state/RestorePathPolicy.h"
+#include "core/text/DisplayText.h"
 #include "ui/PluginEditor.h"
+
+#include <chrono>
+#include <optional>
+#include <utility>
 
 namespace tss::plugin
 {
@@ -11,9 +19,16 @@ namespace tss::plugin
 namespace
 {
 
-constexpr auto kStateTagName = "TabScoreSyncState";
-constexpr auto kStateVersionAttribute = "version";
-constexpr int kCurrentStateVersion = 1;
+// Longest path shown in feedback text; the rest is cut and marked with "...".
+constexpr int kMaxFeedbackPathChars = 120;
+
+/** Untrusted path text made safe to show: cut to a short length first, then control characters escaped. */
+juce::String displayPath(const juce::String& path)
+{
+    const bool cut = path.length() > kMaxFeedbackPathChars;
+    // Cutting before escaping keeps the result bounded (an escape is at most 9 characters).
+    return core::makeDisplaySafe(path.substring(0, kMaxFeedbackPathChars)) + (cut ? "..." : "");
+}
 
 } // namespace
 
@@ -22,6 +37,14 @@ PluginProcessor::PluginProcessor()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true))
 {
+    loadService.addChangeListener(this);
+    startTimerHz(kStatePickupHz);
+}
+
+PluginProcessor::~PluginProcessor()
+{
+    stopTimer();
+    loadService.removeChangeListener(this);
 }
 
 void PluginProcessor::prepareToPlay(double, int)
@@ -44,9 +67,62 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
     return mainOutput == layouts.getMainInputChannelSet();
 }
 
+void PluginProcessor::publishTransport() noexcept
+{
+    // Everything here is allocation-free, lock-free and does not touch the score: PositionInfo and
+    // its juce::Optional members are plain values.
+    core::TransportState transport;
+    if (auto* hostPlayHead = getPlayHead())
+    {
+        if (const auto position = hostPlayHead->getPosition())
+        {
+            if (const auto bpm = position->getBpm())
+                transport.bpm = *bpm;
+
+            if (const auto timeSignature = position->getTimeSignature())
+            {
+                transport.timeSigNum = timeSignature->numerator;
+                transport.timeSigDen = timeSignature->denominator;
+            }
+
+            if (const auto ppq = position->getPpqPosition())
+            {
+                transport.ppq = *ppq;
+                transport.hasPosition = true;
+            }
+            else if (const auto seconds = position->getTimeInSeconds())
+            {
+                // The host gives no PPQ: derive it from the time and the tempo.
+                transport.ppq = *seconds * transport.bpm / 60.0;
+                transport.hasPosition = true;
+            }
+
+            if (const auto lastBarStart = position->getPpqPositionOfLastBarStart())
+            {
+                transport.ppqLastBarStart = *lastBarStart;
+                transport.hasLastBarStart = true;
+            }
+
+            transport.isPlaying = position->getIsPlaying();
+            transport.isLooping = position->getIsLooping();
+
+            if (const auto hostTime = position->getHostTimeNs())
+                transport.hostTimeNs = static_cast<std::int64_t>(*hostTime);
+        }
+    }
+
+    transport.wallTimeNs =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    transport.blockCounter = ++blockCounter;
+    transportSnapshot.write(transport);
+}
+
 void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+
+    publishTransport();
 
     // The host hands us one buffer that holds the input and is used as the output (in-place), so
     // pass-through needs no work. Only channels that have no matching input must be silenced.
@@ -56,6 +132,17 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     {
         buffer.clear(channel, 0, buffer.getNumSamples());
     }
+}
+
+void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+{
+    // A bypassed plugin is still called by most hosts, and the editor must keep following the
+    // transport (otherwise it would show "host is not processing audio"). The base class does the
+    // bypass pass-through exactly as JUCE expects; it neither allocates nor locks.
+    juce::ScopedNoDenormals noDenormals;
+
+    publishTransport();
+    juce::AudioProcessor::processBlockBypassed(buffer, midiMessages);
 }
 
 juce::AudioProcessorEditor* PluginProcessor::createEditor()
@@ -118,22 +205,276 @@ void PluginProcessor::changeProgramName(int, const juce::String&)
 {
 }
 
+// ------------------------------------------------------------------------------------------------
+// State
+// ------------------------------------------------------------------------------------------------
+
 void PluginProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    juce::XmlElement xml(kStateTagName);
-    xml.setAttribute(kStateVersionAttribute, kCurrentStateVersion);
-    copyXmlToBinary(xml, destData);
+    // Hosts may call this on any non-audio thread. Holding the lock also keeps the timer from
+    // moving a pending state between "pending" and "applied" while we look.
+    const juce::ScopedLock lock(stateLock);
+
+    // A state that setStateInformation received on the audio thread but the timer has not applied
+    // yet is still the most recent one: hand it back unchanged so that nothing is lost. A pending
+    // block that is not newer than the last applied state is stale (see applyStateBytes()) and is
+    // not handed back.
+    std::uint64_t pendingSequence = 0;
+    if (stateHandoff.peek(destData, &pendingSequence))
+    {
+        if (pendingSequence > lastAppliedSequence)
+            return;
+        destData.reset();
+    }
+
+    // Serialisation fails only when memory runs out; then the host gets no data instead of an
+    // exception (the previous saved state of the host project stays as it is).
+    if (auto bytes = core::serializeState(currentState))
+        destData = std::move(*bytes);
+    else
+        destData.reset();
 }
 
 void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
-    // Phase 0 has no persistent state, so there is nothing to restore.
-    //
-    // Deliberately no parsing here: hosts may call this on the audio thread, and parsing XML
-    // allocates. Per the design, setStateInformation only stores values. Later phases will copy the
-    // raw bytes into a pre-sized buffer and hand it off to the message thread, which parses it
-    // tolerantly (unknown or corrupt data is ignored) and migrates by version.
-    juce::ignoreUnused(data, sizeInBytes);
+    if (data == nullptr || sizeInBytes <= 0)
+        return;
+    const auto size = static_cast<std::size_t>(sizeInBytes);
+
+    if (juce::MessageManager::existsAndIsCurrentThread())
+    {
+        // Message thread: safe to parse and to start loading right away.
+        applyStateBytes(data, size);
+        return;
+    }
+
+    // Any other thread may be the audio thread: no parsing, no allocation, no locks. Copy the bytes
+    // into the pre-allocated slot; the timer applies them on the message thread. A block that does
+    // not fit or arrives while the slot is busy is dropped and counted (getDroppedStateCount()).
+    stateHandoff.offer(data, size);
+}
+
+void PluginProcessor::timerCallback()
+{
+    juce::MemoryBlock bytes;
+    std::optional<core::PluginState> parsed;
+    {
+        const juce::ScopedLock lock(stateLock);
+        std::uint64_t sequence = 0;
+        if (!stateHandoff.take(bytes, &sequence))
+            return;
+
+        // A block that is not newer than the last applied state is a leftover that applyStateBytes()
+        // could not discard; applying it would overwrite the newer state.
+        if (sequence <= lastAppliedSequence)
+            return;
+
+        parsed = core::parseStateBytes(bytes.getData(), bytes.getSize());
+        if (parsed)
+        {
+            currentState = *parsed;
+            lastAppliedSequence = sequence;
+        }
+    }
+
+    if (parsed)
+        applyRuntimeState(*parsed);
+}
+
+void PluginProcessor::applyStateBytes(const void* data, std::size_t size)
+{
+    // Parsing needs no lock and unreadable data is ignored: the previous state stays in effect.
+    auto parsed = core::parseStateBytes(data, size);
+    if (!parsed)
+        return;
+
+    {
+        // A block that is still pending from an earlier audio-thread call is older than this one and
+        // must never be applied after it. Discarding it and installing the new state happen under
+        // the same lock that the timer (take) and getStateInformation (peek) hold, so neither can
+        // be in the middle of reading the old block, and no stale state survives the discard.
+        const juce::ScopedLock lock(stateLock);
+
+        // discard() gives up (false) only when a producer or consumer keeps the slot busy for a very
+        // long time, which should not happen. Retry once; if it still fails, count the failure (no
+        // logging here: this may run on a thread that must not block on I/O). A block that survives
+        // is harmless: this state takes a sequence number that is newer than everything stamped so
+        // far, and the timer and getStateInformation() ignore blocks that are not newer than the
+        // last applied state.
+        if (!stateHandoff.discard() && !stateHandoff.discard())
+            discardFailures.fetch_add(1, std::memory_order_relaxed);
+        lastAppliedSequence = stateHandoff.nextSequence();
+        currentState = *parsed;
+    }
+
+    applyRuntimeState(*parsed);
+}
+
+void PluginProcessor::applyRuntimeState(const core::PluginState& state)
+{
+    // Message thread: act on the restored file path and refresh an open editor. The path comes from
+    // an untrusted project file, so it is checked by its text only (nothing touches the file system
+    // until the policy has decided, see core/state/RestorePathPolicy.h). The check looks at the raw
+    // text AND at what juce::File makes of it; only the normalised path in `checked` may be opened,
+    // compared or shown from here on.
+    if (state.filePath.isEmpty())
+    {
+        loadService.clear();
+    }
+    else
+    {
+        const auto checked = core::checkRestorePath(state.filePath);
+        switch (checked.pathClass)
+        {
+        case core::RestorePathClass::Rejected:
+        {
+            // Forget the path so that it is not saved again.
+            {
+                const juce::ScopedLock lock(stateLock);
+                if (currentState.filePath == state.filePath)
+                    currentState.filePath = {};
+            }
+            // The path is untrusted text: make it display-safe and keep the message short.
+            loadService.fail("Ignored an invalid saved file path: " + displayPath(state.filePath));
+            break;
+        }
+
+        case core::RestorePathClass::Network:
+        {
+            // Keep the path in the state but do not open it: the user decides (see
+            // getPendingNetworkPath()). A score that is already loaded from it stays.
+            const auto current = loadService.getScore();
+            if (current == nullptr || current->file.getFullPathName() != checked.path)
+                loadService.clear();
+            break;
+        }
+
+        case core::RestorePathClass::Local:
+        {
+            const juce::File file(checked.path);
+            const auto current = loadService.getScore();
+            if (current == nullptr || current->file != file)
+            {
+                loadService.clear();
+                loadService.requestLoad(file);
+            }
+            break;
+        }
+        }
+    }
+
+    sendChangeMessage();
+}
+
+void PluginProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
+{
+    if (source != &loadService)
+        return;
+
+    // Remember a successfully loaded file in the state.
+    bool pathChanged = false;
+    if (const auto score = loadService.getScore())
+    {
+        const auto path = score->file.getFullPathName();
+        const juce::ScopedLock lock(stateLock);
+        if (currentState.filePath != path)
+        {
+            currentState.filePath = path;
+            pathChanged = true;
+        }
+    }
+
+    sendChangeMessage();
+
+    // The saved state differs from what the host stored: let it know so that the project is marked
+    // as modified (a restore of the same path does not get here).
+    if (pathChanged)
+        updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Message thread API
+// ------------------------------------------------------------------------------------------------
+
+void PluginProcessor::openScore(const juce::File& file)
+{
+    loadService.requestLoad(file);
+}
+
+juce::String PluginProcessor::getPendingNetworkPath() const
+{
+    juce::String path;
+    {
+        const juce::ScopedLock lock(stateLock);
+        path = currentState.filePath;
+    }
+    if (path.isEmpty())
+        return {};
+
+    // The normalised path is what is shown to the user and what the load button opens, so that
+    // the consent covers exactly the file that is going to be touched.
+    const auto checked = core::checkRestorePath(path);
+    if (checked.pathClass != core::RestorePathClass::Network)
+        return {};
+
+    const auto current = loadService.getScore();
+    if (current != nullptr && current->file.getFullPathName() == checked.path)
+        return {}; // already loaded
+    return checked.path;
+}
+
+void PluginProcessor::loadPendingNetworkScore()
+{
+    // The user asked for it: this is the only place where a restored network path is opened. The
+    // path is already normalised (see getPendingNetworkPath()), so File(path) opens exactly it.
+    const auto path = getPendingNetworkPath();
+    if (path.isNotEmpty())
+        loadService.requestLoad(juce::File(path));
+}
+
+core::SyncSettings PluginProcessor::getSyncSettings() const
+{
+    const juce::ScopedLock lock(stateLock);
+    return currentState.sync;
+}
+
+void PluginProcessor::setSyncSettings(const core::SyncSettings& settings)
+{
+    {
+        const juce::ScopedLock lock(stateLock);
+        if (currentState.sync == settings)
+            return;
+        currentState.sync = settings;
+    }
+
+    sendChangeMessage();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void PluginProcessor::setEditorSize(int width, int height)
+{
+    const juce::ScopedLock lock(stateLock);
+    currentState.editorWidth = width;
+    currentState.editorHeight = height;
+}
+
+juce::Point<int> PluginProcessor::getSavedEditorSize() const
+{
+    const juce::ScopedLock lock(stateLock);
+    return {currentState.editorWidth, currentState.editorHeight};
+}
+
+juce::String PluginProcessor::getStatePath() const
+{
+    const juce::ScopedLock lock(stateLock);
+    return currentState.filePath;
+}
+
+juce::String PluginProcessor::getHostDescription()
+{
+    // Hosts that JUCE does not know report "Unknown"; their executable name still identifies them.
+    return core::describeHost(juce::PluginHostType().getHostDescription(),
+                              juce::File::getSpecialLocation(juce::File::hostApplicationPath).getFullPathName());
 }
 
 } // namespace tss::plugin

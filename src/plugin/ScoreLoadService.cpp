@@ -112,20 +112,44 @@ void ScoreLoadService::requestLoad(const juce::File& file)
     pool.addJob(
         [weakThis, generationCounter, generation, file, token]()
         {
-            if (generationCounter->load() != generation)
-                return; // superseded while queued
+            // Nothing may escape a pool thread (std::terminate): out of memory is reported, not thrown.
+            const auto post = [&weakThis, generation](Outcome outcome)
+            {
+                juce::MessageManager::callAsync(
+                    [weakThis, generation, shared = std::make_shared<Outcome>(std::move(outcome))]()
+                    {
+                        if (auto* service = weakThis.get())
+                            service->finishLoad(generation, std::move(*shared));
+                    });
+            };
 
-            Outcome outcome = runLoad(file, *token);
+            try
+            {
+                if (generationCounter->load() != generation)
+                    return; // superseded while queued
 
-            if (generationCounter->load() != generation)
-                return; // superseded while loading; nobody wants the result
+                Outcome outcome = runLoad(file, *token);
 
-            juce::MessageManager::callAsync(
-                [weakThis, generation, shared = std::make_shared<Outcome>(std::move(outcome))]()
+                if (generationCounter->load() != generation)
+                    return; // superseded while loading; nobody wants the result
+
+                post(std::move(outcome));
+            }
+            catch (...)
+            {
+                if (generationCounter->load() != generation)
+                    return;
+                try
                 {
-                    if (auto* service = weakThis.get())
-                        service->finishLoad(generation, std::move(*shared));
-                });
+                    Outcome failure;
+                    failure.errorText = "Could not open the score: out of memory.";
+                    post(std::move(failure));
+                }
+                catch (...)
+                {
+                    // Out of memory even for the message: the status stays "Loading" until the next request.
+                }
+            }
         });
 }
 

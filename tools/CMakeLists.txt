@@ -3,3 +3,4 @@
 
 # Developer tools. They are not part of the shipped product.
 add_subdirectory(gpdump)
+add_subdirectory(scorerender)

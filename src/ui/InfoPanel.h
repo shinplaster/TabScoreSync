@@ -17,7 +17,7 @@ public:
     /** From this width on the rows are laid out in two columns. */
     static constexpr int kTwoColumnMinWidth = 700;
     /** The most rows the editor ever shows; used to size the editor so that no row is clipped. */
-    static constexpr int kMaxRows = 16;
+    static constexpr int kMaxRows = 18;
 
     InfoPanel();
 

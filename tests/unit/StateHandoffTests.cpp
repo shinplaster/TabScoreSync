@@ -131,7 +131,8 @@ TEST_CASE("StateHandoff: concurrent producer never yields a torn block", "[state
     int taken = 0;
     bool consistent = true;
     juce::MemoryBlock out;
-    for (int i = 0; i < 200000 && consistent; ++i)
+    // Keep going until the producer has delivered at least one block (it may start late).
+    for (int i = 0; (i < 200000 || taken == 0) && consistent && i < 200000000; ++i)
     {
         const bool got = (i % 4 == 0) ? handoff.peek(out) : handoff.take(out);
         if (!got)

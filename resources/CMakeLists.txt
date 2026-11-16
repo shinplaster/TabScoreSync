@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Shin-plaster
+
+# Fonts embedded into the plugin (see resources/fonts/README.md for sources and licences).
+#
+# The target is linked ONLY to the plugin/ui targets. ScoreSyncCore must never see it: the core has
+# no use for fonts and must stay free of anything but juce_core.
+#
+# The generated header is TabScoreSyncFonts.h and everything lives in the namespace tss_fonts, e.g.
+# tss_fonts::Bravura_otf / tss_fonts::Bravura_otfSize.
+juce_add_binary_data(TabScoreSyncFonts
+    HEADER_NAME TabScoreSyncFonts.h
+    NAMESPACE tss_fonts
+    SOURCES
+        fonts/Bravura.otf
+        fonts/NotoSans-Regular.ttf
+        fonts/NotoSans-Bold.ttf
+)
+
+# The binary data library is linked into shared libraries / plugin modules, so it must be
+# position independent on every platform.
+set_target_properties(TabScoreSyncFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)

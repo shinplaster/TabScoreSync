@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#pragma once
+
+#include "core/layout/CursorMapping.h"
+#include "core/layout/LayoutResult.h"
+#include "core/layout/ScrollPolicy.h"
+#include "ui/DisplayModel.h"
+#include "ui/ScoreRenderer.h"
+
+#include <functional>
+#include <memory>
+#include <optional>
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace tss::ui
+{
+
+class ScoreCanvas;
+class ScoreViewport;
+
+/**
+ * The main area of the editor: the tab page in a vertically scrolling viewport, with the bar
+ * highlight and the cursor line on top. When there is no layout it shows a message instead ("No
+ * score", "Loading...", an error, ...).
+ *
+ * Drawing. The systems of the layout are drawn by ScoreRenderer into cached images at the physical
+ * pixel resolution of the display and only the visible ones are kept; the highlight and the cursor
+ * are drawn on top every time the area is repainted, and update() repaints only the small regions
+ * that changed. Scrolling never redraws a system.
+ *
+ * Auto-scroll follows the cursor (Page or Smooth, see core/layout/ScrollPolicy.h). Scrolling by hand
+ * (wheel, scroll bar) suspends ONLY auto-scroll: the cursor and the highlight keep moving. Nothing of
+ * this is persisted. resumeAutoScroll() ends the suspension.
+ *
+ * Keyboard: nothing in here ever takes keyboard focus (NFR-8); a click releases the focus of the
+ * bar number field, as everywhere in the editor. Message thread only.
+ */
+class ScoreView final : public juce::Component
+{
+public:
+    explicit ScoreView(const ScoreRenderer& rendererToUse);
+    ~ScoreView() override;
+
+    /** Called when auto-scroll gets suspended (true) or resumed (false). */
+    std::function<void(bool suspended)> onAutoScrollSuspendedChanged;
+    /** Called when the width that the layout should use changes. */
+    std::function<void(int width)> onLayoutWidthChanged;
+
+    /**
+     * Shows `layout` (null: show the message instead). Replacing a layout keeps the top of the view at
+     * the same bar; a layout that follows a null one starts at the top and resumes auto-scroll.
+     */
+    void setLayout(std::shared_ptr<const core::LayoutResult> layout);
+    std::shared_ptr<const core::LayoutResult> getLayout() const noexcept
+    {
+        return layout;
+    }
+
+    /** The message shown while there is no layout. */
+    void setPlaceholder(const juce::String& title, const juce::String& detail, Tone tone);
+
+    /**
+     * Once per display frame: moves the highlight and the cursor line, and scrolls. `nowSeconds` is a
+     * monotonic clock; only the differences matter (animation of the smooth mode).
+     */
+    void update(const std::optional<core::CursorPlacement>& placement, double nowSeconds);
+
+    void setAutoScrollMode(core::AutoScrollMode mode);
+    core::AutoScrollMode getAutoScrollMode() const noexcept
+    {
+        return scrollMode;
+    }
+
+    bool isAutoScrollSuspended() const noexcept
+    {
+        return suspended;
+    }
+    /** Ends the suspension; the next update() scrolls the cursor's system into view. */
+    void resumeAutoScroll();
+
+    /** Width in layout units that the layout should be computed for (0 before the first resize). */
+    int getLayoutWidth() const noexcept
+    {
+        return layoutWidth;
+    }
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent& event) override;
+
+private:
+    void updateCanvasSize();
+    void handleVisibleAreaChanged(const juce::Rectangle<int>& area);
+    void setSuspended(bool shouldSuspend);
+    /** The scroll position nearest to y at which the page lands on whole device pixels. */
+    int snapScroll(double y) const;
+    int topBarOfView() const;
+
+    const ScoreRenderer& renderer;
+
+    std::unique_ptr<ScoreViewport> viewport;
+    std::unique_ptr<ScoreCanvas> canvas;
+    std::shared_ptr<const core::LayoutResult> layout;
+
+    juce::String placeholderTitle;
+    juce::String placeholderDetail;
+    Tone placeholderTone = Tone::Neutral;
+
+    core::AutoScrollMode scrollMode = core::AutoScrollMode::Page;
+    bool suspended = false;
+    bool forcePageScroll = false;
+    bool programmaticScroll = false;
+    int lastViewY = 0;
+    int layoutWidth = 0;
+    bool animating = false;
+    double smoothPosition = 0.0;
+    double lastUpdateSeconds = -1.0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ScoreView)
+};
+
+} // namespace tss::ui

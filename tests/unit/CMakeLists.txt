@@ -12,10 +12,12 @@ add_executable(ScoreSyncTests
     CancellationTests.cpp
     CursorEstimatorTests.cpp
     DisplayTextTests.cpp
+    EditorSizeTests.cpp
     GpifFixtureTests.cpp
     GpifRobustnessTests.cpp
     GpifSyntheticTests.cpp
     GpifVariantTests.cpp
+    LayoutTests.cpp
     LoadedScoreTests.cpp
     PlaybackTimelineTests.cpp
     PluginStateTests.cpp

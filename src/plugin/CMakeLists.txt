@@ -44,10 +44,22 @@ target_sources(TabScoreSync PRIVATE
     ${PROJECT_SOURCE_DIR}/src/ui/DisplayModel.h
     ${PROJECT_SOURCE_DIR}/src/ui/InfoPanel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/InfoPanel.h
+    ${PROJECT_SOURCE_DIR}/src/ui/LayoutService.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/LayoutService.h
     ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.h
-    ${PROJECT_SOURCE_DIR}/src/ui/PositionDisplay.cpp
-    ${PROJECT_SOURCE_DIR}/src/ui/PositionDisplay.h
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreCanvas.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreCanvas.h
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreFonts.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreFonts.h
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreRenderer.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreRenderer.h
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreView.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreView.h
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreViewport.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreViewport.h
+    ${PROJECT_SOURCE_DIR}/src/ui/StatusBar.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/StatusBar.h
 )
 
 # Resolve "plugin/..." and "ui/..." includes from our own sources directly instead of relying on
@@ -67,6 +79,8 @@ target_compile_definitions(TabScoreSync PUBLIC
 target_link_libraries(TabScoreSync
     PRIVATE
         ScoreSyncCore
+        # The fonts are for the UI only; ScoreSyncCore must never link them.
+        TabScoreSyncFonts
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags

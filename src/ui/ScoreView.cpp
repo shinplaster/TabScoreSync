@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#include "ui/ScoreView.h"
+
+#include "ui/ScoreCanvas.h"
+#include "ui/ScoreViewport.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace tss::ui
+{
+
+namespace
+{
+
+constexpr int kScrollBarThickness = 10;
+
+/** Dark variants of the tones for text on the light page. */
+juce::Colour placeholderColour(Tone tone)
+{
+    switch (tone)
+    {
+    case Tone::Good:
+        return juce::Colour(0xff1b7a43);
+    case Tone::Warning:
+        return juce::Colour(0xff9a5f00);
+    case Tone::Error:
+        return juce::Colour(0xffb3261e);
+    case Tone::Neutral:
+        break;
+    }
+    return juce::Colour(0xff4a4a55);
+}
+
+} // namespace
+
+// ------------------------------------------------------------------------------------------------
+// ScoreView
+// ------------------------------------------------------------------------------------------------
+
+ScoreView::ScoreView(const ScoreRenderer& rendererToUse)
+    : renderer(rendererToUse)
+    , viewport(std::make_unique<ScoreViewport>())
+    , canvas(std::make_unique<ScoreCanvas>(rendererToUse))
+{
+    makeNonFocusable(*this);
+
+    viewport->setScrollBarsShown(true, false);
+    viewport->setScrollBarThickness(kScrollBarThickness);
+    viewport->setViewedComponent(canvas.get(), false);
+    viewport->onVisibleAreaChanged = [this](const juce::Rectangle<int>& area) { handleVisibleAreaChanged(area); };
+    viewport->setVisible(false);
+    addAndMakeVisible(*viewport);
+}
+
+ScoreView::~ScoreView()
+{
+    viewport->setViewedComponent(nullptr, false);
+}
+
+void ScoreView::mouseDown(const juce::MouseEvent&)
+{
+    juce::Component::unfocusAllComponents();
+}
+
+void ScoreView::paint(juce::Graphics& g)
+{
+    g.fillAll(renderer.palette().paper);
+    if (layout != nullptr)
+        return;
+
+    auto area = getLocalBounds().reduced(32);
+    g.setColour(placeholderColour(placeholderTone));
+    g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
+    const auto titleArea = area.withHeight(34).withY(area.getCentreY() - 40);
+    g.drawFittedText(placeholderTitle, titleArea, juce::Justification::centred, 2);
+
+    if (placeholderDetail.isNotEmpty())
+    {
+        g.setColour(placeholderColour(Tone::Neutral));
+        g.setFont(juce::FontOptions(15.0f));
+        g.drawFittedText(placeholderDetail, area.withTop(titleArea.getBottom() + 8).withHeight(80),
+                         juce::Justification::centredTop, 4);
+    }
+}
+
+void ScoreView::resized()
+{
+    const juce::ScopedValueSetter<bool> guard(programmaticScroll, true);
+    viewport->setBounds(getLocalBounds());
+    updateCanvasSize();
+    canvas->setVisibleArea(viewport->getViewPositionY(), viewport->getViewPositionY() + viewport->getViewHeight());
+
+    const int width = std::max(0, getWidth() - kScrollBarThickness);
+    if (width != layoutWidth)
+    {
+        layoutWidth = width;
+        if (onLayoutWidthChanged)
+            onLayoutWidthChanged(layoutWidth);
+    }
+    lastViewY = viewport->getViewPositionY();
+}
+
+void ScoreView::updateCanvasSize()
+{
+    const int width = std::max(1, getWidth() - kScrollBarThickness);
+    const int pageHeight = layout != nullptr ? static_cast<int>(std::ceil(layout->totalHeight)) : 0;
+    canvas->setSize(width, std::max(pageHeight, std::max(1, getHeight())));
+}
+
+void ScoreView::setPlaceholder(const juce::String& title, const juce::String& detail, Tone tone)
+{
+    if (placeholderTitle == title && placeholderDetail == detail && placeholderTone == tone)
+        return;
+    placeholderTitle = title;
+    placeholderDetail = detail;
+    placeholderTone = tone;
+    if (layout == nullptr)
+        repaint();
+}
+
+int ScoreView::topBarOfView() const
+{
+    if (layout == nullptr || layout->systems.empty())
+        return -1;
+    const float top = static_cast<float>(viewport->getViewPositionY());
+    for (const auto& system : layout->systems)
+        if (system.bounds.bottom() > top && !system.bars.empty())
+            return system.bars.front().masterBarIndex;
+    return layout->systems.back().bars.empty() ? -1 : layout->systems.back().bars.front().masterBarIndex;
+}
+
+void ScoreView::setLayout(std::shared_ptr<const core::LayoutResult> next)
+{
+    if (next == layout)
+        return;
+
+    const juce::ScopedValueSetter<bool> guard(programmaticScroll, true);
+
+    // The bar at the top of the view, to keep it there when the page reflows.
+    const int anchorBar = (layout != nullptr && next != nullptr) ? topBarOfView() : -1;
+
+    layout = std::move(next);
+    canvas->setLayout(layout);
+    updateCanvasSize();
+    viewport->setVisible(layout != nullptr);
+
+    int newY = 0;
+    if (layout != nullptr && anchorBar >= 0)
+        if (const auto placement = core::locateCursor(*layout, anchorBar, 0.0))
+            newY = snapScroll(std::floor(placement->systemBounds.y));
+    viewport->setViewPosition(0, newY);
+    lastViewY = viewport->getViewPositionY();
+
+    animating = false;
+    if (layout == nullptr || anchorBar < 0)
+        setSuspended(false); // a new page: follow the cursor again
+    repaint();
+}
+
+int ScoreView::snapScroll(double y) const
+{
+    // A scroll position puts the page at y * scale device pixels; when that is not a whole number the
+    // system images are resampled and blur. Use the nearest position that is (every 2nd row at 150%,
+    // every 4th at 125%).
+    const double scale = canvas->getPhysicalScale();
+    int step = 1;
+    for (int k = 1; k <= 8; ++k)
+    {
+        const double pixels = k * scale;
+        if (std::abs(pixels - std::round(pixels)) < 1.0e-4)
+        {
+            step = k;
+            break;
+        }
+    }
+    return static_cast<int>(std::lround(y / step)) * step;
+}
+
+void ScoreView::setSuspended(bool shouldSuspend)
+{
+    if (suspended == shouldSuspend)
+        return;
+    suspended = shouldSuspend;
+    animating = false;
+    if (onAutoScrollSuspendedChanged)
+        onAutoScrollSuspendedChanged(suspended);
+}
+
+void ScoreView::handleVisibleAreaChanged(const juce::Rectangle<int>& area)
+{
+    const int y = area.getY();
+    canvas->setVisibleArea(y, area.getBottom());
+    if (!programmaticScroll && y != lastViewY && layout != nullptr)
+        setSuspended(true); // the user scrolled
+    lastViewY = y;
+}
+
+void ScoreView::setAutoScrollMode(core::AutoScrollMode mode)
+{
+    if (scrollMode == mode)
+        return;
+    scrollMode = mode;
+    animating = false;
+}
+
+void ScoreView::resumeAutoScroll()
+{
+    forcePageScroll = true;
+    setSuspended(false);
+}
+
+void ScoreView::update(const std::optional<core::CursorPlacement>& cursorPlace, double nowSeconds)
+{
+    const double dt = lastUpdateSeconds >= 0.0 ? std::clamp(nowSeconds - lastUpdateSeconds, 0.0, 0.1) : 0.0;
+    lastUpdateSeconds = nowSeconds;
+
+    canvas->setCursor(cursorPlace);
+    if (layout == nullptr || !cursorPlace || suspended)
+    {
+        animating = false;
+        return;
+    }
+
+    core::ScrollGeometry geometry;
+    geometry.viewTop = static_cast<double>(viewport->getViewPositionY());
+    geometry.viewHeight = static_cast<double>(viewport->getViewHeight());
+    geometry.contentHeight = static_cast<double>(canvas->getHeight());
+    geometry.systemTop = static_cast<double>(cursorPlace->systemBounds.y);
+    geometry.systemBottom = static_cast<double>(cursorPlace->systemBounds.bottom());
+
+    const bool force = forcePageScroll && scrollMode == core::AutoScrollMode::Page;
+    forcePageScroll = false;
+    const auto target =
+        force ? core::forcedPageTarget(geometry) : core::autoScrollTarget(scrollMode, geometry);
+    if (!target)
+    {
+        animating = false;
+        return;
+    }
+
+    const juce::ScopedValueSetter<bool> guard(programmaticScroll, true);
+    if (scrollMode == core::AutoScrollMode::Page)
+    {
+        const int y = snapScroll(*target);
+        if (y != viewport->getViewPositionY())
+            viewport->setViewPosition(0, y);
+    }
+    else
+    {
+        if (!animating)
+        {
+            smoothPosition = geometry.viewTop;
+            animating = true;
+        }
+        smoothPosition = core::smoothScrollStep(smoothPosition, *target, dt);
+        const int y = snapScroll(smoothPosition);
+        if (y != viewport->getViewPositionY())
+            viewport->setViewPosition(0, y);
+    }
+    lastViewY = viewport->getViewPositionY();
+}
+
+} // namespace tss::ui

@@ -59,6 +59,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE)
 
 add_subdirectory(src/core)
+add_subdirectory(resources)
 add_subdirectory(src/plugin)
 
 if(TSS_BUILD_TESTS)

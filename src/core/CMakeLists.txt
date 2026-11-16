@@ -46,6 +46,21 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/Utf8Text.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/CursorMapping.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/CursorMapping.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/EditorSize.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/EditorSize.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/FontMetrics.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/FontMetrics.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutDump.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutDump.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutEngine.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutEngine.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutResult.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/SmuflMetrics.h
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.h
     ${CMAKE_CURRENT_SOURCE_DIR}/model/ScoreModel.h

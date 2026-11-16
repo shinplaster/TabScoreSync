@@ -73,16 +73,23 @@ void ScoreView::paint(juce::Graphics& g)
 
     auto area = getLocalBounds().reduced(32);
     g.setColour(placeholderColour(placeholderTone));
-    g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
+    // The embedded sans serif (see StatusBar): the default font lacks many characters of a file name.
+    const auto& fonts = renderer.getFonts();
+    g.setFont(fonts.bold(18.0f));
     const auto titleArea = area.withHeight(34).withY(area.getCentreY() - 40);
-    g.drawFittedText(placeholderTitle, titleArea, juce::Justification::centred, 2);
+    // Not drawFittedText: it shapes the text again for every size it tries (ten times the cost), and some of
+    // these strings contain a file name or a path. drawText shapes once and cuts with an ellipsis.
+    g.drawText(placeholderTitle, titleArea, juce::Justification::centred, true);
 
     if (placeholderDetail.isNotEmpty())
     {
         g.setColour(placeholderColour(Tone::Neutral));
-        g.setFont(juce::FontOptions(15.0f));
-        g.drawFittedText(placeholderDetail, area.withTop(titleArea.getBottom() + 8).withHeight(80),
-                         juce::Justification::centredTop, 4);
+        g.setFont(fonts.regular(13.0f));
+        const auto detailArea = area.withTop(titleArea.getBottom() + 8).withHeight(80);
+        const juce::Graphics::ScopedSaveState state(g);
+        g.reduceClipRegion(detailArea);
+        g.drawMultiLineText(placeholderDetail, detailArea.getX(), detailArea.getY() + 15, detailArea.getWidth(),
+                            juce::Justification::centred);
     }
 }
 

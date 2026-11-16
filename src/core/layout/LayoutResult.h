@@ -71,14 +71,27 @@ struct Glyph
     float x = 0.0f;
     float y = 0.0f;
     float size = 0.0f;
+    /**
+     * The glyph is drawn "repeat" times, the k-th copy at x + k * step. Used for the vibrato wiggle, which
+     * repeats along a line: one primitive instead of dozens. 1 = a single glyph (step unused).
+     */
+    std::uint16_t repeat = 1;
+    float step = 0.0f;
 };
 
 enum class TextRole : std::uint8_t
 {
-    FretNumber, // regular weight
-    BarNumber,  // regular weight, small
-    TuningName, // bold
-    RepeatCount // regular weight ("x3")
+    FretNumber,    // regular weight
+    BarNumber,     // regular weight, small
+    TuningName,    // bold
+    RepeatCount,   // regular weight ("x3")
+    GraceFret,     // small fret number of a grace note
+    TechniqueLabel, // "P.M.", "let ring", "H", "P", "sl.", "A.H.", bend amounts
+    FreeText,      // text of a beat
+    SectionLetter, // bold, inside the section box
+    SectionText,   // regular, inside the section box
+    TempoValue,    // "= 120" (after a quarter note glyph)
+    EndingLabel    // "1.", "1., 2." of an alternate ending bracket
 };
 
 enum class TextAlign : std::uint8_t
@@ -102,8 +115,57 @@ struct Text
     TextAlign align = TextAlign::Left;
 };
 
+enum class PathSegmentKind : std::uint8_t
+{
+    MoveTo,  // (x1, y1)
+    LineTo,  // (x1, y1)
+    QuadTo,  // control (x1, y1), end (x2, y2)
+    CubicTo, // controls (x1, y1) and (x2, y2), end (x3, y3)
+    Close
+};
+
+struct PathSegment
+{
+    PathSegmentKind kind = PathSegmentKind::MoveTo;
+    float x1 = 0.0f;
+    float y1 = 0.0f;
+    float x2 = 0.0f;
+    float y2 = 0.0f;
+    float x3 = 0.0f;
+    float y3 = 0.0f;
+};
+
+/**
+ * A path of straight and curved segments, stroked or filled. Used for the arcs of hammer-ons, pull-offs,
+ * ties and legato slides, bend arrows, brackets, slide lines and dashed lines.
+ *
+ * Stroked (fill == false): the outline is drawn with "thickness" (butt caps), solid or dashed. Filled
+ * (fill == true): the area inside the (implicitly closed) path is filled and "thickness" and the dash
+ * are ignored.
+ */
+struct Path
+{
+    std::vector<PathSegment> segments;
+    float thickness = 1.0f;
+    bool fill = false;
+    /** Dash pattern of a stroked path: "dashOn" drawn, "dashOff" skipped, repeated. dashOn <= 0 = solid. */
+    float dashOn = 0.0f;
+    float dashOff = 0.0f;
+};
+
+/**
+ * The outline of an ellipse (the circle around the fret number of a half or longer note). `rect` is the
+ * bounding box of the centre line of the stroke; the stroke of `thickness` extends half of it to each side
+ * of that. Never filled: what is inside is not touched.
+ */
+struct Ellipse
+{
+    RectF rect;
+    float thickness = 1.0f;
+};
+
 /** Drawing order is the order in the vector. */
-using Primitive = std::variant<Line, Rect, Glyph, Text>;
+using Primitive = std::variant<Line, Rect, Glyph, Text, Path, Ellipse>;
 
 // ---------------------------------------------------------------------------------------------
 // Structure
@@ -122,10 +184,12 @@ struct BarLayout
 {
     int masterBarIndex = 0;
     /**
-     * The bar from its left edge to its right edge (the right bar line). Vertically it spans the
-     * staff plus the room above (bar number) and below (rhythm stems of a later phase), which is the
-     * area to highlight. The left edge is the bar line (or repeat start sign); the TAB clef and the
-     * tuning names of a system start are NOT part of the first bar.
+     * The bar from its left edge to its right edge (the right bar line). Vertically it spans the staff
+     * plus the band right above it (bar numbers, bend and hammer-on/pull-off marks) and the rhythm band
+     * below it (stems, beams, tuplets), which is the area to highlight. The rows further above (section,
+     * tempo, alternate endings, free text, P.M., let ring, harmonics, vibrato) are NOT part of it. The
+     * left edge is the bar line (or repeat start sign); the TAB clef and the tuning names of a system
+     * start are NOT part of the first bar. Every bar of a system has the same top and bottom.
      */
     RectF rect;
     /** Length of the bar in quarter notes (always > 0). */
@@ -138,13 +202,22 @@ struct BarLayout
 
 struct SystemLayout
 {
-    /** The band of the page that belongs to this system (full page width). */
+    /**
+     * The band of the page that belongs to this system (full page width): from the top of its topmost
+     * row to the bottom of its rhythm band. Systems have DIFFERENT heights: only the rows this system
+     * uses take room.
+     */
     RectF bounds;
     /** y of the first (top, highest-pitched string) and last tab line. */
     float staffTop = 0.0f;
     float staffBottom = 0.0f;
     std::vector<BarLayout> bars;
     std::vector<Primitive> primitives;
+    /**
+     * The upper bound of the number of primitives that the engine reserved for this system when it broke
+     * the bars into systems. primitives.size() never exceeds it (a test checks this).
+     */
+    std::size_t primitiveEstimate = 0;
 };
 
 enum class LayoutStatus : std::uint8_t
@@ -170,11 +243,27 @@ struct LayoutResult
     float totalHeight = 0.0f;
     /** True when a size limit cut the layout short; the systems then cover only a prefix of the score. */
     bool truncated = false;
+    /**
+     * True when a bar asked for more decorations (arcs, slide and bend marks, labels, text, dashed lines)
+     * than the budget of a bar and the surplus was left out. Everything else of the bars is drawn, so this
+     * is NOT "truncated": all bars are there.
+     */
+    bool decorationsDropped = false;
     std::vector<SystemLayout> systems;
 
     bool ok() const noexcept
     {
         return status == LayoutStatus::Ok;
+    }
+
+    /** Height of the tallest system (0 without systems). */
+    float tallestSystemHeight() const noexcept
+    {
+        float tallest = 0.0f;
+        for (const auto& system : systems)
+            if (system.bounds.h > tallest)
+                tallest = system.bounds.h;
+        return tallest;
     }
 };
 

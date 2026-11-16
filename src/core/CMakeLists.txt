@@ -46,6 +46,12 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/Utf8Text.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/BandAllocation.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/BandAllocation.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/CircleGroups.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/CircleGroups.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/BeamGrouping.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/BeamGrouping.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/CursorMapping.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/CursorMapping.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/EditorSize.cpp
@@ -57,10 +63,22 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutEngine.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutResult.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LabelAdvanceTable.inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LabelCharset.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LabelCharset.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LabelCharsetTable.inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/LabelCombiningTable.inc
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationText.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationText.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/PaintBudget.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/SmuflMetrics.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/TechniqueSpans.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/TechniqueSpans.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/TupletGrouping.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/TupletGrouping.h
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.h
     ${CMAKE_CURRENT_SOURCE_DIR}/model/ScoreModel.h
@@ -85,6 +103,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/TransportState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/text/DisplayText.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/text/DisplayText.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/text/ExternalText.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/text/ExternalText.h
     ${CMAKE_CURRENT_SOURCE_DIR}/text/ParseInteger.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/text/ParseInteger.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/PlaybackTimeline.cpp
@@ -102,6 +122,13 @@ target_include_directories(ScoreSyncCore INTERFACE
 target_compile_definitions(ScoreSyncCore INTERFACE
     JUCE_USE_CURL=0
     JUCE_STRICT_REFCOUNTEDPOINTER=1
+)
+
+# The layout must give the same numbers on every platform (its snapshot test compares text). Clang and GCC
+# may fuse a multiplication and an addition into one fused multiply-add on some CPUs (Apple Silicon), which
+# rounds differently; MSVC does not do it by default. Forbid it for everything that compiles the core.
+target_compile_options(ScoreSyncCore INTERFACE
+    $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang,GNU>:-ffp-contract=off>
 )
 
 target_link_libraries(ScoreSyncCore INTERFACE juce::juce_core)

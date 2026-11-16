@@ -4,6 +4,7 @@
 #pragma once
 
 #include "ui/DisplayModel.h"
+#include "ui/ScoreFonts.h"
 
 namespace tss::ui
 {
@@ -18,7 +19,9 @@ class StatusBar final : public juce::Component
 public:
     static constexpr int kHeight = 28;
 
-    StatusBar();
+    /** The text is drawn with the embedded sans serif (the system default font lacks many of the characters
+     *  of a title or a file name, and every missing one costs a font lookup at every paint). */
+    explicit StatusBar(const ScoreFonts& fonts);
 
     /** Repaints only if the model differs from the current one. */
     void setModel(const PositionModel& newModel);

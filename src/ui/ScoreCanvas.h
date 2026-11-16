@@ -5,6 +5,7 @@
 
 #include "core/layout/CursorMapping.h"
 #include "core/layout/LayoutResult.h"
+#include "core/layout/PaintBudget.h"
 #include "ui/ScoreRenderer.h"
 
 #include <cstddef>
@@ -12,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -47,6 +49,33 @@ public:
         visibleBottom = bottom;
     }
 
+    /** The time one paint may spend on rendering systems that are not cached (see core::PaintBudget). */
+    void setPaintBudget(const core::PaintBudget& budget) noexcept
+    {
+        paintBudget = budget;
+    }
+
+    /**
+     * True when the last paint left systems blank because the budget was used up: the canvas has asked
+     * for another paint, which renders the next ones.
+     */
+    bool hasPendingSystems() const noexcept
+    {
+        return pending;
+    }
+
+    /** What the last paint did: systems rendered, systems left for the next paint, and its duration. */
+    struct PaintStats
+    {
+        int rendered = 0;
+        int deferred = 0;
+        double milliseconds = 0.0;
+    };
+    const PaintStats& getLastPaintStats() const noexcept
+    {
+        return lastPaint;
+    }
+
     /** Device pixels per logical pixel of the last paint; 1 before the first one. */
     float getPhysicalScale() const noexcept
     {
@@ -63,10 +92,14 @@ private:
     std::shared_ptr<const core::LayoutResult> layout;
     std::optional<core::CursorPlacement> cursorPlace;
     std::map<std::size_t, ScoreRenderer::SystemImage> cache;
+    std::set<std::size_t> failed; // systems whose rendering threw: skipped until the layout or the scale changes
     std::int64_t cacheBytes = 0;
     float cacheScale = 0.0f;
     int visibleTop = 0;
     int visibleBottom = 0;
+    core::PaintBudget paintBudget = core::kDefaultPaintBudget;
+    bool pending = false;
+    PaintStats lastPaint;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ScoreCanvas)
 };

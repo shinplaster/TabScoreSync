@@ -217,7 +217,9 @@ TEST_CASE("FontMetrics: text advance handles ASCII, UTF-8 and bad input", "[layo
     CHECK(m.textAdvance("") == 0.0f);
     CHECK(m.textAdvance("A") == Approx(0.75f));
     CHECK(m.textAdvance("12") == Approx(1.0f));
-    CHECK(m.textAdvance("\xE3\x81\x82") == Approx(0.9f));      // one three-byte character
+    CHECK(m.textAdvance("\xE3\x81\x82") == Approx(1.0f));      // one wide (kana) character: one em
+    CHECK(m.textAdvance("\xF0\x9F\x98\x80") == Approx(0.9f));  // an emoji (not allowed): the fallback advance
+    CHECK(m.textAdvance("\xEF\xBD\xB1") == Approx(1.0f));      // half width katakana: allowed, measured as 1 em (never too narrow)
     CHECK(m.textAdvance("\xE3\x81") == Approx(1.8f));          // truncated: two fallback characters
     CHECK(m.textAdvance("\xFF") == Approx(0.9f));              // invalid lead byte
     CHECK(m.textAdvance("\xC3") == Approx(0.9f));              // truncated at the very end
@@ -1067,7 +1069,7 @@ TEST_CASE("Layout: 1000 bars lay out quickly", "[layout][performance]")
         systems = layout->systems.size();
         best = std::min(best, std::chrono::duration<double, std::milli>(end - start).count());
     }
-    INFO("best of 3: " << best << " ms, " << systems << " systems");
+    WARN("1000 bars, best of 3: " << best << " ms, " << systems << " systems");
     CHECK(systems > 50);
 #ifdef NDEBUG
     CHECK(best < 200.0);

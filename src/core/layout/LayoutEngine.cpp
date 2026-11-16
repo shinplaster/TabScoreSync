@@ -3,9 +3,16 @@
 
 #include "core/layout/LayoutEngine.h"
 
+#include "core/layout/BandAllocation.h"
+#include "core/layout/BeamGrouping.h"
+#include "core/layout/CircleGroups.h"
+#include "core/layout/NotationText.h"
 #include "core/layout/SmuflMetrics.h"
+#include "core/layout/TechniqueSpans.h"
+#include "core/layout/TupletGrouping.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,20 +35,68 @@ namespace
 constexpr double kPageMargin = 1.5;
 constexpr double kTopMargin = 0.8;
 constexpr double kBottomMargin = 1.2;
-constexpr double kAboveStaff = 2.4; // room above the top tab line (bar numbers; tempo and sections later)
-constexpr double kBelowStaff = 3.0; // room below the bottom tab line (rhythm stems later)
 constexpr double kSystemGap = 1.5;
-constexpr double kRectAbove = 1.8; // bar rect extent above the top line
-constexpr double kRectBelow = 2.4; // bar rect extent below the bottom line
+
+// ---- Rows above the staff (heights; a system only gets the rows it uses) ----
+constexpr double kRowSection = 1.9;
+constexpr double kRowTempo = 1.7;
+constexpr double kRowEnding = 1.8;
+constexpr double kRowText = 1.3;
+constexpr double kRowRun = 1.3;
+constexpr double kRowHarmonic = 1.2;
+constexpr double kRowVibrato = 1.1;
+constexpr double kOverlayBase = 1.5; // bar numbers; arcs and bends may need more
+
+// ---- Rhythm band below the staff ----
+constexpr double kBelowBase = 1.0;     // a system without stems
+constexpr double kStemGap = 0.7;       // staff bottom line to the top of a stem
+constexpr double kStemLength = 2.6;
+constexpr double kShortStemLength = 1.5;
+constexpr double kStemThickness = 0.14;
+constexpr double kBeamThickness = 0.3;
+constexpr double kBeamGap = 0.18;
+constexpr double kStubLength = 0.9;
+constexpr double kFlagScale = 0.6; // flag glyph size relative to a staff space of 1 u
+constexpr double kDotScale = 1.0;
+constexpr double kStemDotPad = 0.9;    // room under the stems for dots
+constexpr double kTupletRowDepth = 1.8; // room under the stems for tuplet numbers
+constexpr double kTupletNumberOffset = 1.45;
+constexpr double kTupletScale = 0.62;
 
 // ---- Text ----
 constexpr double kFretFontSize = 1.25;
+constexpr double kGraceFontSize = 0.95;
 constexpr double kBarNumberFontSize = 0.95;
 constexpr double kTuningFontSize = 1.0;
 constexpr double kBoldWidthFactor = 1.12; // bold text is wider than the regular face that is measured
 constexpr double kRepeatCountFontSize = 1.0;
+constexpr double kLabelFontSize = 0.9;
+constexpr double kFreeTextFontSize = 1.0;
+constexpr double kTempoFontSize = 1.1;
+constexpr double kSectionFontSize = 1.0;
+constexpr double kEndingFontSize = 0.95;
 constexpr double kKnockoutPadX = 0.18;
 constexpr double kKnockoutPadY = 0.1;
+
+// ---- Circle around the fret numbers of a half or longer note ----
+constexpr double kCircleThickness = 0.1;
+constexpr double kCircleHeightPad = 0.05;   // centre line of the stroke this far above / below the digits
+constexpr double kCircleSidePad = 0.28;     // ... and this far left / right of the text
+constexpr double kCircleKnockoutPad = 0.05; // the knockout reaches this far beyond the outer edge of the stroke
+constexpr double kCircleArcLift = 0.12;     // an arc that starts at a circled number is lifted by at least this much
+constexpr double kArcClearance = 0.15;      // an arc starts this far above the outer edge of a circle or ellipse
+constexpr double kCircleGroupCornerPad = 0.05; // chords: the corners of the number boxes are padded by this much
+constexpr double kCircleGroupExtra = 0.12;     // chords: the ellipse reaches this much beyond a single circle at its ends
+constexpr double kChordRowLines = 1.5;      // chords: the knockout of a staff line is this many line thicknesses high
+constexpr const char* kLegatoSlideLabel = "sl.";
+
+// ---- Ties (side ties, as in Guitar Pro: a shallow arc at the height of the string) ----
+constexpr double kTieGap = 0.12;       // between the ink of a number and the end of its tie
+constexpr double kTieBulgeMin = 0.28;  // how far the middle of the arc is from the line of the string
+constexpr double kTieBulgeMax = 0.45;  // never more: a tie must stay inside the neighbourhood of its string
+constexpr double kTieOuterExtra = 0.08; // the outer ties of a chord bulge a little more
+constexpr double kTieThickness = 0.16;  // thickness of the crescent in its middle
+static_assert(kTieBulgeMax + 0.1 < kStemGap, "the down arc of the lowest string must end above the stems");
 
 // ---- Spacing ----
 constexpr double kQuarterSpace = 3.2;    // natural distance after a quarter note
@@ -53,13 +108,15 @@ constexpr double kLeadPad = 0.6;
 constexpr double kMinElementWidth = 0.9;
 constexpr double kMinBarFlex = 4.0; // an empty bar is at least this wide (without decorations)
 constexpr double kLastSystemFill = 0.75;
+constexpr double kGraceGap = 0.2;
+constexpr double kGraceColumnPad = 0.15;
 
 // ---- Decorations ----
 constexpr double kThin = smufl::kThinBarlineThickness;
 constexpr double kThick = smufl::kThickBarlineThickness;
 constexpr double kSeparation = smufl::kThinThickBarlineSeparation;
-constexpr double kDotScale = 0.9;
-constexpr double kDotWidth = smufl::kRepeatDotBox.advance * kDotScale;
+constexpr double kRepeatDotScale = 0.9;
+constexpr double kRepeatDotWidth = smufl::kRepeatDotBox.advance * kRepeatDotScale;
 constexpr double kDotGap = 0.3;
 constexpr double kRepeatTrailPad = 0.25;
 constexpr double kDoubleBarWidth = 0.6;
@@ -68,14 +125,26 @@ constexpr double kClefPad = 0.6;
 constexpr double kNamesPad = 0.8;
 constexpr double kTimeSigPad = 0.8;
 constexpr double kTimeSigDigitHeight = 0.46; // of the staff height, per digit row
+constexpr double kLineThickness = 0.14;      // arrows, brackets, slide lines, dashes
+constexpr double kDashOn = 0.4;
+constexpr double kDashOff = 0.3;
 
 constexpr std::size_t kMaxBeatsPerBar = 16384;
-constexpr std::size_t kBarPrimitiveOverhead = 40;   // bar number, time signature, decorations, ...
-constexpr std::size_t kSystemPrimitiveOverhead = 48; // staff lines, start line, clef, tuning names
+constexpr std::size_t kMaxTextsPerBar = 64;
+constexpr std::size_t kMaxTempoMarksPerBar = 8;
+constexpr std::size_t kSystemPrimitiveOverhead = kMaxSystemFixedPrimitives;
 constexpr int kMaxTimeSigDisplay = 99;
 constexpr double kMinSignatureStaff = 2.0; // a 1-string staff is 0 high: size the signature as if it were 2 u
 constexpr int kMaxFretDisplay = 999;
 constexpr int kPollInterval = 32;
+constexpr int kMaxDots = 3;
+
+// Flags of an onset (palm mute, let ring and vibrato extend over runs of onsets).
+constexpr std::uint32_t kFlagPalmMute = 1;
+constexpr std::uint32_t kFlagLetRing = 2;
+constexpr std::uint32_t kFlagVibratoSlight = 4;
+constexpr std::uint32_t kFlagVibratoWide = 8;
+constexpr int kRunKindCount = 4; // bit k of the flags
 
 /** log2 without libm: exact at powers of two, linear in between (monotonic and deterministic). */
 double approxLog2(double x) noexcept
@@ -94,17 +163,143 @@ struct NoteMark
 {
     int string = 1; // 1 = top line
     int fret = 0;
+    std::uint8_t style = 0;     // FretStyle bits
+    std::uint8_t slides = 0;    // SlideFlag in/out bits only
+    std::uint8_t bendKind = 0;  // BendKind
+    std::uint8_t bendQt = 0;    // quarter tones of the largest bend point
+    float textWidth = 0.0f;     // width of the fret text (u)
+    bool circled = false;       // a circle is drawn around the text (half or longer note)
+    float inkHalf = 0.0f;       // half the width of what is drawn for the note, circle included (u)
+    std::uint16_t voice = 0;    // the voice of the beat the note belongs to
+    int shape = -1;             // index into Onset::circles, -1 = not circled
+    int enclosedBy = -1;        // the shape that encloses the number: its own, or the ellipse around it (tie destination in a chord)
+};
+
+struct GraceMark
+{
+    std::size_t onset = 0;
+    int column = 0;
+    int string = 1;
+    int fret = 0;
+    float textWidth = 0.0f;
+};
+
+enum class SpanKind : std::uint8_t
+{
+    HammerPull,  // arc and the letter H / P
+    Slide,       // shift slide: a diagonal line
+    LegatoSlide, // legato slide: the diagonal line, an arc and the label "sl."
+    Tie          // an arc (the destination number is in parentheses)
+};
+
+/** A hammer-on / pull-off, a slide or a tie from a note to the next note on the same string. */
+struct NoteSpan
+{
+    SpanKind kind = SpanKind::HammerPull;
+    std::size_t originOnset = 0;
+    int string = 1;
+    int originFret = 0;
+    int destFret = 0;
+    bool destNextBar = false;
+    double lift = 0.0;   // u: the arc starts above a circle or ellipse at its origin or destination (set by finishMeasure)
+    std::uint16_t voice = 0; // the voice of the origin beat
+    bool tieDown = false;    // ties: the arc bulges down (the lower half of a chord of ties)
+    double tieRank = 0.0;    // ties: 0 (the middle of a chord, or a single tie) .. 1 (the outermost): the outer ones bulge more
+    bool tieAbove = false;   // ties: drawn as an arc above the numbers (as H/P) because something else is on the string between
+    Rational destStart;  // start of the destination beat inside its bar
+};
+
+/** True for the spans with an arc above the numbers (H/P, legato slide). A tie is a side arc and has its own drawing. */
+bool hasArc(SpanKind kind) noexcept
+{
+    return kind == SpanKind::HammerPull || kind == SpanKind::LegatoSlide;
+}
+
+/** True when the span is drawn as an arc above the numbers: H/P, legato slide, and a tie that cannot be a side tie. */
+bool aboveArc(const NoteSpan& span) noexcept
+{
+    return hasArc(span.kind) || (span.kind == SpanKind::Tie && span.tieAbove);
+}
+
+bool hasSlideLine(SpanKind kind) noexcept
+{
+    return kind == SpanKind::Slide || kind == SpanKind::LegatoSlide;
+}
+
+/** Primitives (arc, line, label box and text) a span may take from the decoration budget of its bar. */
+std::size_t spanCost(SpanKind kind, bool hasLetter) noexcept
+{
+    switch (kind)
+    {
+    case SpanKind::HammerPull:
+        return hasLetter ? 3 : 1;
+    case SpanKind::LegatoSlide:
+        return 4;
+    case SpanKind::Slide:
+    case SpanKind::Tie:
+        break;
+    }
+    return 1;
+}
+
+/** The same for the piece of a span that continues in the next system: no label. */
+std::size_t incomingSpanCost(SpanKind kind) noexcept
+{
+    return kind == SpanKind::LegatoSlide ? 2 : 1;
+}
+
+struct RhythmBeat
+{
+    std::size_t onset = 0;
+    StemKind stem = StemKind::None;
+    int level = 0; // flags / beams
+    int dots = 0;
+    bool rest = true; // rests, and beats that draw nothing: no stem
+    bool beamed = false;
+    Rational noteValue;
+    Rational duration;
+    int tupletNumerator = 1;
+    int tupletDenominator = 1;
+};
+
+struct TextItem
+{
+    std::size_t onset = 0;
+    std::string text;
+};
+
+struct TempoMark
+{
+    double ratio = 0.0;
+    int bpm = 120;
+};
+
+struct BarRun
+{
+    int kind = 0; // bit index in the onset flags
+    RunPiece piece;
 };
 
 struct Onset
 {
     Rational start;
     double offsetPpq = 0.0;
-    double width = kMinElementWidth; // widest element drawn at the onset (u)
-    double minSpace = 0.0;           // distance to the next onset at the very least (u)
+    double halfLeft = kMinElementWidth * 0.5;  // room left of the centre (u)
+    double halfRight = kMinElementWidth * 0.5; // room right of the centre (u)
+    double numberHalf = 0.0;                   // half width of the widest fret number incl. padding
+    double minSpace = 0.0;                     // distance to the next onset at the very least (u)
     double natSpace = 0.0;
+    double graceWidth = 0.0; // room taken by grace notes before the onset
     std::vector<NoteMark> notes; // sorted by string
     int restKind = -1;           // index into smufl::kRest*, -1 = no rest drawn
+    std::uint32_t flags = 0;
+    std::uint8_t harmonic = 0; // HarmonicType of the first harmonic that needs a label
+    int rhythm = -1;           // index into BarMeasure::rhythm
+    int text = -1;             // index into BarMeasure::texts
+    std::size_t graceFirst = 0;
+    std::size_t graceCount = 0;
+    int graceColumns = 0;
+    std::vector<CircleShape> circles; // the circles (single numbers) and ellipses (chords) of the half and longer notes
 };
 
 enum class RightStyle
@@ -132,6 +327,28 @@ struct BarMeasure
     double fixedWidth = 0.0; // everything that does not stretch
     double natFlex = 0.0;
     double minFlex = 0.0;
+
+    // Notation.
+    std::vector<RhythmBeat> rhythm; // voice 1, sorted by onset
+    std::vector<BeamGroup> beams;
+    std::vector<TupletGroup> tuplets;
+    std::vector<GraceMark> graces; // sorted by (onset, column)
+    std::vector<TextItem> texts;
+    std::vector<NoteSpan> spans;
+    std::vector<TempoMark> tempos;
+    std::vector<BarRun> runs;
+    std::string sectionLetter;
+    std::string sectionText;
+    std::uint32_t endingMask = 0;
+
+    // What the bar asks of its system.
+    BandHeights needs{};
+    double rhythmDepth = kBelowBase; // distance from the bottom tab line to the lowest ink that is not a stem
+    double stemExtent = 0.0;         // how far the stems, dots and tuplet numbers reach below the top of the stems (0 = none)
+    double stemGap = kStemGap;       // distance from the bottom tab line to the top of the stems (grows for a low ellipse)
+    std::size_t decorCandidates = 0; // primitives the decorations could use
+    std::size_t graceMarkCount = 0;
+
     /** Upper bound of the primitives the bar produces. */
     std::size_t primEstimate = 0;
 };
@@ -140,6 +357,214 @@ struct Item
 {
     const Beat* beat = nullptr;
     int voice = 0;
+    std::size_t beatIndex = 0;  // index in the voice
+    const std::vector<Beat>* voiceBeats = nullptr;
+    std::size_t onsetIndex = 0; // valid when assigned
+    bool assigned = false;
+};
+
+/** Where the notes of one bar of a system sit. */
+struct BarGeom
+{
+    double x0 = 0.0;
+    double x1 = 0.0;
+    std::vector<double> onsetX;
+};
+
+/** Everything the emission of one system needs to know. */
+struct SysCtx
+{
+    SystemLayout* sys = nullptr;
+    std::size_t first = 0;
+    std::size_t count = 0;
+    double yTop = 0.0;
+    double staffTop = 0.0;
+    double staffBottom = 0.0;
+    double staffCentre = 0.0;
+    double stemGap = kStemGap; // staff bottom line to the top of the stems (u)
+    double staffLeft = 0.0;
+    double startX = 0.0;
+    double systemEnd = 0.0;
+    double rightEdge = 0.0;
+    BandPlacement bands;
+    std::vector<BarGeom> geoms;
+    std::vector<std::size_t> decorUsed; // per bar of the system
+};
+
+const char* noteName(int midi) noexcept
+{
+    static constexpr const char* kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    const int index = ((midi % 12) + 12) % 12;
+    return kNames[index];
+}
+
+int restKindFor(const Beat& beat, const Rational& barDuration) noexcept
+{
+    if (beat.duration >= barDuration)
+        return 0; // a rest that fills the bar is a whole rest whatever the time signature
+    Rational threshold(1, 1);
+    for (int kind = 0; kind < smufl::kRestKindCount; ++kind)
+    {
+        if (beat.noteValue >= threshold)
+            return kind;
+        threshold = threshold / Rational(2, 1);
+    }
+    return smufl::kRestKindCount - 1;
+}
+
+/** Height of a bend arrow (u) for a number of quarter tones. */
+double bendHeight(int quarterTones) noexcept
+{
+    return clampd(1.2 + 0.25 * std::min(quarterTones, 12), 1.4, 3.2);
+}
+
+/** How far above the top tab line the mark of a bend reaches (u), counted from the line of its string. */
+double bendReach(int quarterTones) noexcept
+{
+    return 0.2 + bendHeight(quarterTones) + 0.15 + 0.75;
+}
+
+constexpr double kArcBase = 0.6;      // arc starts this far above the number's centre line
+constexpr double kArcMaxBulge = 0.8;
+double arcBulge(double length) noexcept
+{
+    return clampd(0.3 + 0.08 * length, 0.35, kArcMaxBulge);
+}
+constexpr double kArcReachNoLetter = kArcBase + kArcMaxBulge + 0.1;
+constexpr double kArcReachLetter = kArcBase + kArcMaxBulge + 0.2 + 0.85;
+
+/** How far above the line of its string an arc (with or without a letter or label) reaches (u). */
+double arcReachOf(bool letter, double lift) noexcept
+{
+    return (letter ? kArcReachLetter : kArcReachNoLetter) + lift;
+}
+
+/**
+ * How far an arc that starts or ends at the number on `string` of the onset must be lifted (u): 0 for a number
+ * without a circle; above a circle or the top number of an ellipse, enough to clear its outer edge; for the
+ * other numbers of an ellipse the plain lift (their arcs lie inside it anyway).
+ */
+double markLiftAt(const Onset& onset, int string) noexcept
+{
+    const auto pos = std::lower_bound(onset.notes.begin(), onset.notes.end(), string,
+                                      [](const NoteMark& m, int s) { return m.string < s; });
+    if (pos == onset.notes.end() || pos->string != string || pos->shape < 0 ||
+        static_cast<std::size_t>(pos->shape) >= onset.circles.size())
+        return 0.0;
+    const CircleShape& shape = onset.circles[static_cast<std::size_t>(pos->shape)];
+    if (shape.count > 1 && string != shape.firstString)
+        return kCircleArcLift;
+    return std::max(kCircleArcLift, shape.reachBeyondEnds() + 0.5 * kCircleThickness + kArcClearance - kArcBase);
+}
+
+/** True when an arc of the span has a letter or label (H, P, sl.) above it. */
+bool spanHasLabel(const NoteSpan& span) noexcept
+{
+    if (span.kind == SpanKind::LegatoSlide)
+        return true;
+    return span.kind == SpanKind::HammerPull && hammerLetterFor(span.originFret, span.destFret) != HammerLetter::None;
+}
+
+/** Side room (u) a number needs for its slide marks and bends: {left, right}. */
+std::pair<double, double> sideRoom(const NoteMark& mark) noexcept
+{
+    double left = 0.0;
+    double right = 0.0;
+    if ((mark.slides & (SlideFlag::kInFromBelow | SlideFlag::kInFromAbove)) != 0)
+        left = 1.0;
+    if ((mark.slides & (SlideFlag::kOutDown | SlideFlag::kOutUp)) != 0)
+        right = 1.0;
+    if (mark.bendQt > 0)
+    {
+        switch (static_cast<BendKind>(mark.bendKind))
+        {
+        case BendKind::Bend:
+        case BendKind::Custom:
+            right = std::max(right, 1.3);
+            break;
+        case BendKind::BendRelease:
+            right = std::max(right, 2.2);
+            break;
+        case BendKind::PreBend:
+            left = std::max(left, 0.8);
+            break;
+        case BendKind::PreBendRelease:
+            left = std::max(left, 0.8);
+            right = std::max(right, 2.0);
+            break;
+        case BendKind::None:
+            break;
+        }
+    }
+    return {left, right};
+}
+
+/** Length of a stem of a rhythm beat (u). */
+double stemLengthOf(const RhythmBeat& beat) noexcept
+{
+    if (beat.stem == StemKind::Short)
+        return kShortStemLength;
+    if (beat.beamed || beat.level < 1)
+        return kStemLength;
+    const auto kind = static_cast<std::size_t>(std::min(beat.level, smufl::kFlagKindCount) - 1);
+    return std::max(kStemLength, static_cast<double>(smufl::kFlagBoxes[kind].height()) * kFlagScale + 0.3);
+}
+
+/**
+ * Which strings have a number (or a grace note) at which onset of a bar: prefix counts, so that "is there anything
+ * on this string between two onsets" is answered in constant time. Built only for bars that have ties.
+ */
+class StringOccupancy
+{
+public:
+    StringOccupancy(const BarMeasure& bar, int strings)
+        : count(bar.onsets.size())
+        , stride(bar.onsets.size() + 1)
+        , rows(static_cast<std::size_t>(std::max(strings, 0)) + 1)
+        , notes(rows * stride, 0)
+        , graces(rows * stride, 0)
+    {
+        for (std::size_t o = 0; o < count; ++o)
+            for (const NoteMark& mark : bar.onsets[o].notes)
+                if (mark.string >= 1 && static_cast<std::size_t>(mark.string) < rows)
+                    notes[static_cast<std::size_t>(mark.string) * stride + o + 1] = 1;
+        for (const GraceMark& grace : bar.graces)
+            if (grace.string >= 1 && static_cast<std::size_t>(grace.string) < rows && grace.onset < count)
+                graces[static_cast<std::size_t>(grace.string) * stride + grace.onset + 1] = 1;
+        for (std::size_t row = 1; row < rows; ++row)
+            for (std::size_t o = 1; o < stride; ++o)
+            {
+                notes[row * stride + o] += notes[row * stride + o - 1];
+                graces[row * stride + o] += graces[row * stride + o - 1];
+            }
+    }
+
+    /** Numbers on the string at the onsets [from, to). */
+    std::size_t notesIn(int string, std::size_t from, std::size_t to) const noexcept
+    {
+        return between(notes, string, from, to);
+    }
+    /** Grace notes on the string at the onsets [from, to). */
+    std::size_t gracesIn(int string, std::size_t from, std::size_t to) const noexcept
+    {
+        return between(graces, string, from, to);
+    }
+
+private:
+    std::size_t between(const std::vector<std::uint32_t>& table, int string, std::size_t from, std::size_t to) const noexcept
+    {
+        to = std::min(to, count);
+        if (string < 1 || static_cast<std::size_t>(string) >= rows || from >= to)
+            return 0;
+        const std::size_t base = static_cast<std::size_t>(string) * stride;
+        return table[base + to] - table[base + from];
+    }
+
+    std::size_t count;
+    std::size_t stride;
+    std::size_t rows;
+    std::vector<std::uint32_t> notes;
+    std::vector<std::uint32_t> graces;
 };
 
 class Engine
@@ -174,15 +599,59 @@ private:
         return static_cast<float>(staffUnits * unit);
     }
 
+    // Measuring.
     bool measureBar(std::size_t barIndex, BarMeasure& out);
-    void finishMeasure(BarMeasure& bar);
-    bool emitSystem(LayoutResult& result, std::size_t first, std::size_t count, bool isFirst, bool isLast,
-                    double yTop, double startX, double rightEdge);
+    void measureNotation(std::size_t barIndex, BarMeasure& out);
+    void finishMeasure(std::size_t barIndex);
+    void assignRuns();
 
-    // Text and glyph helpers (staff units in, primitives out).
+    // Placement.
+    bool emitSystem(LayoutResult& result, std::size_t first, std::size_t count, bool isFirst, bool isLast,
+                    double yTop, double startX, double rightEdge, std::size_t estimate);
+    void emitBarContent(SysCtx& ctx, std::size_t i);
+    void emitRhythm(SysCtx& ctx, std::size_t i);
+    void emitNoteMarks(SysCtx& ctx, std::size_t i);
+    void emitSpans(SysCtx& ctx, std::size_t i);
+    void emitSymbolRows(SysCtx& ctx);
+    void emitTechniqueRows(SysCtx& ctx);
+
+    // Primitive helpers (staff units in, primitives out).
     void addText(SystemLayout& sys, std::string text, double x, double y, double size, TextRole role,
                  TextAlign align) const;
-    double fretWidth(int fret) const;
+    void addLine(SystemLayout& sys, double x1, double y1, double x2, double y2, double thickness) const;
+    void addRect(SystemLayout& sys, RectRole role, double x, double y, double w, double h) const;
+    void addEllipse(SystemLayout& sys, double cx, double cy, double halfWidth, double halfHeight) const;
+    void addGlyph(SystemLayout& sys, std::uint32_t codepoint, double x, double y, double em, std::uint16_t repeat = 1,
+                  double step = 0.0) const;
+    Path makePath(double thickness, bool fill, double dashOn = 0.0, double dashOff = 0.0) const;
+    void moveTo(Path& p, double x, double y) const;
+    void lineTo(Path& p, double x, double y) const;
+    void quadTo(Path& p, double cx, double cy, double x, double y) const;
+    void closePath(Path& p) const;
+    void addArrowHead(SystemLayout& sys, double tipX, double tipY, bool pointsUp) const;
+    void addLabelBox(SystemLayout& sys, double centreX, double baselineY, double width, double size) const;
+
+    double textWidth(const std::string& text, double size, bool bold = false) const
+    {
+        return static_cast<double>(fm.textAdvance(text)) * size * (bold ? kBoldWidthFactor : 1.0);
+    }
+    double fretTextWidth(const std::string& text) const
+    {
+        return textWidth(text, kFretFontSize);
+    }
+    /** Half height of the circle around a fret number (centre line of the stroke): the digits and a little air.
+     *  (The parentheses of a tie destination would be taller, but a tie destination is never circled.) */
+    double circleHalfHeight() const
+    {
+        return 0.5 * static_cast<double>(fm.digitHeight) * kFretFontSize + kCircleHeightPad;
+    }
+    /** Half width of that circle for a text of the given width: an ellipse, never narrower than a circle. */
+    double circleHalfWidth(double fretWidth) const
+    {
+        return std::max(circleHalfHeight() + 0.05, 0.5 * fretWidth + kCircleSidePad);
+    }
+    double xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) const;
+    bool takeDecoration(SysCtx& ctx, std::size_t barInSystem, std::size_t cost);
 
     const ScoreModel& score;
     FontMetrics fm;
@@ -195,6 +664,8 @@ private:
     double staffHeight = 0.0; // (strings - 1)
     std::vector<BarMeasure> bars;
     std::vector<Item> itemBuffer;
+    std::vector<Item> graceBuffer;
+    std::vector<double> stemEnds; // scratch of emitRhythm
     double namesWidth = 0.0;
     std::vector<std::string> tuningNames;
     // Clef.
@@ -204,19 +675,13 @@ private:
     double clefRegion = 0.0;
     std::size_t primitiveCount = 0;
     bool onsetsTruncated = false;
+    bool decorationsDropped = false;
+    double lastSystemHeight = 0.0; // u
 };
 
-const char* noteName(int midi) noexcept
-{
-    static constexpr const char* kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    const int index = ((midi % 12) + 12) % 12;
-    return kNames[index];
-}
-
-double Engine::fretWidth(int fret) const
-{
-    return fm.textAdvance(std::to_string(std::clamp(fret, 0, kMaxFretDisplay))) * kFretFontSize;
-}
+// ---------------------------------------------------------------------------------------------
+// Primitive helpers
+// ---------------------------------------------------------------------------------------------
 
 void Engine::addText(SystemLayout& sys, std::string text, double x, double y, double size, TextRole role,
                      TextAlign align) const
@@ -231,19 +696,141 @@ void Engine::addText(SystemLayout& sys, std::string text, double x, double y, do
     sys.primitives.emplace_back(std::move(t));
 }
 
-int restKindFor(const Beat& beat, const Rational& barDuration) noexcept
+void Engine::addLine(SystemLayout& sys, double x1, double y1, double x2, double y2, double thickness) const
 {
-    if (beat.duration >= barDuration)
-        return 0; // a rest that fills the bar is a whole rest whatever the time signature
-    Rational threshold(1, 1);
-    for (int kind = 0; kind < smufl::kRestKindCount; ++kind)
-    {
-        if (beat.noteValue >= threshold)
-            return kind;
-        threshold = threshold / Rational(2, 1);
-    }
-    return smufl::kRestKindCount - 1;
+    thickness = std::max(thickness, 1.0 / std::max(unit, 1.0)); // never thinner than one pixel
+    sys.primitives.emplace_back(Line{px(x1), px(y1), px(x2), px(y2), px(thickness)});
 }
+
+void Engine::addRect(SystemLayout& sys, RectRole role, double x, double y, double w, double h) const
+{
+    sys.primitives.emplace_back(Rect{role, {px(x), px(y), px(w), px(h)}});
+}
+
+void Engine::addEllipse(SystemLayout& sys, double cx, double cy, double halfWidth, double halfHeight) const
+{
+    const double thickness = std::max(kCircleThickness, 1.0 / std::max(unit, 1.0)); // never thinner than one pixel
+    sys.primitives.emplace_back(
+        Ellipse{{px(cx - halfWidth), px(cy - halfHeight), px(2.0 * halfWidth), px(2.0 * halfHeight)}, px(thickness)});
+}
+
+void Engine::addGlyph(SystemLayout& sys, std::uint32_t codepoint, double x, double y, double em, std::uint16_t repeat,
+                      double step) const
+{
+    Glyph glyph;
+    glyph.codepoint = codepoint;
+    glyph.x = px(x);
+    glyph.y = px(y);
+    glyph.size = px(em);
+    glyph.repeat = repeat;
+    glyph.step = px(step);
+    sys.primitives.emplace_back(glyph);
+}
+
+Path Engine::makePath(double thickness, bool fill, double dashOn, double dashOff) const
+{
+    Path p;
+    if (!fill)
+        thickness = std::max(thickness, 1.0 / std::max(unit, 1.0)); // never thinner than one pixel
+    p.thickness = px(thickness);
+    p.fill = fill;
+    p.dashOn = px(dashOn);
+    p.dashOff = px(dashOff);
+    return p;
+}
+
+void Engine::moveTo(Path& p, double x, double y) const
+{
+    PathSegment s;
+    s.kind = PathSegmentKind::MoveTo;
+    s.x1 = px(x);
+    s.y1 = px(y);
+    p.segments.push_back(s);
+}
+
+void Engine::lineTo(Path& p, double x, double y) const
+{
+    PathSegment s;
+    s.kind = PathSegmentKind::LineTo;
+    s.x1 = px(x);
+    s.y1 = px(y);
+    p.segments.push_back(s);
+}
+
+void Engine::quadTo(Path& p, double cx, double cy, double x, double y) const
+{
+    PathSegment s;
+    s.kind = PathSegmentKind::QuadTo;
+    s.x1 = px(cx);
+    s.y1 = px(cy);
+    s.x2 = px(x);
+    s.y2 = px(y);
+    p.segments.push_back(s);
+}
+
+void Engine::closePath(Path& p) const
+{
+    PathSegment s;
+    s.kind = PathSegmentKind::Close;
+    p.segments.push_back(s);
+}
+
+void Engine::addArrowHead(SystemLayout& sys, double tipX, double tipY, bool pointsUp) const
+{
+    const double dir = pointsUp ? 1.0 : -1.0;
+    Path head = makePath(0.0, true);
+    moveTo(head, tipX, tipY);
+    lineTo(head, tipX - 0.28, tipY + dir * 0.55);
+    lineTo(head, tipX + 0.28, tipY + dir * 0.55);
+    closePath(head);
+    sys.primitives.emplace_back(std::move(head));
+}
+
+void Engine::addLabelBox(SystemLayout& sys, double centreX, double baselineY, double width, double size) const
+{
+    // Hides the staff lines behind a label that sits on them.
+    addRect(sys, RectRole::Knockout, centreX - width * 0.5 - 0.1, baselineY - size * 0.8, width + 0.2, size * 1.0);
+}
+
+double Engine::xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) const
+{
+    const auto& onsets = bar.onsets;
+    if (onsets.empty() || geom.onsetX.size() != onsets.size())
+        return geom.x0;
+    const auto after = std::upper_bound(onsets.begin(), onsets.end(), ppq,
+                                        [](double v, const Onset& onset) { return v < onset.offsetPpq; });
+    if (after == onsets.begin())
+        return geom.onsetX.front();
+    const auto left = static_cast<std::size_t>(after - onsets.begin()) - 1;
+    double rightOffset = bar.lengthPpq;
+    double rightX = geom.x1;
+    if (after != onsets.end())
+    {
+        rightOffset = after->offsetPpq;
+        rightX = geom.onsetX[left + 1];
+    }
+    const double span = rightOffset - onsets[left].offsetPpq;
+    if (!(span > 0.0))
+        return geom.onsetX[left];
+    const double t = clampd((ppq - onsets[left].offsetPpq) / span, 0.0, 1.0);
+    return geom.onsetX[left] + (rightX - geom.onsetX[left]) * t;
+}
+
+bool Engine::takeDecoration(SysCtx& ctx, std::size_t barInSystem, std::size_t cost)
+{
+    std::size_t& used = ctx.decorUsed[barInSystem];
+    if (used + cost > kMaxBarDecorationPrimitives)
+    {
+        decorationsDropped = true;
+        return false;
+    }
+    used += cost;
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Measuring
+// ---------------------------------------------------------------------------------------------
 
 bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
 {
@@ -261,9 +848,16 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
     out.repeatEndCount = master.repeatEndCount > 0 ? master.repeatEndCount : 0;
     out.timeNum = std::clamp(master.timeSig.numerator, 1, kMaxTimeSigDisplay);
     out.timeDen = std::clamp(master.timeSig.denominator, 1, kMaxTimeSigDisplay);
+    out.endingMask = master.alternateEndingsMask;
+    if (master.section)
+    {
+        out.sectionLetter = sanitizeLabel(master.section->letter);
+        out.sectionText = sanitizeLabel(master.section->text);
+    }
 
     // Collect the beats of all voices of the (first) staff.
     itemBuffer.clear();
+    graceBuffer.clear();
     const Bar* bar = nullptr;
     if (!track->staves.empty() && barIndex < track->staves.front().bars.size())
         bar = &track->staves.front().bars[barIndex];
@@ -271,18 +865,24 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
     {
         for (std::size_t v = 0; v < bar->voices.size(); ++v)
         {
-            for (const Beat& beat : bar->voices[v].beats)
+            const auto& beats = bar->voices[v].beats;
+            for (std::size_t b = 0; b < beats.size(); ++b)
             {
+                const Beat& beat = beats[b];
                 if (itemBuffer.size() >= kMaxBeatsPerBar)
                 {
                     onsetsTruncated = true; // beats are dropped: the bar is not complete
                     break;
                 }
-                if (beat.grace != GraceType::None || beat.start.isNegative())
+                if (beat.start.isNegative() || beat.start.toDouble() >= barWhole)
                     continue;
-                if (beat.start.toDouble() >= barWhole)
+                if (beat.grace != GraceType::None)
+                {
+                    if (graceBuffer.size() < kMaxBarGraceMarks)
+                        graceBuffer.push_back({&beat, static_cast<int>(v), b, &beats, 0, false});
                     continue;
-                itemBuffer.push_back({&beat, static_cast<int>(v)});
+                }
+                itemBuffer.push_back({&beat, static_cast<int>(v), b, &beats, 0, false});
             }
         }
         std::stable_sort(itemBuffer.begin(), itemBuffer.end(),
@@ -292,7 +892,7 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
     // Group them into onsets (equal start = one onset).
     auto& onsets = out.onsets;
     onsets.clear();
-    for (const Item& item : itemBuffer)
+    for (Item& item : itemBuffer)
     {
         if (onsets.empty() || !(onsets.back().start == item.beat->start))
         {
@@ -306,28 +906,19 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
             onset.offsetPpq = item.beat->start.toDouble() * 4.0;
             onsets.push_back(std::move(onset));
         }
-        Onset& onset = onsets.back();
-        for (const Note& note : item.beat->notes)
-        {
-            if (note.string < 1 || note.string > strings)
-                continue;
-            const auto pos = std::lower_bound(onset.notes.begin(), onset.notes.end(), note.string,
-                                              [](const NoteMark& m, int s) { return m.string < s; });
-            if (pos != onset.notes.end() && pos->string == note.string)
-                continue; // the same string at the same onset from another voice: draw once
-            onset.notes.insert(pos, NoteMark{note.string, std::clamp(note.fret, 0, kMaxFretDisplay)});
-        }
-        if (item.voice == 0 && item.beat->isRest && item.beat->notes.empty() && onset.restKind < 0)
-            onset.restKind = restKindFor(*item.beat, barDuration);
+        item.assigned = true;
+        item.onsetIndex = onsets.size() - 1;
     }
 
     // Every bar has an onset at 0 so that the cursor has a place to start from.
+    std::size_t shift = 0;
     if (onsets.empty() || !onsets.front().start.isZero())
     {
         Onset first;
         first.start = Rational(0, 1);
         first.offsetPpq = 0.0;
         onsets.insert(onsets.begin(), std::move(first));
+        shift = 1;
         // The cap is exact: the inserted onset takes the place of the last one.
         if (onsets.size() > kMaxLayoutOnsetsPerBar)
         {
@@ -335,27 +926,481 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
             onsetsTruncated = true;
         }
     }
+    if (shift != 0)
+        for (Item& item : itemBuffer)
+            if (item.assigned)
+            {
+                ++item.onsetIndex;
+                if (item.onsetIndex >= onsets.size())
+                    item.assigned = false; // the onset was cut by the cap
+            }
 
-    // Width of what is drawn at each onset.
-    for (Onset& onset : onsets)
-    {
-        double width = kMinElementWidth;
-        for (const NoteMark& note : onset.notes)
-            width = std::max(width, fretWidth(note.fret) + 2.0 * kKnockoutPadX);
-        if (onset.notes.empty() && onset.restKind >= 0)
-            width = std::max(width, static_cast<double>(smufl::kRestBoxes[static_cast<std::size_t>(onset.restKind)].width()));
-        onset.width = width;
-    }
+    measureNotation(barIndex, out);
     return true;
 }
 
-void Engine::finishMeasure(BarMeasure& bar)
+void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
 {
+    const MasterBar& master = score.masterBars[barIndex];
+    const Rational barDuration = master.duration();
+    auto& onsets = out.onsets;
+    const Staff* staff = track->staves.empty() ? nullptr : &track->staves.front();
+    const Bar* nextBar = (staff != nullptr && barIndex + 1 < staff->bars.size()) ? &staff->bars[barIndex + 1] : nullptr;
+
+    double overlayNeed = 0.0;
+    double circleBelow = 0.0; // how far the lowest circle or ellipse reaches below the bottom tab line, stroke included
+
+    // ---- Notes, rests, the rhythm of voice 1, texts, and the spans to the next notes ----
+    for (const Item& item : itemBuffer)
+    {
+        if (!item.assigned)
+            continue;
+        const Beat& beat = *item.beat;
+        Onset& onset = onsets[item.onsetIndex];
+
+        bool anyDrawn = false;
+        bool destLooked = false; // the destination beat is looked for once per beat, and only when needed
+        NextBeat dest;
+        std::optional<StringIndex> destIndex;
+
+        for (const Note& note : beat.notes)
+        {
+            if (note.string < 1 || note.string > strings)
+                continue;
+            const auto pos = std::lower_bound(onset.notes.begin(), onset.notes.end(), note.string,
+                                              [](const NoteMark& m, int s) { return m.string < s; });
+            if (pos != onset.notes.end() && pos->string == note.string)
+                continue; // the same string at the same onset from another voice: draw once
+            anyDrawn = true;
+
+            NoteMark mark;
+            mark.string = note.string;
+            mark.fret = std::clamp(note.fret, 0, kMaxFretDisplay);
+            if (note.tie == TieState::Destination || note.tie == TieState::Both)
+                mark.style |= FretStyle::kTieDestination;
+            if (note.effects.deadNote)
+                mark.style |= FretStyle::kDead;
+            if (note.effects.harmonic == HarmonicType::Natural)
+                mark.style |= FretStyle::kNaturalHarmonic;
+            mark.slides = static_cast<std::uint8_t>(
+                note.effects.slides &
+                (SlideFlag::kOutDown | SlideFlag::kOutUp | SlideFlag::kInFromBelow | SlideFlag::kInFromAbove));
+            const int qt = bendQuarterTonesOf(note.effects);
+            if (qt > 0)
+            {
+                mark.bendKind = static_cast<std::uint8_t>(note.effects.bendKind);
+                mark.bendQt = static_cast<std::uint8_t>(qt);
+            }
+            mark.textWidth = static_cast<float>(fretTextWidth(fretText(mark.fret, mark.style)));
+            // Half notes and longer get a circle (judged by this beat's own base note value; grace beats never
+            // get here). It always takes its room; when the budget of the bar is gone it is left out.
+            mark.circled = isFretCircled(beat.noteValue) && !isTieDestination(note.tie); // "(5)" is never circled
+            mark.voice = static_cast<std::uint16_t>(std::min(item.voice, 65535));
+            mark.inkHalf = static_cast<float>(
+                mark.circled ? circleHalfWidth(static_cast<double>(mark.textWidth)) + 0.5 * kCircleThickness
+                             : 0.5 * static_cast<double>(mark.textWidth));
+            onset.notes.insert(pos, mark);
+
+            // Per note decorations: slide in / out marks and bends.
+            if ((mark.slides & (SlideFlag::kInFromBelow | SlideFlag::kInFromAbove)) != 0)
+                ++out.decorCandidates;
+            if ((mark.slides & (SlideFlag::kOutDown | SlideFlag::kOutUp)) != 0)
+                ++out.decorCandidates;
+            if (mark.bendQt > 0)
+            {
+                const auto kind = static_cast<BendKind>(mark.bendKind);
+                out.decorCandidates += (kind == BendKind::BendRelease || kind == BendKind::PreBendRelease) ? 6 : 4;
+                overlayNeed = std::max(overlayNeed, bendReach(mark.bendQt) - (note.string - 1));
+            }
+
+            // Flags that extend over runs of onsets, and the harmonic label.
+            if (note.effects.palmMute)
+                onset.flags |= kFlagPalmMute;
+            if (note.effects.letRing)
+                onset.flags |= kFlagLetRing;
+            if (note.effects.vibrato == Vibrato::Wide)
+                onset.flags |= kFlagVibratoWide;
+            else if (note.effects.vibrato == Vibrato::Slight)
+                onset.flags |= kFlagVibratoSlight;
+            if (onset.harmonic == 0 && harmonicLabel(note.effects.harmonic)[0] != '\0')
+            {
+                onset.harmonic = static_cast<std::uint8_t>(note.effects.harmonic);
+                ++out.decorCandidates;
+            }
+
+            // Hammer-on / pull-off, slides and ties lead to the next note on the same string.
+            const bool legato = note.effects.hammerOnOrigin;
+            const SlideKind slideKind = slideKindOf(note.effects.slides);
+            const bool tieOrigin = isTieOrigin(note.tie);
+            if (!legato && slideKind == SlideKind::None && !tieOrigin)
+                continue;
+            if (!destLooked)
+            {
+                destLooked = true;
+                std::span<const Beat> nextBeats;
+                const bool hasNext = nextBar != nullptr && static_cast<std::size_t>(item.voice) < nextBar->voices.size();
+                if (hasNext)
+                    nextBeats = nextBar->voices[static_cast<std::size_t>(item.voice)].beats;
+                dest = findNextBeat(*item.voiceBeats, item.beatIndex, nextBeats, hasNext);
+                if (dest.found())
+                    destIndex.emplace(*dest.beat);
+            }
+            if (!destIndex)
+                continue;
+            const int destNote = destIndex->noteOnString(note.string);
+            if (destNote < 0)
+                continue;
+
+            NoteSpan span;
+            span.originOnset = item.onsetIndex;
+            span.string = note.string;
+            span.originFret = mark.fret;
+            span.voice = mark.voice;
+            span.destFret = std::clamp(dest.beat->notes[static_cast<std::size_t>(destNote)].fret, 0, kMaxFretDisplay);
+            span.destNextBar = dest.inNextBar;
+            span.destStart = dest.beat->start;
+
+            // At most one arc per note and destination, so that arcs and their labels never stack:
+            //  - a hammer-on / pull-off wins over everything (its arc and its letter);
+            //  - a legato slide next to it is drawn as a shift slide (the line only);
+            //  - a legato slide wins over a tie (the tie arc would lie exactly under the slide's arc);
+            //  - otherwise a tie gets its arc (and a shift slide its line).
+            // Spans stop being collected when the candidates counted so far (the marks, bends and spans of the
+            // beats up to here; the circles, texts, tempo and the rest are added after the beats) would pass the
+            // budget of the bar: that bounds the number of spans of a bar. What is collected is still checked
+            // against the whole budget when drawing (takeDecoration), and the estimate counts min(candidates, budget).
+            const auto collect = [&](SpanKind kind, bool letter)
+            {
+                const std::size_t cost = spanCost(kind, letter);
+                if (out.decorCandidates + cost > kMaxBarDecorationPrimitives)
+                {
+                    decorationsDropped = true;
+                    return;
+                }
+                span.kind = kind;
+                out.decorCandidates += cost;
+                out.spans.push_back(span);
+            };
+            if (legato)
+                collect(SpanKind::HammerPull, hammerLetterFor(span.originFret, span.destFret) != HammerLetter::None);
+            if (slideKind == SlideKind::Legato && !legato)
+                collect(SpanKind::LegatoSlide, true);
+            else if (slideKind != SlideKind::None)
+                collect(SpanKind::Slide, false);
+            if (tieOrigin && !legato && slideKind != SlideKind::Legato && tieDestinationOf(note, dest, *destIndex) >= 0)
+            {
+                // A shift slide runs on the same string between the same numbers: the tie goes above the numbers.
+                span.tieAbove = slideKind != SlideKind::None;
+                collect(SpanKind::Tie, false);
+                span.tieAbove = false;
+            }
+        }
+
+        // Rhythm of the first voice.
+        if (item.voice == 0 && onset.rhythm < 0)
+        {
+            RhythmBeat rhythm;
+            rhythm.onset = item.onsetIndex;
+            rhythm.noteValue = beat.noteValue;
+            rhythm.duration = beat.duration;
+            rhythm.dots = std::clamp(beat.dots, 0, kMaxDots);
+            rhythm.tupletNumerator = beat.tupletNumerator;
+            rhythm.tupletDenominator = beat.tupletDenominator;
+            if (!beat.isRest && anyDrawn)
+            {
+                rhythm.rest = false;
+                rhythm.stem = stemKindOf(beat.noteValue);
+                rhythm.level = beamLevelOf(beat.noteValue);
+            }
+            onset.rhythm = static_cast<int>(out.rhythm.size());
+            out.rhythm.push_back(rhythm);
+        }
+        if (item.voice == 0 && beat.isRest && beat.notes.empty() && onset.restKind < 0)
+            onset.restKind = restKindFor(beat, barDuration);
+
+        // Free text above the beat.
+        if (!beat.effects.text.empty() && onset.text < 0 && out.texts.size() < kMaxTextsPerBar)
+        {
+            std::string text = sanitizeLabel(beat.effects.text);
+            if (!text.empty())
+            {
+                onset.text = static_cast<int>(out.texts.size());
+                out.texts.push_back({item.onsetIndex, std::move(text)});
+                ++out.decorCandidates;
+            }
+        }
+    }
+
+    // ---- Tempo marks ----
+    {
+        const auto first = std::lower_bound(score.tempos.begin(), score.tempos.end(), static_cast<int>(barIndex),
+                                            [](const TempoChange& t, int bar) { return t.barIndex < bar; });
+        for (auto it = first; it != score.tempos.end() && it->barIndex == static_cast<int>(barIndex) &&
+                              out.tempos.size() < kMaxTempoMarksPerBar;
+             ++it)
+        {
+            if (!std::isfinite(it->bpmQuarter) || it->bpmQuarter < 0.5 || it->bpmQuarter > 999.5)
+                continue;
+            out.tempos.push_back({clampd(std::isfinite(it->positionRatio) ? it->positionRatio : 0.0, 0.0, 1.0),
+                                  static_cast<int>(std::lround(it->bpmQuarter))});
+            out.decorCandidates += 2;
+        }
+    }
+
+    // ---- Grace notes ----
+    for (const Item& item : graceBuffer)
+    {
+        if (out.graces.size() >= kMaxBarGraceMarks)
+            break;
+        const auto found = std::lower_bound(onsets.begin(), onsets.end(), item.beat->start,
+                                            [](const Onset& o, const Rational& s) { return o.start < s; });
+        if (found == onsets.end() || !(found->start == item.beat->start))
+            continue; // no beat to attach to (cut off)
+        const auto onsetIndex = static_cast<std::size_t>(found - onsets.begin());
+        Onset& onset = onsets[onsetIndex];
+        if (onset.graceColumns >= 4)
+            continue;
+        const int column = onset.graceColumns;
+        std::uint32_t seen = 0;
+        bool any = false;
+        for (const Note& note : item.beat->notes)
+        {
+            if (note.string < 1 || note.string > strings || (seen & (1u << note.string)) != 0)
+                continue;
+            if (out.graces.size() >= kMaxBarGraceMarks)
+                break;
+            seen |= 1u << note.string;
+            GraceMark mark;
+            mark.onset = onsetIndex;
+            mark.column = column;
+            mark.string = note.string;
+            mark.fret = std::clamp(note.fret, 0, kMaxFretDisplay);
+            mark.textWidth = static_cast<float>(textWidth(fretText(mark.fret, 0), kGraceFontSize));
+            out.graces.push_back(mark);
+            any = true;
+        }
+        if (any)
+            ++onset.graceColumns;
+    }
+    if (!out.graces.empty())
+    {
+        std::stable_sort(out.graces.begin(), out.graces.end(),
+                         [](const GraceMark& a, const GraceMark& b) { return a.onset < b.onset; });
+        for (std::size_t i = 0; i < out.graces.size();)
+        {
+            const std::size_t onsetIndex = out.graces[i].onset;
+            Onset& onset = onsets[onsetIndex];
+            onset.graceFirst = i;
+            double width = 0.0;
+            int column = -1;
+            double columnWidth = 0.0;
+            std::size_t j = i;
+            for (; j < out.graces.size() && out.graces[j].onset == onsetIndex; ++j)
+            {
+                if (out.graces[j].column != column)
+                {
+                    width += columnWidth > 0.0 ? columnWidth + kGraceColumnPad : 0.0;
+                    column = out.graces[j].column;
+                    columnWidth = 0.0;
+                }
+                columnWidth = std::max(columnWidth, static_cast<double>(out.graces[j].textWidth) + 2.0 * kKnockoutPadX);
+            }
+            width += columnWidth + kGraceColumnPad;
+            onset.graceCount = j - i;
+            onset.graceWidth = width + kGraceGap;
+            i = j;
+        }
+        out.graceMarkCount = out.graces.size();
+    }
+
+    // ---- Beams and tuplets of voice 1 ----
+    {
+        std::vector<BeamBeat> beamBeats;
+        std::vector<TupletBeat> tupletBeats;
+        beamBeats.reserve(out.rhythm.size());
+        tupletBeats.reserve(out.rhythm.size());
+        for (const RhythmBeat& r : out.rhythm)
+        {
+            beamBeats.push_back({onsets[r.onset].start, !r.rest && r.stem == StemKind::Full && r.level >= 1});
+            tupletBeats.push_back({r.noteValue, r.duration, r.tupletNumerator, r.tupletDenominator});
+        }
+        out.tuplets = groupTuplets(tupletBeats);
+        // A tuplet is never cut by a segment of the beam grid: all its beats count as starting where the
+        // first one does.
+        for (const TupletGroup& group : out.tuplets)
+            for (std::size_t k = group.first + 1; k < group.first + group.count; ++k)
+                beamBeats[k].start = beamBeats[group.first].start;
+        out.beams = groupBeams(beamBeats, BeamBoundaries::forMasterBar(master));
+        for (const BeamGroup& group : out.beams)
+            for (std::size_t k = group.first; k < group.first + group.count; ++k)
+                out.rhythm[k].beamed = true;
+    }
+
+    // ---- Circles: the circled numbers of one beat (one voice) share one shape; a chord gets an ellipse ----
+    {
+        std::vector<CircleInput> inputs;
+        for (Onset& onset : onsets)
+        {
+            const bool any = std::any_of(onset.notes.begin(), onset.notes.end(), [](const NoteMark& m) { return m.circled; });
+            if (!any)
+                continue;
+            inputs.clear();
+            for (const NoteMark& m : onset.notes)
+            {
+                CircleInput input;
+                input.voice = m.voice;
+                input.string = m.string;
+                input.circled = m.circled;
+                input.textHalfWidth = 0.5 * static_cast<double>(m.textWidth);
+                input.textHalfHeight = circleHalfHeight() - kCircleHeightPad; // the digits
+                input.singleHalfWidth = circleHalfWidth(static_cast<double>(m.textWidth));
+                input.singleHalfHeight = circleHalfHeight();
+                inputs.push_back(input);
+            }
+            const CircleGroups groups = groupCircles(inputs, {kCircleGroupCornerPad, kCircleGroupExtra});
+            onset.circles = groups.shapes;
+            for (std::size_t n = 0; n < onset.notes.size(); ++n)
+            {
+                onset.notes[n].shape = groups.shapeOfNote[n];
+                onset.notes[n].enclosedBy = groups.enclosingShapeOfNote[n];
+                if (onset.notes[n].shape >= 0)
+                    onset.notes[n].inkHalf = static_cast<float>(
+                        onset.circles[static_cast<std::size_t>(onset.notes[n].shape)].halfWidth + 0.5 * kCircleThickness);
+            }
+            out.decorCandidates += onset.circles.size(); // one decoration per shape
+            for (const CircleShape& shape : onset.circles)
+            {
+                const double halfStroke = 0.5 * kCircleThickness;
+                circleBelow = std::max(circleBelow, (shape.centreString - 1.0) + shape.halfHeight + halfStroke - staffHeight);
+                // Above the top line (the band above the staff is at least kOverlayBase high; room is kept for more).
+                overlayNeed = std::max(overlayNeed, shape.halfHeight + halfStroke - (shape.centreString - 1.0));
+            }
+        }
+    }
+
+    // ---- Widths of what is drawn at each onset ----
+    bool anyStem = false;
+    double maxStem = 0.0;
+    double restOverflow = 0.0; // how far a tall rest (128th) reaches beyond the staff, above and below
+    for (Onset& onset : onsets)
+    {
+        double left = kMinElementWidth * 0.5;
+        double right = kMinElementWidth * 0.5;
+        double numberHalf = 0.0;
+        for (const NoteMark& note : onset.notes)
+        {
+            const double half = static_cast<double>(note.inkHalf) + kKnockoutPadX;
+            numberHalf = std::max(numberHalf, half);
+            const auto room = sideRoom(note);
+            left = std::max(left, half + room.first);
+            right = std::max(right, half + room.second);
+        }
+        onset.numberHalf = numberHalf;
+        if (onset.notes.empty() && onset.restKind >= 0)
+        {
+            const smufl::GlyphBox& restBox = smufl::kRestBoxes[static_cast<std::size_t>(onset.restKind)];
+            const double half = 0.5 * static_cast<double>(restBox.width());
+            left = std::max(left, half);
+            right = std::max(right, half);
+            // The rest is centred on the staff: on a short staff a tall rest reaches beyond it.
+            restOverflow = std::max(restOverflow, 0.5 * (static_cast<double>(restBox.height()) - staffHeight) + 0.2);
+        }
+        if (onset.rhythm >= 0)
+        {
+            const RhythmBeat& r = out.rhythm[static_cast<std::size_t>(onset.rhythm)];
+            if (r.dots > 0)
+            {
+                // Dots sit right of the stem (or of the rest glyph).
+                const double base = (onset.notes.empty() ? right : 0.45) + 0.2;
+                right = std::max(right, base + 0.55 * r.dots + 0.15);
+            }
+            if (!r.rest && r.stem == StemKind::Full && r.level >= 1 && !r.beamed)
+                right = std::max(right, 0.9); // flags
+            if (!r.rest && r.stem != StemKind::None)
+            {
+                anyStem = true;
+                maxStem = std::max(maxStem, stemLengthOf(r));
+            }
+        }
+        onset.halfLeft = left;
+        onset.halfRight = right;
+    }
+
+    // ---- What the bar asks of its system ----
+    // The stems start below a circle or ellipse that reaches below the bottom line (a tied "(5)" on the lowest
+    // string, a chord to the lowest string): the gap grows so that a shape never touches a stem.
+    out.stemGap = std::max(kStemGap, circleBelow);
+    out.rhythmDepth = std::max({kBelowBase, restOverflow, circleBelow});
+    out.stemExtent = 0.0;
+    if (anyStem)
+        out.stemExtent = maxStem + kStemDotPad;
+    if (!out.tuplets.empty())
+        out.stemExtent = std::max(out.stemExtent, std::max(maxStem, 1.0) + kTupletRowDepth);
+
+    BandHeights& needs = out.needs;
+    needs.fill(0.0);
+    if (!out.sectionLetter.empty() || !out.sectionText.empty())
+    {
+        needs[static_cast<std::size_t>(AboveBand::Section)] = kRowSection;
+        out.decorCandidates += 3;
+    }
+    if (!out.tempos.empty())
+        needs[static_cast<std::size_t>(AboveBand::Tempo)] = kRowTempo;
+    if (out.endingMask != 0)
+    {
+        needs[static_cast<std::size_t>(AboveBand::Ending)] = kRowEnding;
+        out.decorCandidates += 2;
+    }
+    if (!out.texts.empty())
+        needs[static_cast<std::size_t>(AboveBand::FreeText)] = kRowText;
+    std::uint32_t allFlags = 0;
+    bool anyHarmonic = false;
+    for (const Onset& onset : onsets)
+    {
+        allFlags |= onset.flags;
+        anyHarmonic = anyHarmonic || onset.harmonic != 0;
+    }
+    if ((allFlags & kFlagLetRing) != 0)
+        needs[static_cast<std::size_t>(AboveBand::LetRing)] = kRowRun;
+    if ((allFlags & kFlagPalmMute) != 0)
+        needs[static_cast<std::size_t>(AboveBand::PalmMute)] = kRowRun;
+    if (anyHarmonic)
+        needs[static_cast<std::size_t>(AboveBand::Harmonic)] = kRowHarmonic;
+    if ((allFlags & (kFlagVibratoSlight | kFlagVibratoWide)) != 0)
+        needs[static_cast<std::size_t>(AboveBand::Vibrato)] = kRowVibrato;
+    needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max({kOverlayBase, overlayNeed, restOverflow});
+}
+
+void Engine::assignRuns()
+{
+    OnsetFlagGrid grid;
+    grid.barStart.reserve(bars.size() + 1);
+    for (const BarMeasure& bar : bars)
+    {
+        grid.barStart.push_back(grid.flags.size());
+        for (const Onset& onset : bar.onsets)
+            grid.flags.push_back(onset.flags);
+    }
+    grid.barStart.push_back(grid.flags.size());
+
+    for (int kind = 0; kind < kRunKindCount; ++kind)
+    {
+        if (cancelled())
+            return;
+        const auto runs = findFlagRuns(grid, 1u << kind);
+        for (const FlagRun& run : runs)
+            for (std::size_t b = run.first.bar; b <= run.last.bar && b < bars.size(); ++b)
+                bars[b].runs.push_back({kind, pieceOfRunInBar(run, b, bars[b].onsets.size() - 1)});
+    }
+}
+
+void Engine::finishMeasure(std::size_t barIndex)
+{
+    BarMeasure& bar = bars[barIndex];
     auto& onsets = bar.onsets;
     const std::size_t count = onsets.size();
     bar.natFlex = 0.0;
     bar.minFlex = 0.0;
-    bar.primEstimate = 0;
     for (std::size_t i = 0; i < count; ++i)
     {
         Onset& onset = onsets[i];
@@ -363,12 +1408,12 @@ void Engine::finishMeasure(BarMeasure& bar)
         double duration = 0.0; // in quarter notes
         if (i + 1 < count)
         {
-            minSpace = 0.5 * (onset.width + onsets[i + 1].width) + kOnsetPad;
+            minSpace = onset.halfRight + onsets[i + 1].halfLeft + kOnsetPad + onsets[i + 1].graceWidth;
             duration = onsets[i + 1].offsetPpq - onset.offsetPpq;
         }
         else
         {
-            minSpace = 0.5 * onset.width + kEndPad;
+            minSpace = onset.halfRight + kEndPad;
             duration = bar.lengthPpq - onset.offsetPpq;
         }
         duration = clampd(duration, 1.0 / 32.0, 16.0);
@@ -377,17 +1422,138 @@ void Engine::finishMeasure(BarMeasure& bar)
         onset.natSpace = std::max(minSpace, kQuarterSpace * relative);
         bar.natFlex += onset.natSpace;
         bar.minFlex += onset.minSpace;
-        bar.primEstimate += 1 + 2 * onset.notes.size();
     }
-    bar.primEstimate += kBarPrimitiveOverhead;
     if (bar.natFlex < kMinBarFlex && count > 0)
     {
         onsets.back().natSpace += kMinBarFlex - bar.natFlex;
         bar.natFlex = kMinBarFlex;
     }
 
+    // A tie is a side tie at the height of its string. If another number lies on that string between its two ends
+    // (a note of another voice, or a grace note), the side tie would run through it: such a tie is drawn as an arc
+    // above the numbers instead (as H/P). Decided over the whole span, so both pieces of a cut tie look alike.
+    {
+        std::optional<StringOccupancy> own;
+        std::optional<StringOccupancy> next;
+        for (NoteSpan& span : bar.spans)
+        {
+            if (span.kind != SpanKind::Tie || span.tieAbove)
+                continue;
+            const std::size_t destBar = barIndex + (span.destNextBar ? 1 : 0);
+            if (destBar >= bars.size() || span.originOnset >= onsets.size())
+                continue;
+            const auto& target = bars[destBar].onsets;
+            const auto it = std::lower_bound(target.begin(), target.end(), span.destStart,
+                                             [](const Onset& o, const Rational& s) { return o.start < s; });
+            if (it == target.end() || !(it->start == span.destStart))
+                continue;
+            const auto destOnset = static_cast<std::size_t>(it - target.begin());
+            if (!own)
+                own.emplace(bar, strings);
+            std::size_t busy = 0;
+            if (!span.destNextBar)
+            {
+                busy = own->notesIn(span.string, span.originOnset + 1, destOnset) +
+                       own->gracesIn(span.string, span.originOnset + 1, destOnset + 1);
+            }
+            else
+            {
+                busy = own->notesIn(span.string, span.originOnset + 1, onsets.size()) +
+                       own->gracesIn(span.string, span.originOnset + 1, onsets.size());
+                if (!next)
+                    next.emplace(bars[destBar], strings);
+                busy += next->notesIn(span.string, 0, destOnset) + next->gracesIn(span.string, 0, destOnset + 1);
+            }
+            span.tieAbove = busy > 0;
+        }
+    }
+
+    // Side ties: the ties of one beat (one voice) form a chord of ties. Its upper half bulges up, its lower half
+    // down (with an odd number the middle one up); the outer ones bulge more. A single tie bulges up.
+    {
+        std::vector<std::size_t> ties;
+        for (std::size_t i = 0; i < bar.spans.size(); ++i)
+            if (bar.spans[i].kind == SpanKind::Tie && !bar.spans[i].tieAbove)
+                ties.push_back(i);
+        std::sort(ties.begin(), ties.end(),
+                  [&](std::size_t a, std::size_t b)
+                  {
+                      const NoteSpan& x = bar.spans[a];
+                      const NoteSpan& y = bar.spans[b];
+                      if (x.originOnset != y.originOnset)
+                          return x.originOnset < y.originOnset;
+                      if (x.voice != y.voice)
+                          return x.voice < y.voice;
+                      if (x.string != y.string)
+                          return x.string < y.string;
+                      return a < b; // a total order, whatever the input
+                  });
+        for (std::size_t begin = 0; begin < ties.size();)
+        {
+            std::size_t end = begin + 1;
+            while (end < ties.size() && bar.spans[ties[end]].originOnset == bar.spans[ties[begin]].originOnset &&
+                   bar.spans[ties[end]].voice == bar.spans[ties[begin]].voice)
+                ++end;
+            const std::size_t n = end - begin;
+            for (std::size_t k = 0; k < n; ++k)
+            {
+                NoteSpan& tie = bar.spans[ties[begin + k]];
+                tie.tieDown = k >= (n + 1) / 2;
+                const double middle = 0.5 * static_cast<double>(n - 1);
+                tie.tieRank = n > 1 ? std::abs(static_cast<double>(k) - middle) / middle : 0.0;
+            }
+            begin = end;
+        }
+    }
+    // The arcs of the spans of this bar: lifted clear of circles and ellipses at their ends, and the room they need.
+    double spanNeed = 0.0;
+    for (NoteSpan& span : bar.spans)
+    {
+        if (!aboveArc(span))
+            continue; // a side tie, a slide: nothing above the numbers
+        double lift = span.originOnset < onsets.size() ? markLiftAt(onsets[span.originOnset], span.string) : 0.0;
+        const std::size_t destBar = barIndex + (span.destNextBar ? 1 : 0);
+        if (destBar < bars.size())
+        {
+            const auto& target = bars[destBar].onsets;
+            const auto it = std::lower_bound(target.begin(), target.end(), span.destStart,
+                                             [](const Onset& o, const Rational& s) { return o.start < s; });
+            if (it != target.end() && it->start == span.destStart)
+                lift = std::max(lift, markLiftAt(*it, span.string));
+        }
+        span.lift = lift;
+        {
+            spanNeed = std::max(spanNeed, arcReachOf(spanHasLabel(span), lift) - (span.string - 1));
+        }
+    }
+
+    // Decorations that continue from the bar before (an arc that crosses the bar line).
+    std::size_t incoming = 0;
+    double incomingNeed = 0.0;
+    if (barIndex > 0)
+        for (const NoteSpan& span : bars[barIndex - 1].spans)
+            if (span.destNextBar)
+            {
+                incoming += incomingSpanCost(span.kind);
+                if (aboveArc(span))
+                    incomingNeed = std::max(incomingNeed, arcReachOf(false, span.lift) - (span.string - 1));
+            }
+    bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] =
+        std::max({bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], incomingNeed, spanNeed});
+
+    // Upper bound of the primitives (see kMaxLayoutBarPrimitives).
+    std::size_t estimate = kMaxBarFixedPrimitives;
+    for (const Onset& onset : onsets)
+        estimate += 1 + 2 * onset.notes.size();
+    estimate += kMaxRhythmPrimitivesPerOnset * bar.rhythm.size();
+    estimate += 2 * bar.graces.size();
+    const std::size_t decorations = bar.decorCandidates + 3 * bar.runs.size() + incoming;
+    estimate += std::min(decorations, kMaxBarDecorationPrimitives);
+    bar.primEstimate = estimate;
+    bar.decorCandidates = decorations;
+
     // Decorations that take room.
-    bar.leftWidth = bar.repeatStart ? kThick + kSeparation + kThin + kDotGap + kDotWidth + kRepeatTrailPad : 0.0;
+    bar.leftWidth = bar.repeatStart ? kThick + kSeparation + kThin + kDotGap + kRepeatDotWidth + kRepeatTrailPad : 0.0;
     switch (bar.right)
     {
     case RightStyle::Normal:
@@ -397,7 +1563,7 @@ void Engine::finishMeasure(BarMeasure& bar)
         bar.rightWidth = kDoubleBarWidth;
         break;
     case RightStyle::RepeatEnd:
-        bar.rightWidth = kThick + kSeparation + kThin + kDotGap + kDotWidth + kRepeatTrailPad;
+        bar.rightWidth = kThick + kSeparation + kThin + kDotGap + kRepeatDotWidth + kRepeatTrailPad;
         break;
     case RightStyle::Final:
         bar.rightWidth = kThick + kSeparation + kThin + kFinalBarPad;
@@ -420,7 +1586,8 @@ void Engine::finishMeasure(BarMeasure& bar)
         bar.timeSigWidth = std::max(numWidth, denWidth) + kTimeSigPad;
     }
 
-    bar.fixedWidth = bar.leftWidth + bar.timeSigWidth + kLeadPad + 0.5 * onsets.front().width + bar.rightWidth;
+    bar.fixedWidth = bar.leftWidth + bar.timeSigWidth + kLeadPad + onsets.front().graceWidth + onsets.front().halfLeft +
+                     bar.rightWidth;
 }
 
 std::optional<LayoutResult> Engine::run()
@@ -499,7 +1666,15 @@ std::optional<LayoutResult> Engine::run()
             bar.right = RightStyle::Double;
         else
             bar.right = RightStyle::Normal;
-        finishMeasure(bar);
+    }
+
+    // Runs of palm mute, let ring and vibrato continue across bar lines: they need every bar measured.
+    assignRuns();
+    for (std::size_t b = 0; b < barCount; ++b)
+    {
+        if (b % kPollInterval == 0 && cancelled())
+            return std::nullopt;
+        finishMeasure(b);
     }
 
     // ---- Phase 2: break into systems ----
@@ -562,26 +1737,58 @@ std::optional<LayoutResult> Engine::run()
         const bool isFirst = s == 0;
         const bool isLast = s + 1 == plans.size() && !truncated;
         if (!emitSystem(result, plans[s].first, plans[s].count, isFirst, isLast, y, isFirst ? firstStart : laterStart,
-                        rightEdge))
+                        rightEdge, plans[s].estimate))
             return std::nullopt;
-        y += (kAboveStaff + staffHeight + kBelowStaff) + kSystemGap;
+        y += lastSystemHeight + kSystemGap;
     }
 
     result.truncated = truncated || onsetsTruncated;
+    result.decorationsDropped = decorationsDropped;
     result.totalHeight = px(y - kSystemGap + kBottomMargin);
     return result;
 }
 
 bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t count, bool isFirst, bool isLast,
-                        double yTop, double startX, double rightEdge)
+                        double yTop, double startX, double rightEdge, std::size_t estimate)
 {
     SystemLayout sys;
-    const double staffTop = yTop + kAboveStaff;
-    const double staffBottom = staffTop + staffHeight;
-    const double staffCentre = staffTop + staffHeight * 0.5;
-    const double staffLeft = isFirst ? kPageMargin + namesWidth : kPageMargin;
+    sys.primitiveEstimate = estimate;
+    SysCtx ctx;
+    ctx.sys = &sys;
+    ctx.first = first;
+    ctx.count = count;
+    ctx.yTop = yTop;
+    ctx.startX = startX;
+    ctx.rightEdge = rightEdge;
 
-    sys.bounds = {0.0f, px(yTop), static_cast<float>(settings.availableWidth), px(kAboveStaff + staffHeight + kBelowStaff)};
+    // ---- Rows above the staff and the rhythm band below: only what the bars of this system use ----
+    BandHeights needs{};
+    double below = kBelowBase;
+    double stemGap = kStemGap; // one gap for the whole system: the stems of all its bars start at the same height
+    for (std::size_t i = first; i < first + count; ++i)
+        stemGap = std::max(stemGap, bars[i].stemGap);
+    ctx.stemGap = stemGap;
+    for (std::size_t i = first; i < first + count; ++i)
+    {
+        mergeBandHeights(needs, bars[i].needs);
+        below = std::max(below, bars[i].rhythmDepth);
+        if (bars[i].stemExtent > 0.0)
+            below = std::max(below, stemGap + bars[i].stemExtent);
+    }
+    ctx.bands = stackBands(needs);
+    const double overlayHeight = ctx.bands.height[static_cast<std::size_t>(AboveBand::Overlay)];
+    ctx.staffTop = yTop + ctx.bands.total;
+    ctx.staffBottom = ctx.staffTop + staffHeight;
+    ctx.staffCentre = ctx.staffTop + staffHeight * 0.5;
+    ctx.staffLeft = isFirst ? kPageMargin + namesWidth : kPageMargin;
+    const double staffTop = ctx.staffTop;
+    const double staffBottom = ctx.staffBottom;
+    const double staffCentre = ctx.staffCentre;
+    const double staffLeft = ctx.staffLeft;
+
+    const double systemHeight = ctx.bands.total + staffHeight + below;
+    lastSystemHeight = systemHeight;
+    sys.bounds = {0.0f, px(yTop), static_cast<float>(settings.availableWidth), px(systemHeight)};
     sys.staffTop = px(staffTop);
     sys.staffBottom = px(staffBottom);
 
@@ -619,14 +1826,34 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         return onset.natSpace * stretch;
     };
 
-    // Where the last bar ends: the staff stops there (a short last system is not stretched, and a
-    // single bar that is wider than the page overflows it).
-    double systemEnd = startX;
-    for (std::size_t i = first; i < first + count; ++i)
+    // ---- Where everything is: bars and onsets ----
+    ctx.geoms.assign(count, BarGeom{});
+    ctx.decorUsed.assign(count, 0);
     {
-        systemEnd += bars[i].fixedWidth;
-        for (const Onset& onset : bars[i].onsets)
-            systemEnd += spaceOf(onset);
+        double x = startX;
+        for (std::size_t k = 0; k < count; ++k)
+        {
+            const BarMeasure& bar = bars[first + k];
+            BarGeom& g = ctx.geoms[k];
+            g.x0 = x;
+            double flex = 0.0;
+            for (const Onset& onset : bar.onsets)
+                flex += spaceOf(onset);
+            g.x1 = x + bar.fixedWidth + flex;
+
+            double ox = x + bar.leftWidth + bar.timeSigWidth + kLeadPad + bar.onsets.front().graceWidth +
+                        bar.onsets.front().halfLeft;
+            g.onsetX.reserve(bar.onsets.size());
+            for (const Onset& onset : bar.onsets)
+            {
+                g.onsetX.push_back(ox);
+                ox += spaceOf(onset);
+            }
+            x = g.x1;
+        }
+        // The staff stops at the last bar line (a short last system is not stretched, and a single bar
+        // that is wider than the page overflows it).
+        ctx.systemEnd = x;
     }
 
     auto& prims = sys.primitives;
@@ -637,7 +1864,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     for (int k = 0; k < strings; ++k)
     {
         const float ly = px(staffTop + k);
-        prims.emplace_back(Line{px(staffLeft), ly, px(systemEnd), ly, px(lineThickness)});
+        prims.emplace_back(Line{px(staffLeft), ly, px(ctx.systemEnd), ly, px(lineThickness)});
     }
     prims.emplace_back(Line{px(staffLeft + kThin * 0.5), px(staffTop), px(staffLeft + kThin * 0.5), px(staffBottom),
                             px(kThin)});
@@ -660,161 +1887,966 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
                     fontSize, TextRole::TuningName, TextAlign::Right);
     }
 
+    // ---- Rows above the staff with the symbols (first: see emitSymbolRows) ----
+    emitSymbolRows(ctx);
+
     // ---- Bars ----
-    const double fretSize = kFretFontSize;
-    const double halfDigit = fm.digitHeight * fretSize * 0.5;
-    double x = startX;
-    for (std::size_t i = first; i < first + count; ++i)
+    for (std::size_t k = 0; k < count; ++k)
     {
-        if (i % kPollInterval == 0 && cancelled())
+        if ((first + k) % kPollInterval == 0 && cancelled())
             return false;
 
-        const BarMeasure& bar = bars[i];
-        const double x0 = x;
-
-        double flex = 0.0;
-        for (const Onset& onset : bar.onsets)
-            flex += spaceOf(onset);
-        const double x1 = x0 + bar.fixedWidth + flex;
+        const BarMeasure& bar = bars[first + k];
+        const BarGeom& g = ctx.geoms[k];
 
         BarLayout layout;
         layout.masterBarIndex = bar.masterBarIndex;
         layout.lengthPpq = bar.lengthPpq;
-        layout.rect = {px(x0), px(staffTop - kRectAbove), px(x1 - x0), px(kRectAbove + staffHeight + kRectBelow)};
-        layout.endX = px(x1);
-
-        // Bar number.
-        addText(sys, std::to_string(bar.masterBarIndex + 1), x0 + 0.25, staffTop - 0.7, kBarNumberFontSize,
-                TextRole::BarNumber, TextAlign::Left);
-
-        // Left decoration: repeat start (thick, thin, dots).
-        if (bar.repeatStart)
-        {
-            prims.emplace_back(Line{px(x0 + kThick * 0.5), px(staffTop), px(x0 + kThick * 0.5), px(staffBottom), px(kThick)});
-            const double thinX = x0 + kThick + kSeparation + kThin * 0.5;
-            prims.emplace_back(Line{px(thinX), px(staffTop), px(thinX), px(staffBottom), px(kThin)});
-            for (const double offset : {-1.0, 1.0})
-            {
-                Glyph dot;
-                dot.codepoint = smufl::kRepeatDot;
-                dot.size = px(4.0 * kDotScale);
-                dot.x = px(x0 + kThick + kSeparation + kThin + kDotGap);
-                dot.y = px(staffCentre + offset);
-                prims.emplace_back(dot);
-            }
-        }
-
-        // Time signature.
-        double cursorX = x0 + bar.leftWidth;
-        if (bar.showTimeSig)
-        {
-            const double sigHeight = std::max(staffHeight, kMinSignatureStaff);
-            const double rowHeight = kTimeSigDigitHeight * sigHeight;
-            const double scale = rowHeight / 2.0;
-            const double centreX = cursorX + (bar.timeSigWidth) * 0.5;
-            const std::string rows[2] = {std::to_string(bar.timeNum), std::to_string(bar.timeDen)};
-            const double centresY[2] = {staffCentre - sigHeight * 0.25, staffCentre + sigHeight * 0.25};
-            for (int row = 0; row < 2; ++row)
-            {
-                double width = 0.0;
-                for (const char c : rows[row])
-                    width += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
-                double gx = centreX - width * 0.5;
-                for (const char c : rows[row])
-                {
-                    const int digit = c - '0';
-                    Glyph glyph;
-                    glyph.codepoint = smufl::kTimeSig0 + static_cast<std::uint32_t>(digit);
-                    glyph.size = px(4.0 * scale);
-                    glyph.x = px(gx);
-                    glyph.y = px(centresY[row]);
-                    prims.emplace_back(glyph);
-                    gx += smufl::kTimeSigBoxes[static_cast<std::size_t>(digit)].advance * scale;
-                }
-            }
-        }
-        cursorX += bar.timeSigWidth;
-
-        // Onsets: positions first, then the content.
-        double ox = cursorX + kLeadPad + 0.5 * bar.onsets.front().width;
+        layout.rect = {px(g.x0), px(staffTop - overlayHeight), px(g.x1 - g.x0),
+                       px(overlayHeight + staffHeight + below)};
+        layout.endX = px(g.x1);
         layout.beats.reserve(bar.onsets.size());
-        for (const Onset& onset : bar.onsets)
-        {
-            layout.beats.push_back({onset.offsetPpq, px(ox)});
-
-            if (!onset.notes.empty())
-            {
-                for (const NoteMark& note : onset.notes)
-                {
-                    const double width = fretWidth(note.fret) + 2.0 * kKnockoutPadX;
-                    const double height = fm.digitHeight * fretSize + 2.0 * kKnockoutPadY;
-                    const double ly = staffTop + (note.string - 1);
-                    prims.emplace_back(Rect{RectRole::Knockout,
-                                            {px(ox - width * 0.5), px(ly - height * 0.5), px(width), px(height)}});
-                }
-                for (const NoteMark& note : onset.notes)
-                    addText(sys, std::to_string(note.fret), ox, staffTop + (note.string - 1) + halfDigit, fretSize,
-                            TextRole::FretNumber, TextAlign::Centre);
-            }
-            else if (onset.restKind >= 0)
-            {
-                const auto kind = static_cast<std::size_t>(onset.restKind);
-                const smufl::GlyphBox& box = smufl::kRestBoxes[kind];
-                Glyph rest;
-                rest.codepoint = smufl::kRestCodepoints[kind];
-                rest.size = px(4.0);
-                rest.x = px(ox - static_cast<double>(box.centreX()));
-                rest.y = px(staffCentre + static_cast<double>(box.centreY()));
-                prims.emplace_back(rest);
-            }
-            ox += spaceOf(onset);
-        }
-
-        // Right decoration.
-        const double thinInside = x1 - kThin * 0.5;
-        switch (bar.right)
-        {
-        case RightStyle::Normal:
-            prims.emplace_back(Line{px(thinInside), px(staffTop), px(thinInside), px(staffBottom), px(kThin)});
-            break;
-        case RightStyle::Double:
-            prims.emplace_back(Line{px(thinInside), px(staffTop), px(thinInside), px(staffBottom), px(kThin)});
-            prims.emplace_back(Line{px(thinInside - kSeparation - kThin), px(staffTop), px(thinInside - kSeparation - kThin),
-                                    px(staffBottom), px(kThin)});
-            break;
-        case RightStyle::Final:
-            prims.emplace_back(Line{px(x1 - kThick * 0.5), px(staffTop), px(x1 - kThick * 0.5), px(staffBottom), px(kThick)});
-            prims.emplace_back(Line{px(x1 - kThick - kSeparation - kThin * 0.5), px(staffTop),
-                                    px(x1 - kThick - kSeparation - kThin * 0.5), px(staffBottom), px(kThin)});
-            break;
-        case RightStyle::RepeatEnd:
-        {
-            prims.emplace_back(Line{px(x1 - kThick * 0.5), px(staffTop), px(x1 - kThick * 0.5), px(staffBottom), px(kThick)});
-            const double thinX = x1 - kThick - kSeparation - kThin * 0.5;
-            prims.emplace_back(Line{px(thinX), px(staffTop), px(thinX), px(staffBottom), px(kThin)});
-            for (const double offset : {-1.0, 1.0})
-            {
-                Glyph dot;
-                dot.codepoint = smufl::kRepeatDot;
-                dot.size = px(4.0 * kDotScale);
-                dot.x = px(x1 - kThick - kSeparation - kThin - kDotGap - kDotWidth);
-                dot.y = px(staffCentre + offset);
-                prims.emplace_back(dot);
-            }
-            if (bar.repeatEndCount > 2)
-                addText(sys, "x" + std::to_string(bar.repeatEndCount), x1 - 0.2, staffTop - 0.7, kRepeatCountFontSize,
-                        TextRole::RepeatCount, TextAlign::Right);
-            break;
-        }
-        }
-
+        for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+            layout.beats.push_back({bar.onsets[o].offsetPpq, px(g.onsetX[o])});
         sys.bars.push_back(std::move(layout));
-        x = x1;
+
+        emitBarContent(ctx, k);
+        emitRhythm(ctx, k);
+        emitNoteMarks(ctx, k);
+    }
+    for (std::size_t k = 0; k < count; ++k)
+        emitSpans(ctx, k);
+    emitTechniqueRows(ctx);
+
+    // No line is thinner than one (logical) pixel, whatever the zoom: it would not be drawn at all.
+    for (Primitive& primitive : sys.primitives)
+    {
+        if (auto* line = std::get_if<Line>(&primitive))
+            line->thickness = std::max(line->thickness, 1.0f);
+        else if (auto* rect = std::get_if<Rect>(&primitive))
+        {
+            if (rect->role == RectRole::Fill) // beams: no thinner than one pixel either
+            {
+                rect->rect.h = std::max(rect->rect.h, 1.0f);
+                rect->rect.w = std::max(rect->rect.w, 1.0f);
+            }
+        }
+        else if (auto* path = std::get_if<Path>(&primitive))
+        {
+            if (!path->fill)
+                path->thickness = std::max(path->thickness, 1.0f);
+        }
+        else if (auto* ellipse = std::get_if<Ellipse>(&primitive))
+            ellipse->thickness = std::max(ellipse->thickness, 1.0f);
     }
 
     primitiveCount += sys.primitives.size();
     result.systems.push_back(std::move(sys));
     return true;
+}
+
+void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
+{
+    SystemLayout& sys = *ctx.sys;
+    const BarMeasure& bar = bars[ctx.first + k];
+    const BarGeom& g = ctx.geoms[k];
+    const double staffTop = ctx.staffTop;
+    const double staffBottom = ctx.staffBottom;
+    const double staffCentre = ctx.staffCentre;
+    auto& prims = sys.primitives;
+    const double x0 = g.x0;
+    const double x1 = g.x1;
+    const double fretSize = kFretFontSize;
+    const double halfDigit = fm.digitHeight * fretSize * 0.5;
+
+    // Bar number.
+    addText(sys, std::to_string(bar.masterBarIndex + 1), x0 + 0.25, staffTop - 0.7, kBarNumberFontSize,
+            TextRole::BarNumber, TextAlign::Left);
+
+    // Left decoration: repeat start (thick, thin, dots).
+    if (bar.repeatStart)
+    {
+        prims.emplace_back(Line{px(x0 + kThick * 0.5), px(staffTop), px(x0 + kThick * 0.5), px(staffBottom), px(kThick)});
+        const double thinX = x0 + kThick + kSeparation + kThin * 0.5;
+        prims.emplace_back(Line{px(thinX), px(staffTop), px(thinX), px(staffBottom), px(kThin)});
+        for (const double offset : {-1.0, 1.0})
+        {
+            Glyph dot;
+            dot.codepoint = smufl::kRepeatDot;
+            dot.size = px(4.0 * kRepeatDotScale);
+            dot.x = px(x0 + kThick + kSeparation + kThin + kDotGap);
+            dot.y = px(staffCentre + offset);
+            prims.emplace_back(dot);
+        }
+    }
+
+    // Time signature.
+    double cursorX = x0 + bar.leftWidth;
+    if (bar.showTimeSig)
+    {
+        const double sigHeight = std::max(staffHeight, kMinSignatureStaff);
+        const double rowHeight = kTimeSigDigitHeight * sigHeight;
+        const double scale = rowHeight / 2.0;
+        const double centreX = cursorX + (bar.timeSigWidth) * 0.5;
+        const std::string rows[2] = {std::to_string(bar.timeNum), std::to_string(bar.timeDen)};
+        const double centresY[2] = {staffCentre - sigHeight * 0.25, staffCentre + sigHeight * 0.25};
+        for (int row = 0; row < 2; ++row)
+        {
+            double width = 0.0;
+            for (const char c : rows[row])
+                width += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
+            double gx = centreX - width * 0.5;
+            for (const char c : rows[row])
+            {
+                const int digit = c - '0';
+                Glyph glyph;
+                glyph.codepoint = smufl::kTimeSig0 + static_cast<std::uint32_t>(digit);
+                glyph.size = px(4.0 * scale);
+                glyph.x = px(gx);
+                glyph.y = px(centresY[row]);
+                prims.emplace_back(glyph);
+                gx += smufl::kTimeSigBoxes[static_cast<std::size_t>(digit)].advance * scale;
+            }
+        }
+    }
+
+    // Onsets: fret numbers, rests, grace notes.
+    for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+    {
+        const Onset& onset = bar.onsets[o];
+        const double ox = g.onsetX[o];
+
+        if (!onset.notes.empty())
+        {
+            // All knockouts first, then the circles and the numbers: the knockout of one note must never erase
+            // the number or the circle of another string. A shape (a circle, or the ellipse of a chord) takes
+            // one decoration of the bar's budget: it is drawn whole or not at all, and then its notes are
+            // drawn plain with their plain knockouts.
+            std::array<bool, kMaxLayoutStrings> drawn{};
+            for (std::size_t c = 0; c < onset.circles.size() && c < drawn.size(); ++c)
+                drawn[c] = takeDecoration(ctx, k, 1);
+            const double plainHeight = fm.digitHeight * fretSize + 2.0 * kKnockoutPadY;
+            const double lineThickness = std::max(static_cast<double>(smufl::kStaffLineThickness), 1.0 / std::max(unit, 1.0));
+            for (const NoteMark& note : onset.notes)
+            {
+                const double ly = staffTop + (note.string - 1);
+                // The shape around the number: its own, or the ellipse of a chord that encloses it (a tie destination
+                // between the circled numbers gets the knockout row of an enclosed number as well).
+                const bool inShape = note.enclosedBy >= 0 && static_cast<std::size_t>(note.enclosedBy) < drawn.size() &&
+                                     drawn[static_cast<std::size_t>(note.enclosedBy)];
+                const CircleShape* shape = inShape ? &onset.circles[static_cast<std::size_t>(note.enclosedBy)] : nullptr;
+                if (shape != nullptr && shape->count > 1)
+                {
+                    // A chord: knock the staff line of this string out across the inside of the ellipse, so that
+                    // no line runs between the number and the edge. Strings of the ellipse without a number keep
+                    // their line.
+                    // Only about the height of the line, as wide as the inside of the ellipse is at the CENTRE of
+                    // the line, plus half the stroke (which is drawn on top): no stub of the line stays between the
+                    // knockout and the stroke, however narrow the ellipse is further up or down.
+                    const double rowHalf = kChordRowLines * lineThickness;
+                    const double half = chordRowHalfWidth(*shape, static_cast<double>(note.string) - shape->centreString, 0.0) +
+                                        0.5 * kCircleThickness;
+                    addRect(sys, RectRole::Knockout, ox - half, ly - rowHalf, 2.0 * half, 2.0 * rowHalf);
+                    continue;
+                }
+                double width = static_cast<double>(note.textWidth) + 2.0 * kKnockoutPadX;
+                double height = plainHeight;
+                if (shape != nullptr && note.shape >= 0)
+                {
+                    width = std::max(width, 2.0 * static_cast<double>(note.inkHalf) + 2.0 * kCircleKnockoutPad);
+                    height = std::max(height, 2.0 * (circleHalfHeight() + 0.5 * kCircleThickness + kCircleKnockoutPad));
+                }
+                addRect(sys, RectRole::Knockout, ox - width * 0.5, ly - height * 0.5, width, height);
+            }
+            for (std::size_t c = 0; c < onset.circles.size() && c < drawn.size(); ++c)
+                if (drawn[c])
+                {
+                    const CircleShape& shape = onset.circles[c];
+                    addEllipse(sys, ox, staffTop + (shape.centreString - 1.0), shape.halfWidth, shape.halfHeight);
+                }
+            for (const NoteMark& note : onset.notes)
+                addText(sys, fretText(note.fret, note.style), ox, staffTop + (note.string - 1) + halfDigit, fretSize,
+                        TextRole::FretNumber, TextAlign::Centre);
+        }
+        else if (onset.restKind >= 0)
+        {
+            const auto kind = static_cast<std::size_t>(onset.restKind);
+            const smufl::GlyphBox& box = smufl::kRestBoxes[kind];
+            Glyph rest;
+            rest.codepoint = smufl::kRestCodepoints[kind];
+            rest.size = px(4.0);
+            rest.x = px(ox - static_cast<double>(box.centreX()));
+            rest.y = px(staffCentre + static_cast<double>(box.centreY()));
+            prims.emplace_back(rest);
+
+            // Dots of a dotted rest.
+            if (onset.rhythm >= 0)
+            {
+                const RhythmBeat& r = bar.rhythm[static_cast<std::size_t>(onset.rhythm)];
+                const double half = 0.5 * static_cast<double>(box.width());
+                for (int d = 0; d < r.dots; ++d)
+                    addGlyph(sys, smufl::kAugmentationDot, ox + half + 0.35 + 0.5 * d - 0.2, staffCentre - 0.5, 4.0 * kDotScale);
+            }
+        }
+
+        // Grace notes: small numbers left of the main notes, last one nearest, no stems.
+        if (onset.graceCount > 0)
+        {
+            std::array<double, 4> columnWidth{};
+            for (std::size_t m = onset.graceFirst; m < onset.graceFirst + onset.graceCount; ++m)
+            {
+                const GraceMark& mark = bar.graces[m];
+                const auto c = static_cast<std::size_t>(std::min(mark.column, 3));
+                columnWidth[c] = std::max(columnWidth[c], static_cast<double>(mark.textWidth) + 2.0 * kKnockoutPadX);
+            }
+            double edge = ox - std::max(onset.numberHalf, 0.3); // touches the knockout of the main number
+            const double graceHalfDigit = fm.digitHeight * kGraceFontSize * 0.5;
+            for (int c = onset.graceColumns - 1; c >= 0; --c)
+            {
+                const double width = columnWidth[static_cast<std::size_t>(c)];
+                if (width <= 0.0)
+                    continue;
+                const double centre = edge - width * 0.5;
+                for (std::size_t m = onset.graceFirst; m < onset.graceFirst + onset.graceCount; ++m)
+                {
+                    const GraceMark& mark = bar.graces[m];
+                    if (mark.column != c)
+                        continue;
+                    const double height = fm.digitHeight * kGraceFontSize + 2.0 * kKnockoutPadY;
+                    const double ly = staffTop + (mark.string - 1);
+                    addRect(sys, RectRole::Knockout, centre - width * 0.5, ly - height * 0.5, width, height);
+                    addText(sys, fretText(mark.fret, 0), centre, ly + graceHalfDigit, kGraceFontSize, TextRole::GraceFret,
+                            TextAlign::Centre);
+                }
+                edge -= width + kGraceColumnPad;
+            }
+        }
+    }
+
+    // Right decoration.
+    const double thinInside = x1 - kThin * 0.5;
+    switch (bar.right)
+    {
+    case RightStyle::Normal:
+        prims.emplace_back(Line{px(thinInside), px(staffTop), px(thinInside), px(staffBottom), px(kThin)});
+        break;
+    case RightStyle::Double:
+        prims.emplace_back(Line{px(thinInside), px(staffTop), px(thinInside), px(staffBottom), px(kThin)});
+        prims.emplace_back(Line{px(thinInside - kSeparation - kThin), px(staffTop), px(thinInside - kSeparation - kThin),
+                                px(staffBottom), px(kThin)});
+        break;
+    case RightStyle::Final:
+        prims.emplace_back(Line{px(x1 - kThick * 0.5), px(staffTop), px(x1 - kThick * 0.5), px(staffBottom), px(kThick)});
+        prims.emplace_back(Line{px(x1 - kThick - kSeparation - kThin * 0.5), px(staffTop),
+                                px(x1 - kThick - kSeparation - kThin * 0.5), px(staffBottom), px(kThin)});
+        break;
+    case RightStyle::RepeatEnd:
+    {
+        prims.emplace_back(Line{px(x1 - kThick * 0.5), px(staffTop), px(x1 - kThick * 0.5), px(staffBottom), px(kThick)});
+        const double thinX = x1 - kThick - kSeparation - kThin * 0.5;
+        prims.emplace_back(Line{px(thinX), px(staffTop), px(thinX), px(staffBottom), px(kThin)});
+        for (const double offset : {-1.0, 1.0})
+        {
+            Glyph dot;
+            dot.codepoint = smufl::kRepeatDot;
+            dot.size = px(4.0 * kRepeatDotScale);
+            dot.x = px(x1 - kThick - kSeparation - kThin - kDotGap - kRepeatDotWidth);
+            dot.y = px(staffCentre + offset);
+            prims.emplace_back(dot);
+        }
+        if (bar.repeatEndCount > 2)
+            addText(sys, "x" + std::to_string(bar.repeatEndCount), x1 - 0.2, staffTop - 0.7, kRepeatCountFontSize,
+                    TextRole::RepeatCount, TextAlign::Right);
+        break;
+    }
+    }
+}
+
+void Engine::emitRhythm(SysCtx& ctx, std::size_t k)
+{
+    SystemLayout& sys = *ctx.sys;
+    const BarMeasure& bar = bars[ctx.first + k];
+    const BarGeom& g = ctx.geoms[k];
+    const auto& rhythm = bar.rhythm;
+    if (rhythm.empty())
+        return;
+
+    const double stemTop = ctx.staffBottom + ctx.stemGap;
+    const double stemThickness = std::max(kStemThickness, 1.0 / std::max(unit, 1.0));
+    stemEnds.assign(rhythm.size(), stemTop + 0.3);
+
+    const auto beatX = [&](std::size_t r) { return g.onsetX[rhythm[r].onset]; };
+
+    // Stems, flags and dots.
+    for (std::size_t r = 0; r < rhythm.size(); ++r)
+    {
+        const RhythmBeat& beat = rhythm[r];
+        if (beat.rest)
+            continue; // the dots of a rest are drawn with the rest
+        const double x = beatX(r);
+        if (beat.stem == StemKind::None)
+        {
+            for (int d = 0; d < beat.dots; ++d)
+                addGlyph(sys, smufl::kAugmentationDot, x + 0.55 + 0.5 * d - 0.2, stemTop + 0.15, 4.0 * kDotScale);
+            continue;
+        }
+        const double end = stemTop + stemLengthOf(beat);
+        stemEnds[r] = end;
+        addLine(sys, x, stemTop, x, end, stemThickness);
+        for (int d = 0; d < beat.dots; ++d)
+            addGlyph(sys, smufl::kAugmentationDot, x + 0.55 + 0.5 * d - 0.2, end + 0.45, 4.0 * kDotScale);
+        if (!beat.beamed && beat.stem == StemKind::Full && beat.level >= 1)
+        {
+            const auto kind = static_cast<std::size_t>(std::min(beat.level, smufl::kFlagKindCount) - 1);
+            addGlyph(sys, smufl::kFlagCodepoints[kind], x - stemThickness * 0.5,
+                     end + static_cast<double>(smufl::kFlagStemDownAnchorY[kind]) * kFlagScale, 4.0 * kFlagScale);
+        }
+    }
+
+    // Beams: the primary beam covers the group; the secondary beams cover runs of the shorter notes, and
+    // a note that is alone at its level gets a stub (to the right at the start of the group, otherwise
+    // to the left).
+    for (const BeamGroup& group : bar.beams)
+    {
+        const std::size_t last = group.first + group.count - 1;
+        int maxLevel = 1;
+        for (std::size_t m = group.first; m <= last; ++m)
+            maxLevel = std::max(maxLevel, rhythm[m].level);
+        const double bottom = stemEnds[group.first];
+        for (int level = 1; level <= maxLevel; ++level)
+        {
+            const double top = bottom - kBeamThickness - (level - 1) * (kBeamThickness + kBeamGap);
+            std::size_t m = group.first;
+            while (m <= last)
+            {
+                if (rhythm[m].level < level)
+                {
+                    ++m;
+                    continue;
+                }
+                std::size_t runEnd = m;
+                while (runEnd + 1 <= last && rhythm[runEnd + 1].level >= level)
+                    ++runEnd;
+                if (runEnd > m)
+                {
+                    addRect(sys, RectRole::Fill, beatX(m) - stemThickness * 0.5, top,
+                            beatX(runEnd) - beatX(m) + stemThickness, kBeamThickness);
+                }
+                else
+                {
+                    const bool toRight = m == group.first;
+                    const double neighbour = toRight ? beatX(m + 1) : beatX(m - 1);
+                    const double length = std::min(kStubLength, 0.5 * std::abs(neighbour - beatX(m)));
+                    const double x = beatX(m);
+                    if (toRight)
+                        addRect(sys, RectRole::Fill, x - stemThickness * 0.5, top, length + stemThickness * 0.5, kBeamThickness);
+                    else
+                        addRect(sys, RectRole::Fill, x - length, top, length + stemThickness * 0.5, kBeamThickness);
+                }
+                m = runEnd + 1;
+            }
+        }
+    }
+
+    // Tuplets: the number under the stems, with a bracket unless one beam covers exactly the group.
+    for (const TupletGroup& group : bar.tuplets)
+    {
+        const std::size_t last = group.first + group.count - 1;
+        const double xFirst = beatX(group.first);
+        const double xLast = beatX(last);
+        double maxEnd = stemTop + 0.3;
+        for (std::size_t m = group.first; m <= last; ++m)
+            maxEnd = std::max(maxEnd, stemEnds[m]);
+        const double baseline = maxEnd + kTupletNumberOffset;
+
+        const std::string digits = std::to_string(group.numerator);
+        double width = 0.0;
+        for (const char c : digits)
+            width += smufl::kTupletDigitBoxes[static_cast<std::size_t>(c - '0')].advance * kTupletScale;
+        const double centre = 0.5 * (xFirst + xLast);
+        double gx = centre - 0.5 * width;
+        for (const char c : digits)
+        {
+            const auto digit = static_cast<std::size_t>(c - '0');
+            addGlyph(sys, smufl::kTuplet0 + static_cast<std::uint32_t>(digit), gx, baseline, 4.0 * kTupletScale);
+            gx += smufl::kTupletDigitBoxes[digit].advance * kTupletScale;
+        }
+
+        if (!tupletCoveredByBeam(group, bar.beams))
+        {
+            const double yLine = baseline - 0.47;
+            const double left = xFirst - 0.25;
+            const double right = xLast + 0.25;
+            const double gap = 0.5 * width + 0.25;
+            if (centre - gap > left && centre + gap < right)
+            {
+                addLine(sys, left, yLine - 0.45, left, yLine, kLineThickness);
+                addLine(sys, left, yLine, centre - gap, yLine, kLineThickness);
+                addLine(sys, centre + gap, yLine, right, yLine, kLineThickness);
+                addLine(sys, right, yLine - 0.45, right, yLine, kLineThickness);
+            }
+        }
+    }
+}
+
+void Engine::emitNoteMarks(SysCtx& ctx, std::size_t k)
+{
+    SystemLayout& sys = *ctx.sys;
+    const BarMeasure& bar = bars[ctx.first + k];
+    const BarGeom& g = ctx.geoms[k];
+
+    for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+    {
+        const Onset& onset = bar.onsets[o];
+        const double ox = g.onsetX[o];
+        for (const NoteMark& note : onset.notes)
+        {
+            const bool slideIn = (note.slides & (SlideFlag::kInFromBelow | SlideFlag::kInFromAbove)) != 0;
+            const bool slideOut = (note.slides & (SlideFlag::kOutDown | SlideFlag::kOutUp)) != 0;
+            if (!slideIn && !slideOut && note.bendQt == 0)
+                continue;
+
+            const double y = ctx.staffTop + (note.string - 1);
+            const double hw = static_cast<double>(note.inkHalf);
+
+            // Slides into and out of the note: a short diagonal before / after the number.
+            if (slideIn && takeDecoration(ctx, k, 1))
+            {
+                if ((note.slides & SlideFlag::kInFromBelow) != 0)
+                    addLine(sys, ox - hw - 1.0, y + 0.5, ox - hw - 0.08, y - 0.25, kLineThickness);
+                else
+                    addLine(sys, ox - hw - 1.0, y - 0.5, ox - hw - 0.08, y + 0.25, kLineThickness);
+            }
+            if (slideOut && takeDecoration(ctx, k, 1))
+            {
+                if ((note.slides & SlideFlag::kOutDown) != 0)
+                    addLine(sys, ox + hw + 0.08, y - 0.25, ox + hw + 1.0, y + 0.5, kLineThickness);
+                else
+                    addLine(sys, ox + hw + 0.08, y + 0.25, ox + hw + 1.0, y - 0.5, kLineThickness);
+            }
+
+            if (note.bendQt == 0)
+                continue;
+
+            // Bends: arrows with the amount above them (a simplification of the real curve).
+            const auto kind = static_cast<BendKind>(note.bendKind);
+            const bool release = kind == BendKind::BendRelease || kind == BendKind::PreBendRelease;
+            if (!takeDecoration(ctx, k, release ? 6 : 4))
+                continue;
+
+            const double height = bendHeight(note.bendQt);
+            const std::string label = bendLabel(note.bendQt);
+            double labelX = 0.0;
+            double labelY = 0.0;
+            if (kind == BendKind::Bend || kind == BendKind::BendRelease || kind == BendKind::Custom)
+            {
+                const double p0x = ox + hw + 0.12;
+                const double p0y = y - 0.1;
+                const double tx = p0x + 0.9;
+                const double ty = p0y - height;
+                Path shaft = makePath(kLineThickness, false);
+                moveTo(shaft, p0x, p0y);
+                quadTo(shaft, tx, p0y, tx, ty + 0.55);
+                sys.primitives.emplace_back(std::move(shaft));
+                addArrowHead(sys, tx, ty, true);
+                labelX = tx;
+                labelY = ty - 0.15;
+                if (kind == BendKind::BendRelease)
+                {
+                    Path back = makePath(kLineThickness, false);
+                    moveTo(back, tx + 0.15, ty + 0.75);
+                    quadTo(back, tx + 1.0, ty + 0.75, tx + 1.0, p0y - 0.6);
+                    sys.primitives.emplace_back(std::move(back));
+                    addArrowHead(sys, tx + 1.0, p0y - 0.05, false);
+                }
+            }
+            else
+            {
+                const double ax = ox - hw - 0.55;
+                const double ty = y - height;
+                Path shaft = makePath(kLineThickness, false);
+                moveTo(shaft, ax, y - 0.05);
+                lineTo(shaft, ax, ty + 0.55);
+                sys.primitives.emplace_back(std::move(shaft));
+                addArrowHead(sys, ax, ty, true);
+                labelX = ax;
+                labelY = ty - 0.15;
+                if (kind == BendKind::PreBendRelease)
+                {
+                    const double ex = ox + hw + 0.9;
+                    Path back = makePath(kLineThickness, false);
+                    moveTo(back, ax + 0.2, ty + 0.9);
+                    quadTo(back, ex, ty + 0.9, ex, y - 0.6);
+                    sys.primitives.emplace_back(std::move(back));
+                    addArrowHead(sys, ex, y - 0.05, false);
+                }
+            }
+            addLabelBox(sys, labelX, labelY, textWidth(label, kLabelFontSize), kLabelFontSize);
+            addText(sys, label, labelX, labelY, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
+        }
+    }
+}
+
+void Engine::emitSpans(SysCtx& ctx, std::size_t k)
+{
+    SystemLayout& sys = *ctx.sys;
+    const BarMeasure& bar = bars[ctx.first + k];
+    const BarGeom& g = ctx.geoms[k];
+
+    // Half the width of the fret text of a string at an onset.
+    const auto halfWidthOf = [](const Onset& onset, int string)
+    {
+        const auto pos = std::lower_bound(onset.notes.begin(), onset.notes.end(), string,
+                                          [](const NoteMark& m, int s) { return m.string < s; });
+        return (pos != onset.notes.end() && pos->string == string) ? static_cast<double>(pos->inkHalf) : 0.4;
+    };
+    const auto findOnset = [](const BarMeasure& target, const Rational& start) -> std::optional<std::size_t>
+    {
+        const auto it = std::lower_bound(target.onsets.begin(), target.onsets.end(), start,
+                                         [](const Onset& o, const Rational& s) { return o.start < s; });
+        if (it == target.onsets.end() || !(it->start == start))
+            return std::nullopt;
+        return static_cast<std::size_t>(it - target.onsets.begin());
+    };
+
+    // The label of a span ("H", "P", "sl."): above the middle of its arc. Empty = none (same fret, tie).
+    const auto labelOf = [](const NoteSpan& span) -> std::string
+    {
+        if (span.kind == SpanKind::LegatoSlide)
+            return kLegatoSlideLabel;
+        if (span.kind == SpanKind::HammerPull)
+        {
+            const HammerLetter letter = hammerLetterFor(span.originFret, span.destFret);
+            if (letter != HammerLetter::None)
+                return letter == HammerLetter::H ? "H" : "P";
+        }
+        return {};
+    };
+
+    // A crescent shaped arc from xa to xb over the number at line y (lifted when it starts at a circle).
+    const auto drawArc = [&](double xa, double xb, double y, double lift, const std::string& label)
+    {
+        const double baseY = y - kArcBase - lift;
+        const double h = arcBulge(xb - xa);
+        const double mid = 0.5 * (xa + xb);
+        Path arc = makePath(0.0, true);
+        moveTo(arc, xa, baseY);
+        quadTo(arc, mid, baseY - 2.0 * h, xb, baseY);
+        quadTo(arc, mid, baseY - 2.0 * (h - 0.18), xa, baseY);
+        closePath(arc);
+        sys.primitives.emplace_back(std::move(arc));
+        if (!label.empty())
+        {
+            const double baseline = baseY - h - 0.2;
+            addLabelBox(sys, mid, baseline, textWidth(label, kLabelFontSize), kLabelFontSize);
+            addText(sys, label, mid, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
+        }
+    };
+    const auto drawSlide = [&](double xa, double xb, double y, int fromFret, int toFret)
+    {
+        double ya = y;
+        double yb = y;
+        if (toFret > fromFret)
+        {
+            ya = y + 0.3;
+            yb = y - 0.3;
+        }
+        else if (toFret < fromFret)
+        {
+            ya = y - 0.3;
+            yb = y + 0.3;
+        }
+        addLine(sys, xa, ya, xb, yb, kLineThickness);
+    };
+    // A side tie: a shallow crescent at the height of the string from xa to xb, up or down.
+    const auto drawTie = [&](double xa, double xb, double y, const NoteSpan& span)
+    {
+        const double length = xb - xa;
+        const double bulge = clampd(0.22 + 0.03 * length, kTieBulgeMin, kTieBulgeMax - kTieOuterExtra) + kTieOuterExtra * span.tieRank;
+        const double sign = span.tieDown ? 1.0 : -1.0; // y grows downwards
+        const double mid = 0.5 * (xa + xb);
+        Path arc = makePath(0.0, true);
+        moveTo(arc, xa, y);
+        quadTo(arc, mid, y + sign * 2.0 * bulge, xb, y);
+        quadTo(arc, mid, y + sign * 2.0 * (bulge - kTieThickness), xa, y);
+        closePath(arc);
+        sys.primitives.emplace_back(std::move(arc));
+    };
+    // The ink of the number of a string at its line, to either side: half its text, or the edge of the circle or ellipse
+    // around it at that height (also for a tie destination inside the ellipse of a chord).
+    const auto inkRightAt = [](const Onset& onset, int string)
+    {
+        const auto pos = std::lower_bound(onset.notes.begin(), onset.notes.end(), string,
+                                          [](const NoteMark& m, int s) { return m.string < s; });
+        if (pos == onset.notes.end() || pos->string != string)
+            return 0.4;
+        if (pos->enclosedBy >= 0 && static_cast<std::size_t>(pos->enclosedBy) < onset.circles.size())
+        {
+            const CircleShape& shape = onset.circles[static_cast<std::size_t>(pos->enclosedBy)];
+            if (shape.count > 1)
+                return chordRowHalfWidth(shape, static_cast<double>(string) - shape.centreString, 0.0) + 0.5 * kCircleThickness;
+        }
+        return static_cast<double>(pos->inkHalf);
+    };
+
+    for (const NoteSpan& span : bar.spans)
+    {
+        if (span.originOnset >= g.onsetX.size())
+            continue;
+        const double ox = g.onsetX[span.originOnset];
+        const double y = ctx.staffTop + (span.string - 1);
+        const double originHalf = halfWidthOf(bar.onsets[span.originOnset], span.string);
+        const std::string label = labelOf(span);
+        const std::size_t cost = spanCost(span.kind, !label.empty() && span.kind == SpanKind::HammerPull);
+
+        const std::size_t destBar = k + (span.destNextBar ? 1 : 0);
+        if (destBar < ctx.count)
+        {
+            // The destination is in this system: draw the whole span, across bar lines.
+            const auto destOnset = findOnset(bars[ctx.first + destBar], span.destStart);
+            if (!destOnset)
+                continue;
+            const double dx = ctx.geoms[destBar].onsetX[*destOnset];
+            const double destHalf = halfWidthOf(bars[ctx.first + destBar].onsets[*destOnset], span.string);
+            if (!takeDecoration(ctx, k, cost))
+                continue;
+            if (aboveArc(span) && dx - ox > 0.4)
+                drawArc(ox, dx, y, span.lift, label);
+            if (span.kind == SpanKind::Tie && !span.tieAbove)
+            {
+                const double xa = ox + inkRightAt(bar.onsets[span.originOnset], span.string) + kTieGap;
+                const double xb = dx - inkRightAt(bars[ctx.first + destBar].onsets[*destOnset], span.string) - kTieGap;
+                if (xb - xa > 0.4)
+                    drawTie(xa, xb, y, span);
+            }
+            if (hasSlideLine(span.kind))
+            {
+                const double xa = ox + originHalf + 0.15;
+                const double xb = dx - destHalf - 0.15;
+                if (xb - xa > 0.3)
+                    drawSlide(xa, xb, y, span.originFret, span.destFret);
+            }
+        }
+        else if (span.destNextBar && ctx.first + destBar < bars.size())
+        {
+            // The destination is in a later system: draw up to the right edge of this one. The label stays on
+            // this side (the part that starts the span), as the letter of a hammer-on does.
+            if (!takeDecoration(ctx, k, cost))
+                continue;
+            if (aboveArc(span))
+            {
+                const double xb = ctx.systemEnd - 0.2;
+                if (xb - ox > 0.4)
+                    drawArc(ox, xb, y, span.lift, label);
+            }
+            if (span.kind == SpanKind::Tie && !span.tieAbove)
+            {
+                const double xa = ox + inkRightAt(bar.onsets[span.originOnset], span.string) + kTieGap;
+                const double xb = ctx.systemEnd - 0.2;
+                if (xb - xa > 0.4)
+                    drawTie(xa, xb, y, span);
+            }
+            if (hasSlideLine(span.kind))
+            {
+                const double xa = ox + originHalf + 0.15;
+                const double xb = std::min(ctx.systemEnd - 0.2, xa + 1.6);
+                if (xb - xa > 0.3)
+                    drawSlide(xa, xb, y, span.originFret, span.destFret);
+            }
+        }
+    }
+
+    // The ends of spans that began in the system before (no label: it is on the other side).
+    if (k == 0 && ctx.first > 0)
+    {
+        for (const NoteSpan& span : bars[ctx.first - 1].spans)
+        {
+            if (!span.destNextBar)
+                continue;
+            const auto destOnset = findOnset(bar, span.destStart);
+            if (!destOnset)
+                continue;
+            const double dx = g.onsetX[*destOnset];
+            const double destHalf = halfWidthOf(bar.onsets[*destOnset], span.string);
+            const double y = ctx.staffTop + (span.string - 1);
+            if (!takeDecoration(ctx, 0, incomingSpanCost(span.kind)))
+                continue;
+            if (aboveArc(span))
+            {
+                const double xa = g.x0 + 0.1;
+                if (dx - xa > 0.4)
+                    drawArc(xa, dx, y, span.lift, {});
+            }
+            if (span.kind == SpanKind::Tie && !span.tieAbove)
+            {
+                const double xa = g.x0 + 0.1;
+                const double xb = dx - inkRightAt(bar.onsets[*destOnset], span.string) - kTieGap;
+                if (xb - xa > 0.4)
+                    drawTie(xa, xb, y, span);
+            }
+            if (hasSlideLine(span.kind))
+            {
+                const double xb = dx - destHalf - 0.15;
+                const double xa = std::max(xb - 1.6, g.x0 + 0.1);
+                if (xb - xa > 0.3)
+                    drawSlide(xa, xb, y, span.originFret, span.destFret);
+            }
+        }
+    }
+}
+
+/**
+ * The rows with the symbols of the score: section names, tempo marks, alternate endings and the text of
+ * the beats. They are emitted BEFORE the decorations of the notes, so that the budget of decorations of a bar
+ * (kMaxBarDecorationPrimitives) cannot be used up by arcs and bends first and leave these rows empty.
+ */
+void Engine::emitSymbolRows(SysCtx& ctx)
+{
+    SystemLayout& sys = *ctx.sys;
+    const auto band = [&](AboveBand b) { return static_cast<std::size_t>(b); };
+    const auto rowTop = [&](AboveBand b) { return ctx.yTop + ctx.bands.top[band(b)]; };
+    const auto rowBottom = [&](AboveBand b) { return rowTop(b) + ctx.bands.height[band(b)]; };
+
+    // ---- Section names: a box with the letter and the text at the start of the bar ----
+    if (ctx.bands.height[band(AboveBand::Section)] > 0.0)
+    {
+        for (std::size_t k = 0; k < ctx.count; ++k)
+        {
+            const BarMeasure& bar = bars[ctx.first + k];
+            if (bar.sectionLetter.empty() && bar.sectionText.empty())
+                continue;
+            if (!takeDecoration(ctx, k, 3))
+                continue;
+
+            const double x = ctx.geoms[k].x0 + 0.1;
+            // Until the next section name, or the right edge.
+            double limit = ctx.rightEdge;
+            for (std::size_t n = k + 1; n < ctx.count; ++n)
+                if (!bars[ctx.first + n].sectionLetter.empty() || !bars[ctx.first + n].sectionText.empty())
+                {
+                    limit = ctx.geoms[n].x0;
+                    break;
+                }
+            const double maxWidth = std::max(0.0, limit - x - 0.3);
+            constexpr double kPad = 0.35;
+            // The letter and the text are both fitted (in the measure of the bold face for the letter), so
+            // the box, which is made from the measured widths, always encloses what is drawn.
+            const double inner = std::max(0.0, maxWidth - 2.0 * kPad);
+            const std::string letter =
+                fitText(bar.sectionLetter, std::min(inner, 0.5 * inner) / kBoldWidthFactor, kSectionFontSize, fm);
+            const double letterWidth = textWidth(letter, kSectionFontSize, true);
+            const double gap = (!letter.empty() && !bar.sectionText.empty()) ? 0.5 : 0.0;
+            const std::string text = fitText(bar.sectionText, inner - letterWidth - gap, kSectionFontSize, fm);
+            if (letter.empty() && text.empty())
+                continue;
+            const double textW = textWidth(text, kSectionFontSize);
+            const double total = 2.0 * kPad + letterWidth + (text.empty() ? 0.0 : gap) + textW;
+
+            const double top = rowTop(AboveBand::Section);
+            Path box = makePath(kLineThickness, false);
+            moveTo(box, x, top + 0.15);
+            lineTo(box, x + total, top + 0.15);
+            lineTo(box, x + total, top + 1.65);
+            lineTo(box, x, top + 1.65);
+            closePath(box);
+            sys.primitives.emplace_back(std::move(box));
+            if (!letter.empty())
+                addText(sys, letter, x + kPad, top + 1.2, kSectionFontSize, TextRole::SectionLetter, TextAlign::Left);
+            if (!text.empty())
+                addText(sys, text, x + kPad + letterWidth + gap, top + 1.2, kSectionFontSize, TextRole::SectionText,
+                        TextAlign::Left);
+        }
+    }
+
+    // ---- Tempo marks: a quarter note and the value, at the position of the change ----
+    if (ctx.bands.height[band(AboveBand::Tempo)] > 0.0)
+    {
+        constexpr double kNoteScale = 0.45;
+        double nextFree = -1.0e9; // x from which the next mark may start (marks never overlap)
+        for (std::size_t k = 0; k < ctx.count; ++k)
+        {
+            const BarMeasure& bar = bars[ctx.first + k];
+            for (const TempoMark& mark : bar.tempos)
+            {
+                const std::string value = "= " + std::to_string(mark.bpm);
+                const double noteAdvance = static_cast<double>(smufl::kMetNoteQuarterUpBox.advance) * kNoteScale;
+                const double markWidth = noteAdvance + 0.2 + textWidth(value, kTempoFontSize);
+                // At the position of the change. A mark that would overlap the one before it moves right of it;
+                // one that would then leave the page moves left to stay inside, and when it would overlap the
+                // one before it there too, it is not drawn (a fixed rule: the first mark of a crowd wins).
+                double x = std::max(xAtPpq(bar, ctx.geoms[k], mark.ratio * bar.lengthPpq), nextFree);
+                if (x + markWidth > ctx.rightEdge)
+                {
+                    x = ctx.rightEdge - markWidth;
+                    if (x < nextFree || x < ctx.geoms[k].x0)
+                        continue;
+                }
+                if (!takeDecoration(ctx, k, 2))
+                    continue;
+                nextFree = x + markWidth + 0.4;
+                const double baseline = rowBottom(AboveBand::Tempo) - 0.4;
+                addGlyph(sys, smufl::kMetNoteQuarterUp, x, baseline, 4.0 * kNoteScale);
+                addText(sys, value, x + noteAdvance + 0.2, baseline + 0.4, kTempoFontSize, TextRole::TempoValue,
+                        TextAlign::Left);
+            }
+        }
+    }
+
+    // ---- Alternate endings: one bracket over bars that share the same ending ----
+    if (ctx.bands.height[band(AboveBand::Ending)] > 0.0)
+    {
+        for (std::size_t k = 0; k < ctx.count;)
+        {
+            const std::uint32_t mask = bars[ctx.first + k].endingMask;
+            if (mask == 0)
+            {
+                ++k;
+                continue;
+            }
+            std::size_t e = k;
+            while (e + 1 < ctx.count && bars[ctx.first + e + 1].endingMask == mask)
+                ++e;
+            const bool startsHere = k > 0 || ctx.first == 0 || bars[ctx.first - 1].endingMask != mask;
+            const bool endsHere = e + 1 < ctx.count || ctx.first + e + 1 >= bars.size() ||
+                                  bars[ctx.first + e + 1].endingMask != mask;
+            if (takeDecoration(ctx, k, 2))
+            {
+                const double xl = ctx.geoms[k].x0 + 0.15;
+                const double xr = ctx.geoms[e].x1 - 0.15;
+                const double top = rowTop(AboveBand::Ending);
+                const double yLine = top + 0.35;
+                const double yHook = top + 1.35;
+                Path bracket = makePath(kLineThickness, false);
+                if (startsHere)
+                {
+                    moveTo(bracket, xl, yHook);
+                    lineTo(bracket, xl, yLine);
+                }
+                else
+                {
+                    moveTo(bracket, xl, yLine);
+                }
+                lineTo(bracket, xr, yLine);
+                if (endsHere)
+                    lineTo(bracket, xr, yHook);
+                sys.primitives.emplace_back(std::move(bracket));
+                addText(sys, endingLabel(mask), xl + 0.4, yLine + 1.0, kEndingFontSize, TextRole::EndingLabel,
+                        TextAlign::Left);
+            }
+            k = e + 1;
+        }
+    }
+
+    // ---- Free text of the beats ----
+    if (ctx.bands.height[band(AboveBand::FreeText)] > 0.0)
+    {
+        struct Placed
+        {
+            std::size_t bar;
+            const std::string* text;
+            double x;
+        };
+        std::vector<Placed> placed;
+        for (std::size_t k = 0; k < ctx.count; ++k)
+        {
+            const BarMeasure& bar = bars[ctx.first + k];
+            for (const TextItem& item : bar.texts)
+                placed.push_back({k, &item.text, ctx.geoms[k].onsetX[item.onset] - 0.45});
+        }
+        for (std::size_t n = 0; n < placed.size(); ++n)
+        {
+            // A long text is cut (with "...") before the next text or the right edge of the page.
+            const double limit = n + 1 < placed.size() ? placed[n + 1].x - 0.4 : ctx.rightEdge;
+            const std::string fitted = fitText(*placed[n].text, limit - placed[n].x, kFreeTextFontSize, fm);
+            if (fitted.empty() || !takeDecoration(ctx, placed[n].bar, 1))
+                continue;
+            addText(sys, fitted, placed[n].x, rowBottom(AboveBand::FreeText) - 0.3, kFreeTextFontSize, TextRole::FreeText,
+                    TextAlign::Left);
+        }
+    }
+
+}
+
+/** The rows with the techniques of the notes: harmonic labels, palm mute, let ring and vibrato. */
+void Engine::emitTechniqueRows(SysCtx& ctx)
+{
+    SystemLayout& sys = *ctx.sys;
+    const auto band = [&](AboveBand b) { return static_cast<std::size_t>(b); };
+    const auto rowBottom = [&](AboveBand b) { return ctx.yTop + ctx.bands.top[band(b)] + ctx.bands.height[band(b)]; };
+
+    // ---- Harmonic labels ----
+    if (ctx.bands.height[band(AboveBand::Harmonic)] > 0.0)
+    {
+        for (std::size_t k = 0; k < ctx.count; ++k)
+        {
+            const BarMeasure& bar = bars[ctx.first + k];
+            for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+            {
+                if (bar.onsets[o].harmonic == 0)
+                    continue;
+                const char* label = harmonicLabel(static_cast<HarmonicType>(bar.onsets[o].harmonic));
+                if (!takeDecoration(ctx, k, 1))
+                    continue;
+                addText(sys, label, ctx.geoms[k].onsetX[o], rowBottom(AboveBand::Harmonic) - 0.25, kLabelFontSize,
+                        TextRole::TechniqueLabel, TextAlign::Centre);
+            }
+        }
+    }
+
+    // ---- Palm mute, let ring and vibrato: the part of each run that lies in a bar ----
+    for (std::size_t k = 0; k < ctx.count; ++k)
+    {
+        const BarMeasure& bar = bars[ctx.first + k];
+        const BarGeom& g = ctx.geoms[k];
+        for (const BarRun& run : bar.runs)
+        {
+            if (!takeDecoration(ctx, k, 3))
+                continue;
+            const RunPiece& piece = run.piece;
+            if (piece.firstOnset >= g.onsetX.size() || piece.lastOnset >= g.onsetX.size())
+                continue;
+            const double xs = piece.startsHere ? g.onsetX[piece.firstOnset] - 0.45 : g.x0 + 0.05;
+            double xe = g.x1 - 0.05;
+            if (piece.endsHere)
+                xe = piece.lastOnset + 1 < g.onsetX.size() ? g.onsetX[piece.lastOnset + 1] - 0.3 : g.x1 - 0.3;
+            if (!(xe > xs + 0.2))
+                continue;
+
+            const std::uint32_t flag = 1u << run.kind;
+            if (flag == kFlagPalmMute || flag == kFlagLetRing)
+            {
+                const AboveBand which = flag == kFlagPalmMute ? AboveBand::PalmMute : AboveBand::LetRing;
+                const double baseline = rowBottom(which) - 0.25;
+                double lineStart = xs;
+                if (piece.startsHere)
+                {
+                    const std::string label = flag == kFlagPalmMute ? "P.M." : "let ring";
+                    addText(sys, label, xs, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Left);
+                    lineStart = xs + textWidth(label, kLabelFontSize) + 0.25;
+                }
+                const double yLine = baseline - 0.28;
+                if (xe > lineStart + 0.2)
+                {
+                    Path dashes = makePath(kLineThickness, false, kDashOn, kDashOff);
+                    moveTo(dashes, lineStart, yLine);
+                    lineTo(dashes, xe, yLine);
+                    sys.primitives.emplace_back(std::move(dashes));
+                }
+                if (piece.endsHere)
+                    addLine(sys, xe, yLine, xe, yLine + 0.45, kLineThickness);
+            }
+            else
+            {
+                const bool wide = flag == kFlagVibratoWide;
+                const smufl::GlyphBox& box = wide ? smufl::kGuitarWideVibratoStrokeBox : smufl::kGuitarVibratoStrokeBox;
+                const double step = static_cast<double>(box.advance);
+                const double count = std::ceil((xe - xs) / step);
+                const auto repeat = static_cast<std::uint16_t>(clampd(count, 1.0, 4096.0));
+                addGlyph(sys, wide ? smufl::kGuitarWideVibratoStroke : smufl::kGuitarVibratoStroke,
+                         xs - static_cast<double>(box.swX), rowBottom(AboveBand::Vibrato) - 0.2, 4.0, repeat, step);
+            }
+        }
+    }
 }
 
 } // namespace

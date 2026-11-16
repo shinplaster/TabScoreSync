@@ -6,6 +6,7 @@
 # library and must be linked PRIVATE, see src/core/CMakeLists.txt).
 add_executable(scorerender
     main.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/ScoreCanvas.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreFonts.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreRenderer.cpp
 )

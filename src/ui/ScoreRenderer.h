@@ -53,7 +53,13 @@ public:
     SystemImage renderSystem(const core::LayoutResult& layout, std::size_t index, float scale) const;
 
     /** Draws primitives into a context whose origin is the page origin (used by renderSystem and tools). */
-    void drawPrimitives(juce::Graphics& g, const core::SystemLayout& system) const;
+    void drawPrimitives(juce::Graphics& g, const core::SystemLayout& system, float physicalScale = 1.0f) const;
+
+    /** The embedded fonts (the placeholder, the status bar and the diagnostics draw their text with them too). */
+    const ScoreFonts& getFonts() const noexcept
+    {
+        return fonts;
+    }
 
     const ScorePalette& palette() const noexcept
     {

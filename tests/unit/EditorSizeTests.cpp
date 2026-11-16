@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Shin-plaster
 
 #include "core/layout/EditorSize.h"
+#include "core/layout/LayoutResult.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -67,3 +68,25 @@ TEST_CASE("EditorSize: the editor height adds the fixed parts", "[layout][editor
     CHECK(minimumEditorHeight(odd, std::nullopt) == 0);
 }
 
+
+TEST_CASE("EditorSize: the tallest system of a layout decides the minimum", "[layout][editorsize]")
+{
+    const auto chrome = chromeForTests();
+
+    LayoutResult layout;
+    CHECK(layout.tallestSystemHeight() == 0.0f);
+    CHECK(minimumScoreAreaHeight(chrome, static_cast<double>(layout.tallestSystemHeight())) == 160); // no systems: fallback
+
+    for (const float height : {100.0f, 180.0f, 90.0f})
+    {
+        SystemLayout system;
+        system.bounds.h = height;
+        layout.systems.push_back(system);
+    }
+    CHECK(layout.tallestSystemHeight() == 180.0f);
+    CHECK(minimumScoreAreaHeight(chrome, static_cast<double>(layout.tallestSystemHeight())) == 204);
+
+    // The cap stays: a very tall system does not ask for more than 640.
+    layout.systems[1].bounds.h = 5000.0f;
+    CHECK(minimumScoreAreaHeight(chrome, static_cast<double>(layout.tallestSystemHeight())) == 640);
+}

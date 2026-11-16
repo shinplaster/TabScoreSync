@@ -3,6 +3,8 @@
 
 #include "core/layout/FontMetrics.h"
 
+#include "core/layout/LabelCharset.h"
+
 #include <cmath>
 #include <cstddef>
 
@@ -80,6 +82,12 @@ float FontMetrics::advanceOf(char32_t codePoint) const noexcept
 {
     if (codePoint >= static_cast<char32_t>(kFirstAscii) && codePoint <= static_cast<char32_t>(kLastAscii))
         return asciiAdvance[static_cast<std::size_t>(codePoint) - static_cast<std::size_t>(kFirstAscii)];
+    if (isWideCodePoint(codePoint))
+        return 1.0f;
+    // The real advance in the embedded font, or 1 em for the allowed ranges that it lacks (tables, not a font).
+    const float known = labelAdvanceOf(codePoint);
+    if (known >= 0.0f)
+        return known;
     return fallbackAdvance;
 }
 

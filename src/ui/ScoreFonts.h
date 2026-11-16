@@ -30,6 +30,13 @@ public:
     /** Tuning names. */
     juce::Font bold(float emSize) const;
 
+    /**
+     * Whether the embedded face has a glyph for the character (a lookup in the font's own cmap). A character
+     * it lacks is drawn with a system fallback font, which is slow, so the renderer counts them.
+     */
+    bool regularHasGlyph(juce::juce_wchar character) const;
+    bool boldHasGlyph(juce::juce_wchar character) const;
+
     /** Metrics of the regular face in em units, to be injected into the layout. */
     const core::FontMetrics& metrics() const noexcept
     {

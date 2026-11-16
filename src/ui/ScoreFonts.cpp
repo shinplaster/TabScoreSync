@@ -67,6 +67,16 @@ juce::Font ScoreFonts::make(const juce::Typeface::Ptr& typeface, float emSize)
     return juce::Font(options.withPointHeight(juce::jmax(0.5f, emSize)));
 }
 
+bool ScoreFonts::regularHasGlyph(juce::juce_wchar character) const
+{
+    return regularFace != nullptr && regularFace->getNominalGlyphForCodepoint(character).has_value();
+}
+
+bool ScoreFonts::boldHasGlyph(juce::juce_wchar character) const
+{
+    return boldFace != nullptr && boldFace->getNominalGlyphForCodepoint(character).has_value();
+}
+
 juce::Font ScoreFonts::bravura(float emSize) const
 {
     return make(bravuraFace, emSize);

@@ -9,7 +9,8 @@ namespace tss::ui
 namespace
 {
 
-constexpr float kFontSize = 14.0f;
+// Em size in the embedded sans serif; it looks about as big as the 14 px default font of the first version.
+constexpr float kFontSize = 12.5f;
 constexpr int kPadding = 12;
 constexpr int kProgressHeight = 3;
 constexpr int kGap = 18;
@@ -25,9 +26,9 @@ int textWidth(const juce::Font& font, const juce::String& text)
 
 } // namespace
 
-StatusBar::StatusBar()
-    : boldFont(juce::FontOptions(kFontSize, juce::Font::bold))
-    , plainFont(juce::FontOptions(kFontSize))
+StatusBar::StatusBar(const ScoreFonts& fonts)
+    : boldFont(fonts.bold(kFontSize))
+    , plainFont(fonts.regular(kFontSize))
 {
     makeNonFocusable(*this);
 }

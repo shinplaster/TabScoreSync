@@ -8,7 +8,7 @@
 #include "core/layout/LayoutEngine.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/SyncAnchor.h"
-#include "core/text/DisplayText.h"
+#include "core/text/ExternalText.h"
 #include "plugin/PluginProcessor.h"
 
 #include <chrono>
@@ -100,13 +100,15 @@ juce::String formatTempo(double bpm)
 PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     : AudioProcessorEditor(&owner)
     , processor(owner)
-    , hostDescription(plugin::PluginProcessor::getHostDescription())
+    , hostDescription(core::safeExternalText(plugin::PluginProcessor::getHostDescription()))
     , pluginDescription(juce::String(JucePlugin_Name) + " " + core::versionString() + " (" +
                         juce::AudioProcessor::getWrapperTypeDescription(owner.wrapperType) + ")")
     , isStandalone(owner.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
     , lastBlockChangeNs(steadyNowNs())
     , renderer(fonts)
     , scoreView(renderer)
+    , statusBar(fonts)
+    , infoPanel(fonts)
     , vblank(this, [this] { tick(); })
 {
     // Never take keyboard focus: the host (DAW) must keep receiving its shortcuts, such as space to
@@ -263,8 +265,21 @@ void PluginEditor::refreshFromProcessor()
     const auto newScore = processor.getScore();
     loading = processor.isLoadingScore();
     // The text may contain a file name from a saved state or from the score: make it safe to read.
-    loadError = core::makeDisplaySafe(processor.getLoadErrorText());
-    pendingNetworkPath = processor.getPendingNetworkPath();
+    // Already made safe where they were built; again here (a path or a name inside them can be anything), with
+    // room for the fixed words around a name and a path. The display strings are made ONCE, when the text from the
+    // processor changes: this runs for every change message and the status bar asks for them at every frame.
+    const auto errorText = processor.getLoadErrorText();
+    if (errorText != loadErrorSource)
+    {
+        loadErrorSource = errorText;
+        loadError = core::safeExternalText(errorText, 3 * core::kMaxExternalTextCodePoints);
+    }
+    const auto networkPath = processor.getPendingNetworkPath();
+    if (networkPath != pendingNetworkPath)
+    {
+        pendingNetworkPath = networkPath;
+        pendingNetworkPathText = core::safeExternalPath(networkPath);
+    }
     controlPanel.setNetworkLoadVisible(pendingNetworkPath.isNotEmpty() && !loading);
 
     controlPanel.setExpandRepeats(settings.expandRepeats);
@@ -279,8 +294,10 @@ void PluginEditor::refreshFromProcessor()
         scoreFileNameText.clear();
         if (score != nullptr)
         {
-            scoreTitleText = core::makeDisplaySafe(juce::String::fromUTF8(score->model.metadata.title.c_str()));
-            scoreFileNameText = core::makeDisplaySafe(score->file.getFileName());
+            // The same allowlist as the text inside the score: a title or a file name full of emoji or of rare
+            // scripts would make every re-layout of the status bar look up fallback fonts character by character.
+            scoreTitleText = core::safeExternalText(juce::String::fromUTF8(score->model.metadata.title.c_str()));
+            scoreFileNameText = core::safeExternalText(score->file.getFileName());
         }
         layout.reset();
         layoutStatus.reset();
@@ -325,15 +342,16 @@ core::EditorChrome PluginEditor::sizeChrome() const
 std::optional<double> PluginEditor::systemHeight() const
 {
     if (layout != nullptr && !layout->systems.empty())
-        return static_cast<double>(layout->systems.front().bounds.h);
+        return static_cast<double>(layout->tallestSystemHeight());
     return std::nullopt;
 }
 
 void PluginEditor::updateSizeLimits()
 {
-    // The height depends on the layout only through the height of ONE system, which does not depend on
-    // the width: a layout that is recomputed for a new width gives the same minimum and nothing
-    // happens (no resize, no new layout), so the layout and the size cannot chase each other.
+    // The height depends on the layout only through the height of the TALLEST system (systems that use
+    // more rows above or below the staff are taller). A new width can regroup the bars and change it, but
+    // the layout depends on the width only, never on the height: a change of the minimum height resizes
+    // the editor at most once and asks for no new layout, so the layout and the size cannot chase each other.
     const int minimum = core::minimumEditorHeight(sizeChrome(), systemHeight());
     if (minimum == appliedMinHeight)
         return;
@@ -367,6 +385,8 @@ juce::String PluginEditor::layoutNotice() const
 {
     if (layoutService.hasFailed() && layout != nullptr)
         return "Layout failed (out of memory); showing the previous page";
+    if (layout != nullptr && !layout->truncated && layout->decorationsDropped)
+        return "Some marks of very dense bars were left out (size limit)"; // every bar and note is there
     if (layout == nullptr || !layout->truncated || layout->systems.empty() || layout->systems.back().bars.empty())
         return {};
 
@@ -390,7 +410,7 @@ void PluginEditor::updatePlaceholder()
             scoreView.setPlaceholder("The score could not be opened", loadError, Tone::Error);
         else if (pendingNetworkPath.isNotEmpty())
             scoreView.setPlaceholder("The saved score is on a network location",
-                                     core::makeDisplaySafe(pendingNetworkPath) +
+                                     pendingNetworkPathText +
                                          "\n\nPress \"Load from network\" to open it. It is never opened automatically.",
                                      Tone::Warning);
         else
@@ -578,7 +598,11 @@ void PluginEditor::tick()
     }
     staleSeconds = static_cast<double>(nowNs - lastBlockChangeNs) / 1.0e9;
 
-    const bool hasHostPosition = haveTransport && transport.hasPosition;
+    // The Standalone wrapper of JUCE reports a position that runs on with its audio clock although nothing
+    // plays (the status line says "No host transport": the standalone transport comes in Phase 3d). It is not
+    // a transport, so it is ignored; following it moved the cursor and repainted the status bar and the page
+    // about 30 times a second for as long as the window was open.
+    const bool hasHostPosition = !isStandalone && haveTransport && transport.hasPosition;
     if (hasHostPosition)
     {
         liveDawPpq = estimator.update(transport, nowNs, settings.displayOffsetMs);
@@ -705,7 +729,7 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
     else if (pendingNetworkPath.isNotEmpty() && !loading)
     {
         // The path is untrusted text: show it with invisible and bidi characters made visible.
-        model.detail = "The saved score is on a network location: " + core::makeDisplaySafe(pendingNetworkPath);
+        model.detail = "The saved score is on a network location: " + pendingNetworkPathText;
         model.detailTone = Tone::Warning;
     }
     else if (const auto cutOff = layoutNotice(); cutOff.isNotEmpty())

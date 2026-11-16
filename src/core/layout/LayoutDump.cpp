@@ -55,6 +55,20 @@ const char* roleName(TextRole role)
         return "tuning";
     case TextRole::RepeatCount:
         return "repeat";
+    case TextRole::GraceFret:
+        return "grace";
+    case TextRole::TechniqueLabel:
+        return "label";
+    case TextRole::FreeText:
+        return "freetext";
+    case TextRole::SectionLetter:
+        return "sectionletter";
+    case TextRole::SectionText:
+        return "sectiontext";
+    case TextRole::TempoValue:
+        return "tempo";
+    case TextRole::EndingLabel:
+        return "ending";
     }
     return "?";
 }
@@ -127,10 +141,46 @@ std::string dumpLayout(const LayoutResult& layout)
                         out += std::string("  R ") + (p.role == RectRole::Knockout ? "knockout " : "fill ") +
                                num(p.rect.x) + " " + num(p.rect.y) + " " + num(p.rect.w) + " " + num(p.rect.h) + "\n";
                     }
+                    else if constexpr (std::is_same_v<T, Ellipse>)
+                    {
+                        out += "  E " + num(p.rect.x) + " " + num(p.rect.y) + " " + num(p.rect.w) + " " + num(p.rect.h) +
+                               " t" + num(p.thickness) + "\n";
+                    }
                     else if constexpr (std::is_same_v<T, Glyph>)
                     {
-                        out += "  G " + hex(p.codepoint) + " " + num(p.x) + " " + num(p.y) + " size" + num(p.size) +
-                               "\n";
+                        out += "  G " + hex(p.codepoint) + " " + num(p.x) + " " + num(p.y) + " size" + num(p.size);
+                        if (p.repeat > 1)
+                            out += " x" + std::to_string(p.repeat) + " step" + num(p.step);
+                        out += "\n";
+                    }
+                    else if constexpr (std::is_same_v<T, Path>)
+                    {
+                        out += std::string("  P ") + (p.fill ? std::string("fill") : "stroke t" + num(p.thickness));
+                        if (!p.fill && p.dashOn > 0.0f)
+                            out += " dash" + num(p.dashOn) + "/" + num(p.dashOff);
+                        for (const PathSegment& s : p.segments)
+                        {
+                            switch (s.kind)
+                            {
+                            case PathSegmentKind::MoveTo:
+                                out += " M" + num(s.x1) + "," + num(s.y1);
+                                break;
+                            case PathSegmentKind::LineTo:
+                                out += " L" + num(s.x1) + "," + num(s.y1);
+                                break;
+                            case PathSegmentKind::QuadTo:
+                                out += " Q" + num(s.x1) + "," + num(s.y1) + "," + num(s.x2) + "," + num(s.y2);
+                                break;
+                            case PathSegmentKind::CubicTo:
+                                out += " C" + num(s.x1) + "," + num(s.y1) + "," + num(s.x2) + "," + num(s.y2) + "," +
+                                       num(s.x3) + "," + num(s.y3);
+                                break;
+                            case PathSegmentKind::Close:
+                                out += " Z";
+                                break;
+                            }
+                        }
+                        out += "\n";
                     }
                     else
                     {

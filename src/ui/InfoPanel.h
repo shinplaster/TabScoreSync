@@ -4,6 +4,7 @@
 #pragma once
 
 #include "ui/DisplayModel.h"
+#include "ui/ScoreFonts.h"
 
 namespace tss::ui
 {
@@ -19,7 +20,7 @@ public:
     /** The most rows the editor ever shows; used to size the editor so that no row is clipped. */
     static constexpr int kMaxRows = 18;
 
-    InfoPanel();
+    explicit InfoPanel(const ScoreFonts& fonts);
 
     /** Repaints only the rows that differ from the current ones (everything if the row count changed). */
     void setModel(const InfoModel& newModel);
@@ -34,6 +35,7 @@ private:
     juce::Rectangle<int> rowBounds(int index, int rowCount) const;
 
     InfoModel model;
+    juce::Font font; // the embedded sans serif: see StatusBar
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(InfoPanel)
 };

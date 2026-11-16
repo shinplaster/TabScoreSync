@@ -4,6 +4,7 @@
 #include "plugin/ScoreLoadService.h"
 
 #include "core/gpif/ScoreLoader.h"
+#include "core/text/ExternalText.h"
 
 #include <utility>
 
@@ -21,11 +22,13 @@ constexpr int kShutdownWaitMs = 5000;
 
 juce::String friendlyErrorText(const juce::File& file, const core::LoadResult& result)
 {
-    const auto name = file.getFileName();
+    // The name and the path of a file can hold anything (and be thousands of characters long): they are made
+    // safe and short here, and again where they are drawn.
+    const auto name = core::safeExternalText(file.getFileName());
     switch (result.error)
     {
     case core::LoadError::FileNotFound:
-        return "File not found: " + file.getFullPathName() + ". Please open it again.";
+        return "File not found: " + core::safeExternalPath(file.getFullPathName()) + ". Please open it again.";
     case core::LoadError::NotAZip:
         return "Could not open " + name + ": this is not a supported .gp file (a GP7/GP8 file is required).";
     case core::LoadError::MissingScoreEntry:
@@ -85,8 +88,9 @@ ScoreLoadService::Outcome ScoreLoadService::runLoad(const juce::File& file, cons
     if (outcome.score == nullptr)
     {
         // A cancelled build also returns nullptr; its outcome is dropped as stale anyway.
-        outcome.errorText = cancel.isCancelled() ? "Loading " + file.getFileName() + " was cancelled."
-                                                 : "Could not open " + file.getFileName() + ": out of memory.";
+        const auto name = core::safeExternalText(file.getFileName());
+        outcome.errorText = cancel.isCancelled() ? "Loading " + name + " was cancelled."
+                                                 : "Could not open " + name + ": out of memory.";
     }
     return outcome;
 }

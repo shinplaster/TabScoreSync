@@ -13,11 +13,12 @@ namespace
 
 constexpr int kLabelWidth = 130;
 constexpr int kColumnGap = 16;
-constexpr float kFontSize = 15.0f;
+constexpr float kFontSize = 13.0f; // em size in the embedded sans serif
 
 } // namespace
 
-InfoPanel::InfoPanel()
+InfoPanel::InfoPanel(const ScoreFonts& fonts)
+    : font(fonts.regular(kFontSize))
 {
     makeNonFocusable(*this);
 }
@@ -64,7 +65,7 @@ void InfoPanel::setModel(const InfoModel& newModel)
 
 void InfoPanel::paint(juce::Graphics& g)
 {
-    g.setFont(juce::FontOptions(kFontSize));
+    g.setFont(font);
 
     const int rowCount = static_cast<int>(model.size());
     for (int i = 0; i < rowCount; ++i)

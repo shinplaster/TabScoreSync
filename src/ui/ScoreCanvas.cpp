@@ -50,6 +50,7 @@ void ScoreCanvas::setLayout(std::shared_ptr<const core::LayoutResult> next)
 {
     layout = std::move(next);
     cache.clear();
+    failed.clear();
     cacheBytes = 0;
     cursorPlace.reset();
 }
@@ -93,6 +94,7 @@ void ScoreCanvas::paint(juce::Graphics& g)
     if (scale != cacheScale)
     {
         cache.clear();
+        failed.clear();
         cacheBytes = 0;
         cacheScale = scale;
     }
@@ -107,6 +109,12 @@ void ScoreCanvas::paint(juce::Graphics& g)
     const auto firstIndex = static_cast<std::size_t>(first - systems.begin());
     auto lastIndex = firstIndex;
 
+    // Systems that are not cached are rendered one by one while the budget of this paint lasts (at least
+    // one per paint, so it always progresses). The rest stays blank and another paint is asked for.
+    const double paintStart = juce::Time::getMillisecondCounterHiRes();
+    int rendered = 0;
+    int deferred = 0;
+
     g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
     for (std::size_t i = firstIndex; i < systems.size(); ++i)
     {
@@ -117,6 +125,17 @@ void ScoreCanvas::paint(juce::Graphics& g)
         auto it = cache.find(i);
         if (it == cache.end())
         {
+            // A system that could not be rendered (out of memory) is not tried again until the layout or the
+            // scale changes: it would use up the system every paint is guaranteed and nothing after it
+            // would ever be drawn.
+            if (failed.count(i) != 0)
+                continue;
+            if (!paintBudget.mayStart(rendered, juce::Time::getMillisecondCounterHiRes() - paintStart))
+            {
+                ++deferred;
+                continue;
+            }
+            ++rendered;
             try
             {
                 it = cache.emplace(i, renderer.renderSystem(*layout, i, scale)).first;
@@ -124,6 +143,7 @@ void ScoreCanvas::paint(juce::Graphics& g)
             }
             catch (...)
             {
+                failed.insert(i);
                 continue; // out of memory: this system stays blank, nothing else is affected
             }
         }
@@ -135,6 +155,16 @@ void ScoreCanvas::paint(juce::Graphics& g)
         g.drawImage(entry.image, juce::Rectangle<float>(0.0f, static_cast<float>(entry.firstRow) * inverse,
                                                         static_cast<float>(entry.image.getWidth()) * inverse,
                                                         static_cast<float>(entry.image.getHeight()) * inverse));
+    }
+
+    pending = deferred > 0;
+    lastPaint = {rendered, deferred, juce::Time::getMillisecondCounterHiRes() - paintStart};
+    if (pending)
+        repaint(clip); // the next paint renders the next systems
+    if (rendered > 0)
+    {
+        DBG("ScoreCanvas: " << rendered << " system(s) rendered, " << deferred << " deferred, " << lastPaint.milliseconds
+                            << " ms");
     }
 
     if (cursorPlace)

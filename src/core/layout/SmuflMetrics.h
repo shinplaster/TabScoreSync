@@ -12,7 +12,8 @@ namespace tss::core::smufl
 /**
  * Constants for the few SMuFL glyphs of the Bravura font that the layout uses.
  *
- * The values are copied from Bravura.json (bravura-1.482, see resources/fonts/README.md). All sizes
+ * The values are copied from Bravura.json (bravura-1.482, see resources/fonts/README.md); the code points of the
+ * glyphs added in Phase 3b (flags, tuplet digits, vibrato strokes, ...) come from the SMuFL glyphnames.json. All sizes
  * are in STAFF SPACES: a glyph drawn at font size S (the em size) has one staff space = S / 4. The
  * bounding box is given relative to the glyph origin (left end of the baseline), y pointing UP as in
  * the SMuFL metadata. The layout converts between this and its y-down coordinates.
@@ -58,6 +59,16 @@ inline constexpr std::uint32_t kRest16th = 0xE4E7;
 inline constexpr std::uint32_t kRest32nd = 0xE4E8;
 inline constexpr std::uint32_t kRest64th = 0xE4E9;
 inline constexpr std::uint32_t kRest128th = 0xE4EA;
+inline constexpr std::uint32_t kAugmentationDot = 0xE1E7;
+inline constexpr std::uint32_t kFlag8thDown = 0xE241; // flags of a stem that points down
+inline constexpr std::uint32_t kFlag16thDown = 0xE243;
+inline constexpr std::uint32_t kFlag32ndDown = 0xE245;
+inline constexpr std::uint32_t kFlag64thDown = 0xE247;
+inline constexpr std::uint32_t kFlag128thDown = 0xE249;
+inline constexpr std::uint32_t kTuplet0 = 0xE880; // tuplet digits 0..9 are consecutive
+inline constexpr std::uint32_t kMetNoteQuarterUp = 0xECA5;
+inline constexpr std::uint32_t kGuitarVibratoStroke = 0xEAB2;
+inline constexpr std::uint32_t kGuitarWideVibratoStroke = 0xEAB3;
 
 // ---- Glyph boxes ----
 inline constexpr GlyphBox kTab6StringClefBox{-0.012f, -2.992f, 1.632f, 3.056f, 1.636f};
@@ -93,6 +104,50 @@ inline constexpr std::array<GlyphBox, kRestKindCount> kRestBoxes{{
     {0.0f, -3.0f, 1.94f, 2.756f, 1.94f},     // 128th
 }};
 
+/** Augmentation dot. */
+inline constexpr GlyphBox kAugmentationDotBox{0.0f, -0.2f, 0.4f, 0.2f, 0.4f};
+
+/**
+ * Flags of a stem that points down: index 0 = 8th (one flag) ... 4 = 128th (five flags). The origin of
+ * a glyph is the left edge of the stem; the anchor stemDownSW gives the y (up) of the stem end relative to the
+ * baseline, so the baseline of a flag whose stem ends at page y is y + anchorY * (staff space).
+ */
+inline constexpr int kFlagKindCount = 5;
+inline constexpr std::array<std::uint32_t, kFlagKindCount> kFlagCodepoints{kFlag8thDown, kFlag16thDown, kFlag32ndDown,
+                                                                          kFlag64thDown, kFlag128thDown};
+inline constexpr std::array<GlyphBox, kFlagKindCount> kFlagBoxes{{
+    {0.0f, -0.056f, 1.224f, 3.232f, 1.224f}, // 8th
+    {0.0f, -0.036f, 1.164f, 3.248f, 1.168f}, // 16th
+    {0.0f, -0.688f, 1.092f, 3.248f, 1.096f}, // 32nd
+    {0.0f, -1.504f, 1.092f, 3.248f, 1.1f},   // 64th
+    {0.0f, -2.32f, 1.092f, 3.248f, 1.1f},    // 128th
+}};
+inline constexpr std::array<float, kFlagKindCount> kFlagStemDownAnchorY{0.132f, 0.128f, -0.448f, -1.244f, -2.076f};
+
+/** Tuplet digits 0..9 (SMuFL tuplet0..tuplet9). */
+inline constexpr std::array<GlyphBox, 10> kTupletDigitBoxes{{
+    {0.0f, -0.032f, 1.272f, 1.5f, 1.276f},   // 0
+    {0.04f, 0.0f, 1.024f, 1.488f, 0.984f},   // 1
+    {0.04f, -0.024f, 1.316f, 1.5f, 1.276f},  // 2
+    {0.04f, -0.032f, 1.224f, 1.5f, 1.184f},  // 3
+    {0.04f, 0.0f, 1.252f, 1.488f, 1.212f},   // 4
+    {0.04f, -0.032f, 1.308f, 1.492f, 1.268f}, // 5
+    {0.04f, -0.032f, 1.256f, 1.5f, 1.216f},  // 6
+    {0.12f, -0.016f, 1.332f, 1.488f, 1.212f}, // 7
+    {0.04f, -0.032f, 1.292f, 1.5f, 1.252f},  // 8
+    {0.04f, -0.032f, 1.256f, 1.5f, 1.216f},  // 9
+}};
+
+/** Quarter note of the metronome mark (note head centred on the baseline, stem up). */
+inline constexpr GlyphBox kMetNoteQuarterUpBox{0.0f, -0.564f, 1.328f, 2.752f, 1.328f};
+
+/**
+ * Guitar vibrato strokes (the wiggle that repeats at the x advance; Bravura repeatOffset == advance).
+ * Baseline at the bottom of the wave.
+ */
+inline constexpr GlyphBox kGuitarVibratoStrokeBox{-0.056f, 0.0f, 0.668f, 0.476f, 0.608f};
+inline constexpr GlyphBox kGuitarWideVibratoStrokeBox{-0.096f, 0.0f, 0.908f, 0.896f, 0.82f};
+
 // ---- Engraving defaults (staff spaces) ----
 inline constexpr float kStaffLineThickness = 0.13f;
 inline constexpr float kThinBarlineThickness = 0.16f;
@@ -100,5 +155,11 @@ inline constexpr float kThickBarlineThickness = 0.5f;
 inline constexpr float kThinThickBarlineSeparation = 0.4f;
 inline constexpr float kBarlineSeparation = 0.4f;
 inline constexpr float kRepeatBarlineDotSeparation = 0.16f;
+inline constexpr float kStemThickness = 0.12f;
+inline constexpr float kBeamThickness = 0.5f;
+inline constexpr float kBeamSpacing = 0.25f;
+inline constexpr float kTupletBracketThickness = 0.16f;
+inline constexpr float kSlurMidpointThickness = 0.22f;
+inline constexpr float kArrowShaftThickness = 0.16f;
 
 } // namespace tss::core::smufl

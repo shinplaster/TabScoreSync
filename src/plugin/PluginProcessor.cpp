@@ -6,7 +6,7 @@
 #include "core/HostName.h"
 #include "core/state/PluginStateBytes.h"
 #include "core/state/RestorePathPolicy.h"
-#include "core/text/DisplayText.h"
+#include "core/text/ExternalText.h"
 #include "ui/PluginEditor.h"
 
 #include <chrono>
@@ -19,15 +19,10 @@ namespace tss::plugin
 namespace
 {
 
-// Longest path shown in feedback text; the rest is cut and marked with "...".
-constexpr int kMaxFeedbackPathChars = 120;
-
-/** Untrusted path text made safe to show: cut to a short length first, then control characters escaped. */
+/** Untrusted path text made safe to show: the allowlist of characters and a cap on the length (core::safeExternalPath). */
 juce::String displayPath(const juce::String& path)
 {
-    const bool cut = path.length() > kMaxFeedbackPathChars;
-    // Cutting before escaping keeps the result bounded (an escape is at most 9 characters).
-    return core::makeDisplaySafe(path.substring(0, kMaxFeedbackPathChars)) + (cut ? "..." : "");
+    return core::safeExternalPath(path);
 }
 
 } // namespace

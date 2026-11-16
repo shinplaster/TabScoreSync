@@ -21,11 +21,36 @@ inline constexpr std::size_t kMaxLayoutPrimitives = 1500000;
 /** Distinct onsets drawn in one bar; later ones are dropped (and `truncated` is set). */
 inline constexpr std::size_t kMaxLayoutOnsetsPerBar = 1024;
 /**
- * Primitives in one system. A system that would get more is closed early (a bar needs at most about
- * 1024 onsets x (2 x 12 notes + 1) + 30 = 25,700, so every bar fits into an empty system).
+ * Primitives in one system. A system that would get more is closed early; every bar fits into an empty
+ * system because a bar never produces more than kMaxLayoutBarPrimitives (see below).
  */
 inline constexpr std::size_t kMaxLayoutSystemPrimitives = 50000;
 inline constexpr int kMaxLayoutStrings = 12;
+
+/**
+ * Worst case of the primitives of ONE bar, the sum of what the engine can emit at most:
+ *  - the fixed part (bar number, time signature, bar lines, repeat signs): 40;
+ *  - the fret numbers: per onset one rest glyph or a knockout and a text for each of 12 strings: 25;
+ *  - the rhythm of voice 1: per onset 15 (stem, up to 5 beam segments or stubs, up to 3 dots, and its
+ *    share of a tuplet: up to 2 digits and 4 bracket lines);
+ *  - grace notes: at most 256 per bar, two primitives each;
+ *  - decorations (hammer-on / pull-off, tie and legato slide arcs, slides, bends, labels, text, tempo, section,
+ *    endings, dashed lines, vibrato, and the circles around the numbers of half and longer notes): at most
+ *    4096 per bar, a decoration that would exceed that is dropped. (The circles are counted here, not in the
+ *    fret numbers, which keeps the worst case below at 45,608: 12,288 more could not fit into a system of
+ *    50,000.)
+ */
+inline constexpr std::size_t kMaxBarFixedPrimitives = 40;
+inline constexpr std::size_t kMaxRhythmPrimitivesPerOnset = 15;
+inline constexpr std::size_t kMaxBarGraceMarks = 256;
+inline constexpr std::size_t kMaxBarDecorationPrimitives = 4096;
+inline constexpr std::size_t kMaxLayoutBarPrimitives =
+    kMaxBarFixedPrimitives + kMaxLayoutOnsetsPerBar * (1 + 2 * static_cast<std::size_t>(kMaxLayoutStrings)) +
+    kMaxRhythmPrimitivesPerOnset * kMaxLayoutOnsetsPerBar + 2 * kMaxBarGraceMarks + kMaxBarDecorationPrimitives;
+/** Staff lines, start line, clef and tuning names of a system. */
+inline constexpr std::size_t kMaxSystemFixedPrimitives = 48;
+static_assert(kMaxLayoutBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutSystemPrimitives,
+              "a single bar must always fit into one system");
 
 /**
  * Lays out one track of a score as a tablature page.

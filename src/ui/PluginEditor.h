@@ -119,9 +119,12 @@ private:
     juce::String scoreTitleText;
     juce::String scoreFileNameText;
     bool loading = false;
-    juce::String loadError;
-    // Saved score path on a network location that has not been loaded (needs a click).
+    juce::String loadError;       // the error text of the processor, made safe to show
+    juce::String loadErrorSource; // ... and the text it was made from (to rebuild only when it changes)
+    // Saved score path on a network location that has not been loaded (needs a click), and the text to show for it
+    // (made safe and short once, when the path changes: the status bar uses it at every frame).
     juce::String pendingNetworkPath;
+    juce::String pendingNetworkPathText;
 
     // The layout that is on screen (null while there is nothing to draw) and why.
     std::shared_ptr<const core::LayoutResult> layout;

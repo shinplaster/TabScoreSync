@@ -5,6 +5,8 @@
 
 #include "core/state/PluginState.h"
 #include "core/state/StateHandoff.h"
+#include "core/sync/StandaloneSettings.h"
+#include "core/sync/StandaloneTransport.h"
 #include "core/sync/SyncSettings.h"
 #include "core/sync/TransportSnapshot.h"
 #include "plugin/ScoreLoadService.h"
@@ -24,8 +26,12 @@ namespace tss::plugin
     publishes the host transport to a TransportSnapshot; the editor reads it and follows the
     transport.
 
-    Threading. The audio thread touches only `transportSnapshot` and `blockCounter` (and, through
-    setStateInformation, the lock-free StateHandoff). Everything else below "message thread" is
+    Standalone. In the standalone app (wrapperType_Standalone) there is no host transport: processBlock moves the
+    internal StandaloneTransport along instead and publishes that. It advances "score seconds" only and never
+    touches the score or the tempo map; the editor (message thread) turns the seconds into PPQ.
+
+    Threading. The audio thread touches only `transportSnapshot`, `blockCounter`, the audio side of
+    `standaloneTransport` (and, through setStateInformation, the lock-free StateHandoff). Everything else below "message thread" is
     for the message thread; `stateLock` guards `currentState` because hosts may call
     getStateInformation on other threads.
 
@@ -94,6 +100,25 @@ public:
         return loadService.getErrorText();
     }
 
+    /** True in the standalone app, where the editor drives the internal transport. */
+    bool isStandaloneApp() const noexcept
+    {
+        return isStandaloneWrapper;
+    }
+
+    /**
+     * The internal transport of the standalone app. The command methods (play, seek, rate) are for the message thread
+     * only. Nothing moves it in the plugin build.
+     */
+    core::StandaloneTransport& getStandaloneTransport() noexcept
+    {
+        return standaloneTransport;
+    }
+
+    core::StandaloneSettings getStandaloneSettings() const;
+    /** A change made by the user (message thread): stores it (forced into range) and tells the editor and the host. */
+    void setStandaloneSettings(const core::StandaloneSettings& settings);
+
     core::SyncSettings getSyncSettings() const;
     void setSyncSettings(const core::SyncSettings& settings);
 
@@ -154,11 +179,15 @@ private:
      */
     void adoptLoadedScore();
     /** Publishes the host transport to transportSnapshot. Audio thread only; no allocation or locks. */
-    void publishTransport() noexcept;
+    void publishTransport(int numSamples) noexcept;
+
+    const bool isStandaloneWrapper;
 
     // Written by the audio thread only.
     core::TransportSnapshot transportSnapshot;
     std::uint64_t blockCounter = 0;
+    // Commands from the message thread (single writer), position kept by the audio thread.
+    core::StandaloneTransport standaloneTransport;
 
     // Hand-off of setStateInformation data from any thread to the message thread.
     core::StateHandoff stateHandoff{kStateHandoffCapacity};
@@ -171,7 +200,8 @@ private:
     core::PluginState currentState; // guarded by stateLock
     bool hostNotificationPending = false; // the saved path changed and the host has not been told; guarded by stateLock
 
-    ScoreLoadService loadService;
+    // Declared after isStandaloneWrapper (the tempo maps are built only for the standalone app).
+    ScoreLoadService loadService{isStandaloneWrapper};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginProcessor)
 };

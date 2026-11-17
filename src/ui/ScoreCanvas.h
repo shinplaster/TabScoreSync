@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -82,7 +83,14 @@ public:
         return cacheScale > 0.0f ? cacheScale : 1.0f;
     }
 
+    /**
+     * Called with the master bar that the user clicked (a click: the press and the release are on the same bar,
+     * without dragging in between). Empty: clicks do nothing but release the keyboard focus.
+     */
+    std::function<void(int masterBarIndex)> onBarClicked;
+
     void mouseDown(const juce::MouseEvent& event) override;
+    void mouseUp(const juce::MouseEvent& event) override;
     void paint(juce::Graphics& g) override;
 
 private:
@@ -99,6 +107,7 @@ private:
     int visibleBottom = 0;
     core::PaintBudget paintBudget = core::kDefaultPaintBudget;
     bool pending = false;
+    bool leftButtonPressed = false; // the press that is going on was made with the left button only
     PaintStats lastPaint;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ScoreCanvas)

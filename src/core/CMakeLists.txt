@@ -46,6 +46,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/Utf8Text.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/BarHitTest.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/BarHitTest.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/BandAllocation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/BandAllocation.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/CircleGroups.cpp
@@ -102,6 +104,12 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncAnchor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncMapper.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncMapper.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandalonePosition.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandalonePosition.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneSettings.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneTransport.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneTransport.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncSettings.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/TransportSnapshot.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/TransportState.h
@@ -111,10 +119,14 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/text/ExternalText.h
     ${CMAKE_CURRENT_SOURCE_DIR}/text/ParseInteger.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/text/ParseInteger.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/BarSeek.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/BarSeek.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/PlaybackTimeline.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/PlaybackTimeline.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/RepeatExpander.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/RepeatExpander.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/TempoMap.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/TempoMap.h
 )
 
 target_include_directories(ScoreSyncCore INTERFACE

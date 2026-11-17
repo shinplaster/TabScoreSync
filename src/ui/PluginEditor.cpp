@@ -10,7 +10,9 @@
 #include "core/layout/ViewZoom.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/SyncAnchor.h"
+#include "core/sync/StandaloneTransport.h"
 #include "core/text/ExternalText.h"
+#include "core/timeline/BarSeek.h"
 #include "plugin/PluginProcessor.h"
 
 #include <algorithm>
@@ -94,6 +96,18 @@ juce::String formatPpq(double ppq)
     return juce::String(ppq, 3) + " PPQ";
 }
 
+/** "mm:ss.mmm" for a position in seconds; "out of range" for non-finite and absurd values. */
+juce::String formatClock(double seconds)
+{
+    if (!std::isfinite(seconds) || seconds < 0.0 || seconds > 1.0e7)
+        return "out of range";
+    const auto totalMillis = static_cast<juce::int64>(std::llround(seconds * 1000.0));
+    const auto minutes = totalMillis / 60000;
+    const auto rest = totalMillis % 60000;
+    return juce::String(minutes).paddedLeft('0', 2) + ":" + juce::String(rest / 1000).paddedLeft('0', 2) + "." +
+           juce::String(rest % 1000).paddedLeft('0', 3);
+}
+
 /** "120.00 BPM", or "unavailable" when the host tempo is not a plausible value. */
 juce::String formatTempo(double bpm)
 {
@@ -114,7 +128,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     , lastBlockChangeNs(steadyNowNs())
     , renderer(fonts)
     , scoreView(renderer)
-    , controlPanel(fonts)
+    , controlPanel(fonts, isStandalone)
     , statusBar(fonts)
     , infoPanel(fonts)
     , vblank(this, [this] { tick(); })
@@ -125,6 +139,13 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     // Tooltips of the toolbar. A child of the editor (no window of its own), so it cannot take the
     // keyboard focus; it only ever draws.
     makeNonFocusable(tooltipWindow);
+    if (isStandalone)
+    {
+        // The standalone app has no host shortcuts to protect: the editor itself takes the keyboard focus (Space plays
+        // and pauses, Home returns to the start) and gets it back whenever a text field lets go of it.
+        setWantsKeyboardFocus(true);
+        keyboardFocusHome() = this;
+    }
 
     addAndMakeVisible(scoreView);
     addAndMakeVisible(controlPanel);
@@ -167,6 +188,28 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         next.expandRepeats = enabled;
         updateSettings(next);
     };
+    scoreView.setBarClickEnabled(isStandalone);
+    scoreView.onBarClicked = [this](int masterBarIndex) { seekToBar(masterBarIndex); };
+    controlPanel.onStartRequested = [this] { returnToStart(); };
+    controlPanel.onPlayPauseRequested = [this] { togglePlayPause(); };
+    controlPanel.onTempoModeChanged = [this](core::TempoMode mode)
+    {
+        auto next = standaloneSettings;
+        next.tempoMode = mode;
+        applyStandaloneSettings(next, true);
+    };
+    controlPanel.onManualBpmApplied = [this](double bpm)
+    {
+        auto next = standaloneSettings;
+        next.manualBpm = bpm;
+        applyStandaloneSettings(next, true);
+    };
+    controlPanel.onRateApplied = [this](double rate)
+    {
+        auto next = standaloneSettings;
+        next.rate = rate;
+        applyStandaloneSettings(next, true);
+    };
     controlPanel.onFollowChanged = [this](bool enabled)
     {
         // Turning Follow off keeps displayPpq where it is; turning it on again makes the next frame
@@ -179,6 +222,8 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     processor.addChangeListener(this);
     layoutService.addChangeListener(this);
     refreshFromProcessor();
+    if (isStandalone)
+        processor.getStandaloneTransport().setRate(standaloneSettings.rate);
 
     setResizable(true, true);
     updateSizeLimits(); // before the size exists: only the limits
@@ -191,6 +236,8 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
 
 PluginEditor::~PluginEditor()
 {
+    if (keyboardFocusHome().getComponent() == this)
+        keyboardFocusHome() = nullptr;
     layoutService.removeChangeListener(this);
     processor.removeChangeListener(this);
 }
@@ -232,10 +279,45 @@ void PluginEditor::resized()
     processor.setEditorSize(getWidth(), getHeight());
 }
 
+bool PluginEditor::keyStateChanged(bool)
+{
+    if (isStandalone && spaceHeld && !juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
+        spaceHeld = false;
+    return false;
+}
+
+void PluginEditor::focusLost(FocusChangeType)
+{
+    spaceHeld = false; // the release may go to another component
+}
+
 void PluginEditor::mouseDown(const juce::MouseEvent&)
 {
     // A click outside the bar number field ends editing, so the host gets its keys back.
-    juce::Component::unfocusAllComponents();
+    releaseKeyboardFocus();
+}
+
+bool PluginEditor::keyPressed(const juce::KeyPress& key)
+{
+    // Only the standalone app has the focus here; a plugin editor never does, so the host keeps every key.
+    if (!isStandalone)
+        return false;
+    if (key == juce::KeyPress::spaceKey)
+    {
+        // Holding Space repeats the key press: toggle once per press (keyStateChanged sees the release).
+        if (!spaceHeld)
+        {
+            spaceHeld = true;
+            togglePlayPause();
+        }
+        return true;
+    }
+    if (key == juce::KeyPress::homeKey)
+    {
+        returnToStart();
+        return true;
+    }
+    return false;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -281,7 +363,17 @@ void PluginEditor::changeListenerCallback(juce::ChangeBroadcaster* source)
 
 void PluginEditor::refreshFromProcessor()
 {
-    settings = processor.getSyncSettings();
+    const auto newSettings = processor.getSyncSettings();
+    if (isStandalone && score != nullptr && newSettings.expandRepeats != settings.expandRepeats)
+        rebaseStandalone([&] { settings = newSettings; }, true); // a restored state changed the playback order
+    else
+        settings = newSettings;
+    if (isStandalone)
+    {
+        const auto newStandalone = processor.getStandaloneSettings();
+        if (newStandalone != standaloneSettings)
+            applyStandaloneSettings(newStandalone, false);
+    }
     const auto newScore = processor.getScore();
     loading = processor.isLoadingScore();
     // The text may contain a file name from a saved state or from the score: make it safe to read.
@@ -337,6 +429,14 @@ void PluginEditor::refreshFromProcessor()
         layoutStatus.reset();
         scoreView.setLayout(nullptr);
         requestLayout(false);
+
+        if (isStandalone)
+        {
+            // A new score (or none): stop and return to the start.
+            seekToPpq(0.0, false);
+            displayPpq = 0.0;
+            haveDisplayPpq = true;
+        }
     }
     updatePlaceholder();
 }
@@ -515,7 +615,10 @@ void PluginEditor::updatePlaceholder()
         else if (pendingNetworkPath.isNotEmpty())
             scoreView.setPlaceholder("The saved score is on a network location",
                                      pendingNetworkPathText +
-                                         "\n\nPress \"Load from network\" to open it. It is never opened automatically.",
+                                         (isStandalone
+                                              ? juce::String("\n\nPress Open... to open it. It is never opened automatically.")
+                                              : juce::String("\n\nPress \"Load from network\" to open it. It is never opened "
+                                                             "automatically.")),
                                      Tone::Warning);
         else
             scoreView.setPlaceholder("No score", "Press Open... or drop a .gp file here.", Tone::Neutral);
@@ -550,7 +653,12 @@ void PluginEditor::updatePlaceholder()
 
 void PluginEditor::updateSettings(const core::SyncSettings& next)
 {
-    settings = next; // show the change at once; the processor echoes it back asynchronously
+    // Show the change at once; the processor echoes it back asynchronously. In the standalone app a new playback
+    // order keeps the position (the start of the current bar's first pass in the new order).
+    if (isStandalone && score != nullptr && next.expandRepeats != settings.expandRepeats)
+        rebaseStandalone([&] { settings = next; }, true);
+    else
+        settings = next;
     processor.setSyncSettings(next);
     updateBarNumberField();
 }
@@ -594,7 +702,7 @@ void PluginEditor::setAnchor(double anchorDawPpq)
 
 void PluginEditor::setCurrentBarAsOne()
 {
-    juce::Component::unfocusAllComponents();
+    releaseKeyboardFocus();
 
     core::TransportState latest;
     if (!processor.getTransportSnapshot().tryRead(latest))
@@ -638,6 +746,207 @@ void PluginEditor::applyDawBarNumber(int barNumber)
     controlPanel.setFeedback("Score bar 1 = DAW bar " + juce::String(barNumber) + " (" + juce::String(*anchor, 3) +
                                  " PPQ, assuming " + formatTimeSignature(numerator, denominator) + ")",
                              false);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Standalone transport
+// ------------------------------------------------------------------------------------------------
+
+const core::TempoMap& PluginEditor::activeTempoMap() const
+{
+    if (standaloneSettings.tempoMode == core::TempoMode::Manual)
+        return manualTempoMap;
+    if (score != nullptr)
+        return score->tempoMap(settings.expandRepeats);
+    return fallbackTempoMap;
+}
+
+double PluginEditor::currentScorePpq() const
+{
+    const auto& map = activeTempoMap();
+    if (pendingSeek)
+        return map.secondsToPpq(pendingSeek->seconds);
+    if (haveLiveSeconds)
+        return map.secondsToPpq(liveSeconds);
+    return 0.0;
+}
+
+std::optional<core::ScorePosition> PluginEditor::mapStandalonePpq(double scorePpq) const
+{
+    if (score == nullptr)
+        return std::nullopt;
+    // The DAW anchor means nothing here: the score starts at the start of the internal transport.
+    auto standaloneSync = settings;
+    standaloneSync.anchorDawPpq = 0.0;
+    const core::SyncMapper mapper(score->timeline(settings.expandRepeats), score->model, standaloneSync);
+    const auto mapped = mapper.map(scorePpq);
+    if (mapped.status == core::SyncStatus::NoScore)
+        return std::nullopt;
+    return mapped;
+}
+
+void PluginEditor::seekToPpq(double scorePpq, std::optional<bool> play)
+{
+    const double seconds = std::clamp(activeTempoMap().ppqToSeconds(scorePpq), 0.0, core::kMaxStandaloneSeconds);
+    auto& transportControl = processor.getStandaloneTransport();
+    const bool playing = play.value_or(transportControl.command().playing);
+    const auto generation = transportControl.seekAndSetPlaying(seconds, playing);
+
+    // Show the target until the audio thread reports that it has applied the seek (see tickStandalone).
+    pendingSeek = core::PendingSeek{generation, seconds};
+    liveSeconds = seconds;
+    haveLiveSeconds = true;
+    estimator.reset();
+}
+
+void PluginEditor::rebaseStandalone(const std::function<void()>& change, bool timelineChanges)
+{
+    std::optional<core::RebaseOrigin> origin;
+    if (haveLiveSeconds || pendingSeek)
+    {
+        const double oldPpq = currentScorePpq();
+        origin = core::rebaseOrigin(oldPpq, mapStandalonePpq(oldPpq));
+    }
+
+    change();
+
+    if (origin)
+    {
+        static const core::PlaybackTimeline kNoTimeline;
+        const auto& newTimeline = score != nullptr ? score->timeline(settings.expandRepeats) : kNoTimeline;
+        if (const auto target = core::rebaseTargetPpq(*origin, timelineChanges, newTimeline))
+            seekToPpq(*target);
+    }
+}
+
+void PluginEditor::applyStandaloneSettings(const core::StandaloneSettings& requested, bool store)
+{
+    const auto next = core::sanitizedStandalone(requested);
+    const auto previous = standaloneSettings;
+    if (next == previous)
+        return;
+
+    // A new tempo mode, or a new manual tempo while it is in use, changes the seconds of every position.
+    const bool timeBaseChanges = next.tempoMode != previous.tempoMode ||
+                                 (next.tempoMode == core::TempoMode::Manual && next.manualBpm != previous.manualBpm);
+    const auto apply = [&]
+    {
+        standaloneSettings = next;
+        if (next.manualBpm != previous.manualBpm)
+            manualTempoMap = core::TempoMap::constant(next.manualBpm);
+    };
+    if (timeBaseChanges)
+        rebaseStandalone(apply, false);
+    else
+        apply();
+
+    if (next.rate != previous.rate)
+        processor.getStandaloneTransport().setRate(next.rate);
+    controlPanel.setStandaloneSettings(next);
+    if (store)
+        processor.setStandaloneSettings(next);
+}
+
+void PluginEditor::togglePlayPause()
+{
+    if (!isStandalone || score == nullptr || score->timeline(settings.expandRepeats).empty())
+        return;
+
+    auto& transportControl = processor.getStandaloneTransport();
+    if (transportControl.command().playing)
+    {
+        transportControl.setPlaying(false);
+        return;
+    }
+
+    const auto position = mapStandalonePpq(currentScorePpq());
+    if (position && position->status == core::SyncStatus::AfterEnd)
+        seekToPpq(0.0, true); // play again from the start when the score has run out
+    else
+        transportControl.setPlaying(true);
+}
+
+void PluginEditor::returnToStart()
+{
+    if (!isStandalone)
+        return;
+    seekToPpq(0.0); // the play state stays
+    displayPpq = 0.0;
+    haveDisplayPpq = true;
+    scoreView.resumeAutoScroll(true); // the start is usually off screen
+}
+
+void PluginEditor::seekToBar(int masterBarIndex)
+{
+    if (!isStandalone || score == nullptr)
+        return;
+    const auto start = core::firstOccurrenceStartPpq(score->timeline(settings.expandRepeats), masterBarIndex);
+    if (!start)
+        return;
+
+    seekToPpq(*start); // the play state stays: playing goes on from there, paused stays paused
+    // The click is an explicit request to look there, so the cursor goes there even while Follow is off (it then
+    // stays on that bar).
+    displayPpq = *start;
+    haveDisplayPpq = true;
+    // The page does not move (the bar is on screen); it follows the cursor again from here on.
+    scoreView.resumeAutoScroll(false);
+}
+
+void PluginEditor::stopAtEnd()
+{
+    if (score == nullptr)
+        return;
+    seekToPpq(score->timeline(settings.expandRepeats).totalLengthPpq(), false);
+}
+
+void PluginEditor::tickStandalone(std::int64_t nowNs)
+{
+    // The seek has taken effect once the audio thread reports its generation (or a later one).
+    if (pendingSeek && haveTransport && transport.hasSeconds && core::isSeekApplied(*pendingSeek, transport.seekGeneration))
+        pendingSeek.reset();
+
+    if (pendingSeek)
+    {
+        liveSeconds = pendingSeek->seconds;
+        haveLiveSeconds = true;
+    }
+    else if (haveTransport && transport.hasSeconds)
+    {
+        liveSeconds = estimator.update(core::secondsEstimatorInput(transport), nowNs);
+        haveLiveSeconds = true;
+    }
+
+    if (haveLiveSeconds)
+    {
+        liveScorePpq = activeTempoMap().secondsToPpq(liveSeconds);
+        haveLivePpq = true;
+        if (settings.followEnabled || !haveDisplayPpq)
+        {
+            displayPpq = liveScorePpq;
+            haveDisplayPpq = true;
+        }
+    }
+
+    // Stop at the end of the score. (Not while a seek is pending: the position is not the playing one then.)
+    if (score != nullptr && haveLivePpq && !pendingSeek && processor.getStandaloneTransport().command().playing)
+    {
+        const auto live = mapStandalonePpq(liveScorePpq);
+        if (live && live->status == core::SyncStatus::AfterEnd)
+            stopAtEnd();
+    }
+
+    controlPanel.setPlaying(processor.getStandaloneTransport().command().playing);
+}
+
+juce::String PluginEditor::standaloneTempoText() const
+{
+    const double rate = standaloneSettings.rate;
+    const double bpm = activeTempoMap().bpmAt(currentScorePpq()) * rate;
+    juce::String text = "Tempo " + juce::String(bpm, 1) + " BPM";
+    if (std::abs(rate - 1.0) > 1.0e-9)
+        text << " (x" << juce::String(rate, 2) << ")";
+    return text;
 }
 
 void PluginEditor::chooseFile()
@@ -703,29 +1012,53 @@ void PluginEditor::tick()
     }
     staleSeconds = static_cast<double>(nowNs - lastBlockChangeNs) / 1.0e9;
 
-    // The Standalone wrapper of JUCE reports a position that runs on with its audio clock although nothing
-    // plays (the status line says "No host transport": the standalone transport comes in Phase 3d). It is not
-    // a transport, so it is ignored; following it moved the cursor and repainted the status bar and the page
-    // about 30 times a second for as long as the window was open.
-    const bool hasHostPosition = !isStandalone && haveTransport && transport.hasPosition;
-    if (hasHostPosition)
+    if (isStandalone && !initialFocusDone && isShowing() && juce::Process::isForegroundProcess())
     {
-        liveDawPpq = estimator.update(transport, nowNs, settings.displayOffsetMs);
-        haveLivePpq = true;
-        if (settings.followEnabled)
+        // Once, when the window first shows: Space and Home work without a click first. Never takes the focus from
+        // a component that has it already (a number field that the user is typing in).
+        initialFocusDone = true;
+        if (juce::Component::getCurrentlyFocusedComponent() == nullptr)
+            grabKeyboardFocus();
+    }
+
+    // The Standalone wrapper of JUCE reports a position that runs on with its audio clock although nothing
+    // plays. It is not a transport, so the standalone app ignores it and runs its own (StandaloneTransport:
+    // see tickStandalone); following the JUCE one moved the cursor and repainted the status bar and the page
+    // about 30 times a second for as long as the window was open.
+    bool hasHostPosition = false;
+    if (isStandalone)
+    {
+        tickStandalone(nowNs);
+    }
+    else
+    {
+        hasHostPosition = haveTransport && transport.hasPosition;
+        if (hasHostPosition)
         {
-            displayPpq = liveDawPpq;
-            haveDisplayPpq = true;
+            liveDawPpq = estimator.update(transport, nowNs, settings.displayOffsetMs);
+            haveLivePpq = true;
+            if (settings.followEnabled)
+            {
+                displayPpq = liveDawPpq;
+                haveDisplayPpq = true;
+            }
         }
     }
 
     std::optional<core::ScorePosition> position;
     if (score != nullptr && haveDisplayPpq)
     {
-        const core::SyncMapper mapper(score->timeline(settings.expandRepeats), score->model, settings);
-        const auto mapped = mapper.map(displayPpq);
-        if (mapped.status != core::SyncStatus::NoScore)
-            position = mapped;
+        if (isStandalone)
+        {
+            position = mapStandalonePpq(displayPpq);
+        }
+        else
+        {
+            const core::SyncMapper mapper(score->timeline(settings.expandRepeats), score->model, settings);
+            const auto mapped = mapper.map(displayPpq);
+            if (mapped.status != core::SyncStatus::NoScore)
+                position = mapped;
+        }
     }
 
     statusBar.setModel(buildPositionModel(position));
@@ -734,7 +1067,8 @@ void PluginEditor::tick()
 
     // Where the cursor goes on the page, and the scrolling that follows it. Auto-scroll that the user
     // suspended by scrolling resumes when the transport starts playing.
-    const bool playing = hasHostPosition && transport.isPlaying;
+    const bool playing = isStandalone ? (haveLiveSeconds && processor.getStandaloneTransport().command().playing)
+                                      : (hasHostPosition && transport.isPlaying);
     if (playing && !wasPlaying && scoreView.isAutoScrollSuspended())
         scoreView.resumeAutoScroll();
     wasPlaying = playing;
@@ -792,8 +1126,34 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
     }
     else if (isStandalone)
     {
-        model.status = "No host transport (the standalone transport comes in Phase 3d)";
-        model.statusTone = Tone::Warning;
+        // The internal transport: the audio callbacks are what moves it.
+        if (!haveTransport && staleSeconds <= kStaleAfterSeconds)
+        {
+            model.status = "Starting audio" + ellipsis();
+        }
+        else if (!haveTransport || staleSeconds > kStaleAfterSeconds)
+        {
+            model.status = "Audio device is not running";
+            model.statusTone = Tone::Warning;
+        }
+        else if (!settings.followEnabled)
+        {
+            model.status = "Follow paused";
+            model.statusTone = Tone::Warning;
+        }
+        else if (position && position->status == core::SyncStatus::AfterEnd)
+        {
+            model.status = "End of score";
+        }
+        else if (processor.getStandaloneTransport().command().playing)
+        {
+            model.status = "Playing";
+            model.statusTone = Tone::Good;
+        }
+        else
+        {
+            model.status = "Paused";
+        }
     }
     else if (!haveTransport || !transport.hasPosition)
     {
@@ -825,6 +1185,9 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
         model.status = "Following";
         model.statusTone = Tone::Good;
     }
+
+    if (isStandalone && score != nullptr && haveLivePpq)
+        model.tempo = standaloneTempoText();
 
     if (loadError.isNotEmpty())
     {
@@ -927,6 +1290,37 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
     else
         add("Load", score != nullptr ? "OK" : "-");
 
+    if (isStandalone)
+    {
+        // The internal transport (same number of rows as the DAW ones below).
+        if (haveLivePpq)
+        {
+            add("Position", formatPpq(liveScorePpq));
+            add("Time", formatClock(liveSeconds));
+        }
+        else
+        {
+            add("Position", "-");
+            add("Time", "-");
+        }
+        add("Tempo", standaloneTempoText().replace("Tempo ", "") +
+                         (standaloneSettings.tempoMode == core::TempoMode::Manual ? ", manual" : ", from the score"));
+        if (position)
+            add("Score time sig", formatTimeSignature(position->timeSig.numerator, position->timeSig.denominator));
+        else
+            add("Score time sig", "-");
+
+        if (!haveTransport)
+            add("Transport", "-");
+        else if (staleSeconds > kStaleAfterSeconds)
+            add("Transport", "Unknown (no audio callbacks)", Tone::Warning);
+        else
+            add("Transport", juce::String(processor.getStandaloneTransport().command().playing ? "Playing" : "Paused") +
+                                 ", internal");
+        add("Rate", juce::String(standaloneSettings.rate * 100.0, 1) + " %");
+    }
+    else
+    {
     // DAW transport.
     if (haveTransport && transport.hasPosition)
     {
@@ -989,6 +1383,7 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             anchorText << " (DAW bar " << formatBarNumber(settings.anchorDawPpq / *length + 1.0) << ")";
     }
     add("Anchor", anchorText);
+    }
 
     // Diagnostics.
     if (!haveTransport)

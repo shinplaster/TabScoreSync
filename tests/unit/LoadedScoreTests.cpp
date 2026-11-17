@@ -40,3 +40,28 @@ TEST_CASE("describeHost", "[host]")
     CHECK(describeHost("", "") == "Unknown");
     CHECK(describeHost("Unknown", "C:\\dir\\") == "Unknown");
 }
+
+TEST_CASE("buildLoadedScore: builds a tempo map for each timeline", "[score][loaded][tempomap]")
+{
+    const auto file = tss::test::fixtureFile("tempo");
+    auto loaded = buildLoadedScore(file, tss::test::loadFixture("tempo"));
+    REQUIRE(loaded != nullptr);
+
+    CHECK(&loaded->tempoMap(true) == &loaded->expandedTempoMap);
+    CHECK(&loaded->tempoMap(false) == &loaded->flatTempoMap);
+    CHECK(loaded->flatTempoMap.size() == loaded->model.tempos.size());
+    CHECK(loaded->expandedTempoMap.size() == loaded->model.tempos.size()); // no repeats in this fixture
+    CHECK(loaded->flatTempoMap.bpmAt(0.0) == 100.0);
+
+    // The plugin build does not ask for the maps: they stay constant 120.
+    auto without = buildLoadedScore(file, tss::test::loadFixture("tempo"), nullptr, false);
+    REQUIRE(without != nullptr);
+    CHECK(without->flatTempoMap.empty());
+    CHECK(without->expandedTempoMap.bpmAt(100.0) == 120.0);
+    CHECK(without->flatTimeline.entries().size() == loaded->flatTimeline.entries().size());
+
+    // A score without tempo automation: constant 120.
+    auto plain = buildLoadedScore(tss::test::fixtureFile("simple_44"), tss::test::loadFixture("simple_44"));
+    REQUIRE(plain != nullptr);
+    CHECK(plain->flatTempoMap.bpmAt(0.0) == 120.0);
+}

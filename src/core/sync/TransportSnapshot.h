@@ -50,6 +50,9 @@ public:
         hostTime.store(std::bit_cast<std::uint64_t>(state.hostTimeNs), std::memory_order_relaxed);
         wallTime.store(std::bit_cast<std::uint64_t>(state.wallTimeNs), std::memory_order_relaxed);
         blockCounter.store(state.blockCounter, std::memory_order_relaxed);
+        secondsBits.store(std::bit_cast<std::uint64_t>(state.seconds), std::memory_order_relaxed);
+        rateBits.store(std::bit_cast<std::uint64_t>(state.rate), std::memory_order_relaxed);
+        seekGen.store(state.seekGeneration, std::memory_order_relaxed);
 
         sequence.store(seq + 2, std::memory_order_release); // even: consistent
     }
@@ -78,6 +81,9 @@ public:
             copy.hostTimeNs = std::bit_cast<std::int64_t>(hostTime.load(std::memory_order_relaxed));
             copy.wallTimeNs = std::bit_cast<std::int64_t>(wallTime.load(std::memory_order_relaxed));
             copy.blockCounter = blockCounter.load(std::memory_order_relaxed);
+            copy.seconds = std::bit_cast<double>(secondsBits.load(std::memory_order_relaxed));
+            copy.rate = std::bit_cast<double>(rateBits.load(std::memory_order_relaxed));
+            copy.seekGeneration = seekGen.load(std::memory_order_relaxed);
 
             std::atomic_thread_fence(std::memory_order_acquire);
             if (sequence.load(std::memory_order_relaxed) == before)
@@ -105,6 +111,7 @@ private:
     static constexpr std::uint64_t kLoopingBit = 1u << 1;
     static constexpr std::uint64_t kHasPositionBit = 1u << 2;
     static constexpr std::uint64_t kHasLastBarStartBit = 1u << 3;
+    static constexpr std::uint64_t kHasSecondsBit = 1u << 4;
 
     static std::uint64_t packTimeSig(int num, int den) noexcept
     {
@@ -121,7 +128,8 @@ private:
     static std::uint64_t packFlags(const TransportState& state) noexcept
     {
         return (state.isPlaying ? kPlayingBit : 0u) | (state.isLooping ? kLoopingBit : 0u) |
-               (state.hasPosition ? kHasPositionBit : 0u) | (state.hasLastBarStart ? kHasLastBarStartBit : 0u);
+               (state.hasPosition ? kHasPositionBit : 0u) | (state.hasLastBarStart ? kHasLastBarStartBit : 0u) |
+               (state.hasSeconds ? kHasSecondsBit : 0u);
     }
 
     static void unpackFlags(std::uint64_t packed, TransportState& state) noexcept
@@ -130,6 +138,7 @@ private:
         state.isLooping = (packed & kLoopingBit) != 0;
         state.hasPosition = (packed & kHasPositionBit) != 0;
         state.hasLastBarStart = (packed & kHasLastBarStartBit) != 0;
+        state.hasSeconds = (packed & kHasSecondsBit) != 0;
     }
 
     std::atomic<std::uint64_t> sequence{0};
@@ -141,6 +150,9 @@ private:
     std::atomic<std::uint64_t> hostTime{0};
     std::atomic<std::uint64_t> wallTime{0};
     std::atomic<std::uint64_t> blockCounter{0};
+    std::atomic<std::uint64_t> secondsBits{0};
+    std::atomic<std::uint64_t> rateBits{0};
+    std::atomic<std::uint64_t> seekGen{0};
 };
 
 } // namespace tss::core

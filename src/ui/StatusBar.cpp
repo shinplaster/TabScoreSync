@@ -18,6 +18,7 @@ constexpr int kBarWidth = 84;
 constexpr int kBeatWidth = 170;
 constexpr int kPassWidth = 68;
 constexpr int kEntryWidth = 124;
+constexpr int kTempoWidth = 168;
 
 int textWidth(const juce::Font& font, const juce::String& text)
 {
@@ -35,7 +36,7 @@ StatusBar::StatusBar(const ScoreFonts& fonts)
 
 void StatusBar::mouseDown(const juce::MouseEvent&)
 {
-    juce::Component::unfocusAllComponents();
+    releaseKeyboardFocus();
 }
 
 void StatusBar::setModel(const PositionModel& newModel)
@@ -76,6 +77,8 @@ void StatusBar::paint(juce::Graphics& g)
     g.drawText(model.beat, area.removeFromLeft(kBeatWidth), juce::Justification::centredLeft, false);
     g.drawText(model.pass, area.removeFromLeft(kPassWidth), juce::Justification::centredLeft, false);
     g.drawText(model.entry, area.removeFromLeft(kEntryWidth), juce::Justification::centredLeft, false);
+    if (model.tempo.isNotEmpty())
+        g.drawText(model.tempo, area.removeFromLeft(kTempoWidth), juce::Justification::centredLeft, true);
 
     // Middle: the status in its tone.
     g.setFont(bold);

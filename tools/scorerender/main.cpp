@@ -6,6 +6,7 @@
 // the renderer produce without a DAW.
 //
 //   scorerender --toolbar <out.png> [width [network]]   (draws the toolbar, to check its layout)
+//   scorerender --toolbar-standalone <out.png> [width]   (the same for the row 2 of the standalone app)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
 //
@@ -179,13 +180,20 @@ int main(int argc, char** argv)
 
     const juce::ScopedJuceInitialiser_GUI juceInit;
 
-    if (std::string(argv[1]) == "--toolbar")
+    if (std::string(argv[1]) == "--toolbar" || std::string(argv[1]) == "--toolbar-standalone")
     {
         // Developer check of the toolbar: draws the ControlPanel at the given width (default: its minimum) with
-        // sample tracks, a long track name and every optional button shown.
+        // sample tracks, a long track name and every optional button shown. "--toolbar-standalone" draws the
+        // row 2 of the standalone app (manual tempo, 75% rate).
+        const bool standalone = std::string(argv[1]) == "--toolbar-standalone";
         const int panelWidth = argc > 3 ? std::atoi(argv[3]) : tss::ui::ControlPanel::kMinWidth;
         const tss::ui::ScoreFonts toolbarFonts;
-        tss::ui::ControlPanel panel(toolbarFonts);
+        tss::ui::ControlPanel panel(toolbarFonts, standalone);
+        if (standalone)
+        {
+            panel.setStandaloneSettings({tss::core::TempoMode::Manual, 87.5, 0.75});
+            panel.setPlaying(true);
+        }
         panel.setBounds(0, 0, panelWidth, tss::ui::ControlPanel::kPreferredHeight);
         panel.setTracks({{"1. Drums", false},
                          {"2. Lead guitar with a very long name that has to be cut by the button", true},

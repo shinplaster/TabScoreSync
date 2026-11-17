@@ -25,7 +25,7 @@ InfoPanel::InfoPanel(const ScoreFonts& fonts)
 
 void InfoPanel::mouseDown(const juce::MouseEvent&)
 {
-    juce::Component::unfocusAllComponents();
+    releaseKeyboardFocus();
 }
 
 juce::Rectangle<int> InfoPanel::rowBounds(int index, int rowCount) const

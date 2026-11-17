@@ -12,7 +12,7 @@ namespace tss::core
 {
 
 std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, LoadResult&& result,
-                                                    const CancellationToken* cancel)
+                                                    const CancellationToken* cancel, bool withTempoMaps)
 {
     if (!result.score.has_value())
         return nullptr;
@@ -28,6 +28,8 @@ std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, Load
         if (expanded.cancelled || isCancelled(cancel))
             return nullptr;
         loaded->expandedTimeline = PlaybackTimeline(loaded->model, expanded.bars);
+        if (withTempoMaps)
+            loaded->expandedTempoMap = TempoMap(loaded->model, loaded->expandedTimeline);
         if (isCancelled(cancel))
             return nullptr;
         loaded->expansionWarnings = expanded.warnings;
@@ -35,6 +37,8 @@ std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, Load
 
         const ExpansionResult flat = identityExpansion(loaded->model);
         loaded->flatTimeline = PlaybackTimeline(loaded->model, flat.bars);
+        if (withTempoMaps)
+            loaded->flatTempoMap = TempoMap(loaded->model, loaded->flatTimeline);
         loaded->expansionWarnings.insert(loaded->expansionWarnings.end(), flat.warnings.begin(), flat.warnings.end());
         return loaded;
     }

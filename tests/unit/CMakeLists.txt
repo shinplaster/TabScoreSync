@@ -11,6 +11,8 @@ include(Catch)
 add_executable(ScoreSyncTests
     BandAllocationTests.cpp
     CircleGroupsTests.cpp
+    BarHitTestTests.cpp
+    BarSeekTests.cpp
     BeamGroupingTests.cpp
     CancellationTests.cpp
     CursorEstimatorTests.cpp
@@ -33,10 +35,14 @@ add_executable(ScoreSyncTests
     RationalTests.cpp
     RestorePathPolicyTests.cpp
     RepeatExpanderTests.cpp
+    StandalonePositionTests.cpp
+    StandaloneSettingsTests.cpp
+    StandaloneTransportTests.cpp
     SyncAnchorTests.cpp
     StateHandoffTests.cpp
     SyncMapperTests.cpp
     TechniqueSpansTests.cpp
+    TempoMapTests.cpp
     TrackSelectionTests.cpp
     TransportSnapshotTests.cpp
     TupletGroupingTests.cpp

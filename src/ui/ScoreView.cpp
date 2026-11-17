@@ -56,6 +56,11 @@ ScoreView::ScoreView(const ScoreRenderer& rendererToUse)
         if (onZoomStepsRequested)
             onZoomStepsRequested(steps);
     };
+    canvas->onBarClicked = [this](int masterBarIndex)
+    {
+        if (barClickEnabled && onBarClicked)
+            onBarClicked(masterBarIndex);
+    };
     viewport->setVisible(false);
     addAndMakeVisible(*viewport);
 }
@@ -67,7 +72,7 @@ ScoreView::~ScoreView()
 
 void ScoreView::mouseDown(const juce::MouseEvent&)
 {
-    juce::Component::unfocusAllComponents();
+    releaseKeyboardFocus();
 }
 
 void ScoreView::paint(juce::Graphics& g)
@@ -222,9 +227,9 @@ void ScoreView::setAutoScrollMode(core::AutoScrollMode mode)
     animating = false;
 }
 
-void ScoreView::resumeAutoScroll()
+void ScoreView::resumeAutoScroll(bool bringIntoView)
 {
-    forcePageScroll = true;
+    forcePageScroll = bringIntoView;
     setSuspended(false);
 }
 

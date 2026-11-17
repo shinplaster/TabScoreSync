@@ -5,6 +5,8 @@
 
 #include "ui/DisplayModel.h"
 
+#include "core/layout/BarHitTest.h"
+
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -75,9 +77,26 @@ void ScoreCanvas::setCursor(const std::optional<core::CursorPlacement>& placemen
         repaint(toIntRect(placement->barRect).getUnion(cursorLineRect(*placement)));
 }
 
-void ScoreCanvas::mouseDown(const juce::MouseEvent&)
+void ScoreCanvas::mouseDown(const juce::MouseEvent& event)
 {
-    juce::Component::unfocusAllComponents();
+    // The button is only reliable here, not in mouseUp (where it has been released already).
+    leftButtonPressed = event.mods.isLeftButtonDown() && !event.mods.isPopupMenu();
+    releaseKeyboardFocus();
+}
+
+void ScoreCanvas::mouseUp(const juce::MouseEvent& event)
+{
+    const bool leftClick = leftButtonPressed;
+    leftButtonPressed = false;
+    if (!onBarClicked || layout == nullptr || !leftClick || event.mouseWasDraggedSinceMouseDown())
+        return;
+
+    // The canvas is the page (its origin is the page origin), so event positions are page coordinates.
+    const auto down = event.getMouseDownPosition();
+    const auto pressed = core::hitTestBar(*layout, static_cast<float>(down.x), static_cast<float>(down.y));
+    const auto released = core::hitTestBar(*layout, event.position.x, event.position.y);
+    if (pressed && released && *pressed == *released)
+        onBarClicked(*released);
 }
 
 void ScoreCanvas::paint(juce::Graphics& g)

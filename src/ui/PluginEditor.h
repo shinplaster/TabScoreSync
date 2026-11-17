@@ -8,9 +8,12 @@
 #include "core/score/LoadedScore.h"
 #include "core/state/PluginState.h"
 #include "core/sync/CursorEstimator.h"
+#include "core/sync/StandalonePosition.h"
+#include "core/sync/StandaloneSettings.h"
 #include "core/sync/SyncMapper.h"
 #include "core/sync/SyncSettings.h"
 #include "core/sync/TransportState.h"
+#include "core/timeline/TempoMap.h"
 #include "ui/ControlPanel.h"
 #include "ui/InfoPanel.h"
 #include "ui/LayoutService.h"
@@ -20,6 +23,7 @@
 #include "ui/StatusBar.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -50,6 +54,17 @@ namespace tss::ui
  * Keyboard focus: the editor and all components refuse it, except the bar number field while it is
  * being edited. A click anywhere else in the editor releases that focus, so the host keeps its
  * shortcuts (NFR-8).
+ *
+ * Standalone app (Phase 3d). There is no host: the processor moves an internal transport along score seconds
+ * (core::StandaloneTransport) and the editor drives it (play/pause, seek, rate) and shows it. Every frame the
+ * seconds of the snapshot are smoothed with CursorEstimator (see core::secondsEstimatorInput) and turned into
+ * PPQ with the TempoMap of the score (tempo mode Score) or a constant one (Manual); the position in the score is
+ * that PPQ with anchor 0 (the DAW anchor does not apply). Changing the tempo mode, the manual tempo or
+ * "Expand repeats" re-bases the position: it is kept (for "Expand repeats": the start of the current master
+ * bar's first pass in the new order) by computing its seconds in the new time base and seeking there. A seek
+ * stays "pending" (the position shown is the target) until the audio thread reports that it applied it, so a
+ * click on a bar answers at once even while the audio device is not running. The editor takes the keyboard
+ * focus in this mode only (Space plays and pauses, Home returns to the start); a plugin editor never does.
  */
 class PluginEditor final : public juce::AudioProcessorEditor,
                            public juce::FileDragAndDropTarget,
@@ -63,6 +78,10 @@ public:
     void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& event) override;
+    /** Standalone app only: Space plays and pauses, Home returns to the start. */
+    bool keyPressed(const juce::KeyPress& key) override;
+    bool keyStateChanged(bool isKeyDown) override;
+    void focusLost(FocusChangeType cause) override;
 
     // juce::FileDragAndDropTarget
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
@@ -110,6 +129,36 @@ private:
 
     PositionModel buildPositionModel(const std::optional<core::ScorePosition>& position) const;
     InfoModel buildInfoModel(const std::optional<core::ScorePosition>& position, std::int64_t nowNs);
+
+    // ---- Standalone transport (see the class comment) ----
+
+    /** The tempo map that converts between seconds and PPQ now: Manual, or the score's for the current order. */
+    const core::TempoMap& activeTempoMap() const;
+    /** Position in the score (timeline PPQ) now: the target of a pending seek, else the smoothed live position. */
+    double currentScorePpq() const;
+    /** The position at `scorePpq` in the current timeline (anchor 0), or empty without a score. */
+    std::optional<core::ScorePosition> mapStandalonePpq(double scorePpq) const;
+    /** Moves the transport to a position in the current timeline; `play` empty keeps the play state. */
+    void seekToPpq(double scorePpq, std::optional<bool> play = std::nullopt);
+    /**
+     * Runs `change` (which changes the tempo map or the playback order) and keeps the position: the same PPQ for
+     * a new tempo (the seconds are computed again), or, with `timelineChanges`, the end of the new order when the
+     * position was at the end, else the start of the first pass of the master bar that was current (the rule is
+     * core::rebaseTargetPpq). Without a position yet it only runs `change`.
+     */
+    void rebaseStandalone(const std::function<void()>& change, bool timelineChanges);
+    /** Takes over new standalone settings (from the user or a restored state); `store` also saves them. */
+    void applyStandaloneSettings(const core::StandaloneSettings& next, bool store);
+    void togglePlayPause();
+    void returnToStart();
+    /** A click on a bar of the score: the transport goes to the start of the bar's first pass. */
+    void seekToBar(int masterBarIndex);
+    /** Stops at the end of the score (called when playback runs past the last bar). */
+    void stopAtEnd();
+    /** One frame of the standalone transport: reads the snapshot, smooths it, stops at the end. */
+    void tickStandalone(std::int64_t nowNs);
+    /** Text of the tempo in the status bar: "90.0 BPM (x0.75)". */
+    juce::String standaloneTempoText() const;
 
     void chooseFile();
     void setCurrentBarAsOne();
@@ -163,6 +212,17 @@ private:
     bool haveLivePpq = false;
     double displayPpq = 0.0; // position the readout shows; frozen while Follow is off
     bool haveDisplayPpq = false;
+
+    // Standalone transport state (message thread).
+    core::StandaloneSettings standaloneSettings;
+    core::TempoMap manualTempoMap = core::TempoMap::constant(core::kDefaultManualBpm);
+    core::TempoMap fallbackTempoMap; // constant 120 BPM, used while there is no score
+    std::optional<core::PendingSeek> pendingSeek;
+    bool spaceHeld = false; // Space is down: its auto-repeat must not toggle again
+    double liveSeconds = 0.0; // smoothed position of the internal transport, in score seconds
+    bool haveLiveSeconds = false;
+    double liveScorePpq = 0.0; // the same in quarter notes (after the tempo map)
+    bool initialFocusDone = false;
 
     // Throttled text of the fast-changing info rows (see buildInfoModel).
     juce::String dawPositionText;

@@ -4,8 +4,8 @@
 #include "core/sync/StandaloneSettings.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
+#include <cstdint>
 
 namespace tss::core
 {
@@ -50,9 +50,28 @@ std::optional<double> parseTypedNumber(std::string_view text) noexcept
     if (digits == 0 || dots > 1)
         return std::nullopt;
 
-    double value = 0.0;
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (result.ec != std::errc() || result.ptr != text.data() + text.size() || !std::isfinite(value))
+    // Hand-rolled conversion: std::from_chars(double) is unavailable before macOS 26. The input
+    // is already limited to at most 16 digits with one optional dot, so every digit fits in a
+    // 64-bit mantissa and the result is a single correctly rounded division by an exact power
+    // of ten (a table avoids relying on std::pow rounding).
+    constexpr double kPowersOfTen[] = {1e0, 1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7, 1e8,
+                                       1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16};
+    std::uint64_t mantissa = 0;
+    int fractionDigits = 0;
+    bool afterDot = false;
+    for (const char c : text)
+    {
+        if (c == '.')
+        {
+            afterDot = true;
+            continue;
+        }
+        mantissa = mantissa * 10 + static_cast<std::uint64_t>(c - '0');
+        if (afterDot)
+            ++fractionDigits;
+    }
+    const double value = static_cast<double>(mantissa) / kPowersOfTen[fractionDigits];
+    if (!std::isfinite(value))
         return std::nullopt;
     return value;
 }

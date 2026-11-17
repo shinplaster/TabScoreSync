@@ -65,6 +65,16 @@ TEST_CASE("parseTypedNumber accepts plain decimal numbers", "[standalone][settin
     CHECK(parseTypedNumber(" 75 % ") == Approx(75.0));
     CHECK(parseTypedNumber(".5") == Approx(0.5));
     CHECK(parseTypedNumber("0") == Approx(0.0));
+    CHECK(parseTypedNumber("5.") == Approx(5.0));
+    CHECK(parseTypedNumber("0012.250") == Approx(12.25));
+}
+
+TEST_CASE("parseTypedNumber converts the longest accepted input exactly", "[standalone][settings]")
+{
+    // 16 characters is the accepted maximum; the conversion must round like a decimal literal.
+    CHECK(parseTypedNumber("0.10").value() == Approx(0.1).epsilon(0.0).margin(0.0));
+    CHECK(parseTypedNumber("123.456789012345").value() == Approx(123.456789012345).epsilon(0.0).margin(0.0));
+    CHECK(parseTypedNumber("9999999999999999").value() == Approx(9999999999999999.0).epsilon(0.0).margin(0.0));
 }
 
 TEST_CASE("parseTypedNumber rejects everything else", "[standalone][settings]")

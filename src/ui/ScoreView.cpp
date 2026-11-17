@@ -51,6 +51,11 @@ ScoreView::ScoreView(const ScoreRenderer& rendererToUse)
     viewport->setScrollBarThickness(kScrollBarThickness);
     viewport->setViewedComponent(canvas.get(), false);
     viewport->onVisibleAreaChanged = [this](const juce::Rectangle<int>& area) { handleVisibleAreaChanged(area); };
+    viewport->onZoomWheel = [this](int steps)
+    {
+        if (onZoomStepsRequested)
+            onZoomStepsRequested(steps);
+    };
     viewport->setVisible(false);
     addAndMakeVisible(*viewport);
 }
@@ -156,8 +161,12 @@ void ScoreView::setLayout(std::shared_ptr<const core::LayoutResult> next)
 
     int newY = 0;
     if (layout != nullptr && anchorBar >= 0)
+    {
         if (const auto placement = core::locateCursor(*layout, anchorBar, 0.0))
             newY = snapScroll(std::floor(placement->systemBounds.y));
+        else if (!layout->systems.empty())
+            newY = snapScroll(std::floor(layout->systems.back().bounds.y)); // the bar was cut off: the end of the page
+    }
     viewport->setViewPosition(0, newY);
     lastViewY = viewport->getViewPositionY();
 

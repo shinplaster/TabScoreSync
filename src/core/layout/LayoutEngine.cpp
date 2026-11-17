@@ -8,6 +8,7 @@
 #include "core/layout/CircleGroups.h"
 #include "core/layout/NotationText.h"
 #include "core/layout/SmuflMetrics.h"
+#include "core/layout/TrackSelection.h"
 #include "core/layout/TechniqueSpans.h"
 #include "core/layout/TupletGrouping.h"
 
@@ -1734,6 +1735,13 @@ std::optional<LayoutResult> Engine::run()
             truncated = true;
             break;
         }
+        // The page is cut where it gets taller than kMaxLayoutPageHeight (the coordinates are floats: past that the
+        // sub-pixel precision is gone). The system that starts below the limit is not drawn.
+        if (s > 0 && y * unit > kMaxLayoutPageHeight)
+        {
+            truncated = true;
+            break;
+        }
         const bool isFirst = s == 0;
         const bool isLast = s + 1 == plans.size() && !truncated;
         if (!emitSystem(result, plans[s].first, plans[s].count, isFirst, isLast, y, isFirst ? firstStart : laterStart,
@@ -2854,11 +2862,8 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
 int firstTabTrackIndex(const ScoreModel& score) noexcept
 {
     for (std::size_t i = 0; i < score.tracks.size(); ++i)
-    {
-        const Track& track = score.tracks[i];
-        if (track.instrument != InstrumentKind::Drums && !track.tuningMidi.empty())
+        if (isTabTrack(score.tracks[i]))
             return static_cast<int>(i);
-    }
     return 0;
 }
 

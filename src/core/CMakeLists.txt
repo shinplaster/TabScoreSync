@@ -77,8 +77,12 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/SmuflMetrics.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TechniqueSpans.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TechniqueSpans.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/TrackSelection.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/TrackSelection.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TupletGrouping.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TupletGrouping.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/ViewZoom.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/ViewZoom.h
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.h
     ${CMAKE_CURRENT_SOURCE_DIR}/model/ScoreModel.h

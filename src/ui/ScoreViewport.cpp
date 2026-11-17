@@ -36,4 +36,20 @@ void ScoreViewport::mouseDown(const juce::MouseEvent&)
     juce::Component::unfocusAllComponents();
 }
 
+void ScoreViewport::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+{
+    if (event.mods.isCtrlDown() || event.mods.isCommandDown())
+    {
+        // The wheel zooms and does not scroll (the base class ignores a wheel with Ctrl held, too).
+        const int steps =
+            zoomWheel.add(static_cast<double>(wheel.deltaY), juce::Time::getMillisecondCounterHiRes() / 1000.0);
+        if (steps != 0 && onZoomWheel)
+            onZoomWheel(steps);
+        return;
+    }
+
+    zoomWheel.reset();
+    juce::Viewport::mouseWheelMove(event, wheel);
+}
+
 } // namespace tss::ui

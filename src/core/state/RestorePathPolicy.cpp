@@ -285,4 +285,21 @@ CheckedRestorePath checkRestorePath(const juce::String& rawPath) noexcept
     }
 }
 
+bool statePathNamesFile(const juce::String& statePath, const juce::File& file) noexcept
+{
+    try
+    {
+        if (statePath.isEmpty())
+            return false;
+        const auto checked = checkRestorePath(statePath);
+        if (checked.pathClass == RestorePathClass::Rejected)
+            return false;
+        return juce::File(checked.path) == file;
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
 } // namespace tss::core

@@ -18,6 +18,13 @@ namespace tss::core
 inline constexpr std::size_t kMaxLayoutBars = 100000;
 inline constexpr std::size_t kMaxLayoutSystems = 20000;
 inline constexpr std::size_t kMaxLayoutPrimitives = 1500000;
+/**
+ * Height of the page in output units (logical pixels at the zoom of the layout). Layout coordinates are
+ * floats: below 2^20 = 1,048,576 their step is at most 1/16 px, so a bar line or a cursor is still placed to a
+ * fraction of a pixel, and the scroll position of the page is an int. At a zoom of 3 this is about 2,200 systems
+ * (a printed score has well under 200). A system that would start below it is dropped and `truncated` is set.
+ */
+inline constexpr double kMaxLayoutPageHeight = 1000000.0;
 /** Distinct onsets drawn in one bar; later ones are dropped (and `truncated` is set). */
 inline constexpr std::size_t kMaxLayoutOnsetsPerBar = 1024;
 /**

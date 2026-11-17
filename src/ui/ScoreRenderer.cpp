@@ -390,6 +390,11 @@ ScoreRenderer::SystemImage ScoreRenderer::renderSystem(const core::LayoutResult&
     const double bytesAtScale = pageWidth * pageHeight * 4.0 * scale * scale;
     if (bytesAtScale > static_cast<double>(kMaxImageBytes))
         scale *= static_cast<float>(std::sqrt(static_cast<double>(kMaxImageBytes) / bytesAtScale));
+    // The time to draw a system grows with its pixels (the measurement is in the header): above the cap it is
+    // drawn at a lower resolution, which the canvas stretches back to the logical size.
+    const double pixelsAtScale = pageWidth * pageHeight * static_cast<double>(scale) * static_cast<double>(scale);
+    if (pixelsAtScale > static_cast<double>(kMaxSystemImagePixels))
+        scale *= static_cast<float>(std::sqrt(static_cast<double>(kMaxSystemImagePixels) / pixelsAtScale));
     if (!(scale > 0.01f))
         return out;
 

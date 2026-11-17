@@ -5,6 +5,7 @@
 
 #include "core/gpif/Utf8Text.h"
 #include "core/gpif/XmlPrescan.h"
+#include "core/state/RestorePathPolicy.h"
 #include "core/sync/SyncAnchor.h"
 #include "core/text/ParseInteger.h"
 
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <string_view>
 
 namespace tss::core
@@ -33,11 +35,17 @@ juce::String formatDouble(double value)
 }
 
 /** Reads a double attribute; missing, unparsable or non-finite values give the default. */
-double readDouble(const juce::XmlElement& element, const char* name, double fallback, double minValue, double maxValue)
+double readDouble(const juce::XmlElement& element, const char* name, double fallback, double minValue, double maxValue,
+                  bool requireNumber = false)
 {
     if (!element.hasAttribute(name))
         return fallback;
-    const double value = element.getStringAttribute(name).trim().getDoubleValue();
+    const juce::String text = element.getStringAttribute(name).trim();
+    // getDoubleValue gives 0 for text that is not a number, which would clamp to the lower limit. A value that
+    // must be a number (the zoom) falls back to the default instead.
+    if (requireNumber && (!text.containsAnyOf("0123456789") || !text.containsOnly("0123456789.+-eE")))
+        return fallback;
+    const double value = text.getDoubleValue();
     if (!std::isfinite(value))
         return fallback;
     return std::clamp(value, minValue, maxValue);
@@ -72,6 +80,26 @@ bool readBool(const juce::XmlElement& element, const char* name, bool fallback)
 
 } // namespace
 
+ViewState sanitizedView(ViewState view)
+{
+    if (view.trackIndex < 0 || view.trackIndex > kMaxStateTrackIndex)
+        view.trackIndex = -1;
+    if (view.trackName.length() > kMaxStateTrackNameLength)
+        view.trackName = juce::String(); // dropped, not cut: a cut name could match another track
+    view.zoom = clampViewZoom(view.zoom);
+    return view;
+}
+
+ViewState viewAfterLoadingFile(const ViewState& view, const juce::String& statePath, const juce::File& loaded)
+{
+    if (statePathNamesFile(statePath, loaded))
+        return view;
+    ViewState next = view;
+    next.trackIndex = -1;
+    next.trackName = juce::String();
+    return next;
+}
+
 std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept
 {
     try
@@ -91,6 +119,15 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept
         auto* editor = root->createNewChildElement("Editor");
         editor->setAttribute("width", state.editorWidth);
         editor->setAttribute("height", state.editorHeight);
+
+        const ViewState view = sanitizedView(state.view);
+        auto* viewElement = root->createNewChildElement("View");
+        if (view.trackIndex >= 0)
+            viewElement->setAttribute("track", view.trackIndex);
+        if (view.trackName.isNotEmpty())
+            viewElement->setAttribute("trackName", view.trackName);
+        viewElement->setAttribute("zoom", formatDouble(view.zoom));
+        viewElement->setAttribute("scroll", view.scrollMode == AutoScrollMode::Smooth ? "smooth" : "page");
         return root;
     }
     catch (...)
@@ -130,6 +167,17 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml)
         {
             state.editorWidth = readInt(*editor, "width", 0, 0, kMaxStateEditorSize);
             state.editorHeight = readInt(*editor, "height", 0, 0, kMaxStateEditorSize);
+        }
+
+        if (const auto* view = xml.getChildByName("View"))
+        {
+            ViewState parsed;
+            parsed.trackIndex = readInt(*view, "track", -1, -1, std::numeric_limits<int>::max());
+            parsed.trackName = view->getStringAttribute("trackName");
+            parsed.zoom = readDouble(*view, "zoom", kDefaultViewZoom, kMinViewZoom, kMaxViewZoom, true);
+            parsed.scrollMode =
+                view->getStringAttribute("scroll").trim() == "smooth" ? AutoScrollMode::Smooth : AutoScrollMode::Page;
+            state.view = sanitizedView(std::move(parsed));
         }
 
         return state;

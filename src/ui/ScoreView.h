@@ -48,6 +48,8 @@ public:
     std::function<void(bool suspended)> onAutoScrollSuspendedChanged;
     /** Called when the width that the layout should use changes. */
     std::function<void(int width)> onLayoutWidthChanged;
+    /** Ctrl + mouse wheel over the page: whole zoom steps (positive = zoom in). */
+    std::function<void(int steps)> onZoomStepsRequested;
 
     /**
      * Shows `layout` (null: show the message instead). Replacing a layout keeps the top of the view at

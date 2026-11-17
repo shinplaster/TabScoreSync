@@ -6,6 +6,7 @@
 #include "core/layout/EditorSize.h"
 #include "core/layout/LayoutResult.h"
 #include "core/score/LoadedScore.h"
+#include "core/state/PluginState.h"
 #include "core/sync/CursorEstimator.h"
 #include "core/sync/SyncMapper.h"
 #include "core/sync/SyncSettings.h"
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -71,6 +73,18 @@ public:
 private:
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
 
+    /** Shows `view` in the toolbar and the score view, and works out which track it names in the current score. */
+    void applyViewToControls();
+    /**
+     * A change of the view by the user: shows it, stores it in the processor (which tells the host) and, when it
+     * changes the page, asks for a new layout. `debounceLayout` collapses a burst of changes (the mouse wheel).
+     */
+    void changeView(const core::ViewState& next, bool debounceLayout);
+    /** The entries of the track menu for the current score (empty without one). */
+    std::vector<TrackChoice> buildTrackChoices() const;
+    void chooseTrack(int index);
+    void stepZoom(int steps);
+
     /** Re-reads settings, score and load status from the processor. */
     void refreshFromProcessor();
     /** Starts (or schedules) the layout of the current score for the current width. */
@@ -114,6 +128,9 @@ private:
 
     // Message-thread copies of what the processor owns.
     core::SyncSettings settings;
+    core::ViewState view;
+    int resolvedTrack = -1; // the track of `score` that `view` names (-1 without a score)
+    std::vector<TrackChoice> trackChoices; // the track menu of `score`, made once when the score changes
     std::shared_ptr<const core::LoadedScore> score;
     // Title and file name of `score`, made safe to show once when the score changes (not every frame).
     juce::String scoreTitleText;

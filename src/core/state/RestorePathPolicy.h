@@ -104,4 +104,12 @@ CheckedRestorePath checkRestorePath(const juce::String& rawPath) noexcept;
 CheckedRestorePath checkNormalisedRestorePath(const juce::String& rawPath, const juce::String& normalisedPath,
                                               PathStyle style) noexcept;
 
+/**
+ * Whether the path of a saved state names `file`: the path passes checkRestorePath() (Local or Network) and
+ * juce::File of the checked path equals `file` (so a different spelling of the same path, such as slashes or,
+ * on Windows, the case of the letters, still names it). False for an empty or a rejected path. Touches nothing
+ * on the file system. Never throws.
+ */
+bool statePathNamesFile(const juce::String& statePath, const juce::File& file) noexcept;
+
 } // namespace tss::core

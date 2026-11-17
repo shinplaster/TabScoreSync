@@ -5,21 +5,25 @@
 // a PNG with the same ScoreRenderer as the plugin. Developer tool for looking at what the layout and
 // the renderer produce without a DAW.
 //
-//   scorerender <file.gp> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
-//               [--crop X,Y,W,H] [--canvas] [--text-cp HEX[,HEX...]]
+//   scorerender --toolbar <out.png> [width [network]]   (draws the toolbar, to check its layout)
+//   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
+//               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
 //
-// W is the page width in output units (default 900), Z the zoom (default 1.0), S the number of image
+// synth:dense32, synth:combo32, synth:combo1024 and synth:normal are generated scores for stress measurements (see
+// buildSynthScore). W is the page width in output units (default 900), Z the zoom (default 1.0), S the number of image
 // pixels per output unit (default 1.0; 2 renders for a HiDPI display), N the track index (default:
 // the first pitched track). --cursor draws the highlight and the cursor line like the plugin. --crop saves
 // only the rectangle X,Y,W,H (in output units, before the scale) of the page, to look at details.
 // --text-cp replaces the section names and the free text of the beats by a text that alternates the given code
 // points with the letter a (a stress test of the text rendering, e.g. 2460 or 266D or 4E00).
 // The time of the slowest system is always reported. --canvas paints the page through the plugin's
-// ScoreCanvas (with its time budget per paint) in as many paints as it needs and reports every paint.
+// ScoreCanvas (with its time budget per paint) in as many paints as it needs and reports every paint; --window H
+// paints only the top H output units of the page (a window of that height: the first paint of a big editor).
 
 #include "core/gpif/ScoreLoader.h"
 #include "core/layout/CursorMapping.h"
 #include "core/layout/LayoutEngine.h"
+#include "ui/ControlPanel.h"
 #include "ui/ScoreCanvas.h"
 #include "ui/ScoreFonts.h"
 #include "ui/ScoreRenderer.h"
@@ -30,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -52,6 +57,114 @@ bool takeValue(int argc, char** argv, int& i, const char* name, std::string& out
     return true;
 }
 
+
+// A synthetic score for stress measurements ("synth:KIND" instead of a file name):
+//   dense32     8 bars of 32 onsets (32nd notes), a six-string chord on every onset
+//   combo32     like dense32, every note with a technique (hammer-on, slide, bend, palm mute, vibrato, ...)
+//               and a text on every beat
+//   combo1024   4 bars of 1024 onsets (the limit of the layout), 12 strings, techniques on all of them
+//   normal      40 bars of ordinary eighth notes, single notes and some chords (a typical page)
+// "KIND:N" makes N bars (e.g. synth:combo32:300).
+// Returns std::nullopt for an unknown kind.
+std::optional<tss::core::ScoreModel> buildSynthScore(const std::string& spec)
+{
+    using namespace tss::core;
+    // "KIND" or "KIND:BARS" (a different number of bars).
+    const auto colon = spec.find(':');
+    const std::string kind = spec.substr(0, colon);
+    const int barsOverride = colon == std::string::npos ? 0 : std::atoi(spec.c_str() + colon + 1);
+    int onsets = 0;
+    int barCount = 0;
+    int strings = 6;
+    bool techniques = false;
+    bool chords = true;
+    if (kind == "dense32")
+    {
+        onsets = 32;
+        barCount = 8;
+    }
+    else if (kind == "combo32")
+    {
+        onsets = 32;
+        barCount = 8;
+        techniques = true;
+    }
+    else if (kind == "combo1024")
+    {
+        onsets = 1024;
+        barCount = 4;
+        strings = 12;
+        techniques = true;
+    }
+    else if (kind == "normal")
+    {
+        onsets = 8;
+        barCount = 40;
+        chords = false;
+    }
+    else
+        return std::nullopt;
+
+    if (barsOverride > 0)
+        barCount = std::min(barsOverride, 5000);
+
+    ScoreModel score;
+    score.metadata.title = "synthetic " + kind;
+    Track track;
+    track.name = "Synth";
+    track.instrument = InstrumentKind::Guitar;
+    for (int s = 0; s < strings; ++s)
+        track.tuningMidi.push_back(64 - 5 * s);
+    track.staves.emplace_back();
+
+    for (int b = 0; b < barCount; ++b)
+    {
+        MasterBar master;
+        if (b == 0)
+            master.section = Section{"A", "Intro"};
+        score.masterBars.push_back(master);
+
+        Bar bar;
+        Voice voice;
+        for (int i = 0; i < onsets; ++i)
+        {
+            Beat beat;
+            beat.start = Rational(i, onsets);
+            beat.duration = Rational(1, onsets);
+            beat.noteValue = Rational(1, onsets);
+            const int noteCount = chords ? strings : (i % 4 == 0 ? 3 : 1);
+            for (int n = 0; n < noteCount; ++n)
+            {
+                Note note;
+                note.string = chords ? n + 1 : ((i + b) % strings) + 1;
+                if (!chords && i % 4 == 0)
+                    note.string = n * 2 + 1;
+                note.fret = (i * 7 + n * 3 + b) % 22;
+                if (techniques)
+                {
+                    const int k = (i + n) % 8;
+                    note.effects.hammerOnOrigin = k == 0;
+                    note.effects.hammerOnDestination = k == 1;
+                    note.effects.slides = k == 2 ? SlideFlag::kShift : (k == 3 ? SlideFlag::kLegato : 0u);
+                    note.effects.bendKind = k == 4 ? BendKind::Bend : BendKind::None;
+                    note.effects.palmMute = k <= 4;
+                    note.effects.vibrato = k == 5 ? Vibrato::Wide : Vibrato::None;
+                    note.effects.letRing = k >= 5;
+                    note.effects.harmonic = k == 6 ? HarmonicType::Natural : HarmonicType::None;
+                    note.effects.deadNote = k == 7;
+                }
+                beat.notes.push_back(note);
+            }
+            if (techniques)
+                beat.effects.text = "t" + std::to_string(i % 100);
+            voice.beats.push_back(std::move(beat));
+        }
+        bar.voices.push_back(std::move(voice));
+        track.staves[0].bars.push_back(std::move(bar));
+    }
+    score.tracks.push_back(std::move(track));
+    return score;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -66,6 +179,40 @@ int main(int argc, char** argv)
 
     const juce::ScopedJuceInitialiser_GUI juceInit;
 
+    if (std::string(argv[1]) == "--toolbar")
+    {
+        // Developer check of the toolbar: draws the ControlPanel at the given width (default: its minimum) with
+        // sample tracks, a long track name and every optional button shown.
+        const int panelWidth = argc > 3 ? std::atoi(argv[3]) : tss::ui::ControlPanel::kMinWidth;
+        const tss::ui::ScoreFonts toolbarFonts;
+        tss::ui::ControlPanel panel(toolbarFonts);
+        panel.setBounds(0, 0, panelWidth, tss::ui::ControlPanel::kPreferredHeight);
+        panel.setTracks({{"1. Drums", false},
+                         {"2. Lead guitar with a very long name that has to be cut by the button", true},
+                         {"3. Bass", true}},
+                        1, true);
+        panel.setZoom(1.25);
+        panel.setScrollMode(tss::core::AutoScrollMode::Smooth);
+        panel.setBackToCursorVisible(true);
+        panel.setNetworkLoadVisible(argc > 4);
+        panel.setFeedback("Score bar 1 = DAW bar 5", false);
+        juce::Image image = panel.createComponentSnapshot(panel.getLocalBounds(), false, 1.0f);
+        juce::Image background(juce::Image::RGB, image.getWidth(), image.getHeight(), true);
+        {
+            juce::Graphics g(background);
+            g.fillAll(juce::Colour(0xff1e1e24));
+            g.drawImageAt(image, 0, 0);
+        }
+        const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        juce::PNGImageFormat png;
+        if (!stream.openedOk() || !png.writeImageToStream(background, stream))
+            return 1;
+        std::printf("%s: toolbar %d x %d\n", argv[2], image.getWidth(), image.getHeight());
+        return 0;
+    }
+
     double width = 900.0;
     double zoom = 1.0;
     double scale = 1.0;
@@ -74,6 +221,7 @@ int main(int argc, char** argv)
     double cursorPpq = 0.0;
     bool crop = false;
     bool canvasMode = false;
+    double windowHeight = 0.0; // --window: the height of the visible area in --canvas mode (0 = the whole page)
     std::string textCodePoints;
     double cropRect[4] = {0.0, 0.0, 0.0, 0.0};
     for (int i = 3; i < argc; ++i)
@@ -89,6 +237,8 @@ int main(int argc, char** argv)
             track = std::atoi(value.c_str());
         else if (takeValue(argc, argv, i, "--text-cp", value))
             textCodePoints = value;
+        else if (takeValue(argc, argv, i, "--window", value))
+            windowHeight = std::atof(value.c_str());
         else if (std::string(argv[i]) == "--canvas")
             canvasMode = true;
         else if (takeValue(argc, argv, i, "--crop", value))
@@ -133,7 +283,19 @@ int main(int argc, char** argv)
     zoom = std::clamp(zoom, tss::core::LayoutSettings::kMinZoom, tss::core::LayoutSettings::kMaxZoom);
 
     auto stageStart = Clock::now();
-    auto loaded = tss::core::loadScore(juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]));
+    tss::core::LoadResult loaded;
+    const std::string input = argv[1];
+    if (input.rfind("synth:", 0) == 0)
+    {
+        loaded.score = buildSynthScore(input.substr(6));
+        if (!loaded.score)
+        {
+            std::fprintf(stderr, "unknown synthetic score (dense32, combo32, combo1024, normal)\n");
+            return 2;
+        }
+    }
+    else
+        loaded = tss::core::loadScore(juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]));
     if (!loaded.ok())
     {
         std::fprintf(stderr, "load failed: %s\n", loaded.message.c_str());
@@ -240,7 +402,12 @@ int main(int argc, char** argv)
         // The plugin's path: ScoreCanvas renders the systems of a paint one by one until its time budget is
         // used up and asks for another paint for the rest. Here the repaints are done by hand.
         tss::ui::ScoreCanvas canvas(renderer);
-        canvas.setBounds(0, 0, imageWidth, imageHeight);
+        const int logicalWidth = static_cast<int>(std::ceil(layout->pageWidth));
+        const int logicalHeight = static_cast<int>(std::ceil(static_cast<double>(layout->totalHeight)));
+        canvas.setBounds(0, 0, logicalWidth, logicalHeight);
+        const auto grabArea = juce::Rectangle<int>(0, 0, logicalWidth,
+                                                   windowHeight > 0.0 ? std::min(logicalHeight, static_cast<int>(windowHeight))
+                                                                      : logicalHeight);
         canvas.setLayout(std::make_shared<const tss::core::LayoutResult>(*layout));
         int passes = 0;
         double longest = 0.0;
@@ -248,10 +415,11 @@ int main(int argc, char** argv)
         do
         {
             const auto passStart = Clock::now();
-            page = canvas.createComponentSnapshot(canvas.getLocalBounds(), false, 1.0f);
+            page = canvas.createComponentSnapshot(grabArea, false, static_cast<float>(scale));
             const double passMs = millisecondsSince(passStart);
             const auto& stats = canvas.getLastPaintStats();
-            std::printf("  paint %d: %d rendered, %d left, %.1f ms\n", ++passes, stats.rendered, stats.deferred, passMs);
+            std::printf("  paint %d: %d rendered, %d left, canvas paint %.1f ms (with the snapshot: %.1f ms)\n", ++passes,
+                        stats.rendered, stats.deferred, stats.milliseconds, passMs);
             longest = std::max(longest, passMs);
             total += passMs;
         } while (canvas.hasPendingSystems() && passes < 100000);

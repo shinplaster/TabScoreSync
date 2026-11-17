@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Shin-plaster
 
+#include "core/layout/ViewZoom.h"
 #include "core/state/PluginState.h"
 
 #include <catch2/catch_approx.hpp>
@@ -457,4 +458,240 @@ TEST_CASE("A state path made of entities is rejected quickly", "[state][robustne
     const auto restored = roundTrip(original);
     REQUIRE(restored.has_value());
     CHECK(restored->filePath == original.filePath);
+}
+
+// ------------------------------------------------------------------------------------------------
+// The view (Phase 3c): track, zoom, auto-scroll mode
+// ------------------------------------------------------------------------------------------------
+
+TEST_CASE("The view has defaults and an empty state loads them", "[state][view]")
+{
+    const PluginState state;
+    CHECK(state.view.trackIndex == -1);
+    CHECK(state.view.trackName.isEmpty());
+    CHECK(state.view.zoom == 1.0);
+    CHECK(state.view.scrollMode == AutoScrollMode::Page);
+
+    // No View element at all (a state of Phase 2 or earlier).
+    const auto read = parseText("<TabScoreSyncState version=\"1\"><File path=\"/a/b.gp\"/></TabScoreSyncState>");
+    REQUIRE(read.has_value());
+    CHECK(read->view == ViewState{});
+}
+
+TEST_CASE("The view round-trips through XML", "[state][view]")
+{
+    PluginState state;
+    // A Japanese word (UTF-8 escapes, so that the source stays ASCII) followed by markup characters.
+    state.view.trackIndex = 3;
+    state.view.trackName = juce::String::fromUTF8("\xE3\x82\xAE\xE3\x82\xBF\xE3\x83\xBC <1> & \"2\"");
+    state.view.zoom = 1.25;
+    state.view.scrollMode = AutoScrollMode::Smooth;
+
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* view = xml->getChildByName("View");
+    REQUIRE(view != nullptr);
+    CHECK(view->getIntAttribute("track") == 3);
+    CHECK(view->getStringAttribute("scroll") == "smooth");
+
+    SECTION("through the XmlElement")
+    {
+        const auto read = fromXml(*xml);
+        REQUIRE(read.has_value());
+        CHECK(read->view == state.view);
+    }
+    SECTION("through text")
+    {
+        const auto read = roundTrip(state);
+        REQUIRE(read.has_value());
+        CHECK(read->view == state.view);
+        CHECK(read->view.zoom == 1.25);
+    }
+
+    SECTION("every zoom step survives exactly")
+    {
+        for (const int percent : kZoomPercentSteps)
+        {
+            PluginState one;
+            one.view.zoom = percent / 100.0;
+            const auto read = roundTrip(one);
+            REQUIRE(read.has_value());
+            CAPTURE(percent);
+            CHECK(read->view.zoom == one.view.zoom);
+        }
+    }
+}
+
+TEST_CASE("An unset track is not written and reads back as unset", "[state][view]")
+{
+    PluginState state;
+    state.view.zoom = 0.5;
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* view = xml->getChildByName("View");
+    REQUIRE(view != nullptr);
+    CHECK_FALSE(view->hasAttribute("track"));
+    CHECK_FALSE(view->hasAttribute("trackName"));
+
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->view.trackIndex == -1);
+    CHECK(read->view.trackName.isEmpty());
+    CHECK(read->view.zoom == 0.5);
+}
+
+TEST_CASE("Reading the view is tolerant", "[state][view]")
+{
+    const auto readView = [](const std::string& attributes)
+    {
+        const auto read = parseText("<TabScoreSyncState version=\"1\"><View " + attributes + "/></TabScoreSyncState>");
+        REQUIRE(read.has_value());
+        return read->view;
+    };
+
+    SECTION("an empty element gives the defaults")
+    {
+        CHECK(readView("") == ViewState{});
+    }
+    SECTION("unknown attributes and values are ignored")
+    {
+        const auto view = readView("future=\"1\" track=\"2\" scroll=\"diagonal\" zoom=\"2\"");
+        CHECK(view.trackIndex == 2);
+        CHECK(view.scrollMode == AutoScrollMode::Page); // unknown mode -> page
+        CHECK(view.zoom == 2.0);
+        CHECK(readView("scroll=\"smooth\"").scrollMode == AutoScrollMode::Smooth);
+        CHECK(readView("scroll=\" smooth \"").scrollMode == AutoScrollMode::Smooth);
+        CHECK(readView("scroll=\"Smooth\"").scrollMode == AutoScrollMode::Page); // exact spelling
+        CHECK(readView("scroll=\"\"").scrollMode == AutoScrollMode::Page);
+    }
+    SECTION("the zoom is finite and clamped to 0.5 .. 3.0")
+    {
+        CHECK(readView("zoom=\"0.1\"").zoom == 0.5);
+        CHECK(readView("zoom=\"0\"").zoom == 0.5);
+        CHECK(readView("zoom=\"-3\"").zoom == 0.5);
+        CHECK(readView("zoom=\"9\"").zoom == 3.0);
+        CHECK(readView("zoom=\"1e300\"").zoom == 3.0);
+        CHECK(readView("zoom=\"1.1\"").zoom == Approx(1.1)); // off the steps is fine
+        for (const char* bad : {"nan", "NaN", "inf", "-inf", "Infinity", "abc", "", "1e999"})
+        {
+            CAPTURE(bad);
+            const auto zoom = readView(std::string("zoom=\"") + bad + "\"").zoom;
+            CHECK(std::isfinite(zoom));
+            CHECK(zoom >= kMinViewZoom);
+            CHECK(zoom <= kMaxViewZoom);
+        }
+        CHECK(readView("zoom=\"abc\"").zoom == 1.0);
+        CHECK(readView("zoom=\"nan\"").zoom == 1.0);
+    }
+    SECTION("the track is a whole number; anything else is no choice")
+    {
+        CHECK(readView("track=\"0\"").trackIndex == 0);
+        CHECK(readView("track=\" 7 \"").trackIndex == 7);
+        for (const char* bad : {"-1", "-5", "abc", "", "1.5", "2x", "--3", "99999999999999999999",
+                                "-99999999999999999999", "65536", "2147483648"})
+        {
+            CAPTURE(bad);
+            CHECK(readView(std::string("track=\"") + bad + "\"").trackIndex == -1);
+        }
+        CHECK(readView("track=\"65535\"").trackIndex == 65535);
+    }
+    SECTION("a long track name is dropped, not cut")
+    {
+        const auto atLimit = readView("trackName=\"" + std::string(kMaxStateTrackNameLength, 'a') + "\"");
+        CHECK(atLimit.trackName.length() == kMaxStateTrackNameLength);
+        const auto over = readView("trackName=\"" + std::string(kMaxStateTrackNameLength + 1, 'a') + "\" track=\"1\"");
+        CHECK(over.trackName.isEmpty());
+        CHECK(over.trackIndex == 1); // the rest is kept
+    }
+}
+
+TEST_CASE("A track name over the limit is not written", "[state][view]")
+{
+    PluginState state;
+    state.view.trackIndex = 1;
+    state.view.trackName = juce::String::repeatedString("a", kMaxStateTrackNameLength + 1);
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    CHECK_FALSE(xml->getChildByName("View")->hasAttribute("trackName"));
+
+    state.view.trackName = juce::String::repeatedString("a", kMaxStateTrackNameLength);
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->view.trackName == state.view.trackName);
+}
+
+TEST_CASE("The longest legal view still loads quickly", "[state][view][robustness]")
+{
+    // Every character of the name written as an entity, next to a path of the longest legal size.
+    std::string name;
+    for (int i = 0; i < kMaxStateTrackNameLength; ++i)
+        name += "&quot;";
+    std::string path;
+    for (int i = 0; i < kMaxStatePathLength; ++i)
+        path += "&quot;";
+    const auto text = "<TabScoreSyncState version=\"1\"><File path=\"" + path + "\"/><View track=\"1\" trackName=\"" +
+                      name + "\" zoom=\"1.5\" scroll=\"smooth\"/></TabScoreSyncState>";
+    const auto start = std::chrono::steady_clock::now();
+    const auto read = parseText(text);
+    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    REQUIRE(read.has_value());
+    CHECK(read->view.trackName.length() == kMaxStateTrackNameLength);
+    CHECK(ms < 1000.0);
+}
+
+TEST_CASE("sanitizedView forces the values into range", "[state][view]")
+{
+    ViewState view;
+    view.trackIndex = -4;
+    view.zoom = std::nan("");
+    CHECK(sanitizedView(view).trackIndex == -1);
+    CHECK(sanitizedView(view).zoom == 1.0);
+
+    view.trackIndex = kMaxStateTrackIndex + 1;
+    view.zoom = 100.0;
+    CHECK(sanitizedView(view).trackIndex == -1);
+    CHECK(sanitizedView(view).zoom == kMaxViewZoom);
+
+    view.trackIndex = 4;
+    view.zoom = 0.25;
+    CHECK(sanitizedView(view).trackIndex == 4);
+    CHECK(sanitizedView(view).zoom == kMinViewZoom);
+}
+
+TEST_CASE("viewAfterLoadingFile resets the track for a new file and keeps it for a restored one", "[state][view]")
+{
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("tss_view_reset.gp");
+    const auto other = file.getSiblingFile("tss_view_other.gp");
+
+    ViewState view;
+    view.trackIndex = 3;
+    view.trackName = "Lead";
+    view.zoom = 2.0;
+    view.scrollMode = AutoScrollMode::Smooth;
+
+    SECTION("a file the user opened: no track, the zoom and the scroll mode stay")
+    {
+        const auto next = viewAfterLoadingFile(view, other.getFullPathName(), file);
+        CHECK(next.trackIndex == -1);
+        CHECK(next.trackName.isEmpty());
+        CHECK(next.zoom == 2.0);
+        CHECK(next.scrollMode == AutoScrollMode::Smooth);
+    }
+    SECTION("the file that the restored state names keeps its track")
+    {
+        CHECK(viewAfterLoadingFile(view, file.getFullPathName(), file) == view);
+        // Another spelling of the same path (slashes) is the same file.
+        CHECK(viewAfterLoadingFile(view, file.getFullPathName().replaceCharacter('\\', '/'), file) == view);
+    }
+    SECTION("no saved path or a refused one names no file")
+    {
+        CHECK(viewAfterLoadingFile(view, {}, file).trackIndex == -1);
+        CHECK(viewAfterLoadingFile(view, "relative/x.gp", file).trackIndex == -1);
+        CHECK(viewAfterLoadingFile(view, "relative/x.gp", file).zoom == 2.0);
+    }
+    SECTION("a view with no track stays as it is")
+    {
+        const ViewState none;
+        CHECK(viewAfterLoadingFile(none, other.getFullPathName(), file) == none);
+    }
 }

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "core/layout/ViewZoom.h"
+
 #include <functional>
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -24,12 +26,18 @@ public:
     ~ScoreViewport() override;
 
     std::function<void(const juce::Rectangle<int>&)> onVisibleAreaChanged;
+    /** Ctrl + mouse wheel: whole zoom steps (positive = zoom in). The wheel does not scroll then. */
+    std::function<void(int steps)> onZoomWheel;
 
     void visibleAreaChanged(const juce::Rectangle<int>& area) override;
     /** Also receives the mouse presses on the scroll bars (registered as their mouse listener). */
     void mouseDown(const juce::MouseEvent& event) override;
+    /** Ctrl (Command on a Mac) + wheel zooms; the wheel alone scrolls as a Viewport does. */
+    void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
 
 private:
+    core::WheelZoomAccumulator zoomWheel;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ScoreViewport)
 };
 

@@ -861,6 +861,53 @@ TEST_CASE("Layout: a score bigger than the bar limit is cut off and flagged", "[
     CHECK_FALSE(locateCursor(layout, static_cast<int>(kMaxLayoutBars) + 1, 0.0).has_value());
 }
 
+TEST_CASE("Layout: the page height is capped and the rest is flagged as truncated", "[layout][robustness][zoom]")
+{
+    // At a zoom of 8 on a page as narrow as it gets, every bar is a system of several hundred pixels: 4000 bars
+    // would be taller than kMaxLayoutPageHeight, a page of 100 bars at a zoom of 3 is nowhere near it.
+    const ScoreModel score = makeScore(4000);
+    const auto layout = mustLayout(score, settingsFor(LayoutSettings::kMinWidth, LayoutSettings::kMaxZoom));
+    REQUIRE(layout.ok());
+    CHECK(layout.truncated);
+    REQUIRE(layout.systems.size() > 100);
+    REQUIRE(layout.systems.size() < 4000);
+
+    // No system starts below the limit, and the page ends one system after it at the most.
+    for (const auto& system : layout.systems)
+        CHECK(static_cast<double>(system.bounds.y) <= kMaxLayoutPageHeight);
+    CHECK(static_cast<double>(layout.totalHeight) <= kMaxLayoutPageHeight + 2.0 * layout.tallestSystemHeight());
+    CHECK(static_cast<double>(layout.totalHeight) > kMaxLayoutPageHeight * 0.9);
+
+    // The systems are a prefix of the score: bars in order, none missing.
+    int expected = 0;
+    for (const auto& system : layout.systems)
+        for (const auto& bar : system.bars)
+            CHECK(bar.masterBarIndex == expected++);
+    CHECK(expected < 4000);
+    CHECK_FALSE(layout.systems.back().bars.empty());
+    CHECK(locateCursor(layout, expected, 0.0).has_value() == false); // the cut-off bars cannot be located
+    CHECK(locateCursor(layout, expected - 1, 0.0).has_value());
+
+    // Float precision at the end of the page: the last system's top and the next one do not collapse.
+    const auto& last = layout.systems.back();
+    const auto& before = layout.systems[layout.systems.size() - 2];
+    CHECK(last.bounds.y > before.bounds.y);
+    CHECK(before.bounds.bottom() <= last.bounds.y + 0.5f);
+
+    SECTION("a normal page at the largest UI zoom is not cut")
+    {
+        const auto normal = mustLayout(makeScore(100), settingsFor(900.0, 3.0));
+        CHECK_FALSE(normal.truncated);
+        CHECK(static_cast<double>(normal.totalHeight) < kMaxLayoutPageHeight);
+    }
+    SECTION("the first system is always there")
+    {
+        const auto one = mustLayout(makeScore(3), settingsFor(LayoutSettings::kMinWidth, LayoutSettings::kMaxZoom));
+        CHECK_FALSE(one.truncated);
+        CHECK(one.systems.size() == 3);
+    }
+}
+
 TEST_CASE("Layout: a single bar wider than the page is compressed, not dropped", "[layout][robustness]")
 {
     ScoreModel score;

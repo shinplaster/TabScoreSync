@@ -361,22 +361,45 @@ void PluginProcessor::applyRuntimeState(const core::PluginState& state)
     sendChangeMessage();
 }
 
+void PluginProcessor::adoptLoadedScore()
+{
+    const auto score = loadService.getScore();
+    if (score == nullptr)
+        return;
+
+    const auto path = score->file.getFullPathName();
+    const juce::ScopedLock lock(stateLock);
+    if (currentState.filePath == path)
+        return;
+
+    // A score that the user opened (not the one a restored state points to) starts on the first track with
+    // tablature; the zoom and the scroll mode carry over to it (see core::viewAfterLoadingFile).
+    currentState.view = core::viewAfterLoadingFile(currentState.view, currentState.filePath, score->file);
+    currentState.filePath = path;
+    hostNotificationPending = true;
+}
+
+std::shared_ptr<const core::LoadedScore> PluginProcessor::getScore()
+{
+    // The state follows the loaded score at once, before the (asynchronous) change message of the load service
+    // gets here: an editor that asks for the score never pairs the new one with the track of the old one.
+    adoptLoadedScore();
+    return loadService.getScore();
+}
+
 void PluginProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
     if (source != &loadService)
         return;
 
-    // Remember a successfully loaded file in the state.
+    // Remember a successfully loaded file in the state (usually done already by getScore() or here, whichever
+    // came first).
+    adoptLoadedScore();
     bool pathChanged = false;
-    if (const auto score = loadService.getScore())
     {
-        const auto path = score->file.getFullPathName();
         const juce::ScopedLock lock(stateLock);
-        if (currentState.filePath != path)
-        {
-            currentState.filePath = path;
-            pathChanged = true;
-        }
+        pathChanged = hostNotificationPending;
+        hostNotificationPending = false;
     }
 
     sendChangeMessage();
@@ -440,6 +463,27 @@ void PluginProcessor::setSyncSettings(const core::SyncSettings& settings)
         if (currentState.sync == settings)
             return;
         currentState.sync = settings;
+    }
+
+    sendChangeMessage();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+core::ViewState PluginProcessor::getViewState()
+{
+    adoptLoadedScore(); // the view of a score that has just been loaded is the one for that score
+    const juce::ScopedLock lock(stateLock);
+    return currentState.view;
+}
+
+void PluginProcessor::setViewState(const core::ViewState& view)
+{
+    const auto clean = core::sanitizedView(view);
+    {
+        const juce::ScopedLock lock(stateLock);
+        if (currentState.view == clean)
+            return;
+        currentState.view = clean;
     }
 
     sendChangeMessage();

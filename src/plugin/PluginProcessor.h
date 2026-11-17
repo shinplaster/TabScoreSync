@@ -79,10 +79,9 @@ public:
     /** Starts loading a score file in the background and remembers it in the state when done. */
     void openScore(const juce::File& file);
 
-    std::shared_ptr<const core::LoadedScore> getScore() const noexcept
-    {
-        return loadService.getScore();
-    }
+    /** The loaded score, or null. Message thread only (it first lets the saved state follow a score that has just
+        been loaded, see adoptLoadedScore()). */
+    std::shared_ptr<const core::LoadedScore> getScore();
 
     bool isLoadingScore() const noexcept
     {
@@ -97,6 +96,13 @@ public:
 
     core::SyncSettings getSyncSettings() const;
     void setSyncSettings(const core::SyncSettings& settings);
+
+    /** The track, zoom and auto-scroll mode of the view (message thread only, like getScore()). They live here, not in the editor, so they survive a
+        closed editor and are saved with the project. */
+    core::ViewState getViewState();
+    /** A change made by the user (message thread): stores it (forced into range), tells the editor and the
+        host that the saved state changed. The same value again does nothing. */
+    void setViewState(const core::ViewState& view);
 
     /** Remembers the editor size for the saved state. */
     void setEditorSize(int width, int height);
@@ -142,6 +148,11 @@ private:
     /** Parses and applies a state on the message thread. Ignores unreadable data. */
     void applyStateBytes(const void* data, std::size_t size);
     void applyRuntimeState(const core::PluginState& state);
+    /**
+     * Makes the saved state name the score that the load service holds: sets the path and, for a score the user
+     * opened, resets the track of the view (core::viewAfterLoadingFile). Idempotent; message thread.
+     */
+    void adoptLoadedScore();
     /** Publishes the host transport to transportSnapshot. Audio thread only; no allocation or locks. */
     void publishTransport() noexcept;
 
@@ -158,6 +169,7 @@ private:
 
     mutable juce::CriticalSection stateLock;
     core::PluginState currentState; // guarded by stateLock
+    bool hostNotificationPending = false; // the saved path changed and the host has not been told; guarded by stateLock
 
     ScoreLoadService loadService;
 

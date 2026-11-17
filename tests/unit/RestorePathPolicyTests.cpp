@@ -346,3 +346,23 @@ TEST_CASE("the double check refuses a normalisation that disagrees with the raw 
     // A rejected raw path stays rejected whatever the normaliser says.
     CHECK(checkNormalisedRestorePath("C:\\..\\x.gp", "C:\\x.gp", windowsStyle).pathClass == kRejected);
 }
+
+TEST_CASE("statePathNamesFile compares a saved path with a file", "[state][path]")
+{
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("tss_names_file.gp");
+    const auto full = file.getFullPathName();
+
+    CHECK(statePathNamesFile(full, file));
+    CHECK_FALSE(statePathNamesFile(full, file.getSiblingFile("other.gp")));
+    CHECK_FALSE(statePathNamesFile({}, file));
+    CHECK_FALSE(statePathNamesFile("relative/x.gp", juce::File()));
+    CHECK_FALSE(statePathNamesFile("not a path", file));
+    CHECK_FALSE(statePathNamesFile(full + "x", file)); // another file name
+
+    // Another spelling of the same path: forward slashes name the same file (juce::File makes them the same).
+    CHECK(statePathNamesFile(full.replaceCharacter('\\', '/'), file));
+    // A path that is refused names nothing, even if it looks like the file.
+    CHECK_FALSE(statePathNamesFile(full.replace("tss_names_file.gp", "..\\tss_names_file.gp"), file));
+    if (!juce::File::areFileNamesCaseSensitive())
+        CHECK(statePathNamesFile(full.toUpperCase(), file));
+}

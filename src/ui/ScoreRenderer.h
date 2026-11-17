@@ -38,6 +38,22 @@ struct ScorePalette
 class ScoreRenderer
 {
 public:
+    /**
+     * The most pixels (device pixels, width x height) the image of ONE system may have. A system cannot be
+     * drawn in parts, so its drawing time is the time one paint of the page cannot be shorter than, and it
+     * grows with the pixels (the display scale AND the zoom multiply them). Above the cap the system is drawn at a
+     * lower scale and the canvas stretches the image back to its logical size (a little softer).
+     *
+     * Measured in Release on the development machine at a page width of 3840, with the synthetic pages of
+     * tools/scorerender (synth:normal, dense32, combo32, combo1024): the time of one system is about 5.8 ms per
+     * million pixels plus 2 ms (an ordinary page) to 8 ms (the worst bar: 12 strings, 1024 onsets, every
+     * technique). The worst system without a cap took 75.8 ms (zoom 3, scale 2: 12 million pixels) and 61.9 ms
+     * (zoom 1, scale 3); with the cap 40.7 ms and 45.5 ms. 6 million pixels is therefore at most about 45 ms.
+     * It leaves ordinary use alone: a page 1920 wide at a scale of 2 and a zoom of 2 has about 2 million
+     * pixels per system, a page 3840 wide at a scale of 3 and a zoom of 1 has 5 million.
+     */
+    static constexpr std::int64_t kMaxSystemImagePixels = 6'000'000;
+
     explicit ScoreRenderer(const ScoreFonts& fontsToUse, ScorePalette paletteToUse = {});
 
     struct SystemImage

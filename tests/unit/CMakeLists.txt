@@ -37,10 +37,12 @@ add_executable(ScoreSyncTests
     StateHandoffTests.cpp
     SyncMapperTests.cpp
     TechniqueSpansTests.cpp
+    TrackSelectionTests.cpp
     TransportSnapshotTests.cpp
     TupletGroupingTests.cpp
     XmlPrescanTests.cpp
     VersionTests.cpp
+    ViewZoomTests.cpp
 )
 
 target_compile_definitions(ScoreSyncTests PRIVATE

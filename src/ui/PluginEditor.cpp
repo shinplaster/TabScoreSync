@@ -6,11 +6,14 @@
 #include "core/Version.h"
 #include "core/layout/CursorMapping.h"
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/TrackSelection.h"
+#include "core/layout/ViewZoom.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/SyncAnchor.h"
 #include "core/text/ExternalText.h"
 #include "plugin/PluginProcessor.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -33,6 +36,10 @@ constexpr int kInfoPadding = 8;
 // (Host, Plugin) is clipped at the bottom.
 constexpr int kInfoHeight = (InfoPanel::kMaxRows / 2) * InfoPanel::kRowHeight + 2 * kInfoPadding;
 constexpr int kFallbackScoreHeight = 160; // the score area's minimum while there is no layout to measure
+// Longest track name (code points) in the track menu and on its button; the rest is cut with "...". Short, because
+// a score can hold 256 tracks and every name in a script the embedded font lacks costs a system font lookup each time
+// the menu opens.
+constexpr int kMaxTrackNameCodePoints = 40;
 
 // The smallest editor: both toolbar rows fit and, with the info panel open, a few systems stay
 // visible.
@@ -107,6 +114,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     , lastBlockChangeNs(steadyNowNs())
     , renderer(fonts)
     , scoreView(renderer)
+    , controlPanel(fonts)
     , statusBar(fonts)
     , infoPanel(fonts)
     , vblank(this, [this] { tick(); })
@@ -126,7 +134,20 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     scoreView.onLayoutWidthChanged = [this](int) { requestLayout(true); };
     scoreView.onAutoScrollSuspendedChanged = [this](bool suspended) { controlPanel.setBackToCursorVisible(suspended); };
     controlPanel.onBackToCursor = [this] { scoreView.resumeAutoScroll(); };
-    controlPanel.onScrollModeChanged = [this](core::AutoScrollMode mode) { scoreView.setAutoScrollMode(mode); };
+    controlPanel.onScrollModeChanged = [this](core::AutoScrollMode mode)
+    {
+        auto next = view;
+        next.scrollMode = mode;
+        changeView(next, false);
+    };
+    controlPanel.onTrackSelected = [this](int index) { chooseTrack(index); };
+    controlPanel.onZoomSelected = [this](double zoom)
+    {
+        auto next = view;
+        next.zoom = zoom;
+        changeView(next, false);
+    };
+    scoreView.onZoomStepsRequested = [this](int steps) { stepZoom(steps); };
     controlPanel.onInfoToggled = [this](bool shown)
     {
         infoShown = shown;
@@ -134,7 +155,6 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         updateSizeLimits();
         resized();
     };
-    controlPanel.setScrollMode(scoreView.getAutoScrollMode());
     controlPanel.setInfoShown(infoShown);
 
     controlPanel.onOpenRequested = [this] { chooseFile(); };
@@ -286,7 +306,19 @@ void PluginEditor::refreshFromProcessor()
     controlPanel.setFollow(settings.followEnabled);
     updateBarNumberField();
 
-    if (newScore != score)
+    // The view (track, zoom, scroll mode) belongs to the processor: take over a restored one. The page is laid
+    // out again below (a different score) or here (the same score with another track or zoom).
+    const auto newView = processor.getViewState();
+    const bool viewChanged = newView != view;
+    view = newView;
+
+    if (newScore == score)
+    {
+        applyViewToControls();
+        if (viewChanged)
+            requestLayout(false);
+    }
+    else
     {
         // A different score: whatever is on screen belongs to the old one.
         score = newScore;
@@ -299,12 +331,82 @@ void PluginEditor::refreshFromProcessor()
             scoreTitleText = core::safeExternalText(juce::String::fromUTF8(score->model.metadata.title.c_str()));
             scoreFileNameText = core::safeExternalText(score->file.getFileName());
         }
+        trackChoices = buildTrackChoices();
+        applyViewToControls();
         layout.reset();
         layoutStatus.reset();
         scoreView.setLayout(nullptr);
         requestLayout(false);
     }
     updatePlaceholder();
+}
+
+void PluginEditor::applyViewToControls()
+{
+    controlPanel.setZoom(view.zoom);
+    controlPanel.setScrollMode(view.scrollMode);
+    scoreView.setAutoScrollMode(view.scrollMode);
+    resolvedTrack = score != nullptr ? core::resolveTrackIndex(score->model, view.trackIndex, view.trackName) : -1;
+    controlPanel.setTracks(trackChoices, resolvedTrack, score != nullptr);
+}
+
+std::vector<TrackChoice> PluginEditor::buildTrackChoices() const
+{
+    std::vector<TrackChoice> choices;
+    if (score == nullptr)
+        return choices;
+
+    const auto& tracks = score->model.tracks;
+    choices.reserve(tracks.size());
+    for (std::size_t i = 0; i < tracks.size(); ++i)
+    {
+        // The name comes from the score file: the same allowlist as every other text from outside, and short.
+        auto name = core::safeExternalText(juce::String::fromUTF8(tracks[i].name.c_str()), kMaxTrackNameCodePoints);
+        if (name.trim().isEmpty())
+            name = "(unnamed)";
+        choices.push_back({juce::String(static_cast<int>(i) + 1) + ". " + name, core::isTabTrack(tracks[i])});
+    }
+    return choices;
+}
+
+void PluginEditor::changeView(const core::ViewState& requested, bool debounceLayout)
+{
+    const auto next = core::sanitizedView(requested);
+    if (next == view)
+        return;
+
+    const bool pageChanges =
+        next.zoom != view.zoom || next.trackIndex != view.trackIndex || next.trackName != view.trackName;
+    view = next;
+    applyViewToControls();
+    processor.setViewState(view); // keeps it for the saved state and tells the host that the project changed
+    if (pageChanges)
+        requestLayout(debounceLayout);
+}
+
+void PluginEditor::chooseTrack(int index)
+{
+    if (score == nullptr || !core::isTabTrackIndex(score->model, index))
+        return;
+
+    auto next = view;
+    next.trackIndex = index;
+    next.trackName = core::trackNameForState(score->model, index);
+    changeView(next, false);
+}
+
+void PluginEditor::stepZoom(int steps)
+{
+    double zoom = view.zoom;
+    for (int i = 0; i < std::abs(steps); ++i)
+        if (const auto stepped = core::steppedZoom(zoom, steps > 0 ? 1 : -1))
+            zoom = *stepped;
+
+    if (zoom == view.zoom)
+        return;
+    auto next = view;
+    next.zoom = zoom;
+    changeView(next, true); // a wheel sends a burst of steps: lay the page out once at the end
 }
 
 void PluginEditor::requestLayout(bool debounce)
@@ -320,8 +422,8 @@ void PluginEditor::requestLayout(bool debounce)
         return; // the view has not been sized yet; its first resize asks again
 
     core::LayoutSettings layoutSettings;
-    layoutSettings.trackIndex = core::firstTabTrackIndex(score->model);
-    layoutSettings.zoom = 1.0; // the zoom control comes with Phase 3c
+    layoutSettings.trackIndex = core::resolveTrackIndex(score->model, view.trackIndex, view.trackName);
+    layoutSettings.zoom = core::clampViewZoom(view.zoom);
     layoutSettings.availableWidth = static_cast<double>(width);
 
     // While a page is on screen a burst of resizes is collapsed into one layout; a first layout starts at once.
@@ -342,7 +444,9 @@ core::EditorChrome PluginEditor::sizeChrome() const
 std::optional<double> PluginEditor::systemHeight() const
 {
     if (layout != nullptr && !layout->systems.empty())
-        return static_cast<double>(layout->tallestSystemHeight());
+        // The height of the tallest system at 100%: a system is as high as the zoom makes it, so the window does not
+        // have to grow when the user zooms in (it is only as high as one system at its natural size).
+        return static_cast<double>(layout->tallestSystemHeight()) / std::max(layout->zoom, core::LayoutSettings::kMinZoom);
     return std::nullopt;
 }
 
@@ -431,8 +535,9 @@ void PluginEditor::updatePlaceholder()
     switch (*layoutStatus)
     {
     case core::LayoutStatus::UnsupportedTrack:
-        scoreView.setPlaceholder("No tablature for this track",
-                                 "Drum tracks and tracks without strings are not drawn yet.", Tone::Warning);
+        scoreView.setPlaceholder("No tablature to show",
+                                 "No track in this score can be shown as tablature (drum tracks are not supported).",
+                                 Tone::Warning);
         break;
     case core::LayoutStatus::InvalidTrack:
     case core::LayoutStatus::EmptyScore:

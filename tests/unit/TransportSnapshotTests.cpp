@@ -33,6 +33,10 @@ TransportState stateFor(std::uint64_t n)
     s.hostTimeNs = static_cast<std::int64_t>(n) * 3;
     s.wallTimeNs = static_cast<std::int64_t>(n) * 5;
     s.blockCounter = n;
+    s.hasSeconds = (n & 16u) != 0;
+    s.seconds = static_cast<double>(n) * 0.25;
+    s.rate = static_cast<double>(n % 7) + 0.5;
+    s.seekGeneration = n * 11;
     return s;
 }
 
@@ -43,7 +47,8 @@ bool isConsistent(const TransportState& s)
     return s.ppq == e.ppq && s.ppqLastBarStart == e.ppqLastBarStart && s.hasLastBarStart == e.hasLastBarStart &&
            s.bpm == e.bpm && s.timeSigNum == e.timeSigNum && s.timeSigDen == e.timeSigDen &&
            s.isPlaying == e.isPlaying && s.isLooping == e.isLooping && s.hasPosition == e.hasPosition &&
-           s.hostTimeNs == e.hostTimeNs && s.wallTimeNs == e.wallTimeNs;
+           s.hostTimeNs == e.hostTimeNs && s.wallTimeNs == e.wallTimeNs && s.hasSeconds == e.hasSeconds &&
+           s.seconds == e.seconds && s.rate == e.rate && s.seekGeneration == e.seekGeneration;
 }
 
 } // namespace
@@ -109,6 +114,33 @@ TEST_CASE("TransportSnapshot round-trips every field", "[sync][snapshot]")
     CHECK_FALSE(again->isLooping);
     CHECK_FALSE(again->hasPosition);
     CHECK_FALSE(again->hasLastBarStart);
+}
+
+TEST_CASE("TransportSnapshot round-trips the standalone fields", "[sync][snapshot]")
+{
+    TransportSnapshot snapshot;
+    TransportState in;
+    in.hasSeconds = true;
+    in.seconds = 12.625;
+    in.rate = 0.75;
+    in.seekGeneration = std::numeric_limits<std::uint64_t>::max() - 1;
+    snapshot.write(in);
+
+    auto out = snapshot.read();
+    REQUIRE(out.has_value());
+    CHECK(out->hasSeconds);
+    CHECK(out->seconds == 12.625);
+    CHECK(out->rate == 0.75);
+    CHECK(out->seekGeneration == in.seekGeneration);
+    CHECK_FALSE(out->hasPosition); // the flags do not leak into each other
+
+    snapshot.write(TransportState{});
+    out = snapshot.read();
+    REQUIRE(out.has_value());
+    CHECK_FALSE(out->hasSeconds);
+    CHECK(out->seconds == 0.0);
+    CHECK(out->rate == 1.0);
+    CHECK(out->seekGeneration == 0);
 }
 
 TEST_CASE("TransportSnapshot returns the latest state", "[sync][snapshot]")

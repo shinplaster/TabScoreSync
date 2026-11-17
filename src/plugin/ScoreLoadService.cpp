@@ -53,8 +53,9 @@ juce::String friendlyErrorText(const juce::File& file, const core::LoadResult& r
 
 } // namespace
 
-ScoreLoadService::ScoreLoadService()
+ScoreLoadService::ScoreLoadService(bool shouldBuildTempoMaps)
     : latestGeneration(std::make_shared<std::atomic<std::uint64_t>>(0))
+    , buildTempoMaps(shouldBuildTempoMaps)
     , pool(juce::ThreadPool::Options().withThreadName("TabScoreSync loader").withNumberOfThreads(1))
 {
 }
@@ -74,7 +75,8 @@ void ScoreLoadService::cancelRunningLoad()
     runningToken.reset();
 }
 
-ScoreLoadService::Outcome ScoreLoadService::runLoad(const juce::File& file, const core::CancellationToken& cancel)
+ScoreLoadService::Outcome ScoreLoadService::runLoad(const juce::File& file, const core::CancellationToken& cancel,
+                                                    bool buildTempoMaps)
 {
     Outcome outcome;
     auto result = core::loadScore(file, &cancel);
@@ -84,7 +86,7 @@ ScoreLoadService::Outcome ScoreLoadService::runLoad(const juce::File& file, cons
         return outcome;
     }
 
-    outcome.score = core::buildLoadedScore(file, std::move(result), &cancel);
+    outcome.score = core::buildLoadedScore(file, std::move(result), &cancel, buildTempoMaps);
     if (outcome.score == nullptr)
     {
         // A cancelled build also returns nullptr; its outcome is dropped as stale anyway.
@@ -114,7 +116,7 @@ void ScoreLoadService::requestLoad(const juce::File& file)
     auto generationCounter = latestGeneration;
 
     pool.addJob(
-        [weakThis, generationCounter, generation, file, token]()
+        [weakThis, generationCounter, generation, file, token, withMaps = buildTempoMaps]()
         {
             // Nothing may escape a pool thread (std::terminate): out of memory is reported, not thrown.
             const auto post = [&weakThis, generation](Outcome outcome)
@@ -132,7 +134,7 @@ void ScoreLoadService::requestLoad(const juce::File& file)
                 if (generationCounter->load() != generation)
                     return; // superseded while queued
 
-                Outcome outcome = runLoad(file, *token);
+                Outcome outcome = runLoad(file, *token, withMaps);
 
                 if (generationCounter->load() != generation)
                     return; // superseded while loading; nobody wants the result

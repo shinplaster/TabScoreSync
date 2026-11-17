@@ -33,7 +33,7 @@ void ScoreViewport::visibleAreaChanged(const juce::Rectangle<int>& area)
 
 void ScoreViewport::mouseDown(const juce::MouseEvent&)
 {
-    juce::Component::unfocusAllComponents();
+    releaseKeyboardFocus();
 }
 
 void ScoreViewport::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)

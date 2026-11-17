@@ -31,6 +31,7 @@ PluginProcessor::PluginProcessor()
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true))
+    , isStandaloneWrapper(wrapperType == wrapperType_Standalone)
 {
     loadService.addChangeListener(this);
     startTimerHz(kStatePickupHz);
@@ -62,12 +63,18 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
     return mainOutput == layouts.getMainInputChannelSet();
 }
 
-void PluginProcessor::publishTransport() noexcept
+void PluginProcessor::publishTransport(int numSamples) noexcept
 {
     // Everything here is allocation-free, lock-free and does not touch the score: PositionInfo and
     // its juce::Optional members are plain values.
     core::TransportState transport;
-    if (auto* hostPlayHead = getPlayHead())
+    if (isStandaloneWrapper)
+    {
+        // No host: move the internal play head (score seconds) along. The JUCE standalone play head is ignored: it
+        // runs on with the audio clock although nothing plays.
+        transport = standaloneTransport.advance(numSamples, getSampleRate());
+    }
+    else if (auto* hostPlayHead = getPlayHead())
     {
         if (const auto position = hostPlayHead->getPosition())
         {
@@ -117,7 +124,7 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
 {
     juce::ScopedNoDenormals noDenormals;
 
-    publishTransport();
+    publishTransport(buffer.getNumSamples());
 
     // The host hands us one buffer that holds the input and is used as the output (in-place), so
     // pass-through needs no work. Only channels that have no matching input must be silenced.
@@ -136,7 +143,7 @@ void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juc
     // bypass pass-through exactly as JUCE expects; it neither allocates nor locks.
     juce::ScopedNoDenormals noDenormals;
 
-    publishTransport();
+    publishTransport(buffer.getNumSamples());
     juce::AudioProcessor::processBlockBypassed(buffer, midiMessages);
 }
 
@@ -448,6 +455,26 @@ void PluginProcessor::loadPendingNetworkScore()
     const auto path = getPendingNetworkPath();
     if (path.isNotEmpty())
         loadService.requestLoad(juce::File(path));
+}
+
+core::StandaloneSettings PluginProcessor::getStandaloneSettings() const
+{
+    const juce::ScopedLock lock(stateLock);
+    return currentState.standalone;
+}
+
+void PluginProcessor::setStandaloneSettings(const core::StandaloneSettings& settings)
+{
+    const auto clean = core::sanitizedStandalone(settings);
+    {
+        const juce::ScopedLock lock(stateLock);
+        if (currentState.standalone == clean)
+            return;
+        currentState.standalone = clean;
+    }
+
+    sendChangeMessage();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
 }
 
 core::SyncSettings PluginProcessor::getSyncSettings() const

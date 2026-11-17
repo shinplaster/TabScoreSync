@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/layout/ScrollPolicy.h"
+#include "core/sync/StandaloneSettings.h"
 #include "ui/ScoreFonts.h"
 
 #include <functional>
@@ -43,6 +44,33 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DropDownButton)
 };
 
+/** A button that draws a transport symbol (skip to start, play, pause) itself, so that no font needs these glyphs. */
+class TransportIconButton final : public juce::Button
+{
+public:
+    enum class Icon
+    {
+        Start,
+        Play,
+        Pause
+    };
+
+    explicit TransportIconButton(Icon initialIcon);
+
+    void setIcon(Icon newIcon);
+    Icon getIcon() const noexcept
+    {
+        return icon;
+    }
+
+    void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+
+private:
+    Icon icon;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TransportIconButton)
+};
+
 /**
  * The toolbar, two compact rows.
  *  - Row 1 (view): Open, the track menu, zoom ([-], the percentage that opens a list, [+]), the auto-scroll
@@ -56,6 +84,11 @@ private:
  * non-focusable component does not move the focus, every button and toggle releases the focus in its
  * onClick, and a click on the blank part of the panel does the same (NFR-8). The pop-up menus (track, zoom)
  * are JUCE PopupMenus, whose windows never take the keyboard focus.
+ *
+ * The standalone app (`standaloneMode`) has a different row 2, because it has no host transport and no anchor:
+ * [Start] [Play/Pause] Tempo: [Score|Manual] [BPM] x[rate field and list], then Expand repeats, Follow and the
+ * message. The anchor controls and "Load from network" are hidden. The BPM and rate fields take the keyboard
+ * focus while the user types, like the bar number field, and give it back on Return, Escape or a click elsewhere.
  *
  * The panel owns no state: the editor sets the values and reacts to the callbacks.
  */
@@ -84,6 +117,17 @@ public:
     static constexpr int kBarFieldWidth = 56;
     static constexpr int kApplyWidth = 60;
     static constexpr int kNetworkWidth = 150;
+    // The standalone row 2.
+    static constexpr int kStartWidth = 34;
+    static constexpr int kPlayWidth = 40;
+    static constexpr int kTempoLabelWidth = 48;
+    static constexpr int kTempoScoreWidth = 54;
+    static constexpr int kTempoManualWidth = 64;
+    static constexpr int kBpmFieldWidth = 54;
+    static constexpr int kBpmUnitWidth = 36;
+    static constexpr int kRateLabelWidth = 16;
+    static constexpr int kRateFieldWidth = 56;
+    static constexpr int kRateMenuWidth = 24;
     /** The least room of the message of row 2 (the network button, rarely shown, takes over this slot). */
     static constexpr int kMessageMinWidth = 200;
     /** The message is hidden while the network button leaves it less than this. */
@@ -96,10 +140,18 @@ public:
     // score on a network path) is placed in the same slot, from the right; the message gets what remains of it.
     static constexpr int kRow2Width = kExpandWidth + kFollowWidth + kGap + kSetBarWidth + kGap + kBarLabelWidth +
                                       kBarFieldWidth + kGap + kApplyWidth + kGap + kMessageMinWidth;
-    /** The narrowest width at which both rows fit. */
+    static constexpr int kStandaloneMessageMinWidth = 150;
+    static constexpr int kStandaloneRow2Width = kStartWidth + 4 + kPlayWidth + kGap + kTempoLabelWidth +
+                                                kTempoScoreWidth + kTempoManualWidth + kGap + kBpmFieldWidth +
+                                                kBpmUnitWidth + kGap + kRateLabelWidth + kRateFieldWidth +
+                                                kRateMenuWidth + kGap + kExpandWidth + kFollowWidth + kGap +
+                                                kStandaloneMessageMinWidth;
+    /** The narrowest width at which both rows fit (the standalone row 2 is narrower than the plugin one). */
     static constexpr int kMinWidth = kRow1Width > kRow2Width ? kRow1Width : kRow2Width;
+    static_assert(kStandaloneRow2Width <= kMinWidth, "the standalone row 2 must fit the same minimum width");
 
-    explicit ControlPanel(const ScoreFonts& fonts);
+    /** `standaloneMode` selects the row 2 of the standalone app (see above). */
+    ControlPanel(const ScoreFonts& fonts, bool standaloneMode);
 
     std::function<void()> onOpenRequested;
     /** The user asked to load the score named by a restored network path. */
@@ -116,6 +168,14 @@ public:
     std::function<void(int)> onTrackSelected;
     /** The user chose a zoom (a step of core::kZoomPercentSteps) with the buttons or the list. */
     std::function<void(double)> onZoomSelected;
+    // Standalone only.
+    std::function<void()> onStartRequested;
+    std::function<void()> onPlayPauseRequested;
+    std::function<void(core::TempoMode)> onTempoModeChanged;
+    /** A manual tempo that the user typed (already forced into [kMinManualBpm, kMaxManualBpm]). */
+    std::function<void(double)> onManualBpmApplied;
+    /** A rate that the user typed or chose (already forced into [kMinPlaybackRate, kMaxPlaybackRate]; 1.0 = 100%). */
+    std::function<void(double)> onRateApplied;
 
     /** Programmatic updates; they never call the callbacks. */
     void setExpandRepeats(bool enabled);
@@ -134,7 +194,11 @@ public:
     void setInfoShown(bool shown);
     /** Sets the number field unless the user is editing it right now. */
     void setBarNumberText(const juce::String& text);
-    /** Shows or hides the "Load from network" button. */
+    /** Standalone: shows the play button as "pause" while playing. */
+    void setPlaying(bool playing);
+    /** Standalone: shows the tempo mode, manual tempo and rate (a field that the user is editing is left alone). */
+    void setStandaloneSettings(const core::StandaloneSettings& settings);
+    /** Shows or hides the "Load from network" button (never shown in the standalone app). */
     void setNetworkLoadVisible(bool visible);
     /** A short message about the last action (e.g. "Score bar 1 = DAW bar 5"). */
     void setFeedback(const juce::String& text, bool isError);
@@ -144,6 +208,12 @@ public:
 
 private:
     void applyBarNumber();
+    void setBpmFieldText(const juce::String& text);
+    void setRateFieldText(const juce::String& text);
+    void commitBpmField();
+    void commitRateField();
+    void showRateMenu();
+    void updateRowVisibility();
     void showTrackMenu();
     void showZoomMenu();
     void stepZoom(int direction);
@@ -167,6 +237,26 @@ private:
     juce::TextButton backToCursorButton{"Back to cursor"};
     juce::TextButton infoButton{"Info"};
     juce::Label feedbackLabel;
+
+    // Standalone row 2.
+    TransportIconButton startButton{TransportIconButton::Icon::Start};
+    TransportIconButton playPauseButton{TransportIconButton::Icon::Play};
+    juce::Label tempoLabel;
+    juce::TextButton scoreTempoButton{"Score"};
+    juce::TextButton manualTempoButton{"Manual"};
+    juce::TextEditor bpmField;
+    juce::Label bpmUnitLabel;
+    juce::Label rateLabel;
+    juce::TextEditor rateField;
+    juce::ArrowButton rateMenuButton{"rate", 0.25f, juce::Colour(0xffc8c8d0)};
+
+    // The text last written into the fields by the panel; a field is committed only when the user changed it.
+    juce::String bpmShownText;
+    juce::String rateShownText;
+
+    const bool standaloneMode;
+    core::StandaloneSettings standaloneSettings;
+    bool networkLoadVisible = false;
 
     std::vector<TrackChoice> tracks;
     int currentTrack = -1;

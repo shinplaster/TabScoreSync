@@ -10,8 +10,8 @@ namespace tss::ui
 {
 
 /**
- * One line at the bottom of the editor: bar, beat, pass and entry on the left, the follow status in
- * the middle, the score name or the last error on the right, and a thin progress line through the
+ * One line at the bottom of the editor: bar, beat, pass and entry on the left (and, in the standalone app, the
+ * current tempo), the follow status in the middle, the score name or the last error on the right, and a thin progress line through the
  * current bar along the top edge. Display only.
  */
 class StatusBar final : public juce::Component

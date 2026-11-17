@@ -50,6 +50,14 @@ public:
     std::function<void(int width)> onLayoutWidthChanged;
     /** Ctrl + mouse wheel over the page: whole zoom steps (positive = zoom in). */
     std::function<void(int steps)> onZoomStepsRequested;
+    /** A click on a bar (the master bar index); only while setBarClickEnabled(true). */
+    std::function<void(int masterBarIndex)> onBarClicked;
+
+    /** Whether a click on a bar is reported (the standalone app moves the position there). Off by default. */
+    void setBarClickEnabled(bool enabled) noexcept
+    {
+        barClickEnabled = enabled;
+    }
 
     /**
      * Shows `layout` (null: show the message instead). Replacing a layout keeps the top of the view at
@@ -80,8 +88,12 @@ public:
     {
         return suspended;
     }
-    /** Ends the suspension; the next update() scrolls the cursor's system into view. */
-    void resumeAutoScroll();
+    /**
+     * Ends the suspension. With `bringIntoView` (the default, "Back to cursor") the next update() scrolls the cursor's
+     * system to the top in Page mode; without it the view stays where it is and only follows again once the cursor
+     * leaves it (a click on a bar that is on screen must not move the page).
+     */
+    void resumeAutoScroll(bool bringIntoView = true);
 
     /** Width in layout units that the layout should be computed for (0 before the first resize). */
     int getLayoutWidth() const noexcept
@@ -113,6 +125,7 @@ private:
 
     core::AutoScrollMode scrollMode = core::AutoScrollMode::Page;
     bool suspended = false;
+    bool barClickEnabled = false;
     bool forcePageScroll = false;
     bool programmaticScroll = false;
     int lastViewY = 0;

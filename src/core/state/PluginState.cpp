@@ -128,6 +128,12 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept
             viewElement->setAttribute("trackName", view.trackName);
         viewElement->setAttribute("zoom", formatDouble(view.zoom));
         viewElement->setAttribute("scroll", view.scrollMode == AutoScrollMode::Smooth ? "smooth" : "page");
+
+        const StandaloneSettings standalone = sanitizedStandalone(state.standalone);
+        auto* transportElement = root->createNewChildElement("Transport");
+        transportElement->setAttribute("mode", standalone.tempoMode == TempoMode::Manual ? "manual" : "score");
+        transportElement->setAttribute("bpm", formatDouble(standalone.manualBpm));
+        transportElement->setAttribute("rate", formatDouble(standalone.rate));
         return root;
     }
     catch (...)
@@ -178,6 +184,17 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml)
             parsed.scrollMode =
                 view->getStringAttribute("scroll").trim() == "smooth" ? AutoScrollMode::Smooth : AutoScrollMode::Page;
             state.view = sanitizedView(std::move(parsed));
+        }
+
+        if (const auto* transport = xml.getChildByName("Transport"))
+        {
+            StandaloneSettings parsed;
+            parsed.tempoMode =
+                transport->getStringAttribute("mode").trim() == "manual" ? TempoMode::Manual : TempoMode::Score;
+            parsed.manualBpm =
+                readDouble(*transport, "bpm", kDefaultManualBpm, kMinManualBpm, kMaxManualBpm, true);
+            parsed.rate = readDouble(*transport, "rate", 1.0, kMinPlaybackRate, kMaxPlaybackRate, true);
+            state.standalone = sanitizedStandalone(parsed);
         }
 
         return state;

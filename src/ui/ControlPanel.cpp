@@ -9,6 +9,7 @@
 #include "core/text/ParseInteger.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string_view>
@@ -26,11 +27,19 @@ constexpr int kScrollRadioGroup = 4711;
 
 // Items of the zoom list and the track menu carry these ids (a PopupMenu id must not be 0).
 constexpr int kMenuIdBase = 1;
+constexpr int kTempoRadioGroup = 4712;
+constexpr int kMaxTempoChars = 7;
 
-/** Ends keyboard focus anywhere in the editor so that the host gets its shortcuts back. */
-void releaseKeyboardFocus()
+/** "120" for a whole number, "87.5" otherwise (one decimal at most). */
+juce::String formatNumber(double value)
 {
-    juce::Component::unfocusAllComponents();
+    const auto text = juce::String(value, 1);
+    return text.endsWith(".0") ? text.dropLastCharacters(2) : text;
+}
+
+juce::String formatRateText(double rate)
+{
+    return formatNumber(rate * 100.0) + "%";
 }
 
 } // namespace
@@ -73,11 +82,59 @@ void DropDownButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighl
 }
 
 // ------------------------------------------------------------------------------------------------
+// TransportIconButton
+// ------------------------------------------------------------------------------------------------
+
+TransportIconButton::TransportIconButton(Icon initialIcon)
+    : juce::Button({})
+    , icon(initialIcon)
+{
+}
+
+void TransportIconButton::setIcon(Icon newIcon)
+{
+    if (icon == newIcon)
+        return;
+    icon = newIcon;
+    repaint();
+}
+
+void TransportIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
+                                      bool shouldDrawButtonAsDown)
+{
+    getLookAndFeel().drawButtonBackground(g, *this, findColour(juce::TextButton::buttonColourId),
+                                          shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+
+    const auto area = getLocalBounds().toFloat().withSizeKeepingCentre(14.0f, 14.0f);
+    g.setColour(findColour(juce::TextButton::textColourOffId).withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f));
+
+    juce::Path path;
+    switch (icon)
+    {
+    case Icon::Play:
+        path.addTriangle(area.getX() + 2.0f, area.getY(), area.getX() + 2.0f, area.getBottom(),
+                         area.getRight() - 1.0f, area.getCentreY());
+        break;
+    case Icon::Pause:
+        path.addRectangle(area.getX() + 1.5f, area.getY(), 4.0f, area.getHeight());
+        path.addRectangle(area.getRight() - 5.5f, area.getY(), 4.0f, area.getHeight());
+        break;
+    case Icon::Start:
+        path.addRectangle(area.getX() + 1.0f, area.getY(), 2.5f, area.getHeight());
+        path.addTriangle(area.getRight() - 1.0f, area.getY(), area.getRight() - 1.0f, area.getBottom(),
+                         area.getX() + 4.5f, area.getCentreY());
+        break;
+    }
+    g.fillPath(path);
+}
+
+// ------------------------------------------------------------------------------------------------
 // ControlPanel
 // ------------------------------------------------------------------------------------------------
 
-ControlPanel::ControlPanel(const ScoreFonts& fonts)
+ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     : trackButton(fonts)
+    , standaloneMode(standalone)
 {
     makeNonFocusable(*this);
 
@@ -91,6 +148,16 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts)
           static_cast<juce::Component*>(&scrollLabel), static_cast<juce::Component*>(&pageScrollButton),
           static_cast<juce::Component*>(&smoothScrollButton), static_cast<juce::Component*>(&backToCursorButton),
           static_cast<juce::Component*>(&infoButton)})
+    {
+        makeNonFocusable(*component);
+        addAndMakeVisible(*component);
+    }
+
+    for (juce::Component* component :
+         {static_cast<juce::Component*>(&startButton), static_cast<juce::Component*>(&playPauseButton),
+          static_cast<juce::Component*>(&tempoLabel), static_cast<juce::Component*>(&scoreTempoButton),
+          static_cast<juce::Component*>(&manualTempoButton), static_cast<juce::Component*>(&bpmUnitLabel),
+          static_cast<juce::Component*>(&rateLabel), static_cast<juce::Component*>(&rateMenuButton)})
     {
         makeNonFocusable(*component);
         addAndMakeVisible(*component);
@@ -150,8 +217,104 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts)
     barNumberField.onEscapeKey = [this] { barNumberField.giveAwayKeyboardFocus(); };
     addAndMakeVisible(barNumberField);
 
-    loadNetworkButton.setVisible(false);
     loadNetworkButton.setTooltip("Opens the score file that the saved project points to, on a network location");
+
+    // Standalone row 2.
+    for (auto* label : {&tempoLabel, &bpmUnitLabel, &rateLabel})
+    {
+        label->setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
+        label->setInterceptsMouseClicks(false, false);
+    }
+    tempoLabel.setText("Tempo", juce::dontSendNotification);
+    bpmUnitLabel.setText("BPM", juce::dontSendNotification);
+    rateLabel.setText("x", juce::dontSendNotification);
+    rateLabel.setJustificationType(juce::Justification::centredRight);
+
+    startButton.setTooltip("Back to the start (Home)");
+    playPauseButton.setTooltip("Play or pause (Space)");
+    for (auto* button : {&scoreTempoButton, &manualTempoButton})
+    {
+        button->setRadioGroupId(kTempoRadioGroup);
+        button->setClickingTogglesState(true);
+        button->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
+    }
+    scoreTempoButton.setConnectedEdges(juce::Button::ConnectedOnRight);
+    manualTempoButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
+    scoreTempoButton.setToggleState(true, juce::dontSendNotification);
+    scoreTempoButton.setTooltip("Play at the tempo of the score");
+    manualTempoButton.setTooltip("Play at one tempo that you type");
+
+    // The two number fields take the keyboard focus while the user types and give it back on Return, Escape or a
+    // click elsewhere (the focus home of the standalone app, or nobody in the plugin build).
+    bpmField.setWantsKeyboardFocus(true);
+    bpmField.setMouseClickGrabsKeyboardFocus(true);
+    bpmField.setMultiLine(false);
+    bpmField.setInputRestrictions(kMaxTempoChars, "0123456789.");
+    bpmField.setSelectAllWhenFocused(true);
+    bpmField.setTooltip("Manual tempo in quarter notes per minute (20-400)");
+    bpmField.onReturnKey = [this]
+    {
+        commitBpmField();
+        releaseKeyboardFocus();
+    };
+    bpmField.onEscapeKey = [this]
+    {
+        setBpmFieldText(formatNumber(standaloneSettings.manualBpm));
+        releaseKeyboardFocus();
+    };
+    bpmField.onFocusLost = [this] { commitBpmField(); };
+    addAndMakeVisible(bpmField);
+
+    rateField.setWantsKeyboardFocus(true);
+    rateField.setMouseClickGrabsKeyboardFocus(true);
+    rateField.setMultiLine(false);
+    rateField.setInputRestrictions(kMaxTempoChars, "0123456789.%");
+    rateField.setSelectAllWhenFocused(true);
+    rateField.setTooltip("Playback speed in percent (10-200)");
+    rateField.onReturnKey = [this]
+    {
+        commitRateField();
+        releaseKeyboardFocus();
+    };
+    rateField.onEscapeKey = [this]
+    {
+        setRateFieldText(formatRateText(standaloneSettings.rate));
+        releaseKeyboardFocus();
+    };
+    rateField.onFocusLost = [this] { commitRateField(); };
+    addAndMakeVisible(rateField);
+    rateMenuButton.setTooltip("Choose a playback speed");
+
+    startButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onStartRequested)
+            onStartRequested();
+    };
+    playPauseButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onPlayPauseRequested)
+            onPlayPauseRequested();
+    };
+    scoreTempoButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (scoreTempoButton.getToggleState() && onTempoModeChanged)
+            onTempoModeChanged(core::TempoMode::Score);
+    };
+    manualTempoButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (manualTempoButton.getToggleState() && onTempoModeChanged)
+            onTempoModeChanged(core::TempoMode::Manual);
+    };
+    rateMenuButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        showRateMenu();
+    };
+    setStandaloneSettings(standaloneSettings);
 
     openButton.onClick = [this]
     {
@@ -230,6 +393,133 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts)
     };
 
     setZoom(zoom);
+    updateRowVisibility();
+}
+
+void ControlPanel::updateRowVisibility()
+{
+    // The row 2 of the plugin and the one of the standalone app share the toggles, the message and the right edge.
+    for (juce::Component* component :
+         {static_cast<juce::Component*>(&setCurrentBarButton), static_cast<juce::Component*>(&barNumberLabel),
+          static_cast<juce::Component*>(&barNumberField), static_cast<juce::Component*>(&applyButton)})
+        component->setVisible(!standaloneMode);
+    loadNetworkButton.setVisible(networkLoadVisible && !standaloneMode);
+
+    for (juce::Component* component :
+         {static_cast<juce::Component*>(&startButton), static_cast<juce::Component*>(&playPauseButton),
+          static_cast<juce::Component*>(&tempoLabel), static_cast<juce::Component*>(&scoreTempoButton),
+          static_cast<juce::Component*>(&manualTempoButton), static_cast<juce::Component*>(&bpmField),
+          static_cast<juce::Component*>(&bpmUnitLabel), static_cast<juce::Component*>(&rateLabel),
+          static_cast<juce::Component*>(&rateField), static_cast<juce::Component*>(&rateMenuButton)})
+        component->setVisible(standaloneMode);
+}
+
+void ControlPanel::setPlaying(bool playing)
+{
+    playPauseButton.setIcon(playing ? TransportIconButton::Icon::Pause : TransportIconButton::Icon::Play);
+}
+
+void ControlPanel::setStandaloneSettings(const core::StandaloneSettings& settings)
+{
+    standaloneSettings = core::sanitizedStandalone(settings);
+    const bool manual = standaloneSettings.tempoMode == core::TempoMode::Manual;
+    (manual ? manualTempoButton : scoreTempoButton).setToggleState(true, juce::dontSendNotification);
+    bpmField.setEnabled(manual);
+    if (!bpmField.hasKeyboardFocus(false))
+        setBpmFieldText(formatNumber(standaloneSettings.manualBpm));
+    if (!rateField.hasKeyboardFocus(false))
+        setRateFieldText(formatRateText(standaloneSettings.rate));
+}
+
+void ControlPanel::setBpmFieldText(const juce::String& text)
+{
+    bpmField.setText(text, false);
+    bpmShownText = bpmField.getText(); // what the field really holds (input restrictions may change the text)
+}
+
+void ControlPanel::setRateFieldText(const juce::String& text)
+{
+    rateField.setText(text, false);
+    rateShownText = rateField.getText();
+}
+
+void ControlPanel::commitBpmField()
+{
+    const auto text = bpmField.getText();
+    // Only a text that the user changed is committed: clicking into the field and out again must not round a
+    // restored value (a rate of 12.34% shows as 12.3%).
+    if (text == bpmShownText)
+        return;
+    const auto value = core::parseTypedNumber(text.toStdString());
+    if (!value)
+    {
+        setFeedback("Enter a tempo between 20 and 400 BPM.", true);
+        setBpmFieldText(formatNumber(standaloneSettings.manualBpm));
+        return;
+    }
+
+    const double bpm = std::clamp(*value, core::kMinManualBpm, core::kMaxManualBpm);
+    if (bpm != *value)
+        setFeedback("The tempo is limited to 20-400 BPM.", false);
+    setBpmFieldText(formatNumber(bpm));
+    if (bpm != standaloneSettings.manualBpm)
+    {
+        standaloneSettings.manualBpm = bpm;
+        if (onManualBpmApplied)
+            onManualBpmApplied(bpm);
+    }
+}
+
+void ControlPanel::commitRateField()
+{
+    const auto text = rateField.getText();
+    if (text == rateShownText)
+        return;
+    const auto value = core::parseTypedNumber(text.toStdString());
+    if (!value)
+    {
+        setFeedback("Enter a speed between 10 and 200 percent.", true);
+        setRateFieldText(formatRateText(standaloneSettings.rate));
+        return;
+    }
+
+    const double rate = std::clamp(*value / 100.0, core::kMinPlaybackRate, core::kMaxPlaybackRate);
+    if (rate != *value / 100.0)
+        setFeedback("The speed is limited to 10-200%.", false);
+    setRateFieldText(formatRateText(rate));
+    if (rate != standaloneSettings.rate)
+    {
+        standaloneSettings.rate = rate;
+        if (onRateApplied)
+            onRateApplied(rate);
+    }
+}
+
+void ControlPanel::showRateMenu()
+{
+    juce::PopupMenu menu;
+    for (std::size_t i = 0; i < core::kRatePercentSteps.size(); ++i)
+    {
+        const int percent = core::kRatePercentSteps[i];
+        menu.addItem(juce::PopupMenu::Item(juce::String(percent) + "%")
+                         .setID(kMenuIdBase + static_cast<int>(i))
+                         .setTicked(std::abs(standaloneSettings.rate * 100.0 - percent) < 0.05));
+    }
+
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&rateMenuButton),
+                       [safeThis = juce::Component::SafePointer<ControlPanel>(this)](int result)
+                       {
+                           if (safeThis == nullptr || result < kMenuIdBase)
+                               return;
+                           const auto index = static_cast<std::size_t>(result - kMenuIdBase);
+                           if (index >= core::kRatePercentSteps.size())
+                               return;
+                           const double rate = core::kRatePercentSteps[index] / 100.0;
+                           safeThis->standaloneSettings.rate = rate;
+                           safeThis->setRateFieldText(formatRateText(rate));
+                           if (safeThis->onRateApplied)
+                               safeThis->onRateApplied(rate);
+                       });
 }
 
 void ControlPanel::showTrackMenu()
@@ -364,11 +654,11 @@ void ControlPanel::applyBarNumber()
 
 void ControlPanel::setNetworkLoadVisible(bool visible)
 {
-    if (loadNetworkButton.isVisible() != visible)
-    {
-        loadNetworkButton.setVisible(visible);
-        resized();
-    }
+    if (networkLoadVisible == visible)
+        return;
+    networkLoadVisible = visible;
+    updateRowVisibility();
+    resized();
 }
 
 void ControlPanel::mouseDown(const juce::MouseEvent&)
@@ -439,9 +729,35 @@ void ControlPanel::resized()
     // The slot of this button stays reserved so that nothing shifts when it appears.
     backToCursorButton.setBounds(row1.removeFromLeft(CP::kBackToCursorWidth));
 
-    // Row 2 (sync): playback options, anchor, message, network button.
     area.removeFromTop(kRowGap);
     auto row2 = area.removeFromTop(kRowHeight);
+    if (standaloneMode)
+    {
+        // Row 2 (standalone): transport, tempo, rate, playback options, message.
+        startButton.setBounds(row2.removeFromLeft(CP::kStartWidth));
+        row2.removeFromLeft(4);
+        playPauseButton.setBounds(row2.removeFromLeft(CP::kPlayWidth));
+        row2.removeFromLeft(kGap);
+        tempoLabel.setBounds(row2.removeFromLeft(CP::kTempoLabelWidth));
+        scoreTempoButton.setBounds(row2.removeFromLeft(CP::kTempoScoreWidth));
+        manualTempoButton.setBounds(row2.removeFromLeft(CP::kTempoManualWidth));
+        row2.removeFromLeft(kGap);
+        bpmField.setBounds(row2.removeFromLeft(CP::kBpmFieldWidth));
+        bpmUnitLabel.setBounds(row2.removeFromLeft(CP::kBpmUnitWidth));
+        row2.removeFromLeft(kGap);
+        rateLabel.setBounds(row2.removeFromLeft(CP::kRateLabelWidth));
+        rateField.setBounds(row2.removeFromLeft(CP::kRateFieldWidth));
+        rateMenuButton.setBounds(row2.removeFromLeft(CP::kRateMenuWidth).reduced(4, 6));
+        row2.removeFromLeft(kGap);
+        expandRepeatsToggle.setBounds(row2.removeFromLeft(CP::kExpandWidth));
+        followToggle.setBounds(row2.removeFromLeft(CP::kFollowWidth));
+        row2.removeFromLeft(kGap);
+        feedbackLabel.setBounds(row2);
+        feedbackLabel.setVisible(row2.getWidth() >= CP::kMessageShownMinWidth);
+        return;
+    }
+
+    // Row 2 (sync): playback options, anchor, message, network button.
     expandRepeatsToggle.setBounds(row2.removeFromLeft(CP::kExpandWidth));
     followToggle.setBounds(row2.removeFromLeft(CP::kFollowWidth));
     row2.removeFromLeft(kGap);

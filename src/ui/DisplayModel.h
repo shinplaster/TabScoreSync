@@ -44,6 +44,8 @@ struct PositionModel
     juce::String beat;
     juce::String pass;
     juce::String entry;
+    /** Current tempo ("120.0 BPM", "90.0 BPM (x0.75)") of the standalone transport; empty in the plugin build. */
+    juce::String tempo;
     juce::String status;
     Tone statusTone = Tone::Neutral;
     /** Error or hint shown below the status; may be empty. */
@@ -72,6 +74,25 @@ inline void makeNonFocusable(juce::Component& component)
 {
     component.setWantsKeyboardFocus(false);
     component.setMouseClickGrabsKeyboardFocus(false);
+}
+
+/**
+ * The component that takes the keyboard focus back when something releases it. Only the standalone app sets one
+ * (the editor, which handles Space and Home); in the plugin build it stays empty, so releasing the focus leaves
+ * it with nobody and the host keeps its shortcuts (NFR-8). Message thread only.
+ */
+inline juce::Component::SafePointer<juce::Component>& keyboardFocusHome()
+{
+    static juce::Component::SafePointer<juce::Component> home;
+    return home;
+}
+
+/** Ends editing of a text field: nobody keeps the keyboard focus, except the focus home of the standalone app. */
+inline void releaseKeyboardFocus()
+{
+    juce::Component::unfocusAllComponents();
+    if (auto* home = keyboardFocusHome().getComponent())
+        home->grabKeyboardFocus();
 }
 
 } // namespace tss::ui

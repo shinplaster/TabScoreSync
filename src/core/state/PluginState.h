@@ -5,6 +5,7 @@
 
 #include "core/layout/ScrollPolicy.h"
 #include "core/layout/ViewZoom.h"
+#include "core/sync/StandaloneSettings.h"
 #include "core/sync/SyncSettings.h"
 
 #include <cstddef>
@@ -70,6 +71,8 @@ struct PluginState
     int editorWidth = 0;
     int editorHeight = 0;
     ViewState view;
+    /** Tempo mode, manual tempo and rate of the standalone transport (Phase 3d); unused by the plugin build. */
+    StandaloneSettings standalone;
 };
 
 /**
@@ -80,6 +83,7 @@ struct PluginState
  *     <Sync anchorPpq=".." expandRepeats="1" displayOffsetMs="0" follow="1"/>
  *     <Editor width=".." height=".."/>
  *     <View track="2" trackName="Lead" zoom="1.25" scroll="page|smooth"/>   (track, trackName only when set)
+ *     <Transport mode="score|manual" bpm="120" rate="1"/>   (standalone transport; read by the plugin build, too)
  *   </TabScoreSyncState>
  *
  * Never throws; returns nullptr when an allocation fails.
@@ -93,7 +97,8 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept;
  * notes, display offset +-2000 ms, editor size 0..8192), and a path longer than 4096 characters is
  * dropped (a truncated path would point to the wrong file). The view: a missing or invalid track is "no choice"
  * (-1), the zoom is clamped to 0.5..3.0 (default 1.0), an unknown scroll mode is "page", and a track name longer
- * than 1024 characters is dropped. A newer `version` is read as far as it
+ * than 1024 characters is dropped. The transport: an unknown mode is "score", the manual tempo is clamped to
+ * 20..400 (default 120) and the rate to 0.1..2.0 (default 1.0). A newer `version` is read as far as it
  * is understood. Never throws.
  */
 std::optional<PluginState> fromXml(const juce::XmlElement& xml);

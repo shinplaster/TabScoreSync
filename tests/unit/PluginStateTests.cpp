@@ -695,3 +695,85 @@ TEST_CASE("viewAfterLoadingFile resets the track for a new file and keeps it for
         CHECK(viewAfterLoadingFile(none, other.getFullPathName(), file) == none);
     }
 }
+
+TEST_CASE("PluginState: the standalone transport defaults and round-trips", "[state][standalone]")
+{
+    const PluginState defaults;
+    CHECK(defaults.standalone.tempoMode == TempoMode::Score);
+    CHECK(defaults.standalone.manualBpm == 120.0);
+    CHECK(defaults.standalone.rate == 1.0);
+
+    // Without a <Transport> element the defaults stay (an older state).
+    const auto older = parseText("<TabScoreSyncState version=\"1\"><Sync anchorPpq=\"4\"/></TabScoreSyncState>");
+    REQUIRE(older.has_value());
+    CHECK(older->standalone == StandaloneSettings{});
+
+    PluginState state;
+    state.standalone.tempoMode = TempoMode::Manual;
+    state.standalone.manualBpm = 87.5;
+    state.standalone.rate = 0.75;
+
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* element = xml->getChildByName("Transport");
+    REQUIRE(element != nullptr);
+    CHECK(element->getStringAttribute("mode") == "manual");
+
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->standalone == state.standalone);
+
+    state.standalone.tempoMode = TempoMode::Score;
+    const auto score = roundTrip(state);
+    REQUIRE(score.has_value());
+    CHECK(score->standalone.tempoMode == TempoMode::Score);
+    CHECK(score->standalone.manualBpm == 87.5);
+}
+
+TEST_CASE("PluginState: the standalone transport is validated when read", "[state][standalone]")
+{
+    const auto parse = [](const std::string& attributes)
+    { return parseText("<TabScoreSyncState version=\"1\"><Transport " + attributes + "/></TabScoreSyncState>"); };
+
+    SECTION("out-of-range numbers are clamped")
+    {
+        const auto state = parse("mode=\"manual\" bpm=\"5000\" rate=\"50\"");
+        REQUIRE(state.has_value());
+        CHECK(state->standalone.manualBpm == kMaxManualBpm);
+        CHECK(state->standalone.rate == kMaxPlaybackRate);
+
+        const auto low = parse("bpm=\"1\" rate=\"0\"");
+        REQUIRE(low.has_value());
+        CHECK(low->standalone.manualBpm == kMinManualBpm);
+        CHECK(low->standalone.rate == kMinPlaybackRate);
+    }
+    SECTION("text that is not a number gives the default, not the lower limit")
+    {
+        const auto state = parse("bpm=\"fast\" rate=\"\"");
+        REQUIRE(state.has_value());
+        CHECK(state->standalone.manualBpm == kDefaultManualBpm);
+        CHECK(state->standalone.rate == 1.0);
+    }
+    SECTION("non-finite numbers give the default")
+    {
+        const auto state = parse("bpm=\"inf\" rate=\"nan\"");
+        REQUIRE(state.has_value());
+        CHECK(state->standalone.manualBpm == kDefaultManualBpm);
+        CHECK(state->standalone.rate == 1.0);
+    }
+    SECTION("an unknown mode is score, unknown attributes are ignored")
+    {
+        const auto state = parse("mode=\"turbo\" extra=\"1\" bpm=\"100\"");
+        REQUIRE(state.has_value());
+        CHECK(state->standalone.tempoMode == TempoMode::Score);
+        CHECK(state->standalone.manualBpm == 100.0);
+    }
+    SECTION("a missing attribute gives its default")
+    {
+        const auto state = parse("mode=\"manual\"");
+        REQUIRE(state.has_value());
+        CHECK(state->standalone.tempoMode == TempoMode::Manual);
+        CHECK(state->standalone.manualBpm == kDefaultManualBpm);
+        CHECK(state->standalone.rate == 1.0);
+    }
+}

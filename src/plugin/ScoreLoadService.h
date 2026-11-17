@@ -41,7 +41,8 @@ namespace tss::plugin
 class ScoreLoadService final : public juce::ChangeBroadcaster
 {
 public:
-    ScoreLoadService();
+    /** `buildTempoMaps`: build the TempoMap of each timeline when loading (only the standalone app needs them). */
+    explicit ScoreLoadService(bool buildTempoMaps);
     ~ScoreLoadService() override;
 
     /** Starts loading `file`. A previous score stays visible until the new one is ready. */
@@ -76,7 +77,7 @@ private:
         juce::String errorText;
     };
 
-    static Outcome runLoad(const juce::File& file, const core::CancellationToken& cancel);
+    static Outcome runLoad(const juce::File& file, const core::CancellationToken& cancel, bool buildTempoMaps);
     /** Cancels the token of the load that is in flight (if any) and forgets it. Message thread. */
     void cancelRunningLoad();
     void finishLoad(std::uint64_t generation, Outcome outcome);
@@ -86,6 +87,7 @@ private:
     std::shared_ptr<const core::LoadedScore> score;
     juce::String errorText;
     bool loading = false;
+    const bool buildTempoMaps;
 
     // Declared last so the pool is destroyed (and its jobs finished) before the members above.
     juce::ThreadPool pool;

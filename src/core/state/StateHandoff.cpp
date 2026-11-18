@@ -4,14 +4,28 @@
 #include "core/state/StateHandoff.h"
 
 #include <cstring>
+#include <new>
 #include <thread>
 
 namespace tss::core
 {
 
-StateHandoff::StateHandoff(std::size_t capacityBytes)
-    : buffer(std::make_unique<std::byte[]>(capacityBytes > 0 ? capacityBytes : 1))
-    , bufferCapacity(capacityBytes)
+namespace
+{
+
+std::unique_ptr<std::byte[]> allocateBuffer(std::size_t size)
+{
+    // Not zero-filled: the contents are always written before they are read.
+    return std::make_unique_for_overwrite<std::byte[]>(size > 0 ? size : 1);
+}
+
+} // namespace
+
+StateHandoff::StateHandoff(std::size_t baseCapacityBytes, std::size_t maxBlockSizeBytes)
+    : buffer(allocateBuffer(baseCapacityBytes))
+    , baseCapacity(baseCapacityBytes)
+    , maxBlockBytes(maxBlockSizeBytes > baseCapacityBytes ? maxBlockSizeBytes : baseCapacityBytes)
+    , bufferCapacity(baseCapacityBytes)
 {
 }
 
@@ -20,7 +34,7 @@ bool StateHandoff::offer(const void* data, std::size_t size) noexcept
     if (data == nullptr || size == 0)
         return false; // nothing to hand over; not a drop
 
-    if (size > bufferCapacity)
+    if (size > maxBlockBytes)
     {
         dropped.fetch_add(1, std::memory_order_relaxed);
         return false;
@@ -33,12 +47,47 @@ bool StateHandoff::offer(const void* data, std::size_t size) noexcept
         dropped.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
+    // `expected` still holds the state before Writing (Empty or Ready).
+
+    if (size > bufferCapacity.load(std::memory_order_relaxed))
+    {
+        // The only allocation of the producer side: a block larger than the preallocated buffer (an embedded
+        // score). The slot is ours (Writing), so nobody else touches the buffer. If memory runs out, the slot goes
+        // back to what it was (a pending block, if any, stays intact) and the new block is dropped.
+        try
+        {
+            buffer = allocateBuffer(size);
+            bufferCapacity.store(size, std::memory_order_relaxed);
+        }
+        catch (...)
+        {
+            // The old buffer is still in place (the assignment happens only after a successful allocation).
+            state.store(expected, std::memory_order_release);
+            dropped.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+    }
 
     std::memcpy(buffer.get(), data, size);
     storedSize = size;
     storedSequence = sequenceCounter.fetch_add(1, std::memory_order_relaxed) + 1;
     state.store(Slot::Ready, std::memory_order_release);
     return true;
+}
+
+void StateHandoff::shrinkToBase() noexcept
+{
+    // Called while the slot is owned (Reading). Allocating the small buffer first keeps the big one if that fails.
+    if (bufferCapacity.load(std::memory_order_relaxed) <= baseCapacity)
+        return;
+    try
+    {
+        buffer = allocateBuffer(baseCapacity);
+        bufferCapacity.store(baseCapacity, std::memory_order_relaxed);
+    }
+    catch (...)
+    {
+    }
 }
 
 bool StateHandoff::copyOut(juce::MemoryBlock& out, std::uint64_t* sequence, Slot stateAfter) noexcept
@@ -71,6 +120,8 @@ bool StateHandoff::copyOut(juce::MemoryBlock& out, std::uint64_t* sequence, Slot
     }
     if (sequence != nullptr)
         *sequence = storedSequence;
+    if (stateAfter == Slot::Empty)
+        shrinkToBase(); // the block has left: give a large buffer back
     release.releaseTo = stateAfter;
     return true;
 }
@@ -95,8 +146,13 @@ bool StateHandoff::discard() noexcept
         if (expected == Slot::Empty)
             return true;
         if (expected == Slot::Ready &&
-            state.compare_exchange_strong(expected, Slot::Empty, std::memory_order_acq_rel, std::memory_order_acquire))
+            state.compare_exchange_strong(expected, Slot::Reading, std::memory_order_acq_rel, std::memory_order_acquire))
+        {
+            // Owned while "Reading": a large buffer can be given back before the slot is emptied.
+            shrinkToBase();
+            state.store(Slot::Empty, std::memory_order_release);
             return true;
+        }
         std::this_thread::yield();
     }
     return false;

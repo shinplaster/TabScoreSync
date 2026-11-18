@@ -12,7 +12,7 @@ namespace tss::core
 {
 
 std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, LoadResult&& result,
-                                                    const CancellationToken* cancel, bool withTempoMaps)
+                                                    const CancellationToken* cancel, bool withTempoMaps, ScoreSource source)
 {
     if (!result.score.has_value())
         return nullptr;
@@ -20,7 +20,13 @@ std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, Load
     try
     {
         auto loaded = std::make_shared<LoadedScore>();
-        loaded->file = file;
+        // An embedded score never carries a path: nothing may stat or open it later (it may be a network path).
+        loaded->file = source.origin == ScoreOrigin::Embedded ? juce::File() : file;
+        loaded->origin = source.origin;
+        loaded->requestKind = source.requestKind;
+        loaded->displayName = std::move(source.displayName);
+        loaded->fileBytes = std::move(source.bytes);
+        loaded->fileSha256 = std::move(source.sha256);
         loaded->model = std::move(*result.score);
         loaded->parserWarnings = std::move(result.warnings);
 

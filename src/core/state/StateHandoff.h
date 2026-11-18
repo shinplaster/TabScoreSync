@@ -17,8 +17,18 @@ namespace tss::core
  * Lock-free single-slot hand-off of a byte block from a thread that must not allocate or block
  * (setStateInformation, which hosts may call on the audio thread) to a normal thread.
  *
- * The slot is allocated up front. offer() only copies bytes into it; take() / peek() copy them out
- * on the consumer side (and may allocate there).
+ * The slot is allocated up front (the base capacity, 64 KiB in the plugin: a state without an embedded score is a few
+ * hundred bytes). offer() normally only copies bytes into it; take() / peek() copy them out on the consumer side
+ * (and may allocate there).
+ *
+ * Documented exception to "no allocation on the audio thread": a block larger than the base capacity (a state that
+ * embeds a score, up to about 65 MiB) makes offer() allocate a bigger buffer and free the old one (the preallocated one, or an earlier
+ * grown one) on the calling thread, while it owns the slot (Writing). Both the allocation and the free are exceptions
+ * to the rule. That cannot be avoided if the host calls setStateInformation on the audio thread and the data must not be lost, and
+ * it happens only when a project that embeds a score is loaded. When the block is consumed (take() or discard()) the
+ * buffer shrinks back to the base capacity on the consumer side (allocating the small one and freeing the big one
+ * there, while the consumer owns the slot), so the memory is not kept. If the
+ * allocation fails, the new block is dropped and counted and a pending block stays as it was.
  *
  * Protocol. One atomic state: Empty, Writing, Ready, Reading.
  *  - offer(): CAS Empty -> Writing or Ready -> Writing, memcpy, store Ready (release). A pending,
@@ -28,7 +38,7 @@ namespace tss::core
  *  - peek(): CAS Ready -> Reading, copy out, store Ready (release); the pending block stays. While
  *    the copy is made (a few microseconds) a concurrent offer() finds the slot Reading and drops
  *    its block; callers that need the newest block must not rely on peek() racing with offer().
- *  - discard(): CAS Ready -> Empty without copying; waits (yielding, bounded) while the slot is
+ *  - discard(): CAS Ready -> Reading, shrink the buffer, store Empty, without copying; waits (yielding, bounded) while the slot is
  *    Writing or Reading.
  *  - A copy that fails (bad_alloc) in take() / peek() returns false and puts the slot back to Ready,
  *    so the slot can never stay Reading.
@@ -40,19 +50,42 @@ namespace tss::core
  * stale block from being applied over a newer state even when discard() could not remove it.
  *
  * Because every transition into Writing or Reading is a CAS from a specific state, the producer
- * and the consumers can never touch the buffer at the same time, and the acquire/release pair on
+ * and the consumers can never touch the buffer (or replace it) at the same time, and the acquire/release pair on
  * the state makes the buffer contents visible. offer() is wait-free (a bounded number of atomic
- * operations plus a memcpy of at most capacity() bytes) and never allocates, locks or logs. Any
+ * operations plus a memcpy of at most maxBlockSize() bytes) and never locks or logs; it allocates only for a block
+ * above capacity() (see above). Any
  * number of threads may call any function; consumers exclude each other through the same CAS.
  */
 class StateHandoff
 {
 public:
-    explicit StateHandoff(std::size_t capacityBytes);
+    /**
+     * `baseCapacityBytes` is allocated up front and is what offer() can store without allocating. A block up to
+     * `maxBlockSizeBytes` (default: the base capacity) is accepted too, at the price of one allocation in offer()
+     * (see the class comment). Larger blocks are dropped.
+     */
+    explicit StateHandoff(std::size_t baseCapacityBytes, std::size_t maxBlockSizeBytes = 0);
 
+    /** The preallocated capacity. */
     std::size_t capacity() const noexcept
     {
-        return bufferCapacity;
+        return baseCapacity;
+    }
+
+    /** The largest block that offer() accepts. */
+    std::size_t maxBlockSize() const noexcept
+    {
+        return maxBlockBytes;
+    }
+
+    /**
+     * Size of the buffer right now (the base capacity, or larger while a big block is held or until the next take()
+     * / discard() gives it back). Diagnostic only, for tests: under concurrency the value is stale as soon as it is
+     * read.
+     */
+    std::size_t currentBufferCapacity() const noexcept
+    {
+        return bufferCapacity.load(std::memory_order_relaxed);
     }
 
     /** Copies the block into the slot. False (and counted in droppedCount()) if it was dropped. */
@@ -101,9 +134,15 @@ private:
     };
 
     bool copyOut(juce::MemoryBlock& out, std::uint64_t* sequence, Slot stateAfter) noexcept;
+    /** Replaces a grown buffer by one of the base capacity. Only while the slot is owned (Reading). */
+    void shrinkToBase() noexcept;
 
+    // `buffer` and `bufferCapacity` change hands with the slot: only the thread that owns it (Writing / Reading)
+    // may touch them.
     std::unique_ptr<std::byte[]> buffer;
-    std::size_t bufferCapacity;
+    const std::size_t baseCapacity;
+    const std::size_t maxBlockBytes;
+    std::atomic<std::size_t> bufferCapacity; // atomic only so that currentBufferCapacity() is race-free to read
     std::size_t storedSize = 0;       // protected by the Writing / Reading ownership of the slot
     std::uint64_t storedSequence = 0; // same
     std::atomic<Slot> state{Slot::Empty};

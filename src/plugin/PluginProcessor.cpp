@@ -5,6 +5,7 @@
 
 #include "core/HostName.h"
 #include "core/state/PluginStateBytes.h"
+#include "core/state/RestoreDecision.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/text/ExternalText.h"
 #include "ui/PluginEditor.h"
@@ -24,6 +25,18 @@ juce::String displayPath(const juce::String& path)
 {
     return core::safeExternalPath(path);
 }
+
+/** The home folder of the current user; paths below it are saved as "~/..." (never logged or shown). */
+juce::String userHomePath()
+{
+    return juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName();
+}
+
+/** Added to a notice when the copy saved in the project is shown instead of the file. */
+constexpr const char* kShowingSavedCopy = " Showing the copy saved in the project.";
+
+/** The text of the notice about a score that is too large to be saved in the project. */
+constexpr const char* kTooLargeToEmbedNotice = "The score file is larger than 64 MiB and is not saved in the project.";
 
 } // namespace
 
@@ -213,28 +226,57 @@ void PluginProcessor::changeProgramName(int, const juce::String&)
 
 void PluginProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    // Hosts may call this on any non-audio thread. Holding the lock also keeps the timer from
-    // moving a pending state between "pending" and "applied" while we look.
-    const juce::ScopedLock lock(stateLock);
-
-    // A state that setStateInformation received on the audio thread but the timer has not applied
-    // yet is still the most recent one: hand it back unchanged so that nothing is lost. A pending
-    // block that is not newer than the last applied state is stale (see applyStateBytes()) and is
-    // not handed back.
-    std::uint64_t pendingSequence = 0;
-    if (stateHandoff.peek(destData, &pendingSequence))
+    // Hosts may call this on any non-audio thread, and nothing may escape to the host: a failure (out of memory)
+    // hands it empty data, as before (the host keeps the state it stored earlier).
+    //
+    // Under the lock only shared pointers are copied (the in-flight block, or the state with its embedded score, which
+    // is a shared pointer too) plus a pending slot block, which is short-lived; the byte copy and the serialisation,
+    // up to 64 MiB, happen outside it so that the message thread is never held up by them.
+    //
+    // Ordering. A state that setStateInformation received on the audio thread but that has not been applied yet is
+    // still the most recent one and is handed back unchanged. It is in exactly one of three places at any time, and
+    // every move between them happens under this same lock: the hand-off slot (peek), the timer's in-flight block
+    // (taken from the slot but still being parsed, see timerCallback()), or applied (currentState). So there is no
+    // moment in which this function can miss it. A block whose sequence is not newer than lastAppliedSequence is
+    // stale (see applyStateBytes()) and is never handed back.
+    try
     {
-        if (pendingSequence > lastAppliedSequence)
+        std::shared_ptr<const juce::MemoryBlock> inFlight;
+        core::PluginState snapshot;
+        {
+            const juce::ScopedLock lock(stateLock);
+
+            std::uint64_t pendingSequence = 0;
+            if (stateHandoff.peek(destData, &pendingSequence))
+            {
+                if (pendingSequence > lastAppliedSequence)
+                    return;
+                destData.reset();
+            }
+            if (inFlightBlock != nullptr && inFlightSequence > lastAppliedSequence)
+                inFlight = inFlightBlock;
+            else
+                snapshot = currentState;
+        }
+
+        if (inFlight != nullptr)
+        {
+            destData = *inFlight;
             return;
+        }
+
+        core::StateWriteOptions options;
+        options.homePath = userHomePath();
+        options.allowEmbedding = !isStandaloneWrapper; // the standalone app saves the path only
+        if (auto bytes = core::serializeState(snapshot, options))
+            destData = std::move(*bytes);
+        else
+            destData.reset();
+    }
+    catch (...)
+    {
         destData.reset();
     }
-
-    // Serialisation fails only when memory runs out; then the host gets no data instead of an
-    // exception (the previous saved state of the host project stays as it is).
-    if (auto bytes = core::serializeState(currentState))
-        destData = std::move(*bytes);
-    else
-        destData.reset();
 }
 
 void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
@@ -245,8 +287,15 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
 
     if (juce::MessageManager::existsAndIsCurrentThread())
     {
-        // Message thread: safe to parse and to start loading right away.
-        applyStateBytes(data, size);
+        // Message thread: safe to parse and to start loading right away. Nothing may escape to the host (out of
+        // memory while parsing or applying): the state that was in effect before stays, or what was applied stays.
+        try
+        {
+            applyStateBytes(data, size);
+        }
+        catch (...)
+        {
+        }
         return;
     }
 
@@ -258,35 +307,73 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
 
 void PluginProcessor::timerCallback()
 {
-    juce::MemoryBlock bytes;
-    std::optional<core::PluginState> parsed;
+    // Nothing pending (almost every tick): no allocation at all.
+    if (!stateHandoff.hasPending())
+        return;
+
+    // Three steps, so that the lock is not held while a state (up to 64 MiB, with a SHA-256) is parsed:
+    //  1. under the lock: take the block, check its sequence, and keep it as the in-flight block (getStateInformation()
+    //     returns it while it is not applied yet, so a host save in this window still sees the newest state);
+    //  2. outside the lock: parse and hash;
+    //  3. under the lock again: install the state only if its sequence is still newer than lastAppliedSequence (the
+    //     same check as in step 1, repeated because applyStateBytes() may have installed a newer state meanwhile; it
+    //     discards pending blocks and takes a newer sequence number, so a stale block can never overwrite it).
+    // A timer callback must not let an exception out (out of memory while taking, parsing or installing): the state is
+    // dropped then, and the in-flight block is released.
+    std::shared_ptr<juce::MemoryBlock> block;
+    try
+    {
+        block = std::make_shared<juce::MemoryBlock>();
+        std::uint64_t sequence = 0;
+        {
+            const juce::ScopedLock lock(stateLock);
+            if (!stateHandoff.take(*block, &sequence))
+                return;
+
+            // A block that is not newer than the last applied state is a leftover that applyStateBytes()
+            // could not discard; applying it would overwrite the newer state.
+            if (sequence <= lastAppliedSequence)
+                return;
+            inFlightBlock = block;
+            inFlightSequence = sequence;
+        }
+
+        const auto parsed = core::parseStateBytes(block->getData(), block->getSize(), userHomePath());
+
+        bool installed = false;
+        {
+            const juce::ScopedLock lock(stateLock);
+            if (inFlightBlock == block)
+            {
+                inFlightBlock.reset();
+                inFlightSequence = 0;
+            }
+            if (parsed && sequence > lastAppliedSequence)
+            {
+                currentState = *parsed;
+                lastAppliedSequence = sequence;
+                installed = true;
+            }
+        }
+
+        if (installed)
+            applyRuntimeState(*parsed);
+    }
+    catch (...)
     {
         const juce::ScopedLock lock(stateLock);
-        std::uint64_t sequence = 0;
-        if (!stateHandoff.take(bytes, &sequence))
-            return;
-
-        // A block that is not newer than the last applied state is a leftover that applyStateBytes()
-        // could not discard; applying it would overwrite the newer state.
-        if (sequence <= lastAppliedSequence)
-            return;
-
-        parsed = core::parseStateBytes(bytes.getData(), bytes.getSize());
-        if (parsed)
+        if (block != nullptr && inFlightBlock == block)
         {
-            currentState = *parsed;
-            lastAppliedSequence = sequence;
+            inFlightBlock.reset();
+            inFlightSequence = 0;
         }
     }
-
-    if (parsed)
-        applyRuntimeState(*parsed);
 }
 
 void PluginProcessor::applyStateBytes(const void* data, std::size_t size)
 {
     // Parsing needs no lock and unreadable data is ignored: the previous state stays in effect.
-    auto parsed = core::parseStateBytes(data, size);
+    auto parsed = core::parseStateBytes(data, size, userHomePath());
     if (!parsed)
         return;
 
@@ -318,54 +405,132 @@ void PluginProcessor::applyRuntimeState(const core::PluginState& state)
     // an untrusted project file, so it is checked by its text only (nothing touches the file system
     // until the policy has decided, see core/state/RestorePathPolicy.h). The check looks at the raw
     // text AND at what juce::File makes of it; only the normalised path in `checked` may be opened,
-    // compared or shown from here on.
-    if (state.filePath.isEmpty())
+    // compared or shown from here on. Which score comes back (the file, or the copy embedded in the state) is
+    // decided by core/state/RestoreDecision.h: the file wins, the copy is the fallback.
+    const bool pathIsEmpty = state.filePath.isEmpty();
+    const auto checked = pathIsEmpty ? core::CheckedRestorePath{} : core::checkRestorePath(state.filePath);
+    const bool rejected = !pathIsEmpty && checked.pathClass == core::RestorePathClass::Rejected;
+    const bool hasEmbedded = state.embeddedBytes != nullptr && state.embeddedBytes->getSize() > 0;
+
+    // Rule A: the path that is saved again is decided by its text alone, now, before and whatever the outcome of the
+    // load (core::persistedRestorePath: the normalised path, or nothing for a rejected one, which is forgotten so that it
+    // is not saved again). If it were normalised only when the file loads, a hostile project could read from its own
+    // saved state whether a guessed file exists (a "/" path coming back with backslashes).
+    if (!pathIsEmpty)
     {
-        loadService.clear();
+        const auto persisted = core::persistedRestorePath(state.filePath);
+        const juce::ScopedLock lock(stateLock);
+        if (currentState.filePath == state.filePath)
+            currentState.filePath = persisted;
     }
-    else
+
+    juce::String rejectedMessage;
+    if (rejected)
     {
-        const auto checked = core::checkRestorePath(state.filePath);
-        switch (checked.pathClass)
-        {
-        case core::RestorePathClass::Rejected:
-        {
-            // Forget the path so that it is not saved again.
-            {
-                const juce::ScopedLock lock(stateLock);
-                if (currentState.filePath == state.filePath)
-                    currentState.filePath = {};
-            }
-            // The path is untrusted text: make it display-safe and keep the message short.
-            loadService.fail("Ignored an invalid saved file path: " + displayPath(state.filePath));
-            break;
-        }
+        // The path is untrusted text: make it display-safe and keep the message short.
+        rejectedMessage = "Ignored an invalid saved file path: " + displayPath(state.filePath);
+    }
 
-        case core::RestorePathClass::Network:
+    // What the load service gets when the embedded copy is to be shown. The file name that the state gives the copy
+    // is the saved path (only a name: it is not opened for this).
+    const auto embeddedRequest = [&]
+    {
+        RestoreRequest request;
+        request.embeddedBytes = state.embeddedBytes;
+        request.embeddedSha256 = state.embeddedSha256;
+        request.kind = core::ScoreRequestKind::Restore;
+        // Only a file name for the status bar (never the path itself: see LoadedScore::displayName).
+        request.embeddedDisplayName = checked.path.isNotEmpty() ? juce::File(checked.path).getFileName() : juce::String();
+        return request;
+    };
+
+    const auto current = loadService.getScore();
+    const bool currentIsFile = current != nullptr && current->origin == core::ScoreOrigin::File;
+
+    switch (core::planRestoreStart(checked.pathClass, pathIsEmpty, hasEmbedded))
+    {
+    case core::RestoreStart::Clear:
+        if (pathIsEmpty)
         {
-            // Keep the path in the state but do not open it: the user decides (see
+            loadService.clear();
+        }
+        else if (rejected)
+        {
+            loadService.fail(rejectedMessage);
+        }
+        else
+        {
+            // Network: keep the path in the state but do not open it: the user decides (see
             // getPendingNetworkPath()). A score that is already loaded from it stays.
-            const auto current = loadService.getScore();
-            if (current == nullptr || current->file.getFullPathName() != checked.path)
+            if (!currentIsFile || current->file.getFullPathName() != checked.path)
                 loadService.clear();
-            break;
+            else
+                markRestored(current); // the same network file is loaded already (the user asked for it)
         }
+        break;
 
-        case core::RestorePathClass::Local:
+    case core::RestoreStart::LoadFile:
+    case core::RestoreStart::LoadFileOrEmbedded:
+    {
+        const juce::File file(checked.path);
+        if (!currentIsFile || current->file != file)
         {
-            const juce::File file(checked.path);
-            const auto current = loadService.getScore();
-            if (current == nullptr || current->file != file)
-            {
-                loadService.clear();
-                loadService.requestLoad(file);
-            }
+            loadService.clear();
+            auto request = embeddedRequest();
+            request.tryFile = true;
+            request.file = file;
+            request.fallbackToEmbedded = hasEmbedded;
+            request.kind = core::ScoreRequestKind::Restore;
+            loadService.requestRestore(std::move(request));
+        }
+        else
+        {
+            // The same file is loaded already (maybe opened by the user before this state came). It now counts as a
+            // restored one: nothing is adopted into the copy by itself, and the button and notice are worked out from
+            // the loaded file's digest and the new state's copy whenever they are asked for (see getNoticeText()).
+            markRestored(current);
+        }
+        break;
+    }
+
+    case core::RestoreStart::ShowEmbedded:
+    {
+        // The path is never opened here (a network path, an invalid one or none): the copy is all there is. A score
+        // that is already loaded from the network file itself stays.
+        if (!pathIsEmpty && !rejected && currentIsFile && current->file.getFullPathName() == checked.path)
+        {
+            markRestored(current);
             break;
         }
-        }
+        loadService.clear();
+        auto request = embeddedRequest();
+        request.embeddedNotice = rejected ? rejectedMessage + kShowingSavedCopy : juce::String();
+        loadService.requestRestore(std::move(request));
+        break;
+    }
     }
 
     sendChangeMessage();
+}
+
+void PluginProcessor::markRestored(const std::shared_ptr<const core::LoadedScore>& score)
+{
+    if (score == nullptr)
+        return;
+    // The score may have arrived without having been adopted yet. It is marked as adopted (as a restored one) without
+    // adopting it: its bytes, path and view must not reach the state (a user-opened score X that arrived just before a
+    // state naming X was applied would otherwise overwrite the state's copy).
+    const juce::ScopedLock lock(stateLock);
+    adoptedScore = score;
+    adoptedKind = core::ScoreRequestKind::Restore;
+}
+
+void PluginProcessor::adoptPayloadLocked(const core::LoadedScore& score)
+{
+    // The file's bytes become the copy that the next save embeds. A file too large to keep leaves no copy: an old one
+    // would bring back another score.
+    currentState.embeddedBytes = score.fileBytes;
+    currentState.embeddedSha256 = score.fileBytes != nullptr ? score.fileSha256 : juce::String();
 }
 
 void PluginProcessor::adoptLoadedScore()
@@ -374,28 +539,69 @@ void PluginProcessor::adoptLoadedScore()
     if (score == nullptr)
         return;
 
-    const auto path = score->file.getFullPathName();
     const juce::ScopedLock lock(stateLock);
-    if (currentState.filePath == path)
+    if (adoptedScore.lock() == score)
         return;
+    const auto kind = score->requestKind;
 
-    // A score that the user opened (not the one a restored state points to) starts on the first track with
-    // tablature; the zoom and the scroll mode carry over to it (see core::viewAfterLoadingFile).
-    currentState.view = core::viewAfterLoadingFile(currentState.view, currentState.filePath, score->file);
-    currentState.filePath = path;
-    hostNotificationPending = true;
+    // Rule A: only a score that the user opened changes anything that is serialised. A restored score, one loaded
+    // with the "Load from network" consent, and one shown from the embedded copy leave the path, the view, the copy
+    // and the host notification alone: what happens to a file that a saved state names must not show in the state
+    // that is saved again (the path is normalised when the state is applied, see applyRuntimeState()).
+    if (!core::shouldAdoptLoadedFile(kind) || score->origin == core::ScoreOrigin::Embedded)
+    {
+        adoptedScore = score; // nothing to copy into the state (these assignments cannot throw)
+        adoptedKind = kind;
+        return;
+    }
+
+    // The score is marked as adopted only after the state has been updated: if an allocation throws half way (and the
+    // caller swallows it), the score is not adopted and the next call tries again.
+
+    bool changed = false;
+    const auto path = score->file.getFullPathName();
+    if (currentState.filePath != path)
+    {
+        // A score that the user opened starts on the first track with tablature; the zoom and the scroll mode carry
+        // over to it (see core::viewAfterLoadingFile).
+        currentState.view = core::viewAfterLoadingFile(currentState.view, currentState.filePath, score->file);
+        currentState.filePath = path;
+        changed = true;
+    }
+
+    // The user's file is copied into the payload (security: see core/state/EmbedPolicy.h; for a restored file the
+    // user is offered "Save this version in the project" instead, an explicit action).
+    const auto previousSha = currentState.embeddedSha256;
+    adoptPayloadLocked(*score);
+    // The saved state now holds another file (or other content under the same path) than the host has stored.
+    if (previousSha.isNotEmpty() && previousSha != currentState.embeddedSha256)
+        changed = true;
+
+    if (changed)
+        hostNotificationPending = true;
+
+    adoptedScore = score;
+    adoptedKind = kind;
 }
 
 std::shared_ptr<const core::LoadedScore> PluginProcessor::getScore()
 {
-    // The state follows the loaded score at once, before the (asynchronous) change message of the load service
-    // gets here: an editor that asks for the score never pairs the new one with the track of the old one.
-    adoptLoadedScore();
+    // Out of memory while the state follows the score: the score is still handed out, the state stays as it is.
+    try
+    {
+        adoptLoadedScore();
+    }
+    catch (...)
+    {
+    }
     return loadService.getScore();
 }
 
 void PluginProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
+    // A message-thread entry point: nothing may escape to the host (out of memory); the state stays as it is.
+    try
+    {
     if (source != &loadService)
         return;
 
@@ -415,6 +621,10 @@ void PluginProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
     // as modified (a restore of the same path does not get here).
     if (pathChanged)
         updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    }
+    catch (...)
+    {
+    }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -442,19 +652,135 @@ juce::String PluginProcessor::getPendingNetworkPath() const
     if (checked.pathClass != core::RestorePathClass::Network)
         return {};
 
+    // A score that is only the copy saved in the project does not count: the file itself is still unread.
     const auto current = loadService.getScore();
-    if (current != nullptr && current->file.getFullPathName() == checked.path)
+    if (current != nullptr && current->origin == core::ScoreOrigin::File &&
+        current->file.getFullPathName() == checked.path)
         return {}; // already loaded
     return checked.path;
 }
 
 void PluginProcessor::loadPendingNetworkScore()
 {
+    // A message-thread entry point: nothing may escape to the host (out of memory); the state stays as it is.
+    try
+    {
     // The user asked for it: this is the only place where a restored network path is opened. The
     // path is already normalised (see getPendingNetworkPath()), so File(path) opens exactly it.
     const auto path = getPendingNetworkPath();
-    if (path.isNotEmpty())
-        loadService.requestLoad(juce::File(path));
+    if (path.isEmpty())
+        return;
+
+    // The copy saved in the project (if it is shown) stays until the file has loaded. A failed load keeps the shown score and reports the error.
+    RestoreRequest request;
+    request.tryFile = true;
+    request.file = juce::File(path);
+    request.kind = core::ScoreRequestKind::NetworkConsent; // consent to load is not consent to embed
+    loadService.requestRestore(std::move(request));
+    }
+    catch (...)
+    {
+    }
+}
+
+core::SaveOffer PluginProcessor::currentSaveOffer()
+{
+    if (isStandaloneWrapper)
+        return core::SaveOffer::None;
+    const auto score = getScore(); // adopts a score that has just arrived, so adoptedKind is its kind
+    if (score == nullptr)
+        return core::SaveOffer::None;
+
+    const juce::ScopedLock lock(stateLock);
+    return core::decideSaveOffer(adoptedKind, score->origin == core::ScoreOrigin::File, currentState.embedEnabled,
+                                 score->fileBytes != nullptr, score->fileSha256, currentState.embeddedSha256);
+}
+
+bool PluginProcessor::canSaveLoadedVersionInProject()
+{
+    return currentSaveOffer() != core::SaveOffer::None;
+}
+
+void PluginProcessor::saveLoadedVersionInProject()
+{
+    // A message-thread entry point: nothing may escape to the host (out of memory); the state stays as it is.
+    try
+    {
+    if (currentSaveOffer() == core::SaveOffer::None)
+        return;
+    const auto score = loadService.getScore();
+    if (score == nullptr)
+        return;
+
+    {
+        const juce::ScopedLock lock(stateLock);
+        adoptPayloadLocked(*score); // the explicit action that is allowed to copy the file into the project
+    }
+    sendChangeMessage();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    }
+    catch (...)
+    {
+    }
+}
+
+juce::String PluginProcessor::getNoticeText()
+{
+    if (auto notice = loadService.getNoticeText(); notice.isNotEmpty())
+        return notice;
+
+    // A restored file whose version the project does not have (the digests are compared against the state as it is
+    // now, so this follows a re-applied state and the button). The file name says what the button would copy.
+    const auto loaded = loadService.getScore();
+    const auto name = loaded != nullptr ? core::safeExternalText(loaded->file.getFileName()) : juce::String();
+    switch (currentSaveOffer())
+    {
+    case core::SaveOffer::FileChanged:
+        return "The score file " + name + " has changed since the project was saved.";
+    case core::SaveOffer::NotSavedYet:
+        return name + " is not saved in the project yet.";
+    case core::SaveOffer::None:
+        break;
+    }
+
+    // A score read from a file that was too large to keep: nothing of it is saved in the project.
+    const auto score = loadService.getScore();
+    if (!isStandaloneWrapper && getEmbedEnabled() && score != nullptr && score->origin == core::ScoreOrigin::File &&
+        score->fileBytes == nullptr)
+        return kTooLargeToEmbedNotice;
+    return {};
+}
+
+bool PluginProcessor::getEmbedEnabled() const
+{
+    const juce::ScopedLock lock(stateLock);
+    return currentState.embedEnabled;
+}
+
+void PluginProcessor::setEmbedEnabled(bool enabled)
+{
+    // A message-thread entry point: nothing may escape to the host (out of memory); the state stays as it is.
+    try
+    {
+    const auto score = loadService.getScore();
+    {
+        const juce::ScopedLock lock(stateLock);
+        if (currentState.embedEnabled == enabled)
+            return;
+        currentState.embedEnabled = enabled;
+        // Switching embedding on is an explicit user action: the loaded file (if there is one with bytes) becomes the
+        // project's copy now. This also makes "off, open a file, on" work: the copy is the file on screen.
+        if (enabled && !isStandaloneWrapper && score != nullptr &&
+            core::shouldAdoptOnEmbedToggledOn(score->origin == core::ScoreOrigin::File, score->fileBytes != nullptr))
+            adoptPayloadLocked(*score);
+    }
+
+    sendChangeMessage();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    }
+    catch (...)
+    {
+    }
 }
 
 core::StandaloneSettings PluginProcessor::getStandaloneSettings() const
@@ -522,6 +848,18 @@ void PluginProcessor::setEditorSize(int width, int height)
     const juce::ScopedLock lock(stateLock);
     currentState.editorWidth = width;
     currentState.editorHeight = height;
+}
+
+core::ForcedHeights PluginProcessor::getForcedEditorHeights() const
+{
+    const juce::ScopedLock lock(stateLock);
+    return forcedEditorHeights;
+}
+
+void PluginProcessor::setForcedEditorHeights(const core::ForcedHeights& heights)
+{
+    const juce::ScopedLock lock(stateLock);
+    forcedEditorHeights = heights;
 }
 
 juce::Point<int> PluginProcessor::getSavedEditorSize() const

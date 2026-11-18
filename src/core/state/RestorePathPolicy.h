@@ -73,6 +73,15 @@ PathStyle nativePathStyle() noexcept;
  */
 RestorePathClass classifyRestorePath(std::string_view utf8Path, PathStyle style) noexcept;
 
+/**
+ * Whether `relative` is acceptable as the part of a score path that follows a root (used for "~/..." paths that are
+ * joined with the home folder): non-empty, no control characters, on Windows none of < > " | ? * and no ':', no
+ * empty, "." or ".." segment, no reserved device name or trailing '.' / ' ' (Windows), and a file name that ends in
+ * ".gp" (ASCII case-insensitive). The same segment rules as classifyRestorePath() applies after the root. Pure;
+ * never throws.
+ */
+bool isAcceptableRelativePath(std::string_view relative, PathStyle style) noexcept;
+
 /** Same for a juce::String, using the rules of the current platform. */
 RestorePathClass classifyRestorePath(const juce::String& path) noexcept;
 
@@ -103,6 +112,15 @@ CheckedRestorePath checkRestorePath(const juce::String& rawPath) noexcept;
  */
 CheckedRestorePath checkNormalisedRestorePath(const juce::String& rawPath, const juce::String& normalisedPath,
                                               PathStyle style) noexcept;
+
+/**
+ * The path text that a restored state keeps and writes back: what checkRestorePath() makes of it (the normalised path;
+ * on Windows '/' becomes '\') for a Local or Network path, and an empty string for a Rejected or empty one. It
+ * depends on the text alone, never on what is at the path, so a project cannot learn from the saved state whether a
+ * guessed file exists or loads (rule A, see core/state/EmbedPolicy.h). The plugin applies it as soon as a state is
+ * restored, before and whatever the outcome of the load. Idempotent. Does not touch the file system. Never throws.
+ */
+juce::String persistedRestorePath(const juce::String& statePath) noexcept;
 
 /**
  * Whether the path of a saved state names `file`: the path passes checkRestorePath() (Local or Network) and

@@ -126,6 +126,19 @@ private:
      * shown) the info panel, and grows the editor (and with it the host window) when it is below them.
      */
     void updateSizeLimits();
+    /**
+     * Marks a resize that the editor does itself (setSize, setResizeLimits, a direct resized() call). While one is in
+     * progress resized() does not save the size. With `trackForcedHeight` (every use but the constructor's) a height that
+     * the outermost one changed is added to the forced heights (see core::decideEditorSizeSave); the constructor works
+     * out its forced height itself. Only resizes from outside the editor (the user, the host) are ever saved.
+     */
+    class InternalResize;
+    /** Saves the size after a resize from outside, by core::decideEditorSizeSave (rule A). */
+    void saveEditorSize();
+    void rememberForcedHeight(int height); // adds it to the forced heights, here and in the processor
+    int internalResizeDepth = 0;
+    core::ForcedHeights forcedHeights; // every height given to the editor other than by the user since it last saved one
+    int previousWidth = 0;              // the width at the end of the last resized(), to write the width only when it changes
 
     PositionModel buildPositionModel(const std::optional<core::ScorePosition>& position) const;
     InfoModel buildInfoModel(const std::optional<core::ScorePosition>& position, std::int64_t nowNs);
@@ -187,6 +200,8 @@ private:
     bool loading = false;
     juce::String loadError;       // the error text of the processor, made safe to show
     juce::String loadErrorSource; // ... and the text it was made from (to rebuild only when it changes)
+    juce::String restoreNotice;   // the informational text of the processor (a restore note), made safe to show
+    juce::String restoreNoticeSource; // ... and the text it was made from
     // Saved score path on a network location that has not been loaded (needs a click), and the text to show for it
     // (made safe and short once, when the path changes: the status bar uses it at every frame).
     juce::String pendingNetworkPath;

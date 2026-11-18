@@ -142,8 +142,9 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
          {static_cast<juce::Component*>(&openButton), static_cast<juce::Component*>(&trackButton),
           static_cast<juce::Component*>(&zoomOutButton), static_cast<juce::Component*>(&zoomValueButton),
           static_cast<juce::Component*>(&zoomInButton), static_cast<juce::Component*>(&setCurrentBarButton),
-          static_cast<juce::Component*>(&loadNetworkButton), static_cast<juce::Component*>(&applyButton),
+          static_cast<juce::Component*>(&loadNetworkButton), static_cast<juce::Component*>(&saveVersionButton), static_cast<juce::Component*>(&applyButton),
           static_cast<juce::Component*>(&expandRepeatsToggle), static_cast<juce::Component*>(&followToggle),
+          static_cast<juce::Component*>(&embedToggle),
           static_cast<juce::Component*>(&barNumberLabel), static_cast<juce::Component*>(&feedbackLabel),
           static_cast<juce::Component*>(&scrollLabel), static_cast<juce::Component*>(&pageScrollButton),
           static_cast<juce::Component*>(&smoothScrollButton), static_cast<juce::Component*>(&backToCursorButton),
@@ -217,6 +218,11 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     barNumberField.onEscapeKey = [this] { barNumberField.giveAwayKeyboardFocus(); };
     addAndMakeVisible(barNumberField);
 
+    embedToggle.setTooltip("Save a copy of the score in the DAW project, so that it opens even when the file is gone or "
+                           "moved. Turning this on copies the score shown now into the project; saving the project "
+                           "then stores that copy");
+    saveVersionButton.setTooltip("Copy the score file that is shown into the DAW project, replacing the copy saved there "
+                                 "(a restored score is never copied by itself)");
     loadNetworkButton.setTooltip("Opens the score file that the saved project points to, on a network location");
 
     // Standalone row 2.
@@ -348,6 +354,12 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
         if (onSetCurrentBarAsOne)
             onSetCurrentBarAsOne();
     };
+    saveVersionButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onSaveVersion)
+            onSaveVersion();
+    };
     loadNetworkButton.onClick = [this]
     {
         releaseKeyboardFocus();
@@ -366,6 +378,12 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
         releaseKeyboardFocus();
         if (onFollowChanged)
             onFollowChanged(followToggle.getToggleState());
+    };
+    embedToggle.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onEmbedChanged)
+            onEmbedChanged(embedToggle.getToggleState());
     };
     pageScrollButton.onClick = [this]
     {
@@ -404,6 +422,8 @@ void ControlPanel::updateRowVisibility()
           static_cast<juce::Component*>(&barNumberField), static_cast<juce::Component*>(&applyButton)})
         component->setVisible(!standaloneMode);
     loadNetworkButton.setVisible(networkLoadVisible && !standaloneMode);
+    saveVersionButton.setVisible(saveVersionVisible && !standaloneMode);
+    embedToggle.setVisible(!standaloneMode); // the standalone app never embeds the score
 
     for (juce::Component* component :
          {static_cast<juce::Component*>(&startButton), static_cast<juce::Component*>(&playPauseButton),
@@ -661,6 +681,15 @@ void ControlPanel::setNetworkLoadVisible(bool visible)
     resized();
 }
 
+void ControlPanel::setSaveVersionVisible(bool visible)
+{
+    if (saveVersionVisible == visible)
+        return;
+    saveVersionVisible = visible;
+    updateRowVisibility();
+    resized();
+}
+
 void ControlPanel::mouseDown(const juce::MouseEvent&)
 {
     // A click on the blank part of the panel ends editing of the bar number field.
@@ -675,6 +704,11 @@ void ControlPanel::setExpandRepeats(bool enabled)
 void ControlPanel::setFollow(bool enabled)
 {
     followToggle.setToggleState(enabled, juce::dontSendNotification);
+}
+
+void ControlPanel::setEmbedEnabled(bool enabled)
+{
+    embedToggle.setToggleState(enabled, juce::dontSendNotification);
 }
 
 void ControlPanel::setScrollMode(core::AutoScrollMode mode)
@@ -760,6 +794,7 @@ void ControlPanel::resized()
     // Row 2 (sync): playback options, anchor, message, network button.
     expandRepeatsToggle.setBounds(row2.removeFromLeft(CP::kExpandWidth));
     followToggle.setBounds(row2.removeFromLeft(CP::kFollowWidth));
+    embedToggle.setBounds(row2.removeFromLeft(CP::kEmbedWidth));
     row2.removeFromLeft(kGap);
     setCurrentBarButton.setBounds(row2.removeFromLeft(CP::kSetBarWidth));
     row2.removeFromLeft(kGap);
@@ -771,6 +806,11 @@ void ControlPanel::resized()
     if (loadNetworkButton.isVisible())
     {
         loadNetworkButton.setBounds(row2.removeFromRight(CP::kNetworkWidth));
+        row2.removeFromRight(kGap);
+    }
+    if (saveVersionButton.isVisible())
+    {
+        saveVersionButton.setBounds(row2.removeFromRight(CP::kSaveVersionWidth));
         row2.removeFromRight(kGap);
     }
     feedbackLabel.setBounds(row2);

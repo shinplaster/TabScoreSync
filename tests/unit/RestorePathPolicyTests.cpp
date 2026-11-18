@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Shin-plaster
 
+#include "core/state/PluginStateBytes.h"
+#include "core/state/PortablePath.h"
 #include "core/state/RestorePathPolicy.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -365,4 +367,98 @@ TEST_CASE("statePathNamesFile compares a saved path with a file", "[state][path]
     CHECK_FALSE(statePathNamesFile(full.replace("tss_names_file.gp", "..\\tss_names_file.gp"), file));
     if (!juce::File::areFileNamesCaseSensitive())
         CHECK(statePathNamesFile(full.toUpperCase(), file));
+}
+
+// ------------------------------------------------------------------------------------------------
+// persistedRestorePath (rule A: the saved path never depends on what is at the path)
+// ------------------------------------------------------------------------------------------------
+
+
+namespace
+{
+
+constexpr juce::juce_wchar kBackslash = 0x5C;
+
+/** Platform separators from '/'-separated text (a backslash is written as a char code to keep the source simple). */
+std::string nativeSeparators(std::string text)
+{
+#if JUCE_WINDOWS
+    for (auto& c : text)
+        if (c == '/')
+            c = static_cast<char>(0x5C);
+#endif
+    return text;
+}
+
+juce::String persisted(const std::string& text)
+{
+    return persistedRestorePath(juce::String::fromUTF8(text.c_str()));
+}
+
+} // namespace
+
+TEST_CASE("persistedRestorePath: the normalised path, whatever the file", "[state][path][persist]")
+{
+#if JUCE_WINDOWS
+    // '/' separators become '\', for a local path, a path of another user (not converted to "~/"), and a UNC path.
+    CHECK(persisted("D:/Scores/secret.gp").toStdString() == nativeSeparators("D:/Scores/secret.gp"));
+    CHECK(persisted("C:/Users/some-wrong-guess/Music/a.gp").toStdString() ==
+          nativeSeparators("C:/Users/some-wrong-guess/Music/a.gp"));
+    CHECK(persisted("//server/share/x.gp").toStdString() == nativeSeparators("//server/share/x.gp"));
+    // A "~/" path: expanded with the home folder first (PortablePath), then normalised.
+    const auto expanded = expandPortablePath(juce::String("~/Music/a.gp"), juce::String("C:/Users/alice"));
+    CHECK(persisted(expanded.toStdString()).toStdString() == nativeSeparators("C:/Users/alice/Music/a.gp"));
+#else
+    CHECK(persisted("/home/x/Music/a.gp").toStdString() == "/home/x/Music/a.gp");
+    const auto expanded = expandPortablePath(juce::String("~/Music/a.gp"), juce::String("/home/alice"));
+    CHECK(persisted(expanded.toStdString()).toStdString() == "/home/alice/Music/a.gp");
+#endif
+
+    // It is exactly what the policy check says, and a second application changes nothing.
+    for (const char* raw : {"D:/Scores/secret.gp", "C:/Users/x/a.gp", "//server/share/x.gp", "/home/x/a.gp", "/a/b.gp"})
+    {
+        const auto text = juce::String(raw);
+        const auto checked = checkRestorePath(text);
+        if (checked.pathClass == RestorePathClass::Rejected)
+        {
+            CHECK(persistedRestorePath(text).isEmpty());
+        }
+        else
+        {
+            CHECK(persistedRestorePath(text) == checked.path);
+            CHECK(persistedRestorePath(persistedRestorePath(text)) == persistedRestorePath(text));
+        }
+    }
+
+    // Rejected and empty paths persist as nothing.
+    CHECK(persisted("").isEmpty());
+    CHECK(persisted("relative/x.gp").isEmpty());
+    CHECK(persisted("~/../x.gp").isEmpty());
+    CHECK(persisted("/not-a-score.txt").isEmpty());
+}
+
+TEST_CASE("persistedRestorePath: the saved bytes are the same whether the file exists or not", "[state][path][persist]")
+{
+    // The state that the plugin keeps after a restore is built from the persisted path alone: a path that names a file
+    // that exists (the fixture, spelled with '/') and one that does not give the same bytes except for the path text,
+    // and each path gives the same bytes every time.
+    const auto existing = juce::File(juce::String::fromUTF8(TSS_FIXTURES_DIR)).getChildFile("simple_44.gp");
+    const auto existingSlashes = existing.getFullPathName().replaceCharacter(kBackslash, '/');
+    const auto missing = existing.getParentDirectory().getChildFile("does-not-exist-xyz.gp").getFullPathName().replaceCharacter(kBackslash, '/');
+
+    const auto serialisedFor = [](const juce::String& raw)
+    {
+        PluginState state;
+        state.filePath = persistedRestorePath(raw);
+        const auto bytes = serializeState(state);
+        REQUIRE(bytes.has_value());
+        return std::string(static_cast<const char*>(bytes->getData()), bytes->getSize());
+    };
+
+    const auto a = serialisedFor(existingSlashes);
+    const auto b = serialisedFor(missing);
+    CHECK(a == serialisedFor(existingSlashes));
+    CHECK(b == serialisedFor(missing));
+    // Same shape: the two differ only in the path text, so nothing else tells whether the file was there.
+    CHECK(a.size() - existingSlashes.length() == b.size() - missing.length());
 }

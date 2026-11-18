@@ -25,7 +25,6 @@ namespace tss::ui
 namespace
 {
 
-constexpr int kDefaultWidth = 900;
 constexpr int kDefaultHeight = 640;
 constexpr int kMaxWidth = 3840;
 constexpr int kMaxHeight = 2160;
@@ -46,6 +45,8 @@ constexpr int kMaxTrackNameCodePoints = 40;
 // The smallest editor: both toolbar rows fit and, with the info panel open, a few systems stay
 // visible.
 constexpr int kMinWidth = juce::jmax(ControlPanel::kMinWidth, InfoPanel::kTwoColumnMinWidth) + 2 * kMargin;
+// At least what the toolbar needs (the plugin row has grown with the "Embed score in project" toggle).
+constexpr int kDefaultWidth = juce::jmax(900, kMinWidth);
 
 /** Seconds on a monotonic clock, for the animation of the smooth scroll. */
 double steadySeconds()
@@ -118,6 +119,29 @@ juce::String formatTempo(double bpm)
 
 } // namespace
 
+class PluginEditor::InternalResize
+{
+public:
+    InternalResize(PluginEditor& owner, bool trackForcedHeight)
+        : editor(owner), track(trackForcedHeight), heightBefore(owner.getHeight())
+    {
+        ++editor.internalResizeDepth;
+    }
+
+    ~InternalResize()
+    {
+        --editor.internalResizeDepth;
+        // A height that this operation changed was forced on the editor (by the minimum): remember it.
+        if (track && editor.internalResizeDepth == 0 && editor.getHeight() != heightBefore)
+            editor.rememberForcedHeight(editor.getHeight());
+    }
+
+private:
+    PluginEditor& editor;
+    const bool track;
+    const int heightBefore;
+};
+
 PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     : AudioProcessorEditor(&owner)
     , processor(owner)
@@ -173,6 +197,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     {
         infoShown = shown;
         infoPanel.setVisible(shown);
+        InternalResize internal(*this, true); // our own relayout and resize: not a size to save
         updateSizeLimits();
         resized();
     };
@@ -180,6 +205,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
 
     controlPanel.onOpenRequested = [this] { chooseFile(); };
     controlPanel.onLoadFromNetwork = [this] { processor.loadPendingNetworkScore(); };
+    controlPanel.onSaveVersion = [this] { processor.saveLoadedVersionInProject(); };
     controlPanel.onSetCurrentBarAsOne = [this] { setCurrentBarAsOne(); };
     controlPanel.onApplyBarNumber = [this](int barNumber) { applyDawBarNumber(barNumber); };
     controlPanel.onExpandRepeatsChanged = [this](bool enabled)
@@ -210,6 +236,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         next.rate = rate;
         applyStandaloneSettings(next, true);
     };
+    controlPanel.onEmbedChanged = [this](bool enabled) { processor.setEmbedEnabled(enabled); };
     controlPanel.onFollowChanged = [this](bool enabled)
     {
         // Turning Follow off keeps displayPpq where it is; turning it on again makes the next frame
@@ -225,11 +252,26 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     if (isStandalone)
         processor.getStandaloneTransport().setRate(standaloneSettings.rate);
 
-    setResizable(true, true);
-    updateSizeLimits(); // before the size exists: only the limits
+    // The saved size is read first, and nothing that resizes the editor in here is saved: setResizeLimits() ends with
+    // setBoundsConstrained(getBounds()), which grows the 0 x 0 editor to the minimum and calls resized() at once (JUCE
+    // AudioProcessorEditor::setResizeLimits), so a resized() that saved would overwrite the stored size before it is read.
     const auto saved = processor.getSavedEditorSize();
-    setSize(saved.x > 0 ? juce::jlimit(kMinWidth, kMaxWidth, saved.x) : kDefaultWidth,
-            saved.y > 0 ? juce::jlimit(appliedMinHeight, kMaxHeight, saved.y) : kDefaultHeight);
+    {
+        InternalResize internal(*this, false);
+        setResizable(true, true);
+        updateSizeLimits(); // before the size exists: only the limits
+        setSize(saved.x > 0 ? juce::jlimit(kMinWidth, kMaxWidth, saved.x) : kDefaultWidth,
+                saved.y > 0 ? juce::jlimit(appliedMinHeight, kMaxHeight, saved.y) : kDefaultHeight);
+    }
+    // A height that is not the saved one was forced by the minimum (or is the default): it is not saved by itself.
+    // The processor remembers (not saved) the heights that were forced in earlier sessions; this one adds to them (it
+    // does not replace them), so that a height forced earlier is still never saved if a host replays it now.
+    forcedHeights = processor.getForcedEditorHeights();
+    if (getHeight() != saved.y)
+        rememberForcedHeight(getHeight()); // the minimum clamped it, or it is the default
+    else
+        processor.setForcedEditorHeights(forcedHeights);
+    previousWidth = getWidth();
 
     tick();
 }
@@ -276,7 +318,33 @@ void PluginEditor::resized()
     }
     scoreView.setBounds(area);
 
-    processor.setEditorSize(getWidth(), getHeight());
+    if (internalResizeDepth == 0)
+        saveEditorSize(); // a resize from outside (the user, the host)
+    previousWidth = getWidth();
+}
+
+void PluginEditor::rememberForcedHeight(int height)
+{
+    forcedHeights.add(height);
+    processor.setForcedEditorHeights(forcedHeights);
+}
+
+void PluginEditor::saveEditorSize()
+{
+    // Rule A: the size that is saved must not depend on the score. The minimum height depends on the tallest system of
+    // the loaded score (and on the info panel); a height that only follows it is never saved, so the size that was
+    // restored or chosen stays. Otherwise a hostile project could tell from its own saved editor size whether a guessed
+    // file loaded. The rules are in core::decideEditorSizeSave.
+    // The height is saved only during a real drag (a mouse button is down: our corner resizer or the host's window frame).
+    const bool userDragging = juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown();
+    const auto saved = processor.getSavedEditorSize();
+    const auto decision = core::decideEditorSizeSave(getWidth(), previousWidth, getHeight(), saved.y, forcedHeights,
+                                                     appliedMinHeight, userDragging);
+    forcedHeights = decision.forced;
+    processor.setForcedEditorHeights(forcedHeights);
+    // The width is written only when it changed, so that a resize from outside does not rewrite a stored width (which
+    // may be out of range, or 0 = none) that came from the state.
+    processor.setEditorSize(decision.saveWidth ? decision.width : saved.x, decision.height);
 }
 
 bool PluginEditor::keyStateChanged(bool)
@@ -386,6 +454,12 @@ void PluginEditor::refreshFromProcessor()
         loadErrorSource = errorText;
         loadError = core::safeExternalText(errorText, 3 * core::kMaxExternalTextCodePoints);
     }
+    const auto noticeText = processor.getNoticeText();
+    if (noticeText != restoreNoticeSource)
+    {
+        restoreNoticeSource = noticeText;
+        restoreNotice = core::safeExternalText(noticeText, 3 * core::kMaxExternalTextCodePoints);
+    }
     const auto networkPath = processor.getPendingNetworkPath();
     if (networkPath != pendingNetworkPath)
     {
@@ -393,9 +467,11 @@ void PluginEditor::refreshFromProcessor()
         pendingNetworkPathText = core::safeExternalPath(networkPath);
     }
     controlPanel.setNetworkLoadVisible(pendingNetworkPath.isNotEmpty() && !loading);
+    controlPanel.setSaveVersionVisible(!loading && processor.canSaveLoadedVersionInProject());
 
     controlPanel.setExpandRepeats(settings.expandRepeats);
     controlPanel.setFollow(settings.followEnabled);
+    controlPanel.setEmbedEnabled(processor.getEmbedEnabled());
     updateBarNumberField();
 
     // The view (track, zoom, scroll mode) belongs to the processor: take over a restored one. The page is laid
@@ -421,7 +497,12 @@ void PluginEditor::refreshFromProcessor()
             // The same allowlist as the text inside the score: a title or a file name full of emoji or of rare
             // scripts would make every re-layout of the status bar look up fallback fonts character by character.
             scoreTitleText = core::safeExternalText(juce::String::fromUTF8(score->model.metadata.title.c_str()));
-            scoreFileNameText = core::safeExternalText(score->file.getFileName());
+            // A score shown from the copy saved in the project has no path: show the file name of the saved path, if the
+            // state gave one, else say where it comes from.
+            scoreFileNameText =
+                score->origin == core::ScoreOrigin::File ? core::safeExternalText(score->file.getFileName())
+                : score->displayName.isNotEmpty()        ? core::safeExternalText(score->displayName)
+                                                         : juce::String("(saved in project)");
         }
         trackChoices = buildTrackChoices();
         applyViewToControls();
@@ -560,6 +641,7 @@ void PluginEditor::updateSizeLimits()
     if (minimum == appliedMinHeight)
         return;
     appliedMinHeight = minimum;
+    InternalResize internal(*this, true); // setResizeLimits and setSize resize the editor from inside
     setResizeLimits(kMinWidth, minimum, kMaxWidth, kMaxHeight);
 
     // The editor never stays below its minimum: a host window that follows the editor grows with it.
@@ -1193,6 +1275,12 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
     {
         model.detail = loadError;
         model.detailTone = Tone::Error;
+    }
+    else if (restoreNotice.isNotEmpty())
+    {
+        // A score is shown; this says how it was restored (the file changed, or the saved copy is shown) or saved.
+        model.detail = restoreNotice;
+        model.detailTone = Tone::Warning;
     }
     else if (pendingNetworkPath.isNotEmpty() && !loading)
     {

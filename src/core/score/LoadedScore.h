@@ -6,6 +6,7 @@
 #include "core/CancellationToken.h"
 #include "core/gpif/LoadResult.h"
 #include "core/model/ScoreModel.h"
+#include "core/state/EmbedPolicy.h"
 #include "core/timeline/PlaybackTimeline.h"
 #include "core/timeline/TempoMap.h"
 
@@ -19,6 +20,29 @@
 namespace tss::core
 {
 
+/** Where a loaded score came from. */
+enum class ScoreOrigin
+{
+    /** Read from the file named by `LoadedScore::file`. */
+    File,
+    /** Read from the copy saved in the plugin state; `file` is always empty (see LoadedScore::displayName). */
+    Embedded
+};
+
+/** The bytes a score was parsed from (Phase 3e), for buildLoadedScore(). */
+struct ScoreSource
+{
+    ScoreOrigin origin = ScoreOrigin::File;
+    /** How the score was requested; travels with the request so that it is adopted with the kind it was asked for. */
+    ScoreRequestKind requestKind = ScoreRequestKind::Restore; // the safe default: only an explicit request says UserOpen
+    /** The .gp bytes; null when the file was too large to keep or was streamed. */
+    std::shared_ptr<const juce::MemoryBlock> bytes;
+    /** SHA-256 of `bytes` (64 lowercase hex); empty when `bytes` is null. */
+    juce::String sha256;
+    /** Embedded origin only: the name to show for the score (a file name from the saved path, or empty). */
+    juce::String displayName;
+};
+
 /**
  * A fully loaded score together with everything derived from it. Immutable: it is shared as
  * std::shared_ptr<const LoadedScore> and replaced as a whole, so readers on the message thread
@@ -31,7 +55,17 @@ namespace tss::core
  */
 struct LoadedScore
 {
+    /** Invariant: a score of Embedded origin never carries a path that should be touched, so `file` is empty for it;
+        nothing can stat or open it by mistake (a network path stays out). */
     juce::File file;
+    ScoreOrigin origin = ScoreOrigin::File;
+    /** How it was requested (immutable, set when it is built); see core/state/EmbedPolicy.h. */
+    ScoreRequestKind requestKind = ScoreRequestKind::Restore; // the safe default: only an explicit request says UserOpen
+    /** Embedded origin: a file name to show for it (from the saved path; may be empty). */
+    juce::String displayName;
+    /** The .gp bytes the score was parsed from and their SHA-256, when known (see ScoreSource). Shared, immutable. */
+    std::shared_ptr<const juce::MemoryBlock> fileBytes;
+    juce::String fileSha256;
     ScoreModel model;
     /** Repeats, alternate endings and jumps expanded. */
     PlaybackTimeline expandedTimeline;
@@ -66,10 +100,10 @@ struct LoadedScore
  * may take a while for big scores, so call it on a background thread). Returns nullptr when the
  * result holds no score, memory runs out or `cancel` (may be null) was triggered (poll the token to
  * tell the last case apart). `withTempoMaps` false leaves the tempo maps as constant 120 BPM maps (the plugin
- * build does not use them). Never throws.
+ * build does not use them). `source` records where the bytes came from (see LoadedScore::origin). Never throws.
  */
 std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, LoadResult&& result,
                                                     const CancellationToken* cancel = nullptr,
-                                                    bool withTempoMaps = true);
+                                                    bool withTempoMaps = true, ScoreSource source = {});
 
 } // namespace tss::core

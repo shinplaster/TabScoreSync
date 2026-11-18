@@ -233,6 +233,21 @@ RestorePathClass classifyRestorePath(std::string_view path, PathStyle style) noe
     return RestorePathClass::Local;
 }
 
+bool isAcceptableRelativePath(std::string_view relative, PathStyle style) noexcept
+{
+    if (relative.empty() || !hasScoreExtension(relative, style))
+        return false;
+    for (const char c : relative)
+    {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x20 || byte == 0x7F)
+            return false;
+        if (style == PathStyle::Windows && (c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == ':'))
+            return false;
+    }
+    return segmentsAreAcceptable(relative, style);
+}
+
 RestorePathClass classifyRestorePath(const juce::String& path) noexcept
 {
     return classifyRestorePath(std::string_view(path.toRawUTF8(), path.getNumBytesAsUTF8()), nativePathStyle());
@@ -280,6 +295,20 @@ CheckedRestorePath checkRestorePath(const juce::String& rawPath) noexcept
         return checkNormalisedRestorePath(rawPath, juce::File(rawPath).getFullPathName(), nativePathStyle());
     }
     catch (const std::exception&)
+    {
+        return {};
+    }
+}
+
+juce::String persistedRestorePath(const juce::String& statePath) noexcept
+{
+    try
+    {
+        if (statePath.isEmpty())
+            return {};
+        return checkRestorePath(statePath).path; // empty when Rejected
+    }
+    catch (...)
     {
         return {};
     }

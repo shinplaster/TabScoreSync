@@ -18,6 +18,8 @@ add_executable(ScoreSyncTests
     CursorEstimatorTests.cpp
     DisplayTextTests.cpp
     EditorSizeTests.cpp
+    EmbedPolicyTests.cpp
+    EmbedStateTests.cpp
     ExternalTextTests.cpp
     GpifFixtureTests.cpp
     GpifRobustnessTests.cpp
@@ -31,9 +33,13 @@ add_executable(ScoreSyncTests
     LoadedScoreTests.cpp
     PlaybackTimelineTests.cpp
     PluginStateTests.cpp
+    PortablePathTests.cpp
     ParseIntegerTests.cpp
     RationalTests.cpp
+    RestoreDecisionTests.cpp
     RestorePathPolicyTests.cpp
+    ScoreFileLoaderTests.cpp
+    Sha256Tests.cpp
     RepeatExpanderTests.cpp
     StandalonePositionTests.cpp
     StandaloneSettingsTests.cpp

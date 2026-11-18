@@ -25,7 +25,44 @@ bool usable(const ScrollGeometry& g) noexcept
            g.systemBottom >= g.systemTop;
 }
 
+double clampTargetX(double target, const HorizontalScrollGeometry& g) noexcept
+{
+    const double maxLeft = std::max(0.0, g.contentWidth - g.viewWidth);
+    return std::clamp(target, 0.0, maxLeft);
+}
+
+bool usableX(const HorizontalScrollGeometry& g) noexcept
+{
+    return std::isfinite(g.viewLeft) && std::isfinite(g.viewWidth) && std::isfinite(g.contentWidth) &&
+           std::isfinite(g.barLeft) && std::isfinite(g.barRight) && std::isfinite(g.cursorX) &&
+           std::isfinite(g.pinnedHeaderWidth) && g.viewWidth > 0.0 && g.barRight >= g.barLeft;
+}
+
+double headerOf(const HorizontalScrollGeometry& g) noexcept
+{
+    return effectivePinnedHeaderWidth(g.pinnedHeaderWidth, g.viewWidth);
+}
+
+/**
+ * The x that a page turn puts at the left of the usable part of the view: the left edge of the cursor's bar, or, when
+ * that bar does not fit into the usable part (a dense bar at a high zoom), the cursor itself: such a bar is paged
+ * through by the cursor, so that the cursor never runs off the right edge inside it.
+ */
+double pageAnchorX(const HorizontalScrollGeometry& g) noexcept
+{
+    const double usableWidth = g.viewWidth - headerOf(g);
+    const bool fits = (g.barRight - g.barLeft) + kRowScrollLeftPadding <= usableWidth;
+    return fits ? g.barLeft : std::max(g.barLeft, g.cursorX);
+}
+
 } // namespace
+
+double effectivePinnedHeaderWidth(double headerWidth, double viewWidth) noexcept
+{
+    if (!std::isfinite(headerWidth) || !std::isfinite(viewWidth) || !(headerWidth > 0.0) || !(viewWidth > 0.0))
+        return 0.0;
+    return std::min(headerWidth, 0.5 * viewWidth);
+}
 
 std::optional<double> autoScrollTarget(AutoScrollMode mode, const ScrollGeometry& g) noexcept
 {
@@ -62,6 +99,208 @@ std::optional<double> forcedPageTarget(const ScrollGeometry& g) noexcept
     if (std::abs(target - g.viewTop) <= 1.0)
         return std::nullopt;
     return target;
+}
+
+std::optional<double> autoScrollTargetX(AutoScrollMode mode, const HorizontalScrollGeometry& g) noexcept
+{
+    if (!usableX(g))
+        return std::nullopt;
+
+    const double header = headerOf(g);
+    if (mode == AutoScrollMode::Page)
+    {
+        const bool leftOfView = g.cursorX < g.viewLeft + header;
+        const bool nearRight = g.cursorX > g.viewLeft + g.viewWidth * (1.0 - kRowPageRightFraction);
+        if (!leftOfView && !nearRight)
+            return std::nullopt;
+
+        const double target = clampTargetX(pageAnchorX(g) - header - kRowScrollLeftPadding, g);
+        if (std::abs(target - g.viewLeft) <= 1.0)
+            return std::nullopt;
+        return target;
+    }
+
+    const auto target = smoothTargetX(g);
+    if (!target || std::abs(*target - g.viewLeft) <= 0.5)
+        return std::nullopt;
+    return target;
+}
+
+std::optional<double> smoothTargetX(const HorizontalScrollGeometry& g) noexcept
+{
+    if (!usableX(g))
+        return std::nullopt;
+    const double header = headerOf(g);
+    const double usable = g.viewWidth - header;
+    const double anchor = std::isfinite(g.anchorX) ? g.anchorX : g.cursorX;
+    double target = anchor - header - usable * kRowSmoothCursorFraction;
+
+    // The drawn cursor is at the real note positions, which can be away from the anchor: it must stay in the usable part.
+    const double margin = std::min(kRowSmoothCursorMargin, 0.25 * usable);
+    const double lowest = g.cursorX + margin - g.viewWidth; // the cursor at most `margin` from the right edge
+    const double highest = g.cursorX - header - margin;     // and at least `margin` right of the header
+    if (lowest <= highest)
+        target = std::clamp(target, lowest, highest);
+    return clampTargetX(target, g);
+}
+
+std::optional<double> forcedPageTargetX(const HorizontalScrollGeometry& g) noexcept
+{
+    if (!usableX(g))
+        return std::nullopt;
+    const double target = clampTargetX(pageAnchorX(g) - headerOf(g) - kRowScrollLeftPadding, g);
+    if (std::abs(target - g.viewLeft) <= 1.0)
+        return std::nullopt;
+    return target;
+}
+
+std::optional<double> verticalRevealTarget(double viewTop, double viewHeight, double contentHeight, double top,
+                                           double bottom) noexcept
+{
+    if (!std::isfinite(viewTop) || !std::isfinite(viewHeight) || !std::isfinite(contentHeight) || !std::isfinite(top) ||
+        !std::isfinite(bottom) || !(viewHeight > 0.0) || bottom < top)
+        return std::nullopt;
+    const double maxTop = std::max(0.0, contentHeight - viewHeight);
+    double target = viewTop;
+    if ((bottom - top) + 2.0 * kRowRevealMargin > viewHeight)
+    {
+        // The staff and its margins do not fit: showing the bottom would hide the top and the other way round, and
+        // the view would flip between the two every frame. Anchor on the top (it stays where it is once it is within
+        // a margin of the top edge).
+        if (top >= viewTop && top <= viewTop + kRowRevealMargin)
+            return std::nullopt;
+        target = top - kRowRevealMargin;
+    }
+    else if (top < viewTop)
+        target = top - kRowRevealMargin;
+    else if (bottom > viewTop + viewHeight)
+        target = bottom + kRowRevealMargin - viewHeight;
+    else
+        return std::nullopt;
+    target = std::clamp(target, 0.0, maxTop);
+    if (std::abs(target - viewTop) < 0.5)
+        return std::nullopt;
+    return target;
+}
+
+double SmoothFollower::step(double current, double target, double elapsedSeconds) noexcept
+{
+    if (!std::isfinite(target))
+        return std::isfinite(current) ? current : 0.0;
+    const double elapsed = std::isfinite(elapsedSeconds) && elapsedSeconds > 0.0 ? elapsedSeconds : 0.0;
+    const double dt = std::min(elapsed, kMaxStepSeconds); // what one filter step counts for
+    if (!active || !std::isfinite(position))
+    {
+        active = true;
+        position = std::isfinite(current) ? current : target;
+        lastTarget = target;
+        velocity = 0.0;
+        speeds[0] = speeds[1] = speeds[2] = 0.0;
+        stillFrames = 0;
+    }
+    else if (elapsed > 0.0)
+    {
+        const double delta = target - lastTarget;
+        lastTarget = target;
+        if (elapsed > kStallSeconds)
+        {
+            stillFrames = 0; // the target moved over the whole stall: no speed to read from it
+        }
+        else
+        {
+            stillFrames = std::abs(delta) <= kStillPixels ? stillFrames + 1 : 0;
+            speeds[0] = speeds[1];
+            speeds[1] = speeds[2];
+            speeds[2] = std::clamp(delta / elapsed, -kMaxTargetSpeed, kMaxTargetSpeed);
+            if (stillFrames >= 2)
+            {
+                velocity = 0.0; // stopped
+                speeds[0] = speeds[1] = speeds[2] = 0.0;
+            }
+            else
+            {
+                // The median of three: one frame of a seek is not a speed.
+                const double median = std::max(std::min(speeds[0], speeds[1]),
+                                               std::min(std::max(speeds[0], speeds[1]), speeds[2]));
+                velocity += (median - velocity) * (1.0 - std::exp(-elapsed / kVelocityTimeConstantSeconds));
+            }
+        }
+    }
+
+    // The lag of the discrete filter behind a ramp of speed v: v * dt * (1 - alpha) / alpha, with alpha = 1 - exp(-dt / tau)
+    // (a little less than v * tau). Aiming that far ahead puts the position on a steadily moving target. A target that
+    // stands still is aimed at as it is.
+    double lead = 0.0;
+    if (stillFrames == 0)
+    {
+        double lagSeconds = kTimeConstantSeconds;
+        if (dt > 0.0)
+        {
+            const double alpha = 1.0 - std::exp(-dt / kTimeConstantSeconds);
+            if (alpha > 1.0e-9)
+                lagSeconds = dt * (1.0 - alpha) / alpha;
+        }
+        lead = std::clamp(velocity * lagSeconds, -kMaxLead, kMaxLead);
+    }
+    position = smoothScrollStep(position, target + lead, dt, kTimeConstantSeconds);
+    return position;
+}
+
+SubPixelScroll splitScrollPosition(double position) noexcept
+{
+    if (!std::isfinite(position) || std::abs(position) > 1.0e9)
+        return {};
+    const double whole = std::floor(position);
+    return {static_cast<int>(whole), position - whole};
+}
+
+SubPixelScroll splitClampedScrollPosition(double position, double maxPosition) noexcept
+{
+    const double upper = std::isfinite(maxPosition) && maxPosition > 0.0 ? maxPosition : 0.0;
+    if (!std::isfinite(position))
+        return {};
+    if (position <= 0.0)
+        return {};
+    if (position >= upper)
+        return {static_cast<int>(std::floor(upper)), 0.0};
+    return splitScrollPosition(position);
+}
+
+bool ScrollRestDetector::update(double position) noexcept
+{
+    if (!std::isfinite(position))
+    {
+        reset();
+        return true;
+    }
+    const double delta = hasLast ? std::abs(position - last) : 1.0; // the first frame is motion
+    hasLast = true;
+    last = position;
+    if (atRest)
+    {
+        if (delta >= kScrollMotionPixelsPerFrame)
+        {
+            atRest = false;
+            quietFrames = 0;
+        }
+    }
+    else if (delta < kScrollRestPixelsPerFrame)
+    {
+        if (++quietFrames >= kScrollRestFrames)
+            atRest = true;
+    }
+    else
+    {
+        quietFrames = 0;
+    }
+    return atRest;
+}
+
+bool isScrollAtRest(double position, double previousPosition) noexcept
+{
+    if (!std::isfinite(position) || !std::isfinite(previousPosition))
+        return true;
+    return std::abs(position - previousPosition) < kScrollRestPixelsPerFrame;
 }
 
 double smoothScrollStep(double current, double target, double dtSeconds, double timeConstantSeconds) noexcept

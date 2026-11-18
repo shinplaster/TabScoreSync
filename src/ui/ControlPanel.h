@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/layout/LayoutSettings.h"
 #include "core/layout/ScrollPolicy.h"
 #include "core/sync/StandaloneSettings.h"
 #include "ui/ScoreFonts.h"
@@ -73,9 +74,10 @@ private:
 
 /**
  * The toolbar, two compact rows.
- *  - Row 1 (view): Open, the track menu, zoom ([-], the percentage that opens a list, [+]), the auto-scroll
- *    mode (Page / Smooth), Back to cursor (only while auto-scroll is suspended), and the Info toggle that
- *    shows the diagnostics panel.
+ *  - Row 1 (view): Open, the track menu, zoom ([-], the percentage that opens a list, [+]), the layout
+ *    (View: Page / Row) and, while the row is chosen, the toggle that pins its header, the auto-scroll
+ *    mode (Scroll: Page / Smooth), Back to cursor (only while auto-scroll is suspended), and the Info toggle
+ *    that shows the diagnostics panel.
  *  - Row 2 (sync): Expand repeats, Follow, Embed score in project, the sync anchor (button and DAW bar number field), a message about
  *    the last action, and the "Load from network" button (only for a saved score on a network path).
  *
@@ -105,6 +107,10 @@ public:
     static constexpr int kTrackWidth = 190;
     static constexpr int kZoomStepWidth = 30;
     static constexpr int kZoomValueWidth = 56;
+    static constexpr int kViewLabelWidth = 36;
+    static constexpr int kViewPageWidth = 48;
+    static constexpr int kViewRowWidth = 44;
+    static constexpr int kPinHeaderWidth = 96; // "Pin header": a toggle, shown only for the row layout
     static constexpr int kScrollLabelWidth = 48;
     static constexpr int kPageWidth = 56;
     static constexpr int kSmoothWidth = 66;
@@ -136,7 +142,8 @@ public:
     static constexpr int kMessageShownMinWidth = 60;
 
     static constexpr int kRow1Width = kOpenWidth + kGap + kTrackWidth + kGap + kZoomStepWidth + kZoomValueWidth +
-                                      kZoomStepWidth + kGap + kScrollLabelWidth + kPageWidth + kSmoothWidth + kGap +
+                                      kZoomStepWidth + kGap + kViewLabelWidth + kViewPageWidth + kViewRowWidth + kGap +
+                                      kPinHeaderWidth + kGap + kScrollLabelWidth + kPageWidth + kSmoothWidth + kGap +
                                       kBackToCursorWidth + kGap + kInfoWidth;
     // The message gets whatever is left, at least kMessageMinWidth. The network button (shown only for a saved
     // score on a network path) is placed in the same slot, from the right; the message gets what remains of it.
@@ -150,6 +157,7 @@ public:
                                                 kStandaloneMessageMinWidth;
     /** The narrowest width at which both rows fit (the standalone row 2 is narrower than the plugin one). */
     static constexpr int kMinWidth = kRow1Width > kRow2Width ? kRow1Width : kRow2Width;
+    static_assert(kRow1Width <= kRow2Width, "row 1 (with the View buttons and the pin toggle) must not raise the minimum width");
     static_assert(kStandaloneRow2Width <= kMinWidth, "the standalone row 2 must fit the same minimum width");
 
     /** `standaloneMode` selects the row 2 of the standalone app (see above). */
@@ -168,6 +176,10 @@ public:
     /** The user switched "Embed score in project" (plugin build only). */
     std::function<void(bool)> onEmbedChanged;
     std::function<void(core::AutoScrollMode)> onScrollModeChanged;
+    /** The user chose the page or the row layout. */
+    std::function<void(core::LayoutMode)> onLayoutModeChanged;
+    /** The user switched "Pin header" (row layout only). */
+    std::function<void(bool)> onPinHeaderChanged;
     std::function<void()> onBackToCursor;
     std::function<void(bool)> onInfoToggled;
     /** The user chose a track (an index into the list given to setTracks, always a selectable one). */
@@ -188,6 +200,9 @@ public:
     void setFollow(bool enabled);
     void setEmbedEnabled(bool enabled);
     void setScrollMode(core::AutoScrollMode mode);
+    /** Shows the layout and whether the header is pinned; the pin toggle is shown only for the row layout. */
+    void setLayoutMode(core::LayoutMode mode);
+    void setPinHeader(bool pinned);
     /**
      * The tracks of the score and the index of the one that is shown (-1: none). No tracks disables the track
      * button ("No score", or "No tracks" when `hasScore` is true). A change of the list closes the track menu if
@@ -242,6 +257,10 @@ private:
     juce::ToggleButton expandRepeatsToggle{"Expand repeats"};
     juce::ToggleButton followToggle{"Follow"};
     juce::ToggleButton embedToggle{"Embed score in project"};
+    juce::Label viewLabel;
+    juce::TextButton pageViewButton{"Page"};
+    juce::TextButton rowViewButton{"Row"};
+    juce::ToggleButton pinHeaderToggle{"Pin header"};
     juce::Label scrollLabel;
     juce::TextButton pageScrollButton{"Page"};
     juce::TextButton smoothScrollButton{"Smooth"};

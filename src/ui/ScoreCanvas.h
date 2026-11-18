@@ -6,6 +6,7 @@
 #include "core/layout/CursorMapping.h"
 #include "core/layout/LayoutResult.h"
 #include "core/layout/PaintBudget.h"
+#include "core/layout/ScrollPolicy.h"
 #include "ui/ScoreRenderer.h"
 
 #include <cstddef>
@@ -15,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <utility>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -22,7 +24,7 @@ namespace tss::ui
 {
 
 /**
- * The page inside the viewport: the cached system images (drawn by ScoreRenderer at the physical
+ * The page (or, in the row view, the row) inside the viewport: the cached system images (drawn by ScoreRenderer at the physical
  * pixel resolution of the display) with the bar highlight and the cursor line on top.
  *
  * Cache. Only the systems that are painted are rendered. The cache is bounded by a count and by a
@@ -30,6 +32,10 @@ namespace tss::ui
  * systems of the VISIBLE AREA of the viewport (not just of the repainted clip) are never evicted, and
  * the budget grows to cover them (x1.5, up to kHardByteCeiling), so that a cursor-only repaint on a
  * big or HiDPI screen does not throw away what is on screen. A change of the display scale empties it.
+ *
+ * Row view (a layout in LayoutMode::Horizontal): the "systems" are the segments of the row, side by side; they are
+ * culled by x instead of y. With the header pinned, a strip with the clef and the tuning names (the left part of the
+ * first segment) is drawn at the left edge of the visible area, over the score, whenever the row is scrolled.
  */
 class ScoreCanvas final : public juce::Component
 {
@@ -43,11 +49,31 @@ public:
     void setLayout(std::shared_ptr<const core::LayoutResult> next);
     void setCursor(const std::optional<core::CursorPlacement>& placement);
 
-    /** The part of the page (page y) that the viewport shows; its systems are protected from eviction. */
-    void setVisibleArea(int top, int bottom) noexcept
+    /**
+     * The part of the page (page coordinates) that the viewport shows; its systems are protected from eviction,
+     * and a pinned header is drawn at its left edge.
+     */
+    void setVisibleArea(const juce::Rectangle<int>& area) noexcept
     {
-        visibleTop = top;
-        visibleBottom = bottom;
+        visibleArea = area;
+    }
+
+    /** Row view: whether the header stays at the left edge of the visible area when the row is scrolled. */
+    void setHeaderPinned(bool pinned);
+
+    /**
+     * Sub-pixel scrolling (a row in Smooth mode while it moves): the content is shifted left by `fraction` (0 to 1 logical
+     * pixel) on top of the whole-pixel position of the viewport. paint() translates its Graphics by it (NOT a
+     * juce::Component transform: that changes the content bounds that juce::Viewport reports, and with them its view
+     * position, by a pixel, so the viewport never sees the offset). The cached system images are only drawn again
+     * (resampled: the image quality of paint() is medium, slightly soft while it moves), never rendered again. Mouse
+     * positions are shifted by the offset before the hit test. The pinned header is drawn at the left edge of the view,
+     * so it stands still on screen. 0 (the default, and at rest) draws the plain, crisp component.
+     */
+    void setSubPixelOffset(float fraction);
+    float getSubPixelOffset() const noexcept
+    {
+        return subPixelOffset;
     }
 
     /** The time one paint may spend on rendering systems that are not cached (see core::PaintBudget). */
@@ -95,6 +121,11 @@ public:
 
 private:
     void evict(std::size_t firstProtected, std::size_t lastProtected);
+    /** The systems that reach into `area`: [first, end). Sorted by y in a page, by x in a row. */
+    std::pair<std::size_t, std::size_t> systemsIn(const juce::Rectangle<int>& area) const;
+    bool isRow() const noexcept;
+    /** The strip of the pinned header in page coordinates, or an empty rectangle when there is none to draw now. */
+    juce::Rectangle<float> pinnedHeaderRect() const;
 
     const ScoreRenderer& renderer;
     std::shared_ptr<const core::LayoutResult> layout;
@@ -103,8 +134,11 @@ private:
     std::set<std::size_t> failed; // systems whose rendering threw: skipped until the layout or the scale changes
     std::int64_t cacheBytes = 0;
     float cacheScale = 0.0f;
-    int visibleTop = 0;
-    int visibleBottom = 0;
+    juce::Rectangle<int> visibleArea;
+    float subPixelOffset = 0.0f;
+    bool headerPinned = core::kDefaultPinHeader; // the same default as the view state and the view
+    ScoreRenderer::SystemImage headerImage; // the left part of the first segment, drawn at the left edge when pinned
+    bool headerFailed = false;
     core::PaintBudget paintBudget = core::kDefaultPaintBudget;
     bool pending = false;
     bool leftButtonPressed = false; // the press that is going on was made with the left button only

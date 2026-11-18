@@ -18,7 +18,7 @@ namespace
 {
 
 constexpr float kCursorWidth = 2.0f;
-constexpr float kCursorOverhang = 3.0f;
+constexpr float kCursorOverhang = core::kCursorLineOverhang;
 constexpr int kRepaintMargin = 3;
 
 juce::Rectangle<int> toIntRect(const core::RectF& r)
@@ -53,8 +53,75 @@ void ScoreCanvas::setLayout(std::shared_ptr<const core::LayoutResult> next)
     layout = std::move(next);
     cache.clear();
     failed.clear();
+    headerImage = {};
+    headerFailed = false;
     cacheBytes = 0;
     cursorPlace.reset();
+}
+
+void ScoreCanvas::setSubPixelOffset(float fraction)
+{
+    const float offset = std::isfinite(fraction) ? std::clamp(fraction, 0.0f, 1.0f) : 0.0f;
+    if (offset == subPixelOffset)
+        return;
+    subPixelOffset = offset;
+    // Only paint() and the mouse handling know about it (NOT a juce::Component transform: that changes the bounds that
+    // juce::Viewport reports for the content, and so its view position by a pixel). Everything is repainted: the whole
+    // content moved.
+    repaint();
+}
+
+bool ScoreCanvas::isRow() const noexcept
+{
+    return layout != nullptr && layout->mode == core::LayoutMode::Horizontal;
+}
+
+void ScoreCanvas::setHeaderPinned(bool pinned)
+{
+    if (headerPinned == pinned)
+        return;
+    headerPinned = pinned;
+    repaint();
+}
+
+juce::Rectangle<float> ScoreCanvas::pinnedHeaderRect() const
+{
+    // Only a scrolled row needs it: at the left end the header is where it belongs.
+    if (!headerPinned || !isRow() || layout->systems.empty() || visibleArea.getX() <= 0)
+        return {};
+    // Whole device pixels, rounded down: the strip must not reach into the first bar (its section box or bar line would show
+    // as a sliver at the right edge of the strip); the bar's own staff lines go on from there.
+    const double scale = static_cast<double>(getPhysicalScale());
+    const double effective = core::effectivePinnedHeaderWidth(static_cast<double>(layout->headerWidth),
+                                                              static_cast<double>(visibleArea.getWidth()));
+    const double width = std::floor(effective * scale) / scale;
+    if (!(width > 0.0))
+        return {};
+    const auto& first = layout->systems.front();
+    // The left edge of the view is at the whole-pixel position plus the fraction that the content is shifted by.
+    return {static_cast<float>(visibleArea.getX()) + subPixelOffset, first.bounds.y, static_cast<float>(width), first.bounds.h};
+}
+
+std::pair<std::size_t, std::size_t> ScoreCanvas::systemsIn(const juce::Rectangle<int>& area) const
+{
+    if (layout == nullptr)
+        return {0, 0};
+    const auto& systems = layout->systems;
+    std::vector<core::SystemLayout>::const_iterator first;
+    if (isRow())
+        first = std::lower_bound(systems.begin(), systems.end(), static_cast<float>(area.getX()),
+                                 [](const core::SystemLayout& s, float x) { return s.bounds.right() < x; });
+    else
+        first = std::lower_bound(systems.begin(), systems.end(), static_cast<float>(area.getY()),
+                                 [](const core::SystemLayout& s, float y) { return s.bounds.bottom() < y; });
+    auto last = first;
+    if (isRow())
+        while (last != systems.end() && last->bounds.x <= static_cast<float>(area.getRight()))
+            ++last;
+    else
+        while (last != systems.end() && last->bounds.y <= static_cast<float>(area.getBottom()))
+            ++last;
+    return {static_cast<std::size_t>(first - systems.begin()), static_cast<std::size_t>(last - systems.begin())};
 }
 
 void ScoreCanvas::setCursor(const std::optional<core::CursorPlacement>& placement)
@@ -92,9 +159,18 @@ void ScoreCanvas::mouseUp(const juce::MouseEvent& event)
         return;
 
     // The canvas is the page (its origin is the page origin), so event positions are page coordinates.
+    // While the content is shifted by the sub-pixel offset, what is at a position of the component is the page `offset` to
+    // the right of it.
     const auto down = event.getMouseDownPosition();
-    const auto pressed = core::hitTestBar(*layout, static_cast<float>(down.x), static_cast<float>(down.y));
-    const auto released = core::hitTestBar(*layout, event.position.x, event.position.y);
+    const float downX = static_cast<float>(down.x) + subPixelOffset;
+    const float downY = static_cast<float>(down.y);
+    const float releasedX = event.position.x + subPixelOffset;
+    // The pinned header covers the score: a click on it hits nothing.
+    const auto header = pinnedHeaderRect();
+    if (header.contains(downX, downY) || header.contains(releasedX, event.position.y))
+        return;
+    const auto pressed = core::hitTestBar(*layout, downX, downY);
+    const auto released = core::hitTestBar(*layout, releasedX, event.position.y);
     if (pressed && released && *pressed == *released)
         onBarClicked(*released);
 }
@@ -114,19 +190,22 @@ void ScoreCanvas::paint(juce::Graphics& g)
     {
         cache.clear();
         failed.clear();
+        headerImage = {};
+        headerFailed = false;
         cacheBytes = 0;
         cacheScale = scale;
     }
 
+    // Sub-pixel scrolling: the content is drawn shifted left by the offset, everything below in page coordinates. (The
+    // paper above was filled before: it covers the whole clip.) The clip bounds in these coordinates are that much
+    // further right, which takes in the systems that the shift brings into view at the right edge.
+    if (subPixelOffset > 0.0f)
+        g.addTransform(juce::AffineTransform::translation(-subPixelOffset, 0.0f));
     const auto clip = g.getClipBounds();
-    const auto& systems = layout->systems;
 
-    // Systems are sorted by y: the first one that ends below the clip's top, up to the first one that
-    // starts below its bottom.
-    const auto first = std::lower_bound(systems.begin(), systems.end(), static_cast<float>(clip.getY()),
-                                        [](const core::SystemLayout& s, float y) { return s.bounds.bottom() < y; });
-    const auto firstIndex = static_cast<std::size_t>(first - systems.begin());
-    auto lastIndex = firstIndex;
+    // The systems that reach into the clip, in drawing order.
+    const auto [firstIndex, endIndex] = systemsIn(clip);
+    std::size_t lastIndex = firstIndex;
 
     // Systems that are not cached are rendered one by one while the budget of this paint lasts (at least
     // one per paint, so it always progresses). The rest stays blank and another paint is asked for.
@@ -135,10 +214,8 @@ void ScoreCanvas::paint(juce::Graphics& g)
     int deferred = 0;
 
     g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
-    for (std::size_t i = firstIndex; i < systems.size(); ++i)
+    for (std::size_t i = firstIndex; i < endIndex; ++i)
     {
-        if (systems[i].bounds.y > static_cast<float>(clip.getBottom()))
-            break;
         lastIndex = i;
 
         auto it = cache.find(i);
@@ -171,7 +248,8 @@ void ScoreCanvas::paint(juce::Graphics& g)
             continue;
 
         const float inverse = 1.0f / entry.scale;
-        g.drawImage(entry.image, juce::Rectangle<float>(0.0f, static_cast<float>(entry.firstRow) * inverse,
+        g.drawImage(entry.image, juce::Rectangle<float>(static_cast<float>(entry.firstColumn) * inverse,
+                                                        static_cast<float>(entry.firstRow) * inverse,
                                                         static_cast<float>(entry.image.getWidth()) * inverse,
                                                         static_cast<float>(entry.image.getHeight()) * inverse));
     }
@@ -179,7 +257,7 @@ void ScoreCanvas::paint(juce::Graphics& g)
     pending = deferred > 0;
     lastPaint = {rendered, deferred, juce::Time::getMillisecondCounterHiRes() - paintStart};
     if (pending)
-        repaint(clip); // the next paint renders the next systems
+        repaint(clip.expanded(2, 0)); // the next paint renders the next systems (component coordinates: the shift is under 1 px)
     if (rendered > 0)
     {
         DBG("ScoreCanvas: " << rendered << " system(s) rendered, " << deferred << " deferred, " << lastPaint.milliseconds
@@ -197,19 +275,50 @@ void ScoreCanvas::paint(juce::Graphics& g)
                                           cursorPlace->lineBottom - cursorPlace->lineTop + 2.0f * kCursorOverhang));
     }
 
+    // The pinned header goes over the score (the highlight and the cursor included, which scroll beneath it).
+    if (const auto header = pinnedHeaderRect(); !header.isEmpty() && clip.toFloat().intersects(header))
+    {
+        if (!headerImage.image.isValid() && !headerFailed)
+        {
+            try
+            {
+                headerImage = renderer.renderSystem(
+                    *layout, 0, scale,
+                    static_cast<float>(std::floor(static_cast<double>(layout->headerWidth) * scale) / scale));
+            }
+            catch (...)
+            {
+                headerFailed = true; // out of memory: the row scrolls without it
+            }
+        }
+        if (headerImage.image.isValid())
+        {
+            const juce::Graphics::ScopedSaveState state(g);
+            // The strip ends exactly at the header's width (not at the next whole pixel, which would show a sliver of the
+            // left edge of the first bar's section box or bar line); a header limited to half the view is cut here too.
+            juce::Path stripClip;
+            stripClip.addRectangle(header);
+            g.reduceClipRegion(stripClip, juce::AffineTransform());
+            const float inverse = 1.0f / headerImage.scale;
+            g.drawImage(headerImage.image,
+                        juce::Rectangle<float>(header.getX() + static_cast<float>(headerImage.firstColumn) * inverse,
+                                               static_cast<float>(headerImage.firstRow) * inverse,
+                                               static_cast<float>(headerImage.image.getWidth()) * inverse,
+                                               static_cast<float>(headerImage.image.getHeight()) * inverse));
+        }
+    }
+
     // Protect what the viewport shows (not only what was repainted just now) and what was painted.
     auto protectedFirst = firstIndex;
     auto protectedLast = lastIndex;
-    if (visibleBottom > visibleTop)
+    if (!visibleArea.isEmpty())
     {
-        const auto vFirst = std::lower_bound(systems.begin(), systems.end(), static_cast<float>(visibleTop),
-                                             [](const core::SystemLayout& s, float y) { return s.bounds.bottom() < y; });
-        const auto vFirstIndex = static_cast<std::size_t>(vFirst - systems.begin());
-        auto vLastIndex = vFirstIndex;
-        for (std::size_t i = vFirstIndex; i < systems.size() && systems[i].bounds.y <= static_cast<float>(visibleBottom); ++i)
-            vLastIndex = i;
-        protectedFirst = std::min(protectedFirst, vFirstIndex);
-        protectedLast = std::max(protectedLast, vLastIndex);
+        const auto [vFirstIndex, vEnd] = systemsIn(visibleArea);
+        if (vEnd > vFirstIndex)
+        {
+            protectedFirst = std::min(protectedFirst, vFirstIndex);
+            protectedLast = std::max(protectedLast, vEnd - 1);
+        }
     }
     evict(protectedFirst, protectedLast);
 }

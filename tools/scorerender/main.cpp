@@ -9,6 +9,7 @@
 //   scorerender --toolbar-standalone <out.png> [width]   (the same for the row 2 of the standalone app)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
+//               [--horizontal [--pin-header-at X] [--view-x X] [--window-width W]]
 //
 // synth:dense32, synth:combo32, synth:combo1024 and synth:normal are generated scores for stress measurements (see
 // buildSynthScore). W is the page width in output units (default 900), Z the zoom (default 1.0), S the number of image
@@ -20,6 +21,10 @@
 // The time of the slowest system is always reported. --canvas paints the page through the plugin's
 // ScoreCanvas (with its time budget per paint) in as many paints as it needs and reports every paint; --window H
 // paints only the top H output units of the page (a window of that height: the first paint of a big editor).
+// --horizontal lays the score out as one row (LayoutMode::Horizontal; the PNG is as wide as the row, use --crop to see a
+// part of it). --pin-header-at X draws the pinned header (clef and tuning names) at x = X over the row, as the view does
+// when it is scrolled to X. In --canvas mode --view-x X (may be fractional: sub-pixel scrolling) and --window-width W paint the part of the
+// row that a window of that width shows when scrolled to X (the header pinned unless --no-pin).
 
 #include "core/gpif/ScoreLoader.h"
 #include "core/layout/CursorMapping.h"
@@ -201,6 +206,7 @@ int main(int argc, char** argv)
                         1, true);
         panel.setZoom(1.25);
         panel.setScrollMode(tss::core::AutoScrollMode::Smooth);
+        panel.setLayoutMode(tss::core::LayoutMode::Horizontal); // shows the pin toggle
         panel.setBackToCursorVisible(true);
         panel.setNetworkLoadVisible(argc > 4);
         panel.setFeedback("Score bar 1 = DAW bar 5", false);
@@ -221,6 +227,37 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    if (std::string(argv[1]) == "--viewport-check")
+    {
+        // Developer check of sub-pixel scrolling: a juce::Viewport that holds a ScoreCanvas must report the same view
+        // position whatever sub-pixel offset the canvas is drawn with (a Component transform would change it by a pixel).
+        const tss::ui::ScoreFonts checkFonts;
+        const tss::ui::ScoreRenderer checkRenderer(checkFonts);
+        juce::Viewport viewport;
+        tss::ui::ScoreCanvas canvas(checkRenderer);
+        canvas.setBounds(0, 0, 100000, 100);
+        viewport.setScrollBarsShown(false, true);
+        viewport.setViewedComponent(&canvas, false);
+        viewport.setSize(800, 200);
+        int mismatches = 0;
+        for (const float offset : {0.0f, 0.4f, 0.99f, 0.0f})
+        {
+            canvas.setSubPixelOffset(offset);
+            for (const int position : {5000, 5001, 0, 99200})
+            {
+                viewport.setViewPosition(position, 0);
+                const bool ok = viewport.getViewPositionX() == position && viewport.getViewArea().getX() == position &&
+                                canvas.getX() == -position;
+                mismatches += ok ? 0 : 1;
+                std::printf("offset %.2f: setViewPosition(%d) -> viewX %d, area.x %d, canvas.x %d  %s\n",
+                            static_cast<double>(offset), position, viewport.getViewPositionX(), viewport.getViewArea().getX(),
+                            canvas.getX(), ok ? "ok" : "MISMATCH");
+            }
+        }
+        std::printf("viewport-check: %d mismatches\n", mismatches);
+        return mismatches == 0 ? 0 : 1;
+    }
+
     double width = 900.0;
     double zoom = 1.0;
     double scale = 1.0;
@@ -229,6 +266,11 @@ int main(int argc, char** argv)
     double cursorPpq = 0.0;
     bool crop = false;
     bool canvasMode = false;
+    bool horizontal = false;
+    bool noPin = false;
+    double pinHeaderAt = -1.0;
+    double viewX = 0.0;
+    double windowWidth = 0.0;
     double windowHeight = 0.0; // --window: the height of the visible area in --canvas mode (0 = the whole page)
     std::string textCodePoints;
     double cropRect[4] = {0.0, 0.0, 0.0, 0.0};
@@ -249,6 +291,16 @@ int main(int argc, char** argv)
             windowHeight = std::atof(value.c_str());
         else if (std::string(argv[i]) == "--canvas")
             canvasMode = true;
+        else if (std::string(argv[i]) == "--horizontal")
+            horizontal = true;
+        else if (std::string(argv[i]) == "--no-pin")
+            noPin = true;
+        else if (takeValue(argc, argv, i, "--pin-header-at", value))
+            pinHeaderAt = std::atof(value.c_str());
+        else if (takeValue(argc, argv, i, "--view-x", value))
+            viewX = std::atof(value.c_str());
+        else if (takeValue(argc, argv, i, "--window-width", value))
+            windowWidth = std::atof(value.c_str());
         else if (takeValue(argc, argv, i, "--crop", value))
         {
             const char* cursor = value.c_str();
@@ -345,6 +397,8 @@ int main(int argc, char** argv)
     settings.trackIndex = track >= 0 ? track : tss::core::firstTabTrackIndex(*loaded.score);
     settings.zoom = zoom;
     settings.availableWidth = width;
+    settings.mode = horizontal ? tss::core::LayoutMode::Horizontal : tss::core::LayoutMode::Page;
+    settings = settings.normalized();
     stageStart = Clock::now();
     const auto layout = tss::core::layoutScore(*loaded.score, settings, fonts.metrics());
     if (!layout || !layout->ok())
@@ -355,9 +409,14 @@ int main(int argc, char** argv)
 
     constexpr double kMaxPixels = 64.0e6;
     constexpr double kMaxSide = 32000.0;
-    const double wantedWidth = std::ceil(layout->pageWidth * scale);
-    const double wantedHeight = std::ceil(static_cast<double>(layout->totalHeight) * scale);
-    if (wantedWidth > kMaxSide || wantedHeight > kMaxSide || wantedWidth * wantedHeight > kMaxPixels)
+    // The image: the whole page, or only the cropped part of it (the page of a row can be a million pixels wide).
+    const double originX = crop ? std::floor(cropRect[0] * scale) : 0.0;
+    const double originY = crop ? std::floor(cropRect[1] * scale) : 0.0;
+    const double wantedWidth = crop ? std::floor(cropRect[2] * scale) : std::ceil(layout->pageWidth * scale);
+    const double wantedHeight = crop ? std::floor(cropRect[3] * scale)
+                                     : std::ceil(static_cast<double>(layout->totalHeight) * scale);
+    if (wantedWidth < 1.0 || wantedHeight < 1.0 || wantedWidth > kMaxSide || wantedHeight > kMaxSide ||
+        wantedWidth * wantedHeight > kMaxPixels)
     {
         std::fprintf(stderr, "the image would be %.0f x %.0f px: too big (limit %.0f px per side, %.0f million px)\n",
                      wantedWidth, wantedHeight, kMaxSide, kMaxPixels / 1.0e6);
@@ -377,6 +436,11 @@ int main(int argc, char** argv)
         (void) renderer.renderSystem(*layout, 0, static_cast<float>(scale));
         for (std::size_t i = 0; i < layout->systems.size(); ++i)
         {
+            // Only the systems that reach into the image.
+            const auto& bounds = layout->systems[i].bounds;
+            if (crop && ((bounds.right() + 1.0f) * scale < originX || (bounds.x - 1.0f) * scale > originX + wantedWidth ||
+                         (bounds.bottom() + 1.0f) * scale < originY || (bounds.y - 1.0f) * scale > originY + wantedHeight))
+                continue;
             const auto systemStart = Clock::now();
             const auto system = renderer.renderSystem(*layout, i, static_cast<float>(scale));
             const double systemMs = millisecondsSince(systemStart);
@@ -385,20 +449,39 @@ int main(int argc, char** argv)
                 slowestMs = systemMs;
                 slowestIndex = i;
             }
-            g.drawImageAt(system.image, 0, system.firstRow);
+            // The renderer may have drawn at a lower scale than asked (big systems): stretch the image back like the canvas.
+            const float ratio = static_cast<float>(scale) / system.scale;
+            g.drawImage(system.image,
+                        juce::Rectangle<float>(static_cast<float>(system.firstColumn) * ratio - static_cast<float>(originX),
+                                               static_cast<float>(system.firstRow) * ratio - static_cast<float>(originY),
+                                               static_cast<float>(system.image.getWidth()) * ratio,
+                                               static_cast<float>(system.image.getHeight()) * ratio));
         }
 
+        // The overlay and the pinned header are drawn in page coordinates.
+        g.addTransform(juce::AffineTransform::translation(static_cast<float>(-originX / scale), static_cast<float>(-originY / scale))
+                           .scaled(static_cast<float>(scale)));
         if (cursorBar >= 0)
         {
             if (const auto place = tss::core::locateCursor(*layout, cursorBar, cursorPpq))
             {
-                g.addTransform(juce::AffineTransform::scale(static_cast<float>(scale)));
                 g.setColour(renderer.palette().highlight);
                 g.fillRect(juce::Rectangle<float>(place->barRect.x, place->barRect.y, place->barRect.w,
                                                   place->barRect.h));
                 g.setColour(renderer.palette().cursor);
                 g.fillRect(juce::Rectangle<float>(place->x - 1.0f, place->lineTop - 3.0f, 2.0f,
                                                   place->lineBottom - place->lineTop + 6.0f));
+            }
+        }
+        if (pinHeaderAt >= 0.0 && layout->headerWidth > 0.0f)
+        {
+            const auto header = renderer.renderSystem(*layout, 0, static_cast<float>(scale), layout->headerWidth);
+            if (header.image.isValid())
+            {
+                const float inverse = 1.0f / header.scale;
+                g.drawImage(header.image, juce::Rectangle<float>(static_cast<float>(pinHeaderAt), static_cast<float>(header.firstRow) * inverse,
+                                                                 static_cast<float>(header.image.getWidth()) * inverse,
+                                                                 static_cast<float>(header.image.getHeight()) * inverse));
             }
         }
     }
@@ -413,17 +496,34 @@ int main(int argc, char** argv)
         const int logicalWidth = static_cast<int>(std::ceil(layout->pageWidth));
         const int logicalHeight = static_cast<int>(std::ceil(static_cast<double>(layout->totalHeight)));
         canvas.setBounds(0, 0, logicalWidth, logicalHeight);
-        const auto grabArea = juce::Rectangle<int>(0, 0, logicalWidth,
+        // A row: the view can be at a fractional x (sub-pixel scrolling). The viewport holds the whole pixels and the canvas
+        // shifts its content by the fraction; here a holder component plays the viewport.
+        const int grabX = horizontal ? static_cast<int>(std::floor(viewX)) : 0;
+        const float viewFraction = horizontal ? static_cast<float>(viewX - std::floor(viewX)) : 0.0f;
+        const int grabWidth = windowWidth > 0.0 ? std::min(logicalWidth - grabX, static_cast<int>(windowWidth)) : logicalWidth - grabX;
+        const auto grabArea = juce::Rectangle<int>(grabX, 0, grabWidth,
                                                    windowHeight > 0.0 ? std::min(logicalHeight, static_cast<int>(windowHeight))
                                                                       : logicalHeight);
+        canvas.setVisibleArea(grabArea);
+        if (noPin)
+            canvas.setHeaderPinned(false); // otherwise the default of the plugin: pinned
         canvas.setLayout(std::make_shared<const tss::core::LayoutResult>(*layout));
+        juce::Component holder;
+        if (horizontal)
+        {
+            holder.setBounds(0, 0, grabArea.getWidth(), grabArea.getHeight());
+            holder.addAndMakeVisible(canvas);
+            canvas.setTopLeftPosition(-grabX, 0);
+            canvas.setSubPixelOffset(viewFraction);
+        }
         int passes = 0;
         double longest = 0.0;
         double total = 0.0;
         do
         {
             const auto passStart = Clock::now();
-            page = canvas.createComponentSnapshot(grabArea, false, static_cast<float>(scale));
+            page = horizontal ? holder.createComponentSnapshot(holder.getLocalBounds(), false, static_cast<float>(scale))
+                              : canvas.createComponentSnapshot(grabArea, false, static_cast<float>(scale));
             const double passMs = millisecondsSince(passStart);
             const auto& stats = canvas.getLastPaintStats();
             std::printf("  paint %d: %d rendered, %d left, canvas paint %.1f ms (with the snapshot: %.1f ms)\n", ++passes,
@@ -442,8 +542,9 @@ int main(int argc, char** argv)
         return 1;
     }
     juce::PNGImageFormat png;
+    // Without --canvas the page is already only the cropped part; the snapshot of --canvas is of the window.
     juce::Image output = page;
-    if (crop)
+    if (crop && canvasMode)
         output = page.getClippedImage(juce::Rectangle<int>(static_cast<int>(cropRect[0] * scale), static_cast<int>(cropRect[1] * scale),
                                                            static_cast<int>(cropRect[2] * scale), static_cast<int>(cropRect[3] * scale))
                                           .getIntersection(page.getBounds()));
@@ -453,6 +554,13 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    if (horizontal)
+    {
+        std::printf("row: width %.1f, header %.1f, segments (x ranges):", layout->totalWidth, static_cast<double>(layout->headerWidth));
+        for (const auto& segment : layout->systems)
+            std::printf(" [%.1f, %.1f]", static_cast<double>(segment.bounds.x), static_cast<double>(segment.bounds.right()));
+        std::printf("\n");
+    }
     std::printf("%s: %zu systems, %d x %d px, strings=%d%s | load %.1f ms, layout %.1f ms, render %.1f ms, slowest system %.1f ms (#%zu)\n",
                 argv[2], layout->systems.size(), imageWidth, imageHeight, layout->stringCount,
                 layout->truncated ? ", TRUNCATED" : "", loadMs, layoutMs, renderMs, slowestMs, slowestIndex);

@@ -78,6 +78,10 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationText.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationText.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/PaintBudget.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/PrimitiveBounds.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/PrimitiveBounds.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/RowScrollAnchor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/RowScrollAnchor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/SmuflMetrics.h

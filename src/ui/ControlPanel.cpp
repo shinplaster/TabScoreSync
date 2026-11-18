@@ -23,11 +23,16 @@ namespace
 constexpr int kRowHeight = ControlPanel::kRowHeight;
 constexpr int kGap = ControlPanel::kGap;
 constexpr int kMaxBarDigits = 7;
+// Radio group ids must be distinct: JUCE treats buttons with the same id under one parent as one group.
 constexpr int kScrollRadioGroup = 4711;
+constexpr int kViewRadioGroup = 4712;
+constexpr int kTempoRadioGroup = 4713;
+static_assert(kScrollRadioGroup != kViewRadioGroup && kScrollRadioGroup != kTempoRadioGroup &&
+                  kViewRadioGroup != kTempoRadioGroup,
+              "radio group ids must be distinct");
 
 // Items of the zoom list and the track menu carry these ids (a PopupMenu id must not be 0).
 constexpr int kMenuIdBase = 1;
-constexpr int kTempoRadioGroup = 4712;
 constexpr int kMaxTempoChars = 7;
 
 /** "120" for a whole number, "87.5" otherwise (one decimal at most). */
@@ -146,6 +151,8 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
           static_cast<juce::Component*>(&expandRepeatsToggle), static_cast<juce::Component*>(&followToggle),
           static_cast<juce::Component*>(&embedToggle),
           static_cast<juce::Component*>(&barNumberLabel), static_cast<juce::Component*>(&feedbackLabel),
+          static_cast<juce::Component*>(&viewLabel), static_cast<juce::Component*>(&pageViewButton),
+          static_cast<juce::Component*>(&rowViewButton), static_cast<juce::Component*>(&pinHeaderToggle),
           static_cast<juce::Component*>(&scrollLabel), static_cast<juce::Component*>(&pageScrollButton),
           static_cast<juce::Component*>(&smoothScrollButton), static_cast<juce::Component*>(&backToCursorButton),
           static_cast<juce::Component*>(&infoButton)})
@@ -168,6 +175,10 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     barNumberLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
     barNumberLabel.setInterceptsMouseClicks(false, false);
     barNumberLabel.setMinimumHorizontalScale(1.0f);
+
+    viewLabel.setText("View", juce::dontSendNotification);
+    viewLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
+    viewLabel.setInterceptsMouseClicks(false, false);
 
     scrollLabel.setText("Scroll", juce::dontSendNotification);
     scrollLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
@@ -196,6 +207,22 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     pageScrollButton.setToggleState(true, juce::dontSendNotification);
     pageScrollButton.setTooltip("Jump so that the cursor's line is at the top when it reaches the bottom");
     smoothScrollButton.setTooltip("Keep the cursor's line near the middle of the view");
+
+    // The layout: Page (systems wrapped to the window, vertical scrolling) or Row (one line, horizontal scrolling).
+    for (auto* button : {&pageViewButton, &rowViewButton})
+    {
+        button->setRadioGroupId(kViewRadioGroup);
+        button->setClickingTogglesState(true);
+        button->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
+    }
+    pageViewButton.setConnectedEdges(juce::Button::ConnectedOnRight);
+    rowViewButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
+    pageViewButton.setToggleState(true, juce::dontSendNotification);
+    pageViewButton.setTooltip("Systems wrapped to the window, scrolled vertically");
+    rowViewButton.setTooltip("One line of bars, scrolled horizontally");
+    pinHeaderToggle.setToggleState(true, juce::dontSendNotification);
+    pinHeaderToggle.setTooltip("Keep the clef and the string names at the left edge while the row scrolls");
+    pinHeaderToggle.setVisible(false); // row layout only
 
     infoButton.setClickingTogglesState(true);
     infoButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
@@ -396,6 +423,24 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
         releaseKeyboardFocus();
         if (smoothScrollButton.getToggleState() && onScrollModeChanged)
             onScrollModeChanged(core::AutoScrollMode::Smooth);
+    };
+    pageViewButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (pageViewButton.getToggleState() && onLayoutModeChanged)
+            onLayoutModeChanged(core::LayoutMode::Page);
+    };
+    rowViewButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (rowViewButton.getToggleState() && onLayoutModeChanged)
+            onLayoutModeChanged(core::LayoutMode::Horizontal);
+    };
+    pinHeaderToggle.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onPinHeaderChanged)
+            onPinHeaderChanged(pinHeaderToggle.getToggleState());
     };
     backToCursorButton.onClick = [this]
     {
@@ -717,6 +762,18 @@ void ControlPanel::setScrollMode(core::AutoScrollMode mode)
         .setToggleState(true, juce::dontSendNotification);
 }
 
+void ControlPanel::setLayoutMode(core::LayoutMode mode)
+{
+    const bool row = mode == core::LayoutMode::Horizontal;
+    (row ? rowViewButton : pageViewButton).setToggleState(true, juce::dontSendNotification);
+    pinHeaderToggle.setVisible(row); // its slot stays reserved either way: nothing shifts when the layout changes
+}
+
+void ControlPanel::setPinHeader(bool pinned)
+{
+    pinHeaderToggle.setToggleState(pinned, juce::dontSendNotification);
+}
+
 void ControlPanel::setBackToCursorVisible(bool visible)
 {
     backToCursorButton.setVisible(visible);
@@ -753,6 +810,12 @@ void ControlPanel::resized()
     zoomOutButton.setBounds(row1.removeFromLeft(CP::kZoomStepWidth));
     zoomValueButton.setBounds(row1.removeFromLeft(CP::kZoomValueWidth));
     zoomInButton.setBounds(row1.removeFromLeft(CP::kZoomStepWidth));
+    row1.removeFromLeft(kGap);
+    viewLabel.setBounds(row1.removeFromLeft(CP::kViewLabelWidth));
+    pageViewButton.setBounds(row1.removeFromLeft(CP::kViewPageWidth));
+    rowViewButton.setBounds(row1.removeFromLeft(CP::kViewRowWidth));
+    row1.removeFromLeft(kGap);
+    pinHeaderToggle.setBounds(row1.removeFromLeft(CP::kPinHeaderWidth));
     row1.removeFromLeft(kGap);
     scrollLabel.setBounds(row1.removeFromLeft(CP::kScrollLabelWidth));
     pageScrollButton.setBounds(row1.removeFromLeft(CP::kPageWidth));

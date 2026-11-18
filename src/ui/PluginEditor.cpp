@@ -185,6 +185,18 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         next.scrollMode = mode;
         changeView(next, false);
     };
+    controlPanel.onLayoutModeChanged = [this](core::LayoutMode mode)
+    {
+        auto next = view;
+        next.layoutMode = mode;
+        changeView(next, false);
+    };
+    controlPanel.onPinHeaderChanged = [this](bool pinned)
+    {
+        auto next = view;
+        next.pinHeader = pinned;
+        changeView(next, false);
+    };
     controlPanel.onTrackSelected = [this](int index) { chooseTrack(index); };
     controlPanel.onZoomSelected = [this](double zoom)
     {
@@ -526,7 +538,10 @@ void PluginEditor::applyViewToControls()
 {
     controlPanel.setZoom(view.zoom);
     controlPanel.setScrollMode(view.scrollMode);
+    controlPanel.setLayoutMode(view.layoutMode);
+    controlPanel.setPinHeader(view.pinHeader);
     scoreView.setAutoScrollMode(view.scrollMode);
+    scoreView.setHeaderPinned(view.pinHeader);
     resolvedTrack = score != nullptr ? core::resolveTrackIndex(score->model, view.trackIndex, view.trackName) : -1;
     controlPanel.setTracks(trackChoices, resolvedTrack, score != nullptr);
 }
@@ -556,8 +571,9 @@ void PluginEditor::changeView(const core::ViewState& requested, bool debounceLay
     if (next == view)
         return;
 
-    const bool pageChanges =
-        next.zoom != view.zoom || next.trackIndex != view.trackIndex || next.trackName != view.trackName;
+    // The layout changes with the zoom, the track and the view mode (the pinned header only changes what is drawn on top).
+    const bool pageChanges = next.zoom != view.zoom || next.trackIndex != view.trackIndex ||
+                             next.trackName != view.trackName || next.layoutMode != view.layoutMode;
     view = next;
     applyViewToControls();
     processor.setViewState(view); // keeps it for the saved state and tells the host that the project changed
@@ -606,6 +622,9 @@ void PluginEditor::requestLayout(bool debounce)
     layoutSettings.trackIndex = core::resolveTrackIndex(score->model, view.trackIndex, view.trackName);
     layoutSettings.zoom = core::clampViewZoom(view.zoom);
     layoutSettings.availableWidth = static_cast<double>(width);
+    layoutSettings.mode = view.layoutMode;
+    // A row does not depend on the width of the window: normalised, so that resizing it does not lay the row out again.
+    layoutSettings = layoutSettings.normalized();
 
     // While a page is on screen a burst of resizes is collapsed into one layout; a first layout starts at once.
     layoutService.request(score, layoutSettings, fonts.metrics(), debounce && layoutService.getResult() != nullptr);
@@ -619,6 +638,9 @@ core::EditorChrome PluginEditor::sizeChrome() const
     chrome.infoHeight = kInfoHeight;
     chrome.infoVisible = infoShown;
     chrome.fallbackScoreHeight = kFallbackScoreHeight;
+    // A row is scrolled horizontally: its scroll bar takes room below it, and the row cannot be scrolled vertically.
+    if (layout != nullptr && layout->mode == core::LayoutMode::Horizontal)
+        chrome.scoreMargin += ScoreView::kScrollBarThickness;
     return chrome;
 }
 
@@ -1363,7 +1385,9 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
         if (layout != nullptr)
             add("Layout",
                 notice.isNotEmpty() ? notice
-                                    : juce::String(static_cast<juce::int64>(layout->systems.size())) + " systems",
+                : layout->mode == core::LayoutMode::Horizontal
+                    ? "row, " + juce::String(static_cast<juce::int64>(layout->systems.size())) + " segments"
+                    : juce::String(static_cast<juce::int64>(layout->systems.size())) + " systems",
                 notice.isNotEmpty() ? Tone::Warning : Tone::Neutral);
         else if (layoutService.hasFailed())
             add("Layout", "Failed (out of memory)", Tone::Error);

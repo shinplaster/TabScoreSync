@@ -158,6 +158,8 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
             viewElement->setAttribute("trackName", view.trackName);
         viewElement->setAttribute("zoom", formatDouble(view.zoom));
         viewElement->setAttribute("scroll", view.scrollMode == AutoScrollMode::Smooth ? "smooth" : "page");
+        viewElement->setAttribute("layout", view.layoutMode == LayoutMode::Horizontal ? "horizontal" : "page");
+        viewElement->setAttribute("pinHeader", view.pinHeader ? 1 : 0);
 
         const StandaloneSettings standalone = sanitizedStandalone(state.standalone);
         auto* transportElement = root->createNewChildElement("Transport");
@@ -229,6 +231,9 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::Stri
             parsed.zoom = readDouble(*view, "zoom", kDefaultViewZoom, kMinViewZoom, kMaxViewZoom, true);
             parsed.scrollMode =
                 view->getStringAttribute("scroll").trim() == "smooth" ? AutoScrollMode::Smooth : AutoScrollMode::Page;
+            parsed.layoutMode = view->getStringAttribute("layout").trim() == "horizontal" ? LayoutMode::Horizontal
+                                                                                          : LayoutMode::Page;
+            parsed.pinHeader = readBool(*view, "pinHeader", parsed.pinHeader);
             state.view = sanitizedView(std::move(parsed));
         }
 

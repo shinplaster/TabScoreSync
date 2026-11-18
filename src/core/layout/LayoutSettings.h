@@ -3,8 +3,22 @@
 
 #pragma once
 
+#include <cstdint>
+
 namespace tss::core
 {
+
+/** How the bars are arranged. */
+enum class LayoutMode : std::uint8_t
+{
+    /** Systems wrapped to the width of the page, scrolled vertically. */
+    Page,
+    /**
+     * One row of bars at their natural width, scrolled horizontally. `availableWidth` plays no role: there is no
+     * wrapping and no justification, so the layout does not change when the window is resized.
+     */
+    Horizontal
+};
 
 /**
  * Inputs of the layout besides the score.
@@ -24,6 +38,7 @@ struct LayoutSettings
     double availableWidth = 900.0;
     /** Distance between two adjacent tab lines at zoom 1.0, in layout units. */
     double staffSpacing = kDefaultStaffSpacing;
+    LayoutMode mode = LayoutMode::Page;
 
     static constexpr double kDefaultStaffSpacing = 11.0;
     static constexpr double kMinStaffSpacing = 4.0;
@@ -33,6 +48,18 @@ struct LayoutSettings
     /** Narrowest and widest page the engine accepts (output units). */
     static constexpr double kMinWidth = 120.0;
     static constexpr double kMaxWidth = 100000.0;
+
+    /**
+     * The settings with everything that cannot influence the result of the mode removed, so that two requests that
+     * give the same layout compare equal: a horizontal layout does not depend on `availableWidth`.
+     */
+    LayoutSettings normalized() const noexcept
+    {
+        LayoutSettings out = *this;
+        if (out.mode == LayoutMode::Horizontal)
+            out.availableWidth = kMinWidth;
+        return out;
+    }
 
     bool operator==(const LayoutSettings& other) const noexcept = default;
 };

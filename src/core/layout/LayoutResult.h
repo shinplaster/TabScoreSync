@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "core/layout/LayoutSettings.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -206,6 +208,10 @@ struct SystemLayout
      * The band of the page that belongs to this system (full page width): from the top of its topmost
      * row to the bottom of its rhythm band. Systems have DIFFERENT heights: only the rows this system
      * uses take room.
+     *
+     * In a Horizontal layout the entries are SEGMENTS of the one row: all have the same y and height, and
+     * `bounds` is the x range of the segment (the segments are contiguous from x = 0 to LayoutResult::totalWidth).
+     * A segment starts and ends at a bar line; the primitives that reach over its edge are in both segments.
      */
     RectF bounds;
     /** y of the first (top, highest-pitched string) and last tab line. */
@@ -237,7 +243,16 @@ struct LayoutResult
     /** The settings after clamping; what the result was actually computed for. */
     int trackIndex = 0;
     double zoom = 1.0;
+    LayoutMode mode = LayoutMode::Page;
+    /** Page: the width of the page (the available width). Horizontal: the width of the row (= totalWidth). */
     double pageWidth = 0.0;
+    /** The width of the whole content: pageWidth for a page, the width of the row for a horizontal layout. */
+    double totalWidth = 0.0;
+    /**
+     * x of the left edge of the first bar: the clef and the tuning names of the first system are to its left
+     * (what stays visible at the left edge while a horizontal layout is scrolled, see the pinned header).
+     */
+    float headerWidth = 0.0f;
     int stringCount = 0;
     /** Height of the whole page. 0 unless status == Ok. */
     float totalHeight = 0.0f;
@@ -249,6 +264,8 @@ struct LayoutResult
      * is NOT "truncated": all bars are there.
      */
     bool decorationsDropped = false;
+    /** Diagnostic (horizontal layouts): how many bars the linking of spanning items walked; linear in the bars. */
+    std::size_t laneWalkSteps = 0;
     std::vector<SystemLayout> systems;
 
     bool ok() const noexcept

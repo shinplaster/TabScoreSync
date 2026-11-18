@@ -25,6 +25,7 @@ add_executable(ScoreSyncTests
     GpifRobustnessTests.cpp
     GpifSyntheticTests.cpp
     GpifVariantTests.cpp
+    HorizontalLayoutTests.cpp
     LabelCharsetTests.cpp
     LayoutTests.cpp
     NotationRenderTests.cpp

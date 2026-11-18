@@ -41,7 +41,7 @@ jobs:
       - name: Check core include boundary
         shell: bash
         run: |
-          # src/core may include only juce_core and its own headers: never another JUCE module,
+          # src/core may include only juce_core, juce_cryptography (SHA-256) and its own headers: never another JUCE module,
           # JuceHeader.h, or a plugin/ or ui/ header (including relative forms such as
           # "../ui/Foo.h"). Every file under src/core is scanned except CMake files and *.in
           # templates, whatever its extension (.h, .hpp, .cpp, .cc, .cxx, .mm, .inl, ...).
@@ -62,12 +62,12 @@ jobs:
             fi
           }
 
-          # Any juce_* module or JuceHeader.h, minus the one allowed module, juce_core.
+          # Any juce_* module or JuceHeader.h, minus the allowed modules, juce_core and juce_cryptography.
           scan "${include}(juce_|JuceHeader\.h)"
-          bad=$(printf '%s\n' "$hits" | grep -Ev '^$|[<"]juce_core/') || [ $? -eq 1 ]
+          bad=$(printf '%s\n' "$hits" | grep -Ev '^$|[<"]juce_(core|cryptography)/') || [ $? -eq 1 ]
           if [ -n "$bad" ]; then
             echo "$bad"
-            echo "::error::src/core includes a JUCE module other than juce_core"
+            echo "::error::src/core includes a JUCE module other than juce_core or juce_cryptography"
             status=1
           fi
 

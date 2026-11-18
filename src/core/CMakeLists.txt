@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Shin-plaster
 
-# ScoreSyncCore: platform-independent logic that depends ONLY on juce_core.
+# ScoreSyncCore: platform-independent logic that depends ONLY on juce_core and juce_cryptography (SHA-256, Phase 3e).
 #
 # This is deliberately an INTERFACE library. JUCE modules are INTERFACE libraries that add their
 # sources to whichever target links them, so a STATIC ScoreSyncCore linking juce_core would compile
@@ -13,9 +13,9 @@
 # linking it PUBLIC or INTERFACE would propagate those sources to every dependent of the consumer,
 # and they would be compiled (and linked) more than once.
 #
-# The only JUCE module reachable from here is juce_core, so a consumer that links nothing but
-# ScoreSyncCore (the test target) gets LINK errors if core code uses symbols from other JUCE
-# modules. Including their headers is NOT caught by the build, because JUCE exposes a single
+# The only JUCE modules reachable from here are juce_core and juce_cryptography (no GUI, audio or event modules),
+# so a consumer that links nothing but ScoreSyncCore (the test target) gets LINK errors if core code uses symbols
+# from other JUCE modules. Including their headers is NOT caught by the build, because JUCE exposes a single
 # modules/ include directory and header-only includes still compile. The include boundary is
 # enforced by a CI check instead (see the "Check core include boundary" step in ci.yml).
 
@@ -38,6 +38,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpifParser.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpifParser.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/LoadResult.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ScoreFileLoader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ScoreFileLoader.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ScoreLoader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ScoreLoader.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ParseDiagnostics.cpp
@@ -46,6 +48,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/Utf8Text.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/hash/Sha256.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/hash/Sha256.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/BarHitTest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/BarHitTest.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/BandAllocation.cpp
@@ -90,10 +94,17 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/model/ScoreModel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/score/LoadedScore.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/score/LoadedScore.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/EmbedPolicy.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/EmbedPolicy.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/EmbedLimits.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginState.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginStateBytes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginStateBytes.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/PortablePath.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/PortablePath.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/RestoreDecision.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/RestoreDecision.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/RestorePathPolicy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/RestorePathPolicy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.cpp
@@ -147,4 +158,4 @@ target_compile_options(ScoreSyncCore INTERFACE
     $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang,GNU>:-ffp-contract=off>
 )
 
-target_link_libraries(ScoreSyncCore INTERFACE juce::juce_core)
+target_link_libraries(ScoreSyncCore INTERFACE juce::juce_core juce::juce_cryptography)

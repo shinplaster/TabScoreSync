@@ -26,4 +26,21 @@ int minimumEditorHeight(const EditorChrome& chrome, std::optional<double> system
            (chrome.infoVisible ? std::max(0, chrome.infoHeight) : 0) + minimumScoreAreaHeight(chrome, systemHeight);
 }
 
+EditorSizeSave decideEditorSizeSave(int width, int previousWidth, int height, int savedHeight,
+                                    const ForcedHeights& forced, int minimumHeight, bool userDragging) noexcept
+{
+    EditorSizeSave result;
+    result.saveWidth = width != previousWidth;
+    result.width = width;
+    if (userDragging && height != minimumHeight && !forced.contains(height))
+    {
+        result.height = height;
+        return result; // the user chose it: the forced set starts again empty
+    }
+    result.height = savedHeight;
+    result.forced = forced;
+    result.forced.add(height);
+    return result;
+}
+
 } // namespace tss::core

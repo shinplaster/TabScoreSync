@@ -63,7 +63,8 @@ TEST_CASE("PluginState round-trips through XML", "[state]")
     const auto xml = toXml(state);
     REQUIRE(xml != nullptr);
     CHECK(xml->hasTagName("TabScoreSyncState"));
-    CHECK(xml->getIntAttribute("version") == 1);
+    CHECK(xml->getIntAttribute("version") == kPluginStateVersion);
+    CHECK(kPluginStateVersion == 2);
 
     SECTION("through the XmlElement")
     {

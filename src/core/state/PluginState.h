@@ -5,10 +5,12 @@
 
 #include "core/layout/ScrollPolicy.h"
 #include "core/layout/ViewZoom.h"
+#include "core/state/EmbedLimits.h"
 #include "core/sync/StandaloneSettings.h"
 #include "core/sync/SyncSettings.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -17,9 +19,12 @@
 namespace tss::core
 {
 
-/** Root tag and version of the state document. Version 1 covers Phase 0 (empty) and Phase 2. */
+/**
+ * Root tag and version of the state document. Version 1 covers Phase 0 (empty) and Phase 2 to 3d; version 2 (Phase 3e)
+ * adds <Embed>, sha256 and "~/" paths. Both are read.
+ */
 inline constexpr const char* kPluginStateTag = "TabScoreSyncState";
-inline constexpr int kPluginStateVersion = 1;
+inline constexpr int kPluginStateVersion = 2;
 
 /** Limits applied when reading a state. */
 inline constexpr std::size_t kMaxStateBytes = 1024 * 1024; // size of the raw text
@@ -64,7 +69,7 @@ ViewState viewAfterLoadingFile(const ViewState& view, const juce::String& stateP
 /** Everything the plugin persists between sessions. */
 struct PluginState
 {
-    /** Absolute path of the score file; empty when no score is loaded. */
+    /** Absolute path of the score file; empty when no score is loaded. (Saved as "~/..." inside the home folder.) */
     juce::String filePath;
     SyncSettings sync;
     /** Size of the editor window in pixels; 0 = not stored, use the default. */
@@ -73,22 +78,55 @@ struct PluginState
     ViewState view;
     /** Tempo mode, manual tempo and rate of the standalone transport (Phase 3d); unused by the plugin build. */
     StandaloneSettings standalone;
+
+    /** Whether the plugin build writes the score file into the saved state (Phase 3e). Per instance; default on. */
+    bool embedEnabled = true;
+    /**
+     * The raw .gp bytes carried by the state (at most kMaxEmbeddedFileBytes), or null. Read from the trailer of a
+     * saved state, or taken from the file that was loaded; written only when embedEnabled and the caller allows it.
+     * Immutable and shared, so copying a PluginState is cheap.
+     */
+    std::shared_ptr<const juce::MemoryBlock> embeddedBytes;
+    /** SHA-256 of embeddedBytes (64 lowercase hex); empty exactly when embeddedBytes is null. */
+    juce::String embeddedSha256;
 };
+
+/** What a saved <Embed> element says about the trailer that follows the XML text. */
+struct EmbedDeclaration
+{
+    juce::String sha256; // empty when absent or not a valid digest
+    std::uint64_t size = 0;
+};
+
+/** How a state is written. */
+struct StateWriteOptions
+{
+    /** The user's home folder; a score path inside it is saved as "~/...". Empty = save paths as they are. */
+    juce::String homePath;
+    /** False in the standalone app: the score is never embedded (the path only). */
+    bool allowEmbedding = true;
+};
+
+/** True when serializeState() appends the embedded score for this state: allowed, enabled, present, 1..64 MiB and with a valid digest. */
+bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& options) noexcept;
 
 /**
  * Serialises the state:
  *
- *   <TabScoreSyncState version="1">
- *     <File path="..."/>                                   (only when a path is set)
+ *   <TabScoreSyncState version="2">
+ *     <File path="~/Music/song.gp"/>   (only when a path is set; no digest of the file is ever written: a state that
+ *                                          names a file must not reveal anything about what is at that path)
+ *     <Embed enabled="1" sha256=".." size=".."/>      (always; sha256 and size only when the trailer is written)
  *     <Sync anchorPpq=".." expandRepeats="1" displayOffsetMs="0" follow="1"/>
  *     <Editor width=".." height=".."/>
  *     <View track="2" trackName="Lead" zoom="1.25" scroll="page|smooth"/>   (track, trackName only when set)
  *     <Transport mode="score|manual" bpm="120" rate="1"/>   (standalone transport; read by the plugin build, too)
  *   </TabScoreSyncState>
  *
- * Never throws; returns nullptr when an allocation fails.
+ * The trailer itself is added by serializeState() (core/state/PluginStateBytes.h). Never throws; returns nullptr
+ * when an allocation fails.
  */
-std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept;
+std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWriteOptions& options = {}) noexcept;
 
 /**
  * Tolerant reader. Returns std::nullopt only when the root tag is not TabScoreSyncState. Unknown
@@ -99,9 +137,13 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept;
  * (-1), the zoom is clamped to 0.5..3.0 (default 1.0), an unknown scroll mode is "page", and a track name longer
  * than 1024 characters is dropped. The transport: an unknown mode is "score", the manual tempo is clamped to
  * 20..400 (default 120) and the rate to 0.1..2.0 (default 1.0). A newer `version` is read as far as it
- * is understood. Never throws.
+ * is understood (version 1 and 2 are both read). A path "~/..." is expanded with `homePath` (see
+ * core/state/PortablePath.h; an unusable one stays as it is and is rejected later). A SHA-256 attribute that is not
+ * exactly 64 hex characters counts as absent. The <Embed> element sets embedEnabled (default true); what it says
+ * about the trailer goes to `declaration` (may be null); embeddedBytes is never set here. Never throws.
  */
-std::optional<PluginState> fromXml(const juce::XmlElement& xml);
+std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::String& homePath = {},
+                                   EmbedDeclaration* declaration = nullptr);
 
 /**
  * Parses a state from raw UTF-8 text of untrusted origin. Rejects (std::nullopt) empty input,
@@ -109,6 +151,7 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml);
  * (DTDs, deep nesting, too many nodes) and anything juce::XmlDocument cannot parse; otherwise
  * behaves like fromXml(). Never throws.
  */
-std::optional<PluginState> parsePluginState(const void* data, std::size_t size);
+std::optional<PluginState> parsePluginState(const void* data, std::size_t size, const juce::String& homePath = {},
+                                            EmbedDeclaration* declaration = nullptr);
 
 } // namespace tss::core

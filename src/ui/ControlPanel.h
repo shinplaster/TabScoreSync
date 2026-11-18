@@ -76,7 +76,7 @@ private:
  *  - Row 1 (view): Open, the track menu, zoom ([-], the percentage that opens a list, [+]), the auto-scroll
  *    mode (Page / Smooth), Back to cursor (only while auto-scroll is suspended), and the Info toggle that
  *    shows the diagnostics panel.
- *  - Row 2 (sync): Expand repeats, Follow, the sync anchor (button and DAW bar number field), a message about
+ *  - Row 2 (sync): Expand repeats, Follow, Embed score in project, the sync anchor (button and DAW bar number field), a message about
  *    the last action, and the "Load from network" button (only for a saved score on a network path).
  *
  * None of the buttons or toggles takes keyboard focus. The bar number field has to, while the user
@@ -112,11 +112,13 @@ public:
     static constexpr int kInfoWidth = 60;
     static constexpr int kExpandWidth = 130;
     static constexpr int kFollowWidth = 80;
+    static constexpr int kEmbedWidth = 172; // "Embed score in project" (plugin build only)
     static constexpr int kSetBarWidth = 224;
     static constexpr int kBarLabelWidth = 68;
     static constexpr int kBarFieldWidth = 56;
     static constexpr int kApplyWidth = 60;
     static constexpr int kNetworkWidth = 150;
+    static constexpr int kSaveVersionWidth = 214;
     // The standalone row 2.
     static constexpr int kStartWidth = 34;
     static constexpr int kPlayWidth = 40;
@@ -138,7 +140,7 @@ public:
                                       kBackToCursorWidth + kGap + kInfoWidth;
     // The message gets whatever is left, at least kMessageMinWidth. The network button (shown only for a saved
     // score on a network path) is placed in the same slot, from the right; the message gets what remains of it.
-    static constexpr int kRow2Width = kExpandWidth + kFollowWidth + kGap + kSetBarWidth + kGap + kBarLabelWidth +
+    static constexpr int kRow2Width = kExpandWidth + kFollowWidth + kEmbedWidth + kGap + kSetBarWidth + kGap + kBarLabelWidth +
                                       kBarFieldWidth + kGap + kApplyWidth + kGap + kMessageMinWidth;
     static constexpr int kStandaloneMessageMinWidth = 150;
     static constexpr int kStandaloneRow2Width = kStartWidth + 4 + kPlayWidth + kGap + kTempoLabelWidth +
@@ -156,11 +158,15 @@ public:
     std::function<void()> onOpenRequested;
     /** The user asked to load the score named by a restored network path. */
     std::function<void()> onLoadFromNetwork;
+    /** The user pressed "Save this version in the project" (plugin build only). */
+    std::function<void()> onSaveVersion;
     std::function<void()> onSetCurrentBarAsOne;
     /** Called with the DAW bar number the user typed. */
     std::function<void(int)> onApplyBarNumber;
     std::function<void(bool)> onExpandRepeatsChanged;
     std::function<void(bool)> onFollowChanged;
+    /** The user switched "Embed score in project" (plugin build only). */
+    std::function<void(bool)> onEmbedChanged;
     std::function<void(core::AutoScrollMode)> onScrollModeChanged;
     std::function<void()> onBackToCursor;
     std::function<void(bool)> onInfoToggled;
@@ -180,6 +186,7 @@ public:
     /** Programmatic updates; they never call the callbacks. */
     void setExpandRepeats(bool enabled);
     void setFollow(bool enabled);
+    void setEmbedEnabled(bool enabled);
     void setScrollMode(core::AutoScrollMode mode);
     /**
      * The tracks of the score and the index of the one that is shown (-1: none). No tracks disables the track
@@ -200,6 +207,8 @@ public:
     void setStandaloneSettings(const core::StandaloneSettings& settings);
     /** Shows or hides the "Load from network" button (never shown in the standalone app). */
     void setNetworkLoadVisible(bool visible);
+    /** Shows or hides "Save this version in the project" (never shown in the standalone app). */
+    void setSaveVersionVisible(bool visible);
     /** A short message about the last action (e.g. "Score bar 1 = DAW bar 5"). */
     void setFeedback(const juce::String& text, bool isError);
 
@@ -226,11 +235,13 @@ private:
     juce::TextButton zoomInButton{"+"};
     juce::TextButton setCurrentBarButton{"Set current DAW bar as bar 1"};
     juce::TextButton loadNetworkButton{"Load from network"};
+    juce::TextButton saveVersionButton{"Save this version in the project"};
     juce::Label barNumberLabel;
     juce::TextEditor barNumberField;
     juce::TextButton applyButton{"Apply"};
     juce::ToggleButton expandRepeatsToggle{"Expand repeats"};
     juce::ToggleButton followToggle{"Follow"};
+    juce::ToggleButton embedToggle{"Embed score in project"};
     juce::Label scrollLabel;
     juce::TextButton pageScrollButton{"Page"};
     juce::TextButton smoothScrollButton{"Smooth"};
@@ -257,6 +268,7 @@ private:
     const bool standaloneMode;
     core::StandaloneSettings standaloneSettings;
     bool networkLoadVisible = false;
+    bool saveVersionVisible = false;
 
     std::vector<TrackChoice> tracks;
     int currentTrack = -1;

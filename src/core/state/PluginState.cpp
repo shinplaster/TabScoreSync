@@ -5,6 +5,8 @@
 
 #include "core/gpif/Utf8Text.h"
 #include "core/gpif/XmlPrescan.h"
+#include "core/hash/Sha256.h"
+#include "core/state/PortablePath.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/SyncAnchor.h"
 #include "core/text/ParseInteger.h"
@@ -66,6 +68,15 @@ int readInt(const juce::XmlElement& element, const char* name, int fallback, int
     return static_cast<int>(std::clamp<juce::int64>(*value, minValue, maxValue));
 }
 
+/** Reads a non-negative integer attribute (saturating); missing, malformed or negative values give 0. */
+juce::int64 readInt64(const juce::XmlElement& element, const char* name)
+{
+    if (!element.hasAttribute(name))
+        return 0;
+    const auto value = parseDecimalInteger(element.getStringAttribute(name).trim().toStdString(), kMaxIntegerChars);
+    return value && *value > 0 ? *value : 0;
+}
+
 bool readBool(const juce::XmlElement& element, const char* name, bool fallback)
 {
     if (!element.hasAttribute(name))
@@ -100,7 +111,15 @@ ViewState viewAfterLoadingFile(const ViewState& view, const juce::String& stateP
     return next;
 }
 
-std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept
+bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& options) noexcept
+{
+    if (!options.allowEmbedding || !state.embedEnabled || state.embeddedBytes == nullptr)
+        return false;
+    const auto size = state.embeddedBytes->getSize();
+    return size > 0 && size <= kMaxEmbeddedFileBytes && isValidSha256Hex(state.embeddedSha256);
+}
+
+std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWriteOptions& options) noexcept
 {
     try
     {
@@ -108,7 +127,18 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept
         root->setAttribute("version", kPluginStateVersion);
 
         if (state.filePath.isNotEmpty())
-            root->createNewChildElement("File")->setAttribute("path", state.filePath);
+        {
+            // No digest of the file is written (a hostile project could use it to probe for files).
+            root->createNewChildElement("File")->setAttribute("path", toPortablePath(state.filePath, options.homePath));
+        }
+
+        auto* embed = root->createNewChildElement("Embed");
+        embed->setAttribute("enabled", state.embedEnabled ? 1 : 0);
+        if (willWriteEmbeddedScore(state, options))
+        {
+            embed->setAttribute("sha256", normalizedSha256Hex(state.embeddedSha256));
+            embed->setAttribute("size", juce::String(static_cast<juce::int64>(state.embeddedBytes->getSize())));
+        }
 
         auto* sync = root->createNewChildElement("Sync");
         sync->setAttribute("anchorPpq", formatDouble(state.sync.anchorDawPpq));
@@ -142,7 +172,7 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state) noexcept
     }
 }
 
-std::optional<PluginState> fromXml(const juce::XmlElement& xml)
+std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::String& homePath, EmbedDeclaration* declaration)
 {
     try
     {
@@ -153,9 +183,25 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml)
 
         if (const auto* file = xml.getChildByName("File"))
         {
-            const juce::String path = file->getStringAttribute("path");
-            if (path.length() <= kMaxStatePathLength)
-                state.filePath = path;
+            const juce::String stored = file->getStringAttribute("path");
+            if (stored.length() <= kMaxStatePathLength)
+            {
+                // "~/..." is expanded with the home folder of this computer; the result is as long as any path.
+                const juce::String path = expandPortablePath(stored, homePath);
+                if (path.length() <= kMaxStatePathLength)
+                    state.filePath = path;
+            }
+            // A "sha256" attribute (written by nothing now) is ignored.
+        }
+
+        if (const auto* embed = xml.getChildByName("Embed"))
+        {
+            state.embedEnabled = readBool(*embed, "enabled", true);
+            if (declaration != nullptr)
+            {
+                declaration->sha256 = normalizedSha256Hex(embed->getStringAttribute("sha256").trim());
+                declaration->size = static_cast<std::uint64_t>(readInt64(*embed, "size"));
+            }
         }
 
         if (const auto* sync = xml.getChildByName("Sync"))
@@ -205,7 +251,8 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml)
     }
 }
 
-std::optional<PluginState> parsePluginState(const void* data, std::size_t size)
+std::optional<PluginState> parsePluginState(const void* data, std::size_t size, const juce::String& homePath,
+                                            EmbedDeclaration* declaration)
 {
     try
     {
@@ -244,7 +291,7 @@ std::optional<PluginState> parsePluginState(const void* data, std::size_t size)
             juce::XmlDocument::parse(juce::String::fromUTF8(static_cast<const char*>(data), static_cast<int>(size)));
         if (xml == nullptr)
             return std::nullopt;
-        return fromXml(*xml);
+        return fromXml(*xml, homePath, declaration);
     }
     catch (const std::exception&)
     {

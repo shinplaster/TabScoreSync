@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Shin-plaster
 
+#include "core/hash/Sha256.h"
 #include "core/state/PluginStateBytes.h"
 #include "core/state/StateHandoff.h"
 
@@ -9,6 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -375,4 +377,241 @@ TEST_CASE("serializeState returns a value and the text parses back", "[state][by
     const auto parsed = parseStateBytes(bytes->getData(), bytes->getSize());
     REQUIRE(parsed.has_value());
     CHECK(parsed->filePath == state.filePath);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Blocks above the preallocated capacity (a state that embeds a score; Phase 3e)
+// ------------------------------------------------------------------------------------------------
+
+TEST_CASE("StateHandoff: a block above the capacity is accepted up to the maximum", "[state][handoff][large]")
+{
+    StateHandoff handoff(64, 4096);
+    CHECK(handoff.capacity() == 64);
+    CHECK(handoff.maxBlockSize() == 4096);
+
+    const std::string big(4000, 'q');
+    REQUIRE(handoff.offer(big.data(), big.size()));
+    CHECK(handoff.hasPending());
+    CHECK(handoff.droppedCount() == 0);
+
+    juce::MemoryBlock out;
+    std::uint64_t sequence = 0;
+    REQUIRE(handoff.peek(out, &sequence)); // peek is correct with a grown buffer ...
+    CHECK(asString(out) == big);
+    CHECK(sequence == 1);
+    CHECK(handoff.hasPending());
+
+    juce::MemoryBlock taken;
+    REQUIRE(handoff.take(taken, &sequence)); // ... and so is take
+    CHECK(asString(taken) == big);
+    CHECK(sequence == 1);
+    CHECK_FALSE(handoff.hasPending());
+    CHECK_FALSE(handoff.take(taken));
+}
+
+TEST_CASE("StateHandoff: a block larger than the maximum is dropped and counted", "[state][handoff][large]")
+{
+    StateHandoff handoff(64, 1000);
+    const std::string tooBig(1001, 'x');
+    CHECK_FALSE(handoff.offer(tooBig.data(), tooBig.size()));
+    CHECK(handoff.droppedCount() == 1);
+    CHECK_FALSE(handoff.hasPending());
+
+    const std::string exactly(1000, 'y');
+    CHECK(handoff.offer(exactly.data(), exactly.size()));
+    juce::MemoryBlock out;
+    REQUIRE(handoff.take(out));
+    CHECK(out.getSize() == 1000);
+
+    // Without a maximum, the base capacity is the limit (as before).
+    StateHandoff plain(64);
+    CHECK(plain.maxBlockSize() == 64);
+    const std::string over(65, 'z');
+    CHECK_FALSE(plain.offer(over.data(), over.size()));
+    CHECK(plain.droppedCount() == 1);
+}
+
+TEST_CASE("StateHandoff: the buffer shrinks back after a take or a discard", "[state][handoff][large]")
+{
+    StateHandoff handoff(64, 100000);
+    const std::string big(50000, 'b');
+    CHECK(handoff.currentBufferCapacity() == 64);
+
+    // After a take, a small block and a big one both work, many times over.
+    for (int round = 0; round < 3; ++round)
+    {
+        REQUIRE(handoff.offer(big.data(), big.size()));
+        CHECK(handoff.currentBufferCapacity() == big.size()); // grown for the big block
+        juce::MemoryBlock out;
+        REQUIRE(handoff.take(out));
+        CHECK(asString(out) == big);
+        CHECK(handoff.currentBufferCapacity() == 64); // given back by take()
+
+        REQUIRE(handoff.offer("tiny", 4));
+        REQUIRE(handoff.take(out));
+        CHECK(asString(out) == "tiny");
+    }
+
+    // A discard of a big block leaves the slot empty and usable.
+    REQUIRE(handoff.offer(big.data(), big.size()));
+    CHECK(handoff.currentBufferCapacity() == big.size());
+    CHECK(handoff.discard());
+    CHECK(handoff.currentBufferCapacity() == 64); // given back by discard()
+    CHECK_FALSE(handoff.hasPending());
+    juce::MemoryBlock out;
+    CHECK_FALSE(handoff.take(out));
+    REQUIRE(handoff.offer("after", 5));
+    REQUIRE(handoff.take(out));
+    CHECK(asString(out) == "after");
+
+    // A peek keeps a big block (and its buffer) pending.
+    REQUIRE(handoff.offer(big.data(), big.size()));
+    REQUIRE(handoff.peek(out));
+    REQUIRE(handoff.peek(out));
+    CHECK(asString(out) == big);
+    CHECK(handoff.currentBufferCapacity() == big.size()); // a peek keeps it
+    REQUIRE(handoff.take(out));
+    CHECK(asString(out) == big);
+    CHECK(handoff.droppedCount() == 0);
+}
+
+TEST_CASE("StateHandoff: sequence numbers stay in order across a grown buffer", "[state][handoff][large]")
+{
+    StateHandoff handoff(16, 10000);
+    const std::string big(5000, 'a');
+    std::uint64_t first = 0, second = 0, third = 0;
+    juce::MemoryBlock out;
+
+    REQUIRE(handoff.offer("small-1", 7));
+    REQUIRE(handoff.take(out, &first));
+    REQUIRE(handoff.offer(big.data(), big.size()));
+    REQUIRE(handoff.take(out, &second));
+    REQUIRE(handoff.offer("small-2", 7));
+    REQUIRE(handoff.take(out, &third));
+    CHECK(first == 1);
+    CHECK(second == 2);
+    CHECK(third == 3);
+    CHECK(asString(out) == "small-2");
+
+    // A big block replaces a pending small one (the newest wins) and the other way round.
+    REQUIRE(handoff.offer("old", 3));
+    REQUIRE(handoff.offer(big.data(), big.size()));
+    REQUIRE(handoff.offer("newest", 6));
+    REQUIRE(handoff.take(out, &first));
+    CHECK(asString(out) == "newest");
+    CHECK(first == 6);
+    CHECK(handoff.nextSequence() == 7);
+}
+
+TEST_CASE("StateHandoff: a big block that was never taken does not break the next offers", "[state][handoff][large]")
+{
+    StateHandoff handoff(32, 8192);
+    const std::string a(8000, 'a');
+    const std::string b(7000, 'b');
+    REQUIRE(handoff.offer(a.data(), a.size()));
+    REQUIRE(handoff.offer(b.data(), b.size())); // replaces a pending block that already grew the buffer
+    juce::MemoryBlock out;
+    REQUIRE(handoff.take(out));
+    CHECK(asString(out) == b);
+}
+
+TEST_CASE("StateHandoff: a state that embeds a score goes through the hand-off", "[state][handoff][large]")
+{
+    PluginState state;
+    state.filePath = "/music/song.gp";
+    const std::string payload(300 * 1024, 'p'); // far above the 64 KiB base capacity
+    state.embeddedBytes = std::make_shared<const juce::MemoryBlock>(payload.data(), payload.size());
+    state.embeddedSha256 = tss::core::sha256Hex(payload.data(), payload.size());
+
+    const auto bytes = serializeState(state);
+    REQUIRE(bytes.has_value());
+
+    StateHandoff handoff(64 * 1024, kMaxStateBlockBytes);
+    REQUIRE(handoff.offer(bytes->getData(), bytes->getSize()));
+    juce::MemoryBlock out;
+    REQUIRE(handoff.take(out));
+    const auto read = parseStateBytes(out.getData(), out.getSize());
+    REQUIRE(read.has_value());
+    REQUIRE(read->embeddedBytes != nullptr);
+    CHECK(read->embeddedBytes->getSize() == payload.size());
+    CHECK(read->filePath == state.filePath);
+}
+
+TEST_CASE("StateHandoff: concurrent small and large blocks stay intact and in order", "[state][handoff][large][thread]")
+{
+    constexpr std::size_t kSmall = 20;
+    constexpr std::size_t kLarge = 5000;
+    StateHandoff handoff(64, kLarge);
+    std::atomic<bool> stop{false};
+
+    // Each block repeats one byte value, so any torn copy shows up as mixed bytes.
+    std::thread producer(
+        [&]
+        {
+            unsigned char value = 1;
+            std::uint64_t n = 0;
+            std::vector<unsigned char> small(kSmall), large(kLarge);
+            while (!stop.load())
+            {
+                const bool useLarge = (n++ % 3) == 0;
+                auto& block = useLarge ? large : small;
+                std::memset(block.data(), value, block.size());
+                handoff.offer(block.data(), block.size());
+                value = static_cast<unsigned char>(value % 250 + 1);
+            }
+        });
+
+    bool intact = true;
+    bool ordered = true;
+    int taken = 0;
+    std::uint64_t lastTaken = 0;
+    const auto check = [&](const juce::MemoryBlock& block)
+    {
+        if (block.getSize() != kSmall && block.getSize() != kLarge)
+            return false;
+        const auto* bytes = static_cast<const unsigned char*>(block.getData());
+        for (std::size_t i = 1; i < block.getSize(); ++i)
+            if (bytes[i] != bytes[0])
+                return false;
+        return true;
+    };
+
+    juce::MemoryBlock out;
+    const auto deadline = juce::Time::getMillisecondCounter() + 300;
+    for (int i = 0; intact && ordered && juce::Time::getMillisecondCounter() < deadline; ++i)
+    {
+        std::uint64_t sequence = 0;
+        switch (i % 5)
+        {
+        case 0:
+        case 1:
+            if (handoff.take(out, &sequence))
+            {
+                ++taken;
+                intact = intact && check(out);
+                ordered = ordered && sequence > lastTaken;
+                lastTaken = sequence;
+            }
+            break;
+        case 2:
+        case 3:
+            if (handoff.peek(out, &sequence))
+            {
+                intact = intact && check(out);
+                ordered = ordered && sequence > lastTaken; // whatever is pending is newer than what was taken
+            }
+            break;
+        default:
+            handoff.discard();
+            break;
+        }
+    }
+    stop.store(true);
+    producer.join();
+
+    CHECK(intact);
+    CHECK(ordered);
+    CHECK(taken > 0);
+    handoff.discard();
+    CHECK(handoff.currentBufferCapacity() == 64);
 }

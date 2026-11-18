@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_windows:
+        description: Also run the Windows job (it already runs on pull requests and pushes to main)
+        type: boolean
+        default: false
 
 concurrency:
   # Pull requests share one group per ref, so a newer push cancels the superseded run. Every other
@@ -21,14 +26,21 @@ env:
   PLUGINVAL_VERSION: v1.0.4
   # SHA-256 of pluginval_Windows.zip from the v1.0.4 release.
   PLUGINVAL_WINDOWS_SHA256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+  SCCACHE_VERSION: v0.18.0
+  # SHA-256 of sccache-v0.18.0-x86_64-pc-windows-msvc.zip (matches the published .sha256 file).
+  SCCACHE_WINDOWS_SHA256: 8965c74d5e8a225244f741e18ad2f3f504f48228dc1bac948fc22761a348363d
 
 jobs:
   windows:
     name: Windows (build, test, pluginval)
-    # CMakePresets.json hardcodes the "Visual Studio 17 2022" generator, so the image must ship
-    # Visual Studio 2022. Per the actions/runner-images README, windows-latest and windows-2025
-    # now point at the Visual Studio 2026 image (no VS 2022), while windows-2022 ships VS 2022
-    # 17.14. Move to a VS 2026 image only together with the generator in CMakePresets.json.
+    # Runs on pull requests and pushes to main; a manual run needs run_windows enabled.
+    if: github.event_name != 'workflow_dispatch' || inputs.run_windows
+    # The local presets in CMakePresets.json hardcode the "Visual Studio 17 2022" generator, and
+    # the CI preset (windows-ci, Ninja + sccache) uses the VS 2022 toolset through the developer
+    # shell set up below, so the image must ship Visual Studio 2022. Per the actions/runner-images
+    # README, windows-latest and windows-2025 now point at the Visual Studio 2026 image (no VS
+    # 2022), while windows-2022 ships VS 2022 17.14. Move to a VS 2026 image only together with the
+    # generator in CMakePresets.json and the vswhere version range below.
     runs-on: windows-2022
     timeout-minutes: 60
     defaults:
@@ -81,20 +93,87 @@ jobs:
 
           exit "$status"
 
+      - name: Set up Visual Studio developer environment
+        # Ninja needs cl/link on PATH. Enter the VS 2022 developer shell, then export every
+        # environment variable it changed to $GITHUB_ENV so later steps inherit it.
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -version '[17.0,18.0)' `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Visual Studio 2022 with the C++ toolset was not found' }
+          $before = @{}
+          Get-ChildItem Env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation `
+            -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Get-ChildItem Env: | Where-Object { $before[$_.Name] -ne $_.Value } | ForEach-Object {
+            "$($_.Name)=$($_.Value)" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          }
+          # VsDevCmd normally puts the bundled Ninja on PATH; fall back to the CMake bundle if not.
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            $ninjaDir = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
+            if (-not (Test-Path (Join-Path $ninjaDir 'ninja.exe'))) { throw 'ninja.exe not found' }
+            $ninjaDir | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
+          }
+          Get-Command cl, link | Format-Table Name, Source
+
+      - name: Download sccache
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'sccache.zip'
+          $name = "sccache-$env:SCCACHE_VERSION-x86_64-pc-windows-msvc"
+          $url = "https://github.com/mozilla/sccache/releases/download/$env:SCCACHE_VERSION/$name.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 10
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash
+          if ($actual -ne $env:SCCACHE_WINDOWS_SHA256.ToUpperInvariant()) {
+            throw "sccache checksum mismatch: $actual"
+          }
+          $dest = Join-Path $env:RUNNER_TEMP 'sccache-bin'
+          Expand-Archive -Path $zip -DestinationPath $dest
+          (Join-Path $dest $name) | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
+          # Local-disk cache, persisted by actions/cache below.
+          "SCCACHE_DIR=$(Join-Path $env:RUNNER_TEMP 'sccache-cache')" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          'SCCACHE_CACHE_SIZE=1G' | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      - name: Restore sccache cache
+        # The key is unique per commit so every run saves a fresh cache; restore-keys makes it
+        # start from the newest one. Pull requests can read caches saved on main. Restore and save
+        # are split so the cache is still saved when a later step (tests, pluginval) fails.
+        id: sccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: sccache-windows-${{ github.sha }}
+          restore-keys: |
+            sccache-windows-
+
       - name: Configure
-        run: cmake --preset windows
+        run: cmake --preset windows-ci
 
       - name: Build (Release)
-        run: cmake --build --preset windows-release -- -m
+        run: cmake --build --preset windows-ci
 
       - name: Test (Release)
-        run: ctest --preset windows-release
+        run: ctest --preset windows-ci
+
+      - name: sccache statistics
+        # Stopping the server flushes the cache directory before the cache is saved.
+        if: always()
+        run: |
+          sccache --show-stats
+          sccache --stop-server
+
+      - name: Save sccache cache
+        if: always() && steps.sccache-restore.outcome == 'success' && steps.sccache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: ${{ steps.sccache-restore.outputs.cache-primary-key }}
 
       - name: Download pluginval
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'pluginval_Windows.zip'
           $url = "https://github.com/Tracktion/pluginval/releases/download/$env:PLUGINVAL_VERSION/pluginval_Windows.zip"
-          Invoke-WebRequest -Uri $url -OutFile $zip
+          Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 10
           $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash
           if ($actual -ne $env:PLUGINVAL_WINDOWS_SHA256.ToUpperInvariant()) {
             throw "pluginval checksum mismatch: $actual"
@@ -111,7 +190,7 @@ jobs:
           mkdir -p "$log_dir"
           "$temp_dir/pluginval/pluginval.exe" --strictness-level 5 --skip-gui-tests --timeout-ms 120000 \
             --output-dir "$(cygpath -w "$log_dir")" \
-            --validate "$(cygpath -w "$PWD/build/windows/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3")"
+            --validate "$(cygpath -w "$PWD/build/windows-ci/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3")"
 
       - name: Upload pluginval logs
         if: always()
@@ -123,8 +202,9 @@ jobs:
 
   macos:
     name: macOS (build, test)
-    # macOS minutes are billed at a higher rate on private repositories, so skip pull requests.
-    if: github.event_name != 'pull_request'
+    # macOS minutes are billed at 10x on private repositories, so run it only on demand: trigger
+    # this workflow manually on the branch before merging.
+    if: github.event_name == 'workflow_dispatch'
     # Pinned instead of macos-latest so a runner image migration cannot change the Xcode and CMake
     # versions under us. macos-26 is the Apple Silicon image that macos-latest points at today.
     runs-on: macos-26

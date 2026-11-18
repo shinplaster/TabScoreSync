@@ -11,6 +11,22 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
         },
         {
+            "name": "windows-ci",
+            "displayName": "Windows CI (Ninja + sccache, Release)",
+            "description": "Used by GitHub Actions only. Requires cl, ninja and sccache on PATH (VS developer shell).",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/windows-ci",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_C_COMPILER": "cl",
+                "CMAKE_CXX_COMPILER": "cl",
+                "CMAKE_C_COMPILER_LAUNCHER": "sccache",
+                "CMAKE_CXX_COMPILER_LAUNCHER": "sccache",
+                "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded"
+            },
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+        },
+        {
             "name": "macos",
             "displayName": "macOS (Ninja Multi-Config)",
             "generator": "Ninja Multi-Config",
@@ -21,6 +37,7 @@
     "buildPresets": [
         { "name": "windows-debug", "configurePreset": "windows", "configuration": "Debug" },
         { "name": "windows-release", "configurePreset": "windows", "configuration": "Release" },
+        { "name": "windows-ci", "configurePreset": "windows-ci" },
         { "name": "macos-debug", "configurePreset": "macos", "configuration": "Debug" },
         { "name": "macos-release", "configurePreset": "macos", "configuration": "Release" }
     ],
@@ -35,6 +52,11 @@
             "name": "windows-release",
             "configurePreset": "windows",
             "configuration": "Release",
+            "output": { "outputOnFailure": true }
+        },
+        {
+            "name": "windows-ci",
+            "configurePreset": "windows-ci",
             "output": { "outputOnFailure": true }
         },
         {

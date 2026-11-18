@@ -67,6 +67,17 @@ ScoreView::ScoreView(const ScoreRenderer& rendererToUse)
 
 ScoreView::~ScoreView()
 {
+    // Nothing may call out of a view that is being destroyed: detaching the canvas below makes the viewport report a
+    // visible-area change, which would suspend auto-scroll and notify the owner. The owner's members declared after
+    // this view (the control panel) are already gone by then (a use after free that corrupted the host's heap when the
+    // editor was closed while scrolled, e.g. after a resize).
+    viewport->onVisibleAreaChanged = nullptr;
+    viewport->onZoomWheel = nullptr;
+    canvas->onBarClicked = nullptr;
+    onAutoScrollSuspendedChanged = nullptr;
+    onLayoutWidthChanged = nullptr;
+    onZoomStepsRequested = nullptr;
+    onBarClicked = nullptr;
     viewport->setViewedComponent(nullptr, false);
 }
 

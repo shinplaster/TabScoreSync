@@ -35,13 +35,15 @@ jobs:
     name: Windows (build, test, pluginval)
     # Runs on pull requests and pushes to main; a manual run needs run_windows enabled.
     if: github.event_name != 'workflow_dispatch' || inputs.run_windows
-    # The local presets in CMakePresets.json hardcode the "Visual Studio 17 2022" generator, and
-    # the CI preset (windows-ci, Ninja + sccache) uses the VS 2022 toolset through the developer
-    # shell set up below, so the image must ship Visual Studio 2022. Per the actions/runner-images
-    # README, windows-latest and windows-2025 now point at the Visual Studio 2026 image (no VS
-    # 2022), while windows-2022 ships VS 2022 17.14. Move to a VS 2026 image only together with the
-    # generator in CMakePresets.json and the vswhere version range below.
-    runs-on: windows-2022
+    # The runner is chosen by the repository variable WINDOWS_RUNS_ON (a JSON string or array, e.g.
+    # ["self-hosted","tss-win"]); unset, it falls back to the GitHub-hosted windows-2022 image.
+    # Either way the machine must have Visual Studio 2022 with the C++ toolset (the CI preset uses
+    # it through the developer shell set up below; the local presets hardcode the "Visual Studio
+    # 17 2022" generator). windows-latest and windows-2025 ship only Visual Studio 2026, so move to
+    # those only together with the generator in CMakePresets.json and the vswhere range below.
+    # On a self-hosted runner, Git for Windows, PowerShell 7 (pwsh) and the Build Tools must be
+    # installed; sccache is downloaded by the job.
+    runs-on: ${{ fromJSON(vars.WINDOWS_RUNS_ON || '"windows-2022"') }}
     timeout-minutes: 60
     defaults:
       run:
@@ -49,6 +51,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Prefer Git for Windows bash
+        # "shell: bash" is resolved through PATH. On a self-hosted machine that could pick WSL's
+        # bash.exe (WindowsApps or System32), so put Git's bash first for the steps below.
+        run: |
+          $gitBin = Join-Path $env:ProgramFiles 'Git\bin'
+          if (-not (Test-Path (Join-Path $gitBin 'bash.exe'))) { throw "Git bash not found in $gitBin" }
+          $gitBin | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
 
       - name: Check core include boundary
         shell: bash
@@ -128,10 +138,16 @@ jobs:
             throw "sccache checksum mismatch: $actual"
           }
           $dest = Join-Path $env:RUNNER_TEMP 'sccache-bin'
-          Expand-Archive -Path $zip -DestinationPath $dest
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
           (Join-Path $dest $name) | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
-          # Local-disk cache, persisted by actions/cache below.
-          "SCCACHE_DIR=$(Join-Path $env:RUNNER_TEMP 'sccache-cache')" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          # Local-disk cache. GitHub-hosted: persisted by actions/cache below. Self-hosted: kept in
+          # the runner tool cache, which (unlike the workspace and RUNNER_TEMP) survives between jobs.
+          if ($env:RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            $cacheDir = Join-Path $env:RUNNER_TOOL_CACHE 'tss-sccache'
+          } else {
+            $cacheDir = Join-Path $env:RUNNER_TEMP 'sccache-cache'
+          }
+          "SCCACHE_DIR=$cacheDir" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           'SCCACHE_CACHE_SIZE=1G' | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       - name: Restore sccache cache
@@ -139,6 +155,7 @@ jobs:
         # start from the newest one. Pull requests can read caches saved on main. Restore and save
         # are split so the cache is still saved when a later step (tests, pluginval) fails.
         id: sccache-restore
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/sccache-cache
@@ -163,7 +180,7 @@ jobs:
           sccache --stop-server
 
       - name: Save sccache cache
-        if: always() && steps.sccache-restore.outcome == 'success' && steps.sccache-restore.outputs.cache-hit != 'true'
+        if: always() && runner.environment == 'github-hosted' && steps.sccache-restore.outcome == 'success' && steps.sccache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/sccache-cache
@@ -178,7 +195,7 @@ jobs:
           if ($actual -ne $env:PLUGINVAL_WINDOWS_SHA256.ToUpperInvariant()) {
             throw "pluginval checksum mismatch: $actual"
           }
-          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'pluginval')
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'pluginval') -Force
 
       - name: Validate VST3 with pluginval
         # pluginval.exe is a GUI-subsystem executable: PowerShell does not wait for it and leaves
@@ -205,13 +222,21 @@ jobs:
     # macOS minutes are billed at 10x on private repositories, so run it only on demand: trigger
     # this workflow manually on the branch before merging.
     if: github.event_name == 'workflow_dispatch'
-    # Pinned instead of macos-latest so a runner image migration cannot change the Xcode and CMake
-    # versions under us. macos-26 is the Apple Silicon image that macos-latest points at today.
-    runs-on: macos-26
+    # The runner is chosen by the repository variable MACOS_RUNS_ON (a JSON string or array, e.g.
+    # ["self-hosted","tss-mac"]); unset, it falls back to the GitHub-hosted macos-26 image (pinned
+    # instead of macos-latest so an image migration cannot change the toolchain under us). A
+    # self-hosted Mac needs the Xcode Command Line Tools, CMake and Ninja (see the PATH step below).
+    runs-on: ${{ fromJSON(vars.MACOS_RUNS_ON || '"macos-26"') }}
     timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Add self-hosted tool directory to PATH
+        # The setup script for the self-hosted Mac links cmake, ctest and ninja into this directory.
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ -d "$HOME/tss-ci/tools/bin" ]; then echo "$HOME/tss-ci/tools/bin" >> "$GITHUB_PATH"; fi
 
       - name: Ensure Ninja is available
         run: command -v ninja >/dev/null || brew install ninja

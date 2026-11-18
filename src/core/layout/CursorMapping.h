@@ -12,11 +12,17 @@
 namespace tss::core
 {
 
+/** How far the cursor line is drawn above the top and below the bottom of the staff (page units). */
+inline constexpr float kCursorLineOverhang = 3.0f;
+
 /** Where the cursor goes on the page. */
 struct CursorPlacement
 {
     std::size_t systemIndex = 0;
     std::size_t barIndexInSystem = 0;
+    /** The place that was asked for: the master bar and the position in it (quarter notes, clamped into the bar). */
+    int masterBarIndex = 0;
+    double inBarPpq = 0.0;
     /** The bar to highlight (page coordinates). */
     RectF barRect;
     /** Page x of the cursor line. */

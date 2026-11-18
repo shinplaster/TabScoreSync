@@ -541,6 +541,67 @@ TEST_CASE("An unset track is not written and reads back as unset", "[state][view
     CHECK(read->view.zoom == 0.5);
 }
 
+TEST_CASE("The row layout and the pinned header have defaults, round-trip and read tolerantly", "[state][view][row]")
+{
+    // Defaults: the page, with the header pinned (it only matters in the row).
+    const ViewState defaults;
+    CHECK(defaults.layoutMode == LayoutMode::Page);
+    CHECK(defaults.pinHeader);
+
+    PluginState state;
+    state.view.layoutMode = LayoutMode::Horizontal;
+    state.view.pinHeader = false;
+    state.view.scrollMode = AutoScrollMode::Smooth;
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* view = xml->getChildByName("View");
+    REQUIRE(view != nullptr);
+    CHECK(view->getStringAttribute("layout") == "horizontal");
+    CHECK(view->getIntAttribute("pinHeader") == 0);
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->view == state.view);
+
+    PluginState page;
+    page.view.pinHeader = true;
+    const auto pageXml = toXml(page);
+    REQUIRE(pageXml != nullptr);
+    CHECK(pageXml->getChildByName("View")->getStringAttribute("layout") == "page");
+    CHECK(pageXml->getChildByName("View")->getIntAttribute("pinHeader") == 1);
+    CHECK(roundTrip(page)->view == page.view);
+
+    const auto readView = [](const std::string& attributes)
+    {
+        const auto parsed = parseText("<TabScoreSyncState version=\"2\"><View " + attributes + "/></TabScoreSyncState>");
+        REQUIRE(parsed.has_value());
+        return parsed->view;
+    };
+    // A state written before Phase 4a has neither attribute: the defaults.
+    CHECK(readView("track=\"1\" zoom=\"1.5\" scroll=\"smooth\"").layoutMode == LayoutMode::Page);
+    CHECK(readView("track=\"1\" zoom=\"1.5\" scroll=\"smooth\"").pinHeader);
+    CHECK(readView("layout=\"horizontal\"").layoutMode == LayoutMode::Horizontal);
+    CHECK(readView("layout=\" horizontal \"").layoutMode == LayoutMode::Horizontal);
+    // Unknown values fall back to the defaults.
+    for (const char* bad : {"diagonal", "Horizontal", "", "row", "1"})
+    {
+        CAPTURE(bad);
+        CHECK(readView(std::string("layout=\"") + bad + "\"").layoutMode == LayoutMode::Page);
+    }
+    CHECK_FALSE(readView("pinHeader=\"0\"").pinHeader);
+    CHECK_FALSE(readView("pinHeader=\"false\"").pinHeader);
+    CHECK(readView("pinHeader=\"1\"").pinHeader);
+    for (const char* bad : {"maybe", "", "2", "-1", "yes"})
+    {
+        CAPTURE(bad);
+        CHECK(readView(std::string("pinHeader=\"") + bad + "\"").pinHeader); // the default (on)
+    }
+    // The layout does not touch the other values.
+    const auto mixed = readView("track=\"3\" zoom=\"2\" scroll=\"smooth\" layout=\"horizontal\" pinHeader=\"0\"");
+    CHECK(mixed.trackIndex == 3);
+    CHECK(mixed.zoom == 2.0);
+    CHECK(mixed.scrollMode == AutoScrollMode::Smooth);
+}
+
 TEST_CASE("Reading the view is tolerant", "[state][view]")
 {
     const auto readView = [](const std::string& attributes)

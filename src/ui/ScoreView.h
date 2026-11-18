@@ -5,6 +5,7 @@
 
 #include "core/layout/CursorMapping.h"
 #include "core/layout/LayoutResult.h"
+#include "core/layout/RowScrollAnchor.h"
 #include "core/layout/ScrollPolicy.h"
 #include "ui/DisplayModel.h"
 #include "ui/ScoreRenderer.h"
@@ -22,8 +23,9 @@ class ScoreCanvas;
 class ScoreViewport;
 
 /**
- * The main area of the editor: the tab page in a vertically scrolling viewport, with the bar
- * highlight and the cursor line on top. When there is no layout it shows a message instead ("No
+ * The main area of the editor: the tab page in a vertically scrolling viewport (or, for a layout in
+ * LayoutMode::Horizontal, the tab row in a horizontally scrolling one), with the bar highlight and the
+ * cursor line on top. When there is no layout it shows a message instead ("No
  * score", "Loading...", an error, ...).
  *
  * Drawing. The systems of the layout are drawn by ScoreRenderer into cached images at the physical
@@ -31,7 +33,8 @@ class ScoreViewport;
  * are drawn on top every time the area is repainted, and update() repaints only the small regions
  * that changed. Scrolling never redraws a system.
  *
- * Auto-scroll follows the cursor (Page or Smooth, see core/layout/ScrollPolicy.h). Scrolling by hand
+ * Auto-scroll follows the cursor (Page or Smooth, see core/layout/ScrollPolicy.h), along y in a page and along x
+ * in a row (where the pinned header, when on, takes room at the left of the view). Scrolling by hand
  * (wheel, scroll bar) suspends ONLY auto-scroll: the cursor and the highlight keep moving. Nothing of
  * this is persisted. resumeAutoScroll() ends the suspension.
  *
@@ -41,6 +44,9 @@ class ScoreViewport;
 class ScoreView final : public juce::Component
 {
 public:
+    /** Thickness of the scroll bar (the vertical one of a page, the horizontal one of a row). */
+    static constexpr int kScrollBarThickness = 10;
+
     explicit ScoreView(const ScoreRenderer& rendererToUse);
     ~ScoreView() override;
 
@@ -60,8 +66,8 @@ public:
     }
 
     /**
-     * Shows `layout` (null: show the message instead). Replacing a layout keeps the top of the view at
-     * the same bar; a layout that follows a null one starts at the top and resumes auto-scroll.
+     * Shows `layout` (null: show the message instead). Replacing a layout keeps the top of the view (the left of
+     * it in a row) at the same bar; a layout that follows a null one starts at the top and resumes auto-scroll.
      */
     void setLayout(std::shared_ptr<const core::LayoutResult> layout);
     std::shared_ptr<const core::LayoutResult> getLayout() const noexcept
@@ -77,6 +83,13 @@ public:
      * monotonic clock; only the differences matter (animation of the smooth mode).
      */
     void update(const std::optional<core::CursorPlacement>& placement, double nowSeconds);
+
+    /** Row view: keep the header (clef, tuning names) at the left edge while the row is scrolled. */
+    void setHeaderPinned(bool pinned);
+    bool isHeaderPinned() const noexcept
+    {
+        return headerPinned;
+    }
 
     void setAutoScrollMode(core::AutoScrollMode mode);
     core::AutoScrollMode getAutoScrollMode() const noexcept
@@ -109,9 +122,16 @@ private:
     void updateCanvasSize();
     void handleVisibleAreaChanged(const juce::Rectangle<int>& area);
     void setSuspended(bool shouldSuspend);
-    /** The scroll position nearest to y at which the page lands on whole device pixels. */
-    int snapScroll(double y) const;
+    /** The scroll position nearest to `position` at which the page lands on whole device pixels. */
+    int snapScroll(double position) const;
+    /** The bar at the top of the view (a page) or the left-most one that is not under the pinned header (a row). */
     int topBarOfView() const;
+    bool isRow() const noexcept
+    {
+        return layout != nullptr && layout->mode == core::LayoutMode::Horizontal;
+    }
+    /** Width of the pinned header strip at the current scroll position (0 when not pinned or not scrolled). */
+    double pinnedHeaderWidth() const;
 
     const ScoreRenderer& renderer;
 
@@ -128,10 +148,15 @@ private:
     bool barClickEnabled = false;
     bool forcePageScroll = false;
     bool programmaticScroll = false;
+    bool headerPinned = core::kDefaultPinHeader;
+    int lastViewX = 0;
     int lastViewY = 0;
     int layoutWidth = 0;
     bool animating = false;
     double smoothPosition = 0.0;
+    core::RowScrollAnchor rowAnchor;    // a row: what the smooth scroll follows (built with the layout)
+    core::ScrollRestDetector restDetector; // moving (sub-pixel) or at rest (whole pixel), with hysteresis
+    core::SmoothFollower rowFollower;   // and how (no lag behind a target that moves at a steady speed)
     double lastUpdateSeconds = -1.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ScoreView)

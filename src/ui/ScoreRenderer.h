@@ -31,7 +31,7 @@ struct ScorePalette
  * A system is drawn into its own image at PHYSICAL pixel resolution: `scale` is the number of device
  * pixels per layout unit (the display scale of the screen), so text and lines stay sharp on HiDPI
  * displays (FR-VIEW-6). The caller draws the image into a rectangle of imageWidth / scale by
- * imageHeight / scale logical units at y = firstRow / scale.
+ * imageHeight / scale logical units at (firstColumn / scale, firstRow / scale).
  *
  * Message thread only (it uses the fonts of ScoreFonts).
  */
@@ -61,12 +61,19 @@ public:
         juce::Image image;
         /** Device pixel row of the top of the image on the page (page y * scale, rounded down). */
         int firstRow = 0;
+        /** Device pixel column of the left edge of the image on the page (page x * scale, rounded down). */
+        int firstColumn = 0;
         /** Device pixels per layout unit the image was drawn with. */
         float scale = 1.0f;
     };
 
-    /** Draws system `index` of `layout`; an invalid index or an empty system gives an empty image. */
-    SystemImage renderSystem(const core::LayoutResult& layout, std::size_t index, float scale) const;
+    /**
+     * Draws system `index` of `layout`; an invalid index or an empty system gives an empty image. The image covers
+     * the bounds of the system (a segment of a horizontal row: its x range). `maxWidth` > 0 draws only that much of
+     * the left side (the pinned header).
+     */
+    SystemImage renderSystem(const core::LayoutResult& layout, std::size_t index, float scale,
+                             float maxWidth = 0.0f) const;
 
     /** Draws primitives into a context whose origin is the page origin (used by renderSystem and tools). */
     void drawPrimitives(juce::Graphics& g, const core::SystemLayout& system, float physicalScale = 1.0f) const;

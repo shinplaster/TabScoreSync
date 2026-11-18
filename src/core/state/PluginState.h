@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/layout/LayoutSettings.h"
 #include "core/layout/ScrollPolicy.h"
 #include "core/layout/ViewZoom.h"
 #include "core/state/EmbedLimits.h"
@@ -36,7 +37,8 @@ inline constexpr int kMaxStateTrackIndex = 65535;
 inline constexpr int kMaxStateTrackNameLength = 1024;
 
 /**
- * How the score is shown (Phase 3c): which track, the zoom and the auto-scroll mode. The window size is stored
+ * How the score is shown (Phase 3c): which track, the zoom and the auto-scroll mode; Phase 4a adds the layout mode
+ * (page or row) and the pinned header of the row. The window size is stored
  * apart, in PluginState::editorWidth / editorHeight.
  */
 struct ViewState
@@ -48,6 +50,10 @@ struct ViewState
     /** 1.0 = 100%, within [kMinViewZoom, kMaxViewZoom]. */
     double zoom = kDefaultViewZoom;
     AutoScrollMode scrollMode = AutoScrollMode::Page;
+    /** Page (wrapped systems, vertical scrolling) or Horizontal (one row, horizontal scrolling). Phase 4a. */
+    LayoutMode layoutMode = LayoutMode::Page;
+    /** Horizontal only: keep the clef and the tuning names at the left edge while the row is scrolled. Phase 4a. */
+    bool pinHeader = kDefaultPinHeader;
 
     bool operator==(const ViewState& other) const = default;
 };

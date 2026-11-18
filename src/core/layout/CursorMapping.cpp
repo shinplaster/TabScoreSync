@@ -70,6 +70,8 @@ std::optional<CursorPlacement> locateCursor(const LayoutResult& layout, int mast
     CursorPlacement placement;
     placement.systemIndex = static_cast<std::size_t>(&system - systems.data());
     placement.barIndexInSystem = offset;
+    placement.masterBarIndex = masterBarIndex;
+    placement.inBarPpq = ppq;
     placement.barRect = bar.rect;
     placement.x = interpolateX(bar, ppq);
     placement.lineTop = system.staffTop;

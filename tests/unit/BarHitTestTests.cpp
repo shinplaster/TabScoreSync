@@ -100,3 +100,57 @@ TEST_CASE("hitTestBar ignores unusable layouts and coordinates", "[layout][hitte
     empty.systems[0].bounds = RectF{0.0f, 0.0f, 100.0f, 100.0f};
     CHECK_FALSE(hitTestBar(empty, 50.0f, 50.0f).has_value());
 }
+
+namespace
+{
+
+/** A row of three segments side by side (x 0..260, 260..560, 560..760), one band y 20..120, bars 100 wide from x 60. */
+LayoutResult threeSegments()
+{
+    LayoutResult layout;
+    layout.status = LayoutStatus::Ok;
+    layout.mode = LayoutMode::Horizontal;
+    layout.systems.resize(3);
+    const float lefts[] = {0.0f, 260.0f, 560.0f};
+    const float rights[] = {260.0f, 560.0f, 760.0f};
+    const int firstBars[] = {0, 2, 5};
+    const int counts[] = {2, 3, 2};
+    for (int s = 0; s < 3; ++s)
+    {
+        auto& system = layout.systems[static_cast<std::size_t>(s)];
+        system.bounds = RectF{lefts[s], 20.0f, rights[s] - lefts[s], 100.0f};
+        float x = s == 0 ? 60.0f : lefts[s];
+        for (int i = 0; i < counts[s]; ++i)
+        {
+            BarLayout bar;
+            bar.masterBarIndex = firstBars[s] + i;
+            bar.rect = RectF{x, 40.0f, 100.0f, 60.0f};
+            bar.endX = bar.rect.right();
+            system.bars.push_back(bar);
+            x += 100.0f;
+        }
+    }
+    return layout;
+}
+
+} // namespace
+
+TEST_CASE("hitTestBar finds the bar of a row across its segments", "[layout][hittest][row]")
+{
+    const auto layout = threeSegments();
+    CHECK(hitTestBar(layout, 100.0f, 60.0f) == 0);
+    CHECK(hitTestBar(layout, 200.0f, 60.0f) == 1);
+    CHECK(hitTestBar(layout, 260.0f, 60.0f) == 2); // the first bar of the second segment starts at its edge
+    CHECK(hitTestBar(layout, 559.0f, 60.0f) == 4);
+    CHECK(hitTestBar(layout, 560.0f, 60.0f) == 5);
+    CHECK(hitTestBar(layout, 759.0f, 119.0f) == 6);
+
+    // The header, the margin at the end, and everything outside of the band.
+    CHECK_FALSE(hitTestBar(layout, 30.0f, 60.0f).has_value());
+    CHECK_FALSE(hitTestBar(layout, 760.0f, 60.0f).has_value());
+    CHECK_FALSE(hitTestBar(layout, 900.0f, 60.0f).has_value());
+    CHECK_FALSE(hitTestBar(layout, -1.0f, 60.0f).has_value());
+    CHECK_FALSE(hitTestBar(layout, 300.0f, 19.0f).has_value());
+    CHECK_FALSE(hitTestBar(layout, 300.0f, 120.0f).has_value());
+    CHECK_FALSE(hitTestBar(layout, std::numeric_limits<float>::quiet_NaN(), 60.0f).has_value());
+}

@@ -7,6 +7,7 @@
 #include "core/layout/BeamGrouping.h"
 #include "core/layout/CircleGroups.h"
 #include "core/layout/NotationText.h"
+#include "core/layout/PrimitiveBounds.h"
 #include "core/layout/SmuflMetrics.h"
 #include "core/layout/TrackSelection.h"
 #include "core/layout/TechniqueSpans.h"
@@ -17,9 +18,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <new>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tss::core
@@ -388,6 +391,12 @@ struct SysCtx
     double systemEnd = 0.0;
     double rightEdge = 0.0;
     BandPlacement bands;
+    // Horizontal rows only: where the rows above the staff of each bar are. A row is as far above the staff as the rows
+    // inside it that this bar (or what the row's items span) needs, not as the whole row does: laneBase = the distance
+    // from the staff to the bottom of the row, laneHeight = its height (0 = the bar has no item in the row). Empty
+    // for a page, where the rows are the same for the whole system.
+    std::vector<std::array<double, kAboveBandCount>> laneBase;
+    std::vector<std::array<double, kAboveBandCount>> laneHeight;
     std::vector<BarGeom> geoms;
     std::vector<std::size_t> decorUsed; // per bar of the system
 };
@@ -585,6 +594,7 @@ public:
         settings.availableWidth = clampd(finite(requested.availableWidth, LayoutSettings::kMinWidth),
                                          LayoutSettings::kMinWidth, LayoutSettings::kMaxWidth);
         unit = settings.staffSpacing * settings.zoom;
+        horizontal = settings.mode == LayoutMode::Horizontal;
     }
 
     std::optional<LayoutResult> run();
@@ -609,12 +619,22 @@ private:
     // Placement.
     bool emitSystem(LayoutResult& result, std::size_t first, std::size_t count, bool isFirst, bool isLast,
                     double yTop, double startX, double rightEdge, std::size_t estimate);
+    /** Horizontal layouts: cuts the one row that emitSystem made into segments (see LayoutResult). */
+    bool splitRow(LayoutResult& result, bool& truncated);
     void emitBarContent(SysCtx& ctx, std::size_t i);
     void emitRhythm(SysCtx& ctx, std::size_t i);
     void emitNoteMarks(SysCtx& ctx, std::size_t i);
     void emitSpans(SysCtx& ctx, std::size_t i);
     void emitSymbolRows(SysCtx& ctx);
     void emitTechniqueRows(SysCtx& ctx);
+    /**
+     * Horizontal rows: stacks the rows above the staff bar by bar (skyline); gives the height needed above the staff (u)
+     * and the number of bars that the linking of spans walked (a diagnostic: it is linear in the bars). False: cancelled.
+     */
+    bool planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps) const;
+    /** y (u) of the top and of the bottom of a row above the staff at a bar of the system. */
+    double rowTopY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept;
+    double rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept;
 
     // Primitive helpers (staff units in, primitives out).
     void addText(SystemLayout& sys, std::string text, double x, double y, double size, TextRole role,
@@ -659,6 +679,7 @@ private:
     const CancellationToken* cancel;
     LayoutSettings settings;
     double unit = 11.0;
+    bool horizontal = false; // settings.mode == Horizontal
 
     const Track* track = nullptr;
     int strings = 0;
@@ -1596,7 +1617,9 @@ std::optional<LayoutResult> Engine::run()
     LayoutResult result;
     result.trackIndex = settings.trackIndex;
     result.zoom = settings.zoom;
+    result.mode = settings.mode;
     result.pageWidth = settings.availableWidth;
+    result.totalWidth = settings.availableWidth;
 
     if (score.masterBars.empty() || score.tracks.empty())
     {
@@ -1691,6 +1714,31 @@ std::optional<LayoutResult> Engine::run()
         std::size_t estimate = kSystemPrimitiveOverhead; // upper bound of the primitives
     };
     std::vector<Plan> plans;
+    if (horizontal)
+    {
+        // One row: every bar at its natural width, until a limit is reached. The bars that do not fit are dropped.
+        Plan plan;
+        double x = firstStart;
+        const std::size_t estimateLimit = kMaxLayoutPrimitives - kMaxLayoutSystemPrimitives; // room for the duplicates
+        while (plan.count < barCount)
+        {
+            if (plan.count % kPollInterval == 0 && cancelled())
+                return std::nullopt;
+            const BarMeasure& bar = bars[plan.count];
+            const double width = bar.fixedWidth + bar.natFlex;
+            if (plan.count > 0 && ((x + width + kPageMargin) * unit > kMaxLayoutRowWidth ||
+                                   plan.estimate + bar.primEstimate > estimateLimit))
+            {
+                truncated = true;
+                break;
+            }
+            x += width;
+            plan.estimate += bar.primEstimate;
+            ++plan.count;
+        }
+        plans.push_back(plan);
+    }
+    else
     {
         std::size_t index = 0;
         while (index < barCount)
@@ -1726,6 +1774,16 @@ std::optional<LayoutResult> Engine::run()
     // ---- Phase 3: place ----
     result.systems.reserve(plans.size());
     double y = kTopMargin;
+    result.headerWidth = px(firstStart);
+    if (horizontal)
+    {
+        if (!emitSystem(result, 0, plans[0].count, true, true, y, firstStart, rightEdge, plans[0].estimate))
+            return std::nullopt;
+        y += lastSystemHeight + kSystemGap;
+        if (!splitRow(result, truncated))
+            return std::nullopt;
+        plans.clear(); // nothing left to place
+    }
     for (std::size_t s = 0; s < plans.size(); ++s)
     {
         if (cancelled())
@@ -1789,13 +1847,14 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     ctx.staffBottom = ctx.staffTop + staffHeight;
     ctx.staffCentre = ctx.staffTop + staffHeight * 0.5;
     ctx.staffLeft = isFirst ? kPageMargin + namesWidth : kPageMargin;
-    const double staffTop = ctx.staffTop;
-    const double staffBottom = ctx.staffBottom;
-    const double staffCentre = ctx.staffCentre;
+    double staffTop = ctx.staffTop;
+    double staffBottom = ctx.staffBottom;
+    double staffCentre = ctx.staffCentre;
     const double staffLeft = ctx.staffLeft;
 
-    const double systemHeight = ctx.bands.total + staffHeight + below;
+    double systemHeight = ctx.bands.total + staffHeight + below;
     lastSystemHeight = systemHeight;
+    // (A horizontal row is as wide as its content: its width is set below, once the bars are placed.)
     sys.bounds = {0.0f, px(yTop), static_cast<float>(settings.availableWidth), px(systemHeight)};
     sys.staffTop = px(staffTop);
     sys.staffBottom = px(staffBottom);
@@ -1815,7 +1874,11 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     bool shrink = false;
     double stretch = 1.0; // factor on the natural spaces
     double shrinkT = 1.0; // 0 = minimum spaces, 1 = natural spaces
-    if (natural > avail)
+    if (horizontal)
+    {
+        // The row has no right edge to justify to: every bar keeps its natural width.
+    }
+    else if (natural > avail)
     {
         shrink = true; // only a single bar that is wider than the page gets here
         const double room = sumNat - sumMin;
@@ -1862,6 +1925,28 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         // The staff stops at the last bar line (a short last system is not stretched, and a single bar
         // that is wider than the page overflows it).
         ctx.systemEnd = x;
+        if (horizontal)
+        {
+            // The text rows end where the row ends; the row is as wide as its bars plus the margin.
+            ctx.rightEdge = x;
+            sys.bounds.w = px(x + kPageMargin);
+
+            // The rows above the staff are stacked bar by bar. The staff is as low as the highest of those stacks, the
+            // same for every bar (and so for every segment of the row).
+            if (!planLanes(ctx, ctx.bands.total, result.laneWalkSteps))
+                return false;
+            ctx.staffTop = yTop + ctx.bands.total;
+            ctx.staffBottom = ctx.staffTop + staffHeight;
+            ctx.staffCentre = ctx.staffTop + staffHeight * 0.5;
+            staffTop = ctx.staffTop;
+            staffBottom = ctx.staffBottom;
+            staffCentre = ctx.staffCentre;
+            systemHeight = ctx.bands.total + staffHeight + below;
+            lastSystemHeight = systemHeight;
+            sys.bounds.h = px(systemHeight);
+            sys.staffTop = px(staffTop);
+            sys.staffBottom = px(staffBottom);
+        }
     }
 
     auto& prims = sys.primitives;
@@ -1950,6 +2035,217 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
 
     primitiveCount += sys.primitives.size();
     result.systems.push_back(std::move(sys));
+    return true;
+}
+
+bool Engine::splitRow(LayoutResult& result, bool& truncated)
+{
+    // The row was laid out as ONE system, so every span, run, bracket and text saw the whole row and nothing is cut or
+    // resumed at a segment edge. Here the row is only cut into pieces for the image cache: a primitive goes to every
+    // segment that its ink box reaches (the renderer clips it to the image), so the segments join without a seam.
+    SystemLayout row = std::move(result.systems.front());
+    result.systems.clear();
+    if (row.bars.empty())
+    {
+        result.systems.push_back(std::move(row));
+        return true;
+    }
+
+    // The row is never wider than kMaxLayoutRowWidth, except for its first bar alone (the planner keeps to that; this
+    // is the same rule once more on the placed bars, so that the invariant does not depend on the two agreeing).
+    float rowWidth = row.bounds.w;
+    bool rowCut = false; // the row ends before the bars that were laid out: what is drawn past the last bar must go
+    {
+        std::size_t limit = row.bars.size();
+        while (limit > 1 && static_cast<double>(row.bars[limit - 1].endX) + static_cast<double>(px(kPageMargin)) > kMaxLayoutRowWidth)
+            --limit;
+        if (limit < row.bars.size())
+        {
+            row.bars.resize(limit);
+            rowWidth = row.bars.back().endX + px(kPageMargin);
+            truncated = true;
+            rowCut = true;
+        }
+    }
+    const std::size_t barTotal = row.bars.size();
+
+    std::vector<float> barX;
+    barX.reserve(barTotal);
+    for (const BarLayout& bar : row.bars)
+        barX.push_back(bar.rect.x);
+
+    // The bars a primitive reaches: from the last bar that starts at or before the left end of its ink box to the
+    // one at its right end (the clef and names belong to the first bar, what lies beyond the last bar to the last).
+    // The box is grown by the rounding that the image of a segment may reach beyond its bounds: one device pixel, which is
+    // 1 / scale logical pixels. The canvas never asks for less than a scale of 0.5 (2 px), but the renderer lowers the scale
+    // of a big segment (image side of at most 16384 px, 6 million pixels: ScoreRenderer), and only a single bar wider than
+    // the target can be big. So the margin is 2 px plus twice the logical size of a device pixel at the lowest scale the
+    // renderer can pick for the widest segment of this row.
+    float widest = static_cast<float>(kRowSegmentTargetWidth);
+    for (const BarLayout& bar : row.bars)
+        widest = std::max(widest, bar.rect.w);
+    const double segmentHeight = static_cast<double>(row.bounds.h) + 2.0;
+    const double lowestScaleInverse =
+        std::max(static_cast<double>(widest) / 16382.0, std::sqrt(static_cast<double>(widest) * segmentHeight / 6.0e6));
+    const float edgeMargin = static_cast<float>(2.0 + 2.0 * std::max(lowestScaleInverse, 0.0));
+    const auto barOf = [&](float x) -> std::size_t
+    {
+        const auto it = std::upper_bound(barX.begin(), barX.end(), x);
+        return it == barX.begin() ? 0 : static_cast<std::size_t>(it - barX.begin()) - 1;
+    };
+    const auto rangeOf = [&](const Primitive& primitive) -> std::pair<std::size_t, std::size_t>
+    {
+        const RectF box = primitiveInkBounds(primitive);
+        return {barOf(box.x - edgeMargin), barOf(box.right() + edgeMargin)};
+    };
+    // What a cut row must not keep: the staff lines end at the last bar line that is kept, and a primitive that starts
+    // beyond the row (it belonged to the bars that were cut off) is dropped. Both are no-ops for a row that was not cut.
+    const auto trimToRow = [&](Primitive& primitive)
+    {
+        if (!rowCut)
+            return;
+        if (auto* line = std::get_if<Line>(&primitive))
+            if (line->y1 == line->y2 && line->y1 >= row.staffTop - 0.5f && line->y1 <= row.staffBottom + 0.5f)
+                line->x2 = std::min(line->x2, row.bars.back().endX);
+    };
+    const auto beyondRow = [&](const Primitive& primitive)
+    { return rowCut && primitiveInkBounds(primitive).x - edgeMargin >= rowWidth; };
+
+    // Pass 1: how many primitives start in each bar, and how many reach into it from the bars before.
+    std::vector<std::size_t> startCount(barTotal, 0);
+    std::vector<std::int64_t> crossDiff(barTotal + 1, 0);
+    for (std::size_t i = 0; i < row.primitives.size(); ++i)
+    {
+        if (i % 4096 == 0 && cancelled())
+            return false;
+        trimToRow(row.primitives[i]);
+        if (beyondRow(row.primitives[i]))
+            continue;
+        const auto [lo, hi] = rangeOf(row.primitives[i]);
+        ++startCount[lo];
+        if (hi > lo)
+        {
+            ++crossDiff[lo + 1];
+            --crossDiff[hi + 1];
+        }
+    }
+    std::vector<std::size_t> crossIn(barTotal, 0);
+    {
+        std::int64_t running = 0;
+        for (std::size_t b = 0; b < barTotal; ++b)
+        {
+            running += crossDiff[b];
+            crossIn[b] = static_cast<std::size_t>(running);
+        }
+    }
+
+    // Plan the segments: whole bars, up to the target width and to the primitive limit of a system (the primitives
+    // that reach into a segment from the bars before count against it); the limit of all primitives cuts the row.
+    struct Segment
+    {
+        std::size_t first = 0;
+        std::size_t last = 0;
+        std::size_t count = 0;
+    };
+    std::vector<Segment> segments;
+    const auto leftOf = [&](std::size_t bar) { return bar == 0 ? 0.0f : barX[bar]; };
+    const auto rightOf = [&](std::size_t bar) { return bar + 1 == barTotal ? rowWidth : barX[bar + 1]; };
+    std::size_t total = 0;
+    std::size_t a = 0;
+    while (a < barTotal)
+    {
+        std::size_t b = a;
+        std::size_t count = crossIn[a] + startCount[a];
+        // A segment never holds more than a system may, and all together never more than the global cap, whatever
+        // reaches into the bar from the bars before it. The row ends before a bar that does not fit; the first bar
+        // always does (a bar and the header are within kMaxLayoutSystemPrimitives, see kMaxLayoutBarPrimitives).
+        if (a > 0 && (count > kMaxLayoutSystemPrimitives || total + count > kMaxLayoutPrimitives))
+        {
+            truncated = true;
+            break;
+        }
+        while (b + 1 < barTotal)
+        {
+            const std::size_t next = count + startCount[b + 1];
+            if (static_cast<double>(rightOf(b + 1) - leftOf(a)) > kRowSegmentTargetWidth ||
+                next > kMaxLayoutSystemPrimitives || total + next > kMaxLayoutPrimitives)
+                break;
+            ++b;
+            count = next;
+        }
+        segments.push_back({a, b, count});
+        total += count;
+        a = b + 1;
+        if (segments.size() >= kMaxLayoutSystems && a < barTotal)
+        {
+            truncated = true;
+            break;
+        }
+    }
+    const std::size_t keptBars = a;
+    if (keptBars < barTotal)
+    {
+        row.bars.resize(keptBars);
+        rowWidth = row.bars.back().endX + px(kPageMargin);
+        rowCut = true;
+    }
+
+    std::vector<std::size_t> segmentOf(keptBars, 0);
+    for (std::size_t k = 0; k < segments.size(); ++k)
+        for (std::size_t b = segments[k].first; b <= segments[k].last; ++b)
+            segmentOf[b] = k;
+
+    // Pass 2: the segments, with their bars and primitives (in drawing order).
+    result.systems.resize(segments.size());
+    for (std::size_t k = 0; k < segments.size(); ++k)
+    {
+        SystemLayout& sys = result.systems[k];
+        const float left = leftOf(segments[k].first);
+        const float right = segments[k].last + 1 == keptBars ? rowWidth : barX[segments[k].last + 1];
+        sys.bounds = {left, row.bounds.y, right - left, row.bounds.h};
+        sys.staffTop = row.staffTop;
+        sys.staffBottom = row.staffBottom;
+        sys.bars.assign(std::make_move_iterator(row.bars.begin() + static_cast<std::ptrdiff_t>(segments[k].first)),
+                        std::make_move_iterator(row.bars.begin() + static_cast<std::ptrdiff_t>(segments[k].last) + 1));
+        sys.primitives.reserve(segments[k].count);
+    }
+    for (std::size_t i = 0; i < row.primitives.size(); ++i)
+    {
+        if (i % 4096 == 0 && cancelled())
+            return false;
+        if (rowCut)
+        {
+            trimToRow(row.primitives[i]); // (again: not applied twice, it is idempotent)
+            if (beyondRow(row.primitives[i]))
+                continue;
+        }
+        auto [lo, hi] = rangeOf(row.primitives[i]);
+        if (lo >= keptBars)
+            continue; // reaches only bars that were cut off
+        hi = std::min(hi, keptBars - 1);
+        const std::size_t firstSegment = segmentOf[lo];
+        const std::size_t lastSegment = segmentOf[hi];
+        for (std::size_t k = firstSegment; k < lastSegment; ++k)
+            result.systems[k].primitives.push_back(row.primitives[i]);
+        result.systems[lastSegment].primitives.push_back(std::move(row.primitives[i]));
+    }
+
+    // The big buffer of the row goes now (its elements were moved out or copied; what is left is storage only), and so do
+    // the counting arrays: nothing that is only needed for the cut stays alive past it.
+    std::vector<Primitive>().swap(row.primitives);
+    std::vector<std::size_t>().swap(startCount);
+    std::vector<std::size_t>().swap(crossIn);
+    std::vector<std::int64_t>().swap(crossDiff);
+
+    std::size_t written = 0;
+    for (SystemLayout& sys : result.systems)
+    {
+        sys.primitiveEstimate = sys.primitives.size(); // truthful, duplicates included
+        written += sys.primitives.size();
+    }
+    primitiveCount = written;
+    result.totalWidth = static_cast<double>(rowWidth);
+    result.pageWidth = result.totalWidth;
     return true;
 }
 
@@ -2603,6 +2899,227 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
     }
 }
 
+double Engine::rowTopY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept
+{
+    const auto b = static_cast<std::size_t>(band);
+    if (!ctx.laneBase.empty() && bar < ctx.laneBase.size())
+        return ctx.staffTop - ctx.laneBase[bar][b] - ctx.laneHeight[bar][b];
+    return ctx.yTop + ctx.bands.top[b];
+}
+
+double Engine::rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept
+{
+    const auto b = static_cast<std::size_t>(band);
+    if (!ctx.laneBase.empty() && bar < ctx.laneBase.size())
+        return ctx.staffTop - ctx.laneBase[bar][b];
+    return rowTopY(ctx, band, bar) + ctx.bands.height[b];
+}
+
+bool Engine::planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps) const
+{
+    // The rows above the staff, from the staff outward: Overlay, Vibrato, Harmonic, PalmMute, LetRing, FreeText,
+    // Ending, Tempo, Section. In a page every bar of a system gets the same stack (the rows that any of them uses). In a
+    // row that would push the symbols of every bar outward because of the one bar that uses many rows, so here each bar
+    // stacks only the rows that it uses itself, like a skyline.
+    // An item that spans bars (a run of palm mute, let ring or vibrato, an ending bracket, a text, a section name or a
+    // tempo mark that reaches over a bar line) has to be at one height over its whole span, so the bars that it covers
+    // are LINKED in its row: the row has the same distance from the staff in all of them (the highest that any of them
+    // needs), and what is outside of it is stacked above that.
+    constexpr std::size_t kLanes = kAboveBandCount;
+    const std::size_t n = ctx.count;
+    std::vector<std::array<bool, kLanes>> occupied(n);
+    std::vector<std::array<bool, kLanes>> linked(n); // the row continues from this bar into the next one
+    const auto lane = [](AboveBand b) { return static_cast<std::size_t>(b); };
+    for (std::size_t k = 0; k < n; ++k)
+        for (std::size_t b = 0; b < kLanes; ++b)
+            occupied[k][b] = bars[ctx.first + k].needs[b] > 0.0;
+
+    // The item in `band` that starts in bar k and ends at x `xEnd` covers the bars it reaches into. The items of a row are
+    // given in the order of their bars, so what an earlier item linked at or after bar k is linked already: the walk starts
+    // where the furthest earlier one stopped (a tempo mark that was pushed far right of its bar by the ones before it would
+    // otherwise walk the same bars again and again: quadratic in the bars).
+    std::array<std::size_t, kLanes> walkedTo{};
+    walkSteps = 0;
+    const auto spanTo = [&](AboveBand band, std::size_t k, double xEnd)
+    {
+        std::size_t j = std::max(k, walkedTo[lane(band)]);
+        while (j + 1 < n && ctx.geoms[j + 1].x0 < xEnd - 0.05)
+        {
+            linked[j][lane(band)] = true;
+            occupied[j + 1][lane(band)] = true;
+            ++j;
+            ++walkSteps;
+        }
+        walkedTo[lane(band)] = j;
+    };
+
+    // Section names: the box from the start of the bar to the end of its (fitted) text.
+    for (std::size_t k = 0; k < n; ++k)
+    {
+        if (k % kPollInterval == 0 && cancelled())
+            return false;
+        const BarMeasure& bar = bars[ctx.first + k];
+        if (bar.sectionLetter.empty() && bar.sectionText.empty())
+            continue;
+        const double x = ctx.geoms[k].x0 + 0.1;
+        double limit = ctx.rightEdge;
+        for (std::size_t m = k + 1; m < n; ++m)
+            if (!bars[ctx.first + m].sectionLetter.empty() || !bars[ctx.first + m].sectionText.empty())
+            {
+                limit = ctx.geoms[m].x0;
+                break;
+            }
+        // The same measure as emitSymbolRows.
+        constexpr double kPad = 0.35;
+        const double inner = std::max(0.0, std::max(0.0, limit - x - 0.3) - 2.0 * kPad);
+        const std::string letter =
+            fitText(bar.sectionLetter, std::min(inner, 0.5 * inner) / kBoldWidthFactor, kSectionFontSize, fm);
+        const double letterWidth = textWidth(letter, kSectionFontSize, true);
+        const double gap = (!letter.empty() && !bar.sectionText.empty()) ? 0.5 : 0.0;
+        const std::string text = fitText(bar.sectionText, inner - letterWidth - gap, kSectionFontSize, fm);
+        if (letter.empty() && text.empty())
+            continue;
+        spanTo(AboveBand::Section, k, x + 2.0 * kPad + letterWidth + (text.empty() ? 0.0 : gap) + textWidth(text, kSectionFontSize));
+    }
+
+    // Tempo marks: the note and the value at the position of the change.
+    {
+        constexpr double kNoteScale = 0.45;
+        double nextFree = -1.0e9;
+        for (std::size_t k = 0; k < n; ++k)
+        {
+            if (k % kPollInterval == 0 && cancelled())
+                return false;
+            const BarMeasure& bar = bars[ctx.first + k];
+            for (const TempoMark& mark : bar.tempos)
+            {
+                const std::string value = "= " + std::to_string(mark.bpm);
+                const double noteAdvance = static_cast<double>(smufl::kMetNoteQuarterUpBox.advance) * kNoteScale;
+                const double markWidth = noteAdvance + 0.2 + textWidth(value, kTempoFontSize);
+                double x = std::max(xAtPpq(bar, ctx.geoms[k], mark.ratio * bar.lengthPpq), nextFree);
+                if (x + markWidth > ctx.rightEdge)
+                {
+                    x = ctx.rightEdge - markWidth;
+                    if (x < nextFree || x < ctx.geoms[k].x0)
+                        continue;
+                }
+                nextFree = x + markWidth + 0.4;
+                spanTo(AboveBand::Tempo, k, x + markWidth);
+            }
+        }
+    }
+
+    // Alternate endings: one bracket over the bars that share the ending.
+    for (std::size_t k = 0; k + 1 < n; ++k)
+    {
+        const std::uint32_t mask = bars[ctx.first + k].endingMask;
+        if (mask != 0 && bars[ctx.first + k + 1].endingMask == mask)
+        {
+            linked[k][lane(AboveBand::Ending)] = true;
+            occupied[k + 1][lane(AboveBand::Ending)] = true;
+        }
+    }
+
+    // The text of the beats: from its start to the end of the fitted text.
+    {
+        struct Placed
+        {
+            std::size_t bar;
+            const std::string* text;
+            double x;
+        };
+        std::vector<Placed> placed;
+        for (std::size_t k = 0; k < n; ++k)
+            for (const TextItem& item : bars[ctx.first + k].texts)
+                placed.push_back({k, &item.text, ctx.geoms[k].onsetX[item.onset] - 0.45});
+        for (std::size_t m = 0; m < placed.size(); ++m)
+        {
+            if (m % kPollInterval == 0 && cancelled())
+                return false;
+            const double limit = m + 1 < placed.size() ? placed[m + 1].x - 0.4 : ctx.rightEdge;
+            const std::string fitted = fitText(*placed[m].text, limit - placed[m].x, kFreeTextFontSize, fm);
+            if (!fitted.empty())
+                spanTo(AboveBand::FreeText, placed[m].bar, placed[m].x + textWidth(fitted, kFreeTextFontSize));
+        }
+    }
+
+    // Palm mute, let ring and vibrato: a run that does not end in a bar goes on in the next one.
+    for (std::size_t k = 0; k < n; ++k)
+    {
+        if (k % kPollInterval == 0 && cancelled())
+            return false;
+        for (const BarRun& run : bars[ctx.first + k].runs)
+        {
+            const std::uint32_t flag = 1u << run.kind;
+            const AboveBand band = flag == kFlagPalmMute  ? AboveBand::PalmMute
+                                   : flag == kFlagLetRing ? AboveBand::LetRing
+                                                          : AboveBand::Vibrato;
+            occupied[k][lane(band)] = true;
+            if (!run.piece.endsHere && k + 1 < n)
+            {
+                linked[k][lane(band)] = true;
+                occupied[k + 1][lane(band)] = true;
+            }
+            // The label of a run that starts here ("P.M.", "let ring") is drawn from its first onset to the right: a run
+            // that starts at the last onset of the bar can have it reach over the bar line.
+            const BarGeom& g = ctx.geoms[k];
+            if (run.piece.startsHere && flag != kFlagVibratoSlight && flag != kFlagVibratoWide &&
+                run.piece.firstOnset < g.onsetX.size())
+                spanTo(band, k, g.onsetX[run.piece.firstOnset] - 0.45 + textWidth(flag == kFlagPalmMute ? "P.M." : "let ring", kLabelFontSize));
+        }
+    }
+
+    // The skyline, from the staff outward.
+    if (cancelled())
+        return false;
+    std::vector<double> top(n, 0.0); // distance from the staff to the top of what is stacked so far
+    ctx.laneBase.assign(n, std::array<double, kLanes>{});
+    ctx.laneHeight.assign(n, std::array<double, kLanes>{});
+    for (std::size_t b = kLanes; b-- > 0;)
+    {
+        if (b == lane(AboveBand::Overlay))
+        {
+            // Right above the staff; its items are placed relative to the staff, not to the row.
+            for (std::size_t k = 0; k < n; ++k)
+            {
+                ctx.laneHeight[k][b] = bars[ctx.first + k].needs[b];
+                top[k] = bars[ctx.first + k].needs[b] > 0.0 ? bars[ctx.first + k].needs[b] : 0.0;
+            }
+            continue;
+        }
+        for (std::size_t k = 0; k < n;)
+        {
+            if (!occupied[k][b])
+            {
+                ++k;
+                continue;
+            }
+            std::size_t last = k;
+            while (last + 1 < n && linked[last][b])
+                ++last;
+            double base = 0.0;
+            double height = 0.0;
+            for (std::size_t j = k; j <= last; ++j)
+            {
+                base = std::max(base, top[j]);
+                height = std::max(height, bars[ctx.first + j].needs[b]);
+            }
+            for (std::size_t j = k; j <= last; ++j)
+            {
+                ctx.laneBase[j][b] = base;
+                ctx.laneHeight[j][b] = height;
+                top[j] = base + height;
+            }
+            k = last + 1;
+        }
+    }
+    double highest = 0.0;
+    for (const double t : top)
+        highest = std::max(highest, t);
+    heightAbove = highest;
+    return true;
+}
+
 /**
  * The rows with the symbols of the score: section names, tempo marks, alternate endings and the text of
  * the beats. They are emitted BEFORE the decorations of the notes, so that the budget of decorations of a bar
@@ -2612,8 +3129,8 @@ void Engine::emitSymbolRows(SysCtx& ctx)
 {
     SystemLayout& sys = *ctx.sys;
     const auto band = [&](AboveBand b) { return static_cast<std::size_t>(b); };
-    const auto rowTop = [&](AboveBand b) { return ctx.yTop + ctx.bands.top[band(b)]; };
-    const auto rowBottom = [&](AboveBand b) { return rowTop(b) + ctx.bands.height[band(b)]; };
+    const auto rowTop = [&](AboveBand b, std::size_t bar) { return rowTopY(ctx, b, bar); };
+    const auto rowBottom = [&](AboveBand b, std::size_t bar) { return rowBottomY(ctx, b, bar); };
 
     // ---- Section names: a box with the letter and the text at the start of the bar ----
     if (ctx.bands.height[band(AboveBand::Section)] > 0.0)
@@ -2650,7 +3167,7 @@ void Engine::emitSymbolRows(SysCtx& ctx)
             const double textW = textWidth(text, kSectionFontSize);
             const double total = 2.0 * kPad + letterWidth + (text.empty() ? 0.0 : gap) + textW;
 
-            const double top = rowTop(AboveBand::Section);
+            const double top = rowTop(AboveBand::Section, k);
             Path box = makePath(kLineThickness, false);
             moveTo(box, x, top + 0.15);
             lineTo(box, x + total, top + 0.15);
@@ -2692,7 +3209,7 @@ void Engine::emitSymbolRows(SysCtx& ctx)
                 if (!takeDecoration(ctx, k, 2))
                     continue;
                 nextFree = x + markWidth + 0.4;
-                const double baseline = rowBottom(AboveBand::Tempo) - 0.4;
+                const double baseline = rowBottom(AboveBand::Tempo, k) - 0.4;
                 addGlyph(sys, smufl::kMetNoteQuarterUp, x, baseline, 4.0 * kNoteScale);
                 addText(sys, value, x + noteAdvance + 0.2, baseline + 0.4, kTempoFontSize, TextRole::TempoValue,
                         TextAlign::Left);
@@ -2721,7 +3238,7 @@ void Engine::emitSymbolRows(SysCtx& ctx)
             {
                 const double xl = ctx.geoms[k].x0 + 0.15;
                 const double xr = ctx.geoms[e].x1 - 0.15;
-                const double top = rowTop(AboveBand::Ending);
+                const double top = rowTop(AboveBand::Ending, k);
                 const double yLine = top + 0.35;
                 const double yHook = top + 1.35;
                 Path bracket = makePath(kLineThickness, false);
@@ -2768,7 +3285,7 @@ void Engine::emitSymbolRows(SysCtx& ctx)
             const std::string fitted = fitText(*placed[n].text, limit - placed[n].x, kFreeTextFontSize, fm);
             if (fitted.empty() || !takeDecoration(ctx, placed[n].bar, 1))
                 continue;
-            addText(sys, fitted, placed[n].x, rowBottom(AboveBand::FreeText) - 0.3, kFreeTextFontSize, TextRole::FreeText,
+            addText(sys, fitted, placed[n].x, rowBottom(AboveBand::FreeText, placed[n].bar) - 0.3, kFreeTextFontSize, TextRole::FreeText,
                     TextAlign::Left);
         }
     }
@@ -2780,7 +3297,7 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
 {
     SystemLayout& sys = *ctx.sys;
     const auto band = [&](AboveBand b) { return static_cast<std::size_t>(b); };
-    const auto rowBottom = [&](AboveBand b) { return ctx.yTop + ctx.bands.top[band(b)] + ctx.bands.height[band(b)]; };
+    const auto rowBottom = [&](AboveBand b, std::size_t bar) { return rowBottomY(ctx, b, bar); };
 
     // ---- Harmonic labels ----
     if (ctx.bands.height[band(AboveBand::Harmonic)] > 0.0)
@@ -2795,7 +3312,7 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
                 const char* label = harmonicLabel(static_cast<HarmonicType>(bar.onsets[o].harmonic));
                 if (!takeDecoration(ctx, k, 1))
                     continue;
-                addText(sys, label, ctx.geoms[k].onsetX[o], rowBottom(AboveBand::Harmonic) - 0.25, kLabelFontSize,
+                addText(sys, label, ctx.geoms[k].onsetX[o], rowBottom(AboveBand::Harmonic, k) - 0.25, kLabelFontSize,
                         TextRole::TechniqueLabel, TextAlign::Centre);
             }
         }
@@ -2824,7 +3341,7 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
             if (flag == kFlagPalmMute || flag == kFlagLetRing)
             {
                 const AboveBand which = flag == kFlagPalmMute ? AboveBand::PalmMute : AboveBand::LetRing;
-                const double baseline = rowBottom(which) - 0.25;
+                const double baseline = rowBottom(which, k) - 0.25;
                 double lineStart = xs;
                 if (piece.startsHere)
                 {
@@ -2851,7 +3368,7 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
                 const double count = std::ceil((xe - xs) / step);
                 const auto repeat = static_cast<std::uint16_t>(clampd(count, 1.0, 4096.0));
                 addGlyph(sys, wide ? smufl::kGuitarWideVibratoStroke : smufl::kGuitarVibratoStroke,
-                         xs - static_cast<double>(box.swX), rowBottom(AboveBand::Vibrato) - 0.2, 4.0, repeat, step);
+                         xs - static_cast<double>(box.swX), rowBottom(AboveBand::Vibrato, k) - 0.2, 4.0, repeat, step);
             }
         }
     }

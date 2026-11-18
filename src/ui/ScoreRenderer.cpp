@@ -3,6 +3,8 @@
 
 #include "ui/ScoreRenderer.h"
 
+#include "core/layout/PrimitiveBounds.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -24,63 +26,11 @@ constexpr int kMaxImageDimension = 16384;
 /** Bounds of an image in pixels: bigger ones are not drawn (a system image of a sane page is far below). */
 constexpr std::int64_t kMaxImageBytes = 48LL * 1024 * 1024;
 
-/** Where a primitive can put ink, generously (text width is estimated as size x characters). */
+/** Where a primitive can put ink (core::primitiveInkBounds: the layout of a row shares the function). */
 juce::Rectangle<float> inkBounds(const core::Primitive& primitive)
 {
-    if (const auto* line = std::get_if<core::Line>(&primitive))
-    {
-        const float half = line->thickness * 0.5f + 1.0f;
-        return {std::min(line->x1, line->x2) - half, std::min(line->y1, line->y2) - half,
-                std::abs(line->x2 - line->x1) + 2.0f * half, std::abs(line->y2 - line->y1) + 2.0f * half};
-    }
-    if (const auto* rect = std::get_if<core::Rect>(&primitive))
-        return {rect->rect.x - 1.0f, rect->rect.y - 1.0f, rect->rect.w + 2.0f, rect->rect.h + 2.0f};
-    if (const auto* ellipse = std::get_if<core::Ellipse>(&primitive))
-    {
-        const float pad = ellipse->thickness * 0.5f + 1.0f;
-        return {ellipse->rect.x - pad, ellipse->rect.y - pad, ellipse->rect.w + 2.0f * pad, ellipse->rect.h + 2.0f * pad};
-    }
-    if (const auto* glyph = std::get_if<core::Glyph>(&primitive))
-        return {glyph->x - glyph->size, glyph->y - glyph->size * 1.5f,
-                glyph->size * 3.0f + glyph->step * static_cast<float>(glyph->repeat), glyph->size * 3.0f};
-    if (const auto* path = std::get_if<core::Path>(&primitive))
-    {
-        // The control points enclose the curve: a conservative box.
-        float minX = 1.0e30f;
-        float minY = 1.0e30f;
-        float maxX = -1.0e30f;
-        float maxY = -1.0e30f;
-        const auto grow = [&](float x, float y)
-        {
-            minX = std::min(minX, x);
-            maxX = std::max(maxX, x);
-            minY = std::min(minY, y);
-            maxY = std::max(maxY, y);
-        };
-        for (const auto& s : path->segments)
-        {
-            if (s.kind == core::PathSegmentKind::Close)
-                continue;
-            grow(s.x1, s.y1);
-            if (s.kind == core::PathSegmentKind::QuadTo || s.kind == core::PathSegmentKind::CubicTo)
-                grow(s.x2, s.y2);
-            if (s.kind == core::PathSegmentKind::CubicTo)
-                grow(s.x3, s.y3);
-        }
-        if (minX > maxX)
-            return {};
-        const float pad = path->thickness * 0.5f + 1.0f;
-        return {minX - pad, minY - pad, maxX - minX + 2.0f * pad, maxY - minY + 2.0f * pad};
-    }
-
-    const auto& text = std::get<core::Text>(primitive);
-    const float width = text.size * static_cast<float>(text.utf8.size() + 1);
-    float left = text.x;
-    if (text.align == core::TextAlign::Centre)
-        left -= width * 0.5f;
-    else if (text.align == core::TextAlign::Right)
-        left -= width;
-    return {left, text.y - text.size * 1.5f, width, text.size * 2.5f};
+    const auto box = core::primitiveInkBounds(primitive);
+    return {box.x, box.y, box.w, box.h};
 }
 
 /** The juce::Path of a primitive path. */
@@ -370,7 +320,7 @@ ScoreRenderer::ScoreRenderer(const ScoreFonts& fontsToUse, ScorePalette paletteT
 }
 
 ScoreRenderer::SystemImage ScoreRenderer::renderSystem(const core::LayoutResult& layout, std::size_t index,
-                                                        float scale) const
+                                                        float scale, float maxWidth) const
 {
     SystemImage out;
     if (index >= layout.systems.size() || !std::isfinite(scale) || !(scale > 0.0f))
@@ -379,9 +329,13 @@ ScoreRenderer::SystemImage ScoreRenderer::renderSystem(const core::LayoutResult&
     const auto& system = layout.systems[index];
     scale = std::min(scale, kMaxScale);
 
+    // The image covers the bounds of the system: the whole width of the page for a system of a page, the x range of
+    // the segment for a segment of a row. `maxWidth` (> 0) draws only the left part of it (the pinned header).
     // Wider or bigger than an image may be: render at a lower resolution instead of not at all (the
     // caller draws the image stretched to its logical size, so it stays correct, just softer).
-    const double pageWidth = layout.pageWidth;
+    double pageWidth = static_cast<double>(system.bounds.w);
+    if (maxWidth > 0.0f)
+        pageWidth = std::min(pageWidth, static_cast<double>(maxWidth));
     const double pageHeight = static_cast<double>(system.bounds.h) + 2.0;
     if (!(pageWidth > 0.0) || !(pageHeight > 0.0))
         return out;
@@ -400,7 +354,9 @@ ScoreRenderer::SystemImage ScoreRenderer::renderSystem(const core::LayoutResult&
 
     const int firstRow = static_cast<int>(std::floor(system.bounds.y * scale));
     const int lastRow = static_cast<int>(std::ceil(system.bounds.bottom() * scale));
-    const int width = static_cast<int>(std::ceil(static_cast<float>(pageWidth) * scale));
+    const int firstColumn = static_cast<int>(std::floor(system.bounds.x * scale));
+    const int lastColumn = static_cast<int>(std::ceil((system.bounds.x + static_cast<float>(pageWidth)) * scale));
+    const int width = lastColumn - firstColumn;
     const int height = lastRow - firstRow;
     if (width <= 0 || height <= 0 || width > kMaxImageDimension || height > kMaxImageDimension ||
         static_cast<std::int64_t>(width) * height * 4 > kMaxImageBytes)
@@ -408,12 +364,16 @@ ScoreRenderer::SystemImage ScoreRenderer::renderSystem(const core::LayoutResult&
 
     out.image = juce::Image(juce::Image::RGB, width, height, false);
     out.firstRow = firstRow;
+    out.firstColumn = firstColumn;
     out.scale = scale;
 
     juce::Graphics g(out.image);
     g.fillAll(colours.paper);
-    // Page coordinates -> image pixels: shift up by the first row, then scale.
-    g.addTransform(juce::AffineTransform::translation(0.0f, -static_cast<float>(firstRow) / scale).scaled(scale));
+    // Page coordinates -> image pixels: shift up and left by the first row and column, then scale. The shift is a
+    // whole number of device pixels, so adjacent segments of a row rasterise the primitives they share identically.
+    g.addTransform(juce::AffineTransform::translation(-static_cast<float>(firstColumn) / scale,
+                                                      -static_cast<float>(firstRow) / scale)
+                       .scaled(scale));
     drawPrimitives(g, system, scale);
     return out;
 }

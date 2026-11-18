@@ -25,6 +25,15 @@ inline constexpr std::size_t kMaxLayoutPrimitives = 1500000;
  * (a printed score has well under 200). A system that would start below it is dropped and `truncated` is set.
  */
 inline constexpr double kMaxLayoutPageHeight = 1000000.0;
+/** The same limit for the width of a horizontal row (output units); the bars that would end beyond it are dropped. */
+inline constexpr double kMaxLayoutRowWidth = 1000000.0;
+/**
+ * A horizontal row is cut into segments (SystemLayout entries side by side), the unit of the image cache of the UI.
+ * A segment is closed before the bar that would make it wider than this (output units, at the zoom of the layout);
+ * a bar is never split, so one that is wider is a segment of its own. 2000 keeps the image of a segment within
+ * the largest image of the renderer (16384 px) at a display scale of 8.
+ */
+inline constexpr double kRowSegmentTargetWidth = 2000.0;
 /** Distinct onsets drawn in one bar; later ones are dropped (and `truncated` is set). */
 inline constexpr std::size_t kMaxLayoutOnsetsPerBar = 1024;
 /**
@@ -69,6 +78,9 @@ static_assert(kMaxLayoutBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutS
  *
  * Every master bar appears exactly once, in score order (repeats are NOT expanded; the cursor
  * mapping uses masterBarIndex).
+ *
+ * LayoutMode::Horizontal lays the bars out as ONE row at their natural width (no wrapping, no justification) and then
+ * cuts that row into segments of about kRowSegmentTargetWidth (SystemLayout entries side by side, see LayoutResult).
  *
  * Returns std::nullopt only when `cancel` was triggered or memory ran out. A score the engine cannot
  * draw (bad track index, no bars, drums) gives a result whose `status` is not Ok and that has no

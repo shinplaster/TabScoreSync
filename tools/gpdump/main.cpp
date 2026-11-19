@@ -11,6 +11,7 @@
 // mangle non-ASCII file names). This platform guard lives in tools/ only; the core stays portable.
 
 #include "core/gpif/ScoreLoader.h"
+#include "core/notation/StaffPosition.h"
 
 #include <cstdint>
 #include <iostream>
@@ -344,6 +345,8 @@ void dumpBar(std::ostream& out, const Track& track, const Bar& bar)
                     out << "  [art " << note.articulation << " midi " << note.midiPitch;
                 else
                     out << "  [s" << note.string << " f" << note.fret << " midi " << note.midiPitch;
+                if (note.writtenPitch)
+                    out << " w=" << spelledPitchName(*note.writtenPitch);
                 const auto fx = effectsText(note);
                 if (!fx.empty())
                     out << " {" << fx << "}";
@@ -376,6 +379,8 @@ void dump(std::ostream& out, const ScoreModel& score)
             for (std::size_t i = 0; i < track.tuningMidi.size(); ++i)
                 out << (i ? " " : "") << track.tuningMidi[i];
         }
+        if (track.transposeChromatic != 0 || track.transposeOctave != 0)
+            out << " transpose=" << track.transposeChromatic << "/" << track.transposeOctave;
         if (track.instrument == InstrumentKind::Drums)
             out << " articulations=" << track.articulationMidi.size();
         out << "\n";

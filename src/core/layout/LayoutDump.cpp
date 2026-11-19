@@ -102,7 +102,12 @@ std::string dumpLayout(const LayoutResult& layout)
     out += "layout status=" + std::string(statusName(layout.status)) + " track=" + std::to_string(layout.trackIndex) +
            " strings=" + std::to_string(layout.stringCount) + " zoom=" + num(layout.zoom) +
            " width=" + num(layout.pageWidth) + " height=" + num(layout.totalHeight) +
-           " truncated=" + (layout.truncated ? "1" : "0") + " systems=" + std::to_string(layout.systems.size()) + "\n";
+           " truncated=" + (layout.truncated ? "1" : "0") + " systems=" + std::to_string(layout.systems.size());
+    // Only the standard notation says so: the dump of a tab layout stays what it was.
+    if (!layout.systems.empty() && !layout.systems.front().staves.empty() &&
+        layout.systems.front().staves.front().kind == StaffKind::Standard)
+        out += " notation=standard";
+    out += "\n";
 
     for (std::size_t s = 0; s < layout.systems.size(); ++s)
     {

@@ -20,9 +20,11 @@ constexpr int kMaxOddEighthMeter = 63; // larger numerators use the plain period
 
 StemKind stemKindOf(const Rational& noteValue) noexcept
 {
-    if (noteValue >= Rational(1, 1))
+    static const Rational kWhole(1, 1);
+    static const Rational kHalf(1, 2);
+    if (noteValue >= kWhole)
         return StemKind::None;
-    if (noteValue >= Rational(1, 2))
+    if (noteValue >= kHalf)
         return StemKind::Short;
     return StemKind::Full;
 }
@@ -30,13 +32,13 @@ StemKind stemKindOf(const Rational& noteValue) noexcept
 int beamLevelOf(const Rational& noteValue) noexcept
 {
     // quarter and longer: 0; [1/8, 1/4): 1; [1/16, 1/8): 2; ...
-    Rational threshold(1, 4);
+    // (thresholds 1/4, 1/8 ... made once: a Rational division normalizes with a gcd)
+    static const Rational kThresholds[] = {Rational(1, 4), Rational(1, 8), Rational(1, 16), Rational(1, 32), Rational(1, 64)};
+    static_assert(sizeof(kThresholds) / sizeof(kThresholds[0]) == static_cast<std::size_t>(kMaxBeamLevel),
+                  "one threshold for every beam level");
     int level = 0;
-    while (noteValue < threshold && level < kMaxBeamLevel)
-    {
+    while (level < kMaxBeamLevel && noteValue < kThresholds[level])
         ++level;
-        threshold = threshold / Rational(2, 1);
-    }
     return level;
 }
 

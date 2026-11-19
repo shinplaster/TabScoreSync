@@ -21,6 +21,18 @@ enum class LayoutMode : std::uint8_t
 };
 
 /**
+ * Which notation a track is drawn in. Phase 4b adds Standard (a five-line staff); 4c adds the combination of both.
+ * Standard needs a pitched track with a tuning (guitar, bass); the engine draws other tracks (drums) as before.
+ */
+enum class NotationMode : std::uint8_t
+{
+    /** The tab staff (the notation of Phases 3 and 4a). */
+    Tab,
+    /** A five-line staff with clef, key signature, accidentals and rhythm notation. */
+    Standard
+};
+
+/**
  * Inputs of the layout besides the score.
  *
  * UNITS. A layout unit is one logical pixel at zoom 1.0. The engine scales every distance by `zoom`,
@@ -39,6 +51,8 @@ struct LayoutSettings
     /** Distance between two adjacent tab lines at zoom 1.0, in layout units. */
     double staffSpacing = kDefaultStaffSpacing;
     LayoutMode mode = LayoutMode::Page;
+    /** Part of the cache key like every other field (the whole struct is compared). */
+    NotationMode notation = NotationMode::Tab;
 
     static constexpr double kDefaultStaffSpacing = 11.0;
     static constexpr double kMinStaffSpacing = 4.0;

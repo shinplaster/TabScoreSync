@@ -202,6 +202,23 @@ struct BarLayout
     float endX = 0.0f;
 };
 
+/** What a staff of a system shows. */
+enum class StaffKind : std::uint8_t
+{
+    Tab,
+    Standard
+};
+
+/** One staff of a system: its lines run from `top` (the highest line) to `bottom` (the lowest), in page units. */
+struct StaffExtent
+{
+    StaffKind kind = StaffKind::Tab;
+    float top = 0.0f;
+    float bottom = 0.0f;
+
+    bool operator==(const StaffExtent& other) const noexcept = default;
+};
+
 struct SystemLayout
 {
     /**
@@ -214,9 +231,14 @@ struct SystemLayout
      * A segment starts and ends at a bar line; the primitives that reach over its edge are in both segments.
      */
     RectF bounds;
-    /** y of the first (top, highest-pitched string) and last tab line. */
+    /**
+     * y of the first (top) and last line of the staves of the system: the union of `staves`, what the cursor, the highlight
+     * and the hit test use. In the tab it is the first (highest-pitched string) and last tab line.
+     */
     float staffTop = 0.0f;
     float staffBottom = 0.0f;
+    /** The staves of the system from top to bottom (one in the notation modes of Phase 4b; 4c puts two on top of each other). */
+    std::vector<StaffExtent> staves;
     std::vector<BarLayout> bars;
     std::vector<Primitive> primitives;
     /**

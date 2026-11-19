@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -42,6 +43,12 @@ constexpr int kMaxTuplet = 99;
 constexpr int kMaxRepeatCount = 999;
 constexpr int kMaxArticulations = 4096;
 constexpr double kMaxBpm = 10000.0;
+// Written pitches (standard notation). GPIF octaves count one higher than the scientific ones used by the model;
+// MIDI 0..127 spans GPIF octaves 0..10, and a transposed staff can reach a little beyond that.
+constexpr int kMinGpifOctave = -1;
+constexpr int kMaxGpifOctave = 11;
+constexpr int kMaxTransposeChromatic = 48;
+constexpr int kMaxTransposeOctave = 4;
 
 // ---------------------------------------------------------------------------------------------
 // Text helpers
@@ -216,6 +223,7 @@ struct NoteDef
     int articulation = 0;
     TieState tie = TieState::None;
     NoteEffects effects;
+    std::optional<SpelledPitch> written; // TransposedPitch, already validated
 };
 
 struct BeatDef
@@ -255,6 +263,8 @@ struct TrackDef
     InstrumentKind kind = InstrumentKind::Other;
     std::vector<int> articulationMidi;
     std::vector<StaffDef> staves;
+    int transposeChromatic = 0;
+    int transposeOctave = 0;
 };
 
 struct TempoDef
@@ -316,6 +326,35 @@ std::optional<Clef> clefFromName(const std::string& name)
         return Clef::C4;
     if (name == "Neutral")
         return Clef::Neutral;
+    return std::nullopt;
+}
+
+/**
+ * Alteration of a GPIF Accidental element. "" (no accidental) is 0. The spellings other than the empty string and
+ * "#" are expected but not verified against Guitar Pro; anything else is rejected (nullopt).
+ */
+std::optional<int> alterFromAccidentalText(const std::string& text)
+{
+    const std::string lower = lowerAscii(text);
+    if (lower.empty() || lower == "n" || lower == "natural")
+        return 0;
+    if (text == "#" || lower == "sharp" || text == "\xE2\x99\xAF")
+        return 1;
+    if (text == "b" || lower == "flat" || text == "\xE2\x99\xAD")
+        return -1;
+    if (lower == "x" || text == "##" || lower == "doublesharp")
+        return 2;
+    if (text == "bb" || lower == "doubleflat")
+        return -2;
+    return std::nullopt;
+}
+
+std::optional<KeySpelling> keySpellingFromName(const std::string& name)
+{
+    if (name == "Sharps")
+        return KeySpelling::Sharps;
+    if (name == "Flats")
+        return KeySpelling::Flats;
     return std::nullopt;
 }
 
@@ -736,6 +775,40 @@ private:
         }
     }
 
+    /**
+     * The <Pitch> of a TransposedPitch property: <Step>C..B</Step><Accidental>..</Accidental><Octave>n</Octave>.
+     * An unusable pitch is dropped with a warning (the note then gets a spelling derived from its MIDI number).
+     */
+    std::optional<SpelledPitch> readWrittenPitch(const juce::XmlElement* pitch, int noteId)
+    {
+        if (pitch == nullptr || pitch->getTagName() != "Pitch")
+        {
+            diag.warn([&] { return "Note " + std::to_string(noteId) + ": TransposedPitch without a Pitch; ignored"; });
+            return std::nullopt;
+        }
+        const std::string stepText = childText(*pitch, "Step");
+        const auto alter = alterFromAccidentalText(childText(*pitch, "Accidental"));
+        const auto octave = parseInt(childText(*pitch, "Octave"));
+        const auto letter = stepText.size() == 1 ? lowerAscii(stepText)[0] : '\0';
+        if (letter < 'a' || letter > 'g' || !alter || !octave || *octave < kMinGpifOctave || *octave > kMaxGpifOctave)
+        {
+            diag.warn(
+                [&]
+                {
+                    return "Note " + std::to_string(noteId) + ": unusable TransposedPitch '" +
+                           previewForMessage(stepText, 8) + previewForMessage(childText(*pitch, "Accidental"), 8) +
+                           previewForMessage(childText(*pitch, "Octave"), 8) + "' ignored";
+                });
+            return std::nullopt;
+        }
+        static constexpr int kStepOfLetter[7] = {5, 6, 0, 1, 2, 3, 4}; // a b c d e f g -> 0 = C
+        SpelledPitch out;
+        out.step = kStepOfLetter[letter - 'a'];
+        out.alter = *alter;
+        out.octave = *octave - 1;
+        return out;
+    }
+
     void readNoteProperties(const juce::XmlElement& props, NoteDef& def)
     {
         double bendOriginValue = 0.0;
@@ -815,10 +888,11 @@ private:
                 if (!matched)
                     diag.unknown("harmonic type", value);
             }
-            else if (name == "ConcertPitch" || name == "TransposedPitch" || name == "Tapped" ||
-                     name == "LeftHandTapped")
+            else if (name == "TransposedPitch")
+                def.written = readWrittenPitch(valueElement, def.id);
+            else if (name == "ConcertPitch" || name == "Tapped" || name == "LeftHandTapped")
             {
-                // Known, not needed.
+                // Known, not needed (ConcertPitch is the sounding pitch, which the Midi property carries).
             }
             else
                 diag.unknown("note property", name);
@@ -1180,6 +1254,26 @@ private:
             }
         }
 
+        if (const auto* transpose = e.getChildByName("Transpose"))
+        {
+            const int chromatic = parseInt(childText(*transpose, "Chromatic")).value_or(0);
+            const int octave = parseInt(childText(*transpose, "Octave")).value_or(0);
+            // (explicit comparisons: std::abs(INT_MIN) is undefined)
+            if (chromatic >= -kMaxTransposeChromatic && chromatic <= kMaxTransposeChromatic && octave >= -kMaxTransposeOctave &&
+                octave <= kMaxTransposeOctave)
+            {
+                def.transposeChromatic = chromatic;
+                def.transposeOctave = octave;
+            }
+            else
+                diag.warn(
+                    [&]
+                    {
+                        return "Track '" + previewForMessage(def.name) + "': transposition " +
+                               std::to_string(chromatic) + "/" + std::to_string(octave) + " out of range; ignored";
+                    });
+        }
+
         if (const auto* staves = e.getChildByName("Staves"))
         {
             for (const auto* staff : staves->getChildWithTagNameIterator("Staff"))
@@ -1375,6 +1469,11 @@ private:
                 const int count = parseInt(childText(*child, "AccidentalCount")).value_or(0);
                 mb.keySig.accidentalCount = std::clamp(count, -7, 7);
                 mb.keySig.minor = childText(*child, "Mode") == "Minor";
+                const std::string transposeAs = childText(*child, "TransposeAs");
+                if (const auto spelling = keySpellingFromName(transposeAs))
+                    mb.keySig.transposeAs = *spelling;
+                else if (!transposeAs.empty())
+                    diag.unknown("key spelling", transposeAs);
             }
             else if (tag == "Bars")
                 ids = intList(child, GpifParser::kMaxTracks * GpifParser::kMaxStavesPerTrack, true, nullptr);
@@ -1499,6 +1598,8 @@ private:
             track.shortName = def.shortName;
             track.instrument = def.kind;
             track.articulationMidi = def.articulationMidi;
+            track.transposeChromatic = def.transposeChromatic;
+            track.transposeOctave = def.transposeOctave;
             track.staves.resize(def.staves.size());
             if (def.kind != InstrumentKind::Drums)
             {
@@ -1691,6 +1792,7 @@ private:
             return true;
         }
 
+        out.writtenPitch = def.written;
         const bool hasMidi = def.midi && *def.midi >= 0 && *def.midi <= 127;
         const int stringCount = static_cast<int>(staff.tuningLowestFirst.size());
         if (def.gpifString && def.fret && stringCount > 0)

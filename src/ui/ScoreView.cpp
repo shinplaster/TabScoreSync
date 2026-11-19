@@ -238,11 +238,13 @@ void ScoreView::setLayout(std::shared_ptr<const core::LayoutResult> next)
         {
             if (row)
             {
-                const double left = static_cast<double>(placement->barRect.x) -
-                                    (headerPinned ? core::effectivePinnedHeaderWidth(static_cast<double>(layout->pinnedHeaderWidth),
-                                                                                     static_cast<double>(viewport->getViewWidth()))
-                                                  : 0.0) -
-                                    core::kRowScrollLeftPadding;
+                const double strip = headerPinned
+                                         ? core::effectivePinnedHeaderWidth(static_cast<double>(layout->pinnedHeaderWidth),
+                                                                            static_cast<double>(viewport->getViewWidth()))
+                                         : 0.0;
+                // (The first bar lands at 0 whole, with the key signature that the narrower strip does not show.)
+                const double left = core::snapRowScrollX(static_cast<double>(placement->barRect.x) - strip - core::kRowScrollLeftPadding,
+                                                         static_cast<double>(layout->headerWidth), strip);
                 newX = left > 0.0 ? snapScroll(std::floor(left)) : 0;
             }
             else
@@ -366,6 +368,7 @@ void ScoreView::update(const std::optional<core::CursorPlacement>& cursorPlace, 
         geometry.cursorX = static_cast<double>(cursorPlace->x);
         geometry.pinnedHeaderWidth =
             headerPinned ? core::effectivePinnedHeaderWidth(static_cast<double>(layout->pinnedHeaderWidth), geometry.viewWidth) : 0.0;
+        geometry.headerWidth = static_cast<double>(layout->headerWidth);
         if (scrollMode == core::AutoScrollMode::Smooth)
         {
             // Smooth: follow the scroll anchor (continuous, linear in time) rather than the drawn cursor, so the row moves

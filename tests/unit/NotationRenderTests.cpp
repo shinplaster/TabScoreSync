@@ -10,7 +10,6 @@
 #include "core/layout/FontMetrics.h"
 #include "core/layout/LayoutDump.h"
 #include "core/layout/LayoutEngine.h"
-#include "core/layout/PinnedHeader.h"
 #include "core/layout/SmuflMetrics.h"
 
 #include <catch2/catch_approx.hpp>
@@ -3798,7 +3797,7 @@ TEST_CASE("Staff lines: 0.08 of a space, never thinner than one pixel", "[layout
 }
 
 // ---------------------------------------------------------------------------------------------
-// Review round 1 of the Phase 4c fixes: rests on 4 / 5 / 7 strings, dotted rests, "sl." omission, many pinned strips
+// Review round 1 of the Phase 4c fixes: rests on 4 / 5 / 7 strings, dotted rests, "sl." omission
 // ---------------------------------------------------------------------------------------------
 
 TEST_CASE("Rests: the whole and the half rest are on lines whatever the number of strings, dots in the space next to them",
@@ -3885,71 +3884,4 @@ TEST_CASE("Slides: \"sl.\" over a shift slide is left out only where an arc is a
     longBar.timeSig = TimeSignature{1, 1};
     const auto manyLayout = mustLayout(oneBar({many}, longBar), settingsFor(4000.0));
     CHECK(textsOf(manyLayout, TextRole::TechniqueLabel).size() == 32);
-}
-
-TEST_CASE("Pinned header: more than 64 distinct headers keep 64 strips, a truncated row stays consistent", "[layout][pinned]")
-{
-    const auto checkStrips = [](const LayoutResult& row)
-    {
-        CHECK(row.pinnedHeaders.size() <= 64);
-        REQUIRE_FALSE(row.pinnedHeaders.empty());
-        for (const auto& strip : row.pinnedHeaders)
-            CHECK(strip.bounds.w == Approx(row.pinnedHeaderWidth));
-        CHECK(row.pinnedHeaderWidth >= row.headerWidth);
-        for (const auto& start : row.pinnedHeaderStarts)
-        {
-            CHECK(start.header < row.pinnedHeaders.size());
-            CHECK(start.x < row.totalWidth);
-        }
-        for (const double x : {-1.0, 0.0, 100.0, row.totalWidth * 0.5, row.totalWidth, 1.0e9})
-        {
-            const auto index = pinnedHeaderIndexAt(row, x);
-            REQUIRE(index.has_value());
-            CHECK(*index < row.pinnedHeaders.size());
-        }
-    };
-
-    // 15 keys x 6 time signatures = 90 different headers of the five-line staff, one per bar.
-    std::vector<std::vector<Voice>> bars;
-    std::vector<MasterBar> masters;
-    const int denominators[] = {2, 4, 8, 16, 32, 64};
-    for (int key = -7; key <= 7; ++key)
-        for (const int den : denominators)
-        {
-            Voice voice;
-            voice.beats.push_back(makeBeat(Rational(0, 1), 4, {makeNote(3, 2)}));
-            bars.push_back({voice});
-            MasterBar master;
-            master.keySig.accidentalCount = key;
-            master.timeSig = TimeSignature{1, den};
-            masters.push_back(master);
-        }
-    LayoutSettings settings = settingsFor(900.0);
-    settings.mode = LayoutMode::Horizontal;
-    settings.notation = NotationMode::Standard;
-    const auto many = mustLayout(buildScore(bars, masters), settings);
-    CHECK(many.pinnedHeaders.size() == 64);
-    checkStrips(many);
-    // A bar past the 64th header has the last strip that was made (no crash, a valid index).
-    const auto last = pinnedHeaderIndexForBar(many, 89);
-    REQUIRE(last.has_value());
-    CHECK(*last < 64);
-
-    // A row that is cut by the width limit: the strips cover the bars that are there.
-    std::vector<std::vector<Voice>> longBars;
-    std::vector<MasterBar> longMasters;
-    for (int b = 0; b < 1200; ++b)
-    {
-        longBars.push_back({eighthsVoice()});
-        MasterBar master;
-        master.timeSig = TimeSignature{4 + b % 3, 4};
-        longMasters.push_back(master);
-    }
-    LayoutSettings wide = settingsFor(900.0);
-    wide.mode = LayoutMode::Horizontal;
-    wide.zoom = 8.0;
-    const auto cut = mustLayout(buildScore(longBars, longMasters), wide);
-    CHECK(cut.truncated);
-    CHECK(cut.pinnedHeaders.size() <= 3);
-    checkStrips(cut);
 }

@@ -45,6 +45,7 @@ constexpr double kSystemGap = 1.5;
 // ---- Rows above the staff (heights; a system only gets the rows it uses) ----
 constexpr double kRowSection = 1.9;
 constexpr double kRowTempo = 1.7;
+constexpr double kRowCapo = 1.6; // "Capo 2": one line of text under the tempo marks
 constexpr double kRowEnding = 1.8;
 constexpr double kRowText = 1.3;
 constexpr double kRowRun = 1.3;
@@ -121,6 +122,9 @@ constexpr double kRepeatCountFontSize = 1.0;
 constexpr double kLabelFontSize = 0.9;
 constexpr double kFreeTextFontSize = 1.0;
 constexpr double kTempoFontSize = 1.1;
+constexpr double kCapoFontSize = 1.1;       // the same size as the tempo mark that it sits under
+constexpr double kCapoPinnedFontSize = 0.9; // in the pinned header of a row
+constexpr double kCapoBaselineGap = 0.3;    // baseline above the bottom of the Capo row
 constexpr double kSectionFontSize = 1.0;
 constexpr double kEndingFontSize = 0.95;
 constexpr double kKnockoutPadX = 0.18;
@@ -183,8 +187,6 @@ constexpr std::size_t kMaxTempoMarksPerBar = 8;
 constexpr std::size_t kSystemPrimitiveOverhead = kMaxSystemFixedPrimitives;
 constexpr int kMaxTimeSigDisplay = 99;
 constexpr double kMinSignatureStaff = 2.0; // a 1-string staff is 0 high: size the signature as if it were 2 u
-constexpr double kPinnedSignatureGap = 0.4; // pinned header of a row: from the key signature to the time signature
-constexpr std::size_t kMaxPinnedHeaders = 64; // distinct (clef, key, time signature) strips of a row
 constexpr int kMaxFretDisplay = 999;
 constexpr int kPollInterval = 32;
 constexpr int kMaxDots = 3;
@@ -476,6 +478,14 @@ struct SysCtx
     std::vector<StdBarGeometry> stdGeoms; // standard notation: the same, for StandardStaff
 };
 
+/** The "Capo N" label above the first bar: its text and where it starts and how wide it is (u). */
+struct CapoLabel
+{
+    std::string text;
+    double x = 0.0;
+    double width = 0.0;
+};
+
 const char* noteName(int midi) noexcept
 {
     static constexpr const char* kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
@@ -698,6 +708,11 @@ private:
         return both && isBetweenStaves(band);
     }
     void collectTempos(std::size_t barIndex, BarMeasure& out) const;
+    /**
+     * The capo label of a system: written once, above the first bar of the score (the system that starts with bar 0), left-aligned
+     * with the tempo mark at the start of that bar. nullopt for the other systems and for a track without a capo. Needs ctx.geoms.
+     */
+    std::optional<CapoLabel> capoLabel(const SysCtx& ctx) const;
     /** The rows above the staff that the bar uses; `overlayNeed` = how far its ink reaches above the staff (u). */
     void fillBandNeeds(BarMeasure& out, double overlayNeed) const;
     void finishMeasure(std::size_t barIndex);
@@ -1007,6 +1022,19 @@ double Engine::xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) co
         return geom.onsetX[left];
     const double t = clampd((ppq - onsets[left].offsetPpq) / span, 0.0, 1.0);
     return geom.onsetX[left] + (rightX - geom.onsetX[left]) * t;
+}
+
+std::optional<CapoLabel> Engine::capoLabel(const SysCtx& ctx) const
+{
+    if (ctx.first != 0 || ctx.count == 0 || ctx.geoms.empty() || bars.empty() || track == nullptr || track->capo <= 0)
+        return std::nullopt;
+    CapoLabel label;
+    label.text = "Capo " + std::to_string(track->capo);
+    label.width = textWidth(label.text, kCapoFontSize);
+    // Where the tempo mark of the first beat starts, but inside the system.
+    const double x = std::min(xAtPpq(bars[0], ctx.geoms[0], 0.0), ctx.rightEdge - label.width);
+    label.x = std::max(x, ctx.geoms[0].x0);
+    return label;
 }
 
 bool Engine::takeDecoration(SysCtx& ctx, std::size_t barInSystem, std::size_t cost)
@@ -2018,6 +2046,12 @@ std::optional<LayoutResult> Engine::run()
 
         BarMeasure& bar = bars[b];
         measureBar(b, bar);
+        if (b == 0 && track->capo > 0)
+        {
+            // The capo label above the first bar needs a row of its own (below the tempo marks, see AboveBand::Capo).
+            bar.needs[static_cast<std::size_t>(AboveBand::Capo)] = kRowCapo;
+            ++bar.decorCandidates; // (the label takes one of bar 0's decoration slots, see takeDecoration in emitSymbolRows)
+        }
 
         const MasterBar& master = score.masterBars[b];
         bar.showTimeSig = b == 0 || master.timeSig.numerator != score.masterBars[b - 1].timeSig.numerator ||
@@ -2118,7 +2152,6 @@ std::optional<LayoutResult> Engine::run()
     result.systems.reserve(plans.size());
     double y = kTopMargin;
     result.headerWidth = px(firstStart);
-    result.pinnedHeaderWidth = result.headerWidth; // (a row widens it in emitSystem)
     if (horizontal)
     {
         if (!emitSystem(result, 0, plans[0].count, true, true, y, firstStart, rightEdge, plans[0].estimate))
@@ -2332,8 +2365,9 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
 
     // ---- Staff lines, start line, clef, names ----
     const double lineThickness = std::max(static_cast<double>(smufl::kStaffLineThickness), 1.0 / std::max(unit, 1.0));
-    // What the start of a system is made of (also what the pinned header of a row draws, with the clef and the key signature of
-    // another bar): the staff lines up to `right` (u), the line at the start, the clefs, the bracket of Both and the tuning names.
+    // What the start of a system is made of (also what the pinned header of a row draws, with `keyCount` = 0): the staff lines up
+    // to `right` (u), the line at the start, the clef of the five-line staff and the number of accidentals of its key signature
+    // (`keyCount`), the TAB clef, the bracket of Both and the tuning names.
     const auto emitHeaderPrims = [&](SystemLayout& target, double right, Clef stdClef, int keyCount)
     {
         auto& out = target.primitives;
@@ -2436,87 +2470,6 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             emitSpans(ctx, k);
     emitTechniqueRows(ctx);
 
-    // ---- The pinned header of a row: one strip per distinct (clef, key signature, time signature) ----
-    // A row scrolls under its header, which then shows the clef, the key signature and the time signature of the bar that is
-    // at its right (not those of the first bar). The strips all have the same width (the widest of them), so that the header
-    // does not change its width while the row scrolls. The first strip is the header of the first bar.
-    if (horizontal && isFirst)
-    {
-        struct HeaderKey
-        {
-            Clef clef = Clef::G2;
-            int keyCount = 0;
-            int numerator = 4;
-            int denominator = 4;
-            bool operator==(const HeaderKey&) const noexcept = default;
-        };
-        const bool fiveLine = standard || both;
-        const auto keyOf = [&](std::size_t index)
-        {
-            HeaderKey key;
-            if (fiveLine && bars[index].notation)
-            {
-                key.clef = bars[index].notation->clef;
-                key.keyCount = bars[index].notation->keyCount;
-            }
-            key.numerator = bars[index].timeNum;
-            key.denominator = bars[index].timeDen;
-            return key;
-        };
-        // Where the time signature starts (u): right of the clef and the key signature of the staff that has them (Both: of the
-        // wider of the two staves' clef regions).
-        const auto signatureLeft = [&](const HeaderKey& key)
-        {
-            const double region = standard ? stdHeaderWidth(key.clef, key.keyCount)
-                                           : (both ? std::max(stdHeaderWidth(key.clef, key.keyCount), clefRegion) : clefRegion);
-            return staffLeft + region + kPinnedSignatureGap;
-        };
-        const auto signatureWidth = [&](const HeaderKey& key)
-        { return timeSigWidthOf(key.numerator, key.denominator, timeSigRowHeight()); };
-
-        // The key of every bar once; a bar with the same key as the one before adds nothing to the width.
-        std::vector<HeaderKey> barKeys;
-        barKeys.reserve(count);
-        for (std::size_t i = first; i < first + count; ++i)
-            barKeys.push_back(keyOf(i));
-        double widest = ctx.startX;
-        for (std::size_t k = 0; k < count; ++k)
-            if (k == 0 || !(barKeys[k] == barKeys[k - 1]))
-                widest = std::max(widest, signatureLeft(barKeys[k]) + signatureWidth(barKeys[k]));
-        result.pinnedHeaderWidth = px(widest);
-
-        std::vector<HeaderKey> keys;
-        for (std::size_t i = first; i < first + count; ++i)
-        {
-            const HeaderKey& key = barKeys[i - first];
-            if (!keys.empty() && !result.pinnedHeaderStarts.empty() && keys[result.pinnedHeaderStarts.back().header] == key)
-                continue; // the same as the bar before
-            std::size_t index = keys.size();
-            for (std::size_t h = 0; h < keys.size(); ++h)
-                if (keys[h] == key)
-                    index = h;
-            if (index == keys.size())
-            {
-                if (keys.size() >= kMaxPinnedHeaders)
-                    continue; // (only a crafted score has this many: the bar keeps the header of the one before)
-                keys.push_back(key);
-                SystemLayout strip;
-                strip.bounds = {0.0f, sys.bounds.y, px(widest), sys.bounds.h};
-                strip.staffTop = sys.staffTop;
-                strip.staffBottom = sys.staffBottom;
-                strip.staves = sys.staves;
-                emitHeaderPrims(strip, widest, key.clef, key.keyCount);
-                const double centre = fiveLine ? ctx.stdTop + 0.5 * kStdStaffHeight : staffCentre;
-                emitTimeSignature(strip, centre, fiveLine ? kStdStaffHeight : staffHeight, fiveLine, signatureLeft(key),
-                                  signatureWidth(key), key.numerator, key.denominator);
-                strip.primitiveEstimate = strip.primitives.size();
-                result.pinnedHeaders.push_back(std::move(strip));
-            }
-            result.pinnedHeaderStarts.push_back(
-                {i == first ? 0.0f : px(ctx.geoms[i - first].x0), bars[i].masterBarIndex, static_cast<std::uint32_t>(index)});
-        }
-    }
-
     // No line is thinner than one (logical) pixel, whatever the zoom: it would not be drawn at all.
     const auto enforceMinimums = [](std::vector<Primitive>& list)
     {
@@ -2541,9 +2494,36 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
                 ellipse->thickness = std::max(ellipse->thickness, 1.0f);
         }
     };
-    enforceMinimums(sys.primitives);
-    for (SystemLayout& strip : result.pinnedHeaders)
+    // ---- The pinned header of a row ----
+    // A row scrolls under its header: one strip (the same at every scroll position, so its width never changes) with what the
+    // start of the row is made of, less what belongs to the first bar: the clef of each staff (that of the first bar), the
+    // bracket of Both and the tuning names, but no key signature and no time signature. A capo is written above the top staff.
+    if (horizontal && isFirst)
+    {
+        const Clef clef = (standard || both) ? bars[first].notation->clef : Clef::G2;
+        const double clefs = standard ? stdHeaderWidth(clef, 0)
+                                      : (both ? std::max(stdHeaderWidth(clef, 0), clefRegion) : clefRegion);
+        double right = staffLeft + clefs;
+        const auto capo = capoLabel(ctx);
+        if (capo)
+            right = std::max(right, staffLeft + textWidth(capo->text, kCapoPinnedFontSize) + kClefPad);
+        SystemLayout strip;
+        strip.bounds = {0.0f, sys.bounds.y, px(right), sys.bounds.h};
+        strip.staffTop = sys.staffTop;
+        strip.staffBottom = sys.staffBottom;
+        strip.staves = sys.staves;
+        emitHeaderPrims(strip, right, clef, 0);
+        if (capo)
+            // At the height of the label above the first bar, so that it does not jump when the header takes over.
+            addText(strip, capo->text, staffLeft, rowBottomY(ctx, AboveBand::Capo, 0) - kCapoBaselineGap, kCapoPinnedFontSize,
+                    TextRole::Capo, TextAlign::Left);
+        strip.primitiveEstimate = strip.primitives.size();
         enforceMinimums(strip.primitives);
+        result.pinnedHeaderWidth = px(right);
+        result.pinnedHeader = std::move(strip);
+    }
+
+    enforceMinimums(sys.primitives);
 
     primitiveCount += sys.primitives.size();
     result.systems.push_back(std::move(sys));
@@ -3525,7 +3505,7 @@ double Engine::rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t bar) co
 bool Engine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, std::size_t& walkSteps) const
 {
     // The rows above the staff, from the staff outward: Overlay, Vibrato, Harmonic, PalmMute, LetRing, FreeText,
-    // Ending, Tempo, Section. In a page every bar of a system gets the same stack (the rows that any of them uses). In a
+    // Ending, Capo, Tempo, Section. In a page every bar of a system gets the same stack (the rows that any of them uses). In a
     // row that would push the symbols of every bar outward because of the one bar that uses many rows, so here each bar
     // stacks only the rows that it uses itself, like a skyline.
     // An item that spans bars (a run of palm mute, let ring or vibrato, an ending bracket, a text, a section name or a
@@ -3617,6 +3597,10 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, 
             }
         }
     }
+
+    // The capo label (only in the system of the first bar): like a tempo mark, it may reach over the bar line.
+    if (const auto capo = capoLabel(ctx))
+        spanTo(AboveBand::Capo, 0, capo->x + capo->width);
 
     // Alternate endings: one bracket over the bars that share the ending.
     for (std::size_t k = 0; k + 1 < n; ++k)
@@ -3832,6 +3816,12 @@ void Engine::emitSymbolRows(SysCtx& ctx)
             }
         }
     }
+
+    // ---- The capo, under the tempo marks ----
+    // (It takes one of the decoration slots of bar 0, like a tempo mark; measureBar reserved it in decorCandidates.)
+    if (const auto capo = capoLabel(ctx); capo && bandHeightOf(ctx, AboveBand::Capo) > 0.0 && takeDecoration(ctx, 0, 1))
+        addText(sys, capo->text, capo->x, rowBottom(AboveBand::Capo, 0) - kCapoBaselineGap, kCapoFontSize, TextRole::Capo,
+                TextAlign::Left);
 
     // ---- Alternate endings: one bracket over bars that share the same ending ----
     if (bandHeightOf(ctx, AboveBand::Ending) > 0.0)

@@ -6,7 +6,6 @@
 #include "ui/DisplayModel.h"
 
 #include "core/layout/BarHitTest.h"
-#include "core/layout/PinnedHeader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -54,7 +53,6 @@ void ScoreCanvas::setLayout(std::shared_ptr<const core::LayoutResult> next)
     layout = std::move(next);
     cache.clear();
     failed.clear();
-    headerStrip.reset();
     headerImage = {};
     headerFailed = false;
     cacheBytes = 0;
@@ -192,7 +190,6 @@ void ScoreCanvas::paint(juce::Graphics& g)
     {
         cache.clear();
         failed.clear();
-        headerStrip.reset();
         headerImage = {};
         headerFailed = false;
         cacheBytes = 0;
@@ -281,23 +278,15 @@ void ScoreCanvas::paint(juce::Graphics& g)
     // The pinned header goes over the score (the highlight and the cursor included, which scroll beneath it).
     if (const auto header = pinnedHeaderRect(); !header.isEmpty() && clip.toFloat().intersects(header))
     {
-        // The strip of the bar that is right of the header (a row with a five-line or a tab staff has them; otherwise the left part
-        // of the first segment is the header). The width is the same for all of them.
-        const auto strip = core::pinnedHeaderIndexForView(*layout, static_cast<double>(header.getRight()));
-        if (strip != headerStrip)
-        {
-            headerStrip = strip;
-            headerImage = {};
-            headerFailed = false;
-        }
         if (!headerImage.image.isValid() && !headerFailed)
         {
             try
             {
                 const auto stripWidth =
                     static_cast<float>(std::floor(static_cast<double>(layout->pinnedHeaderWidth) * scale) / scale);
-                headerImage = strip ? renderer.renderStrip(layout->pinnedHeaders[*strip], scale, stripWidth)
-                                    : renderer.renderSystem(*layout, 0, scale, stripWidth);
+                // The one strip of the layout (clefs, tuning names, capo); without one, the left part of the first segment.
+                headerImage = layout->pinnedHeader ? renderer.renderStrip(*layout->pinnedHeader, scale, stripWidth)
+                                                   : renderer.renderSystem(*layout, 0, scale, stripWidth);
             }
             catch (...)
             {

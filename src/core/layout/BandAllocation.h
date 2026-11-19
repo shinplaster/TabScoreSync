@@ -17,6 +17,7 @@ enum class AboveBand : std::size_t
 {
     Section,   // section name (boxed)
     Tempo,     // tempo marks
+    Capo,      // "Capo 2" (once, above the first bar; right below the tempo marks)
     Ending,    // alternate ending brackets
     FreeText,  // text of beats
     LetRing,   // "let ring" and its dashed line

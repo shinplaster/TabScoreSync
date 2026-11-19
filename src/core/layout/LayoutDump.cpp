@@ -69,6 +69,8 @@ const char* roleName(TextRole role)
         return "tempo";
     case TextRole::EndingLabel:
         return "ending";
+    case TextRole::Capo:
+        return "capo";
     }
     return "?";
 }

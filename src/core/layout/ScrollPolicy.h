@@ -73,6 +73,11 @@ struct HorizontalScrollGeometry
     double cursorX = 0.0;
     double pinnedHeaderWidth = 0.0;
     /**
+     * x of the left edge of the first bar (LayoutResult::headerWidth): the start of the row (clef, key and time signature of the
+     * first bar) lies left of it. 0 = unknown (no snapping to the start, see snapRowScrollX).
+     */
+    double headerWidth = 0.0;
+    /**
      * Smooth mode: the x that the view follows (RowScrollAnchor: continuous and linear in time, unlike the drawn cursor).
      * NaN = follow the cursor.
      */
@@ -91,6 +96,15 @@ double effectivePinnedHeaderWidth(double headerWidth, double viewWidth) noexcept
 
 /** Space kept left of a bar that was scrolled to the left of the usable part of the view. */
 inline constexpr double kRowScrollLeftPadding = 8.0;
+
+/**
+ * Snaps a row scroll target to 0 when it would leave part of the start of the row (what lies between the pinned strip, which is
+ * `pinnedStrip` wide, and the first bar at `headerWidth`: the key and time signature of the first bar) showing, clipped, next to
+ * the strip: that is, when the target is within kRowScrollLeftPadding of the position that puts the first bar right of the strip.
+ * Without a pinned strip (`pinnedStrip` <= 0) or without a known `headerWidth` (<= 0) the target is returned as it is.
+ * Applied to the Page-mode and forced targets, not to the Smooth target (which must move continuously).
+ */
+double snapRowScrollX(double target, double headerWidth, double pinnedStrip) noexcept;
 /** Page mode of a row: the view jumps when the cursor is in the last this fraction of the view. */
 inline constexpr double kRowPageRightFraction = 0.15;
 /** Smooth mode of a row: the anchor is kept this fraction of the usable width from the left edge of the usable part. */

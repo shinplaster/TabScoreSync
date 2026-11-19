@@ -28,7 +28,8 @@ bool usable(const ScrollGeometry& g) noexcept
 double clampTargetX(double target, const HorizontalScrollGeometry& g) noexcept
 {
     const double maxLeft = std::max(0.0, g.contentWidth - g.viewWidth);
-    return std::clamp(target, 0.0, maxLeft);
+    return std::clamp(snapRowScrollX(target, g.headerWidth, effectivePinnedHeaderWidth(g.pinnedHeaderWidth, g.viewWidth)), 0.0,
+                      maxLeft);
 }
 
 bool usableX(const HorizontalScrollGeometry& g) noexcept
@@ -62,6 +63,14 @@ double effectivePinnedHeaderWidth(double headerWidth, double viewWidth) noexcept
     if (!std::isfinite(headerWidth) || !std::isfinite(viewWidth) || !(headerWidth > 0.0) || !(viewWidth > 0.0))
         return 0.0;
     return std::min(headerWidth, 0.5 * viewWidth);
+}
+
+double snapRowScrollX(double target, double headerWidth, double pinnedStrip) noexcept
+{
+    if (std::isfinite(headerWidth) && std::isfinite(pinnedStrip) && headerWidth > 0.0 && pinnedStrip > 0.0 &&
+        target < (headerWidth - pinnedStrip) + kRowScrollLeftPadding)
+        return 0.0;
+    return target;
 }
 
 std::optional<double> autoScrollTarget(AutoScrollMode mode, const ScrollGeometry& g) noexcept
@@ -141,7 +150,9 @@ std::optional<double> smoothTargetX(const HorizontalScrollGeometry& g) noexcept
     const double highest = g.cursorX - header - margin;     // and at least `margin` right of the header
     if (lowest <= highest)
         target = std::clamp(target, lowest, highest);
-    return clampTargetX(target, g);
+    // Not snapped to the row start (snapRowScrollX): the target moves continuously with the cursor, and a snap would
+    // make it jump by the width of the key signature when it leaves the start.
+    return std::clamp(target, 0.0, std::max(0.0, g.contentWidth - g.viewWidth));
 }
 
 std::optional<double> forcedPageTargetX(const HorizontalScrollGeometry& g) noexcept

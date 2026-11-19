@@ -9,6 +9,7 @@
 #include "core/layout/NotationText.h"
 #include "core/layout/PrimitiveBounds.h"
 #include "core/layout/SmuflMetrics.h"
+#include "core/layout/StandardStaff.h"
 #include "core/layout/TrackSelection.h"
 #include "core/layout/TechniqueSpans.h"
 #include "core/layout/TupletGrouping.h"
@@ -50,6 +51,10 @@ constexpr double kRowRun = 1.3;
 constexpr double kRowHarmonic = 1.2;
 constexpr double kRowVibrato = 1.1;
 constexpr double kOverlayBase = 1.5; // bar numbers; arcs and bends may need more
+// The number of a bar of the standard staff is raised above the ink under it (see stdBarNumberRise).
+constexpr double kIncomingLeadHalf = 1.2; // half width of the first onset of a bar that spans arrive in (u)
+constexpr double kBarNumberRise = 0.7;   // baseline above the top line without ink under it
+constexpr double kBarNumberHeight = 0.8; // from the baseline to the top of the digits, with a little air
 
 // ---- Rhythm band below the staff ----
 constexpr double kBelowBase = 1.0;     // a system without stems
@@ -328,6 +333,15 @@ struct BarMeasure
     double leftWidth = 0.0;
     double timeSigWidth = 0.0;
     double rightWidth = 0.0;
+    /** Standard notation: room for a clef change and a key change before the time signature (not at a system start). */
+    double changeWidth = 0.0;
+    /**
+     * Standard notation: extra room before the first onset of a bar that is the first of a system and that a tie, slur or slide
+     * arrives in over the bar line (the piece of it in this system needs room). Only a bar that starts a system has it.
+     */
+    double startLead = 0.0;
+    /** Standard notation: the clef and the key signature at the start of a system that starts with this bar (u). */
+    double headerWidth = 0.0;
     double fixedWidth = 0.0; // everything that does not stretch
     double natFlex = 0.0;
     double minFlex = 0.0;
@@ -355,6 +369,9 @@ struct BarMeasure
 
     /** Upper bound of the primitives the bar produces. */
     std::size_t primEstimate = 0;
+
+    /** Standard notation: what the notation of the bar needs (see StandardStaff.h). */
+    std::optional<StdBar> notation;
 };
 
 struct Item
@@ -399,6 +416,7 @@ struct SysCtx
     std::vector<std::array<double, kAboveBandCount>> laneHeight;
     std::vector<BarGeom> geoms;
     std::vector<std::size_t> decorUsed; // per bar of the system
+    std::vector<StdBarGeometry> stdGeoms; // standard notation: the same, for StandardStaff
 };
 
 const char* noteName(int midi) noexcept
@@ -595,6 +613,7 @@ public:
                                          LayoutSettings::kMinWidth, LayoutSettings::kMaxWidth);
         unit = settings.staffSpacing * settings.zoom;
         horizontal = settings.mode == LayoutMode::Horizontal;
+        standard = settings.notation == NotationMode::Standard;
     }
 
     std::optional<LayoutResult> run();
@@ -613,6 +632,11 @@ private:
     // Measuring.
     bool measureBar(std::size_t barIndex, BarMeasure& out);
     void measureNotation(std::size_t barIndex, BarMeasure& out);
+    /** Standard notation: the same for the five-line staff (the notes themselves are measured by StandardStaff). */
+    void measureStandard(std::size_t barIndex, BarMeasure& out);
+    void collectTempos(std::size_t barIndex, BarMeasure& out) const;
+    /** The rows above the staff that the bar uses; `overlayNeed` = how far its ink reaches above the staff (u). */
+    void fillBandNeeds(BarMeasure& out, double overlayNeed) const;
     void finishMeasure(std::size_t barIndex);
     void assignRuns();
 
@@ -625,6 +649,7 @@ private:
     void emitRhythm(SysCtx& ctx, std::size_t i);
     void emitNoteMarks(SysCtx& ctx, std::size_t i);
     void emitSpans(SysCtx& ctx, std::size_t i);
+    void emitStandardSystem(SysCtx& ctx);
     void emitSymbolRows(SysCtx& ctx);
     void emitTechniqueRows(SysCtx& ctx);
     /**
@@ -672,6 +697,29 @@ private:
         return std::max(circleHalfHeight() + 0.05, 0.5 * fretWidth + kCircleSidePad);
     }
     double xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) const;
+    /** x where the notes of a system that starts with bar `index` start, from the left edge of the staff (u). */
+    double headerWidthFor(std::size_t index) const noexcept
+    {
+        return standard ? bars[index].headerWidth : clefRegion;
+    }
+    /** Width of the number of a bar (u), about. */
+    double barNumberWidth(int masterBarIndex) const noexcept
+    {
+        return 0.6 * kBarNumberFontSize * static_cast<double>(std::to_string(masterBarIndex + 1).size());
+    }
+    /** Height of a row of the digits of a time signature (u). */
+    double timeSigRowHeight() const noexcept
+    {
+        return standard ? 2.0 * kStdSpace : kTimeSigDigitHeight * std::max(staffHeight, kMinSignatureStaff);
+    }
+    /**
+     * Width of a bar in a system (u); the room for the changes at the start of a bar is not needed at a system start (the header
+     * shows them), the room for the arrival of a tie is needed only there.
+     */
+    double barWidth(std::size_t index, bool firstInSystem) const noexcept
+    {
+        return bars[index].fixedWidth + (firstInSystem ? bars[index].startLead : bars[index].changeWidth) + bars[index].natFlex;
+    }
     bool takeDecoration(SysCtx& ctx, std::size_t barInSystem, std::size_t cost);
 
     const ScoreModel& score;
@@ -680,6 +728,7 @@ private:
     LayoutSettings settings;
     double unit = 11.0;
     bool horizontal = false; // settings.mode == Horizontal
+    bool standard = false;   // settings.notation == Standard: a five-line staff instead of the tab staff
 
     const Track* track = nullptr;
     int strings = 0;
@@ -957,8 +1006,27 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
                     item.assigned = false; // the onset was cut by the cap
             }
 
-    measureNotation(barIndex, out);
+    if (standard)
+        measureStandard(barIndex, out);
+    else
+        measureNotation(barIndex, out);
     return true;
+}
+
+void Engine::collectTempos(std::size_t barIndex, BarMeasure& out) const
+{
+    const auto first = std::lower_bound(score.tempos.begin(), score.tempos.end(), static_cast<int>(barIndex),
+                                        [](const TempoChange& t, int bar) { return t.barIndex < bar; });
+    for (auto it = first; it != score.tempos.end() && it->barIndex == static_cast<int>(barIndex) &&
+                          out.tempos.size() < kMaxTempoMarksPerBar;
+         ++it)
+    {
+        if (!std::isfinite(it->bpmQuarter) || it->bpmQuarter < 0.5 || it->bpmQuarter > 999.5)
+            continue;
+        out.tempos.push_back({clampd(std::isfinite(it->positionRatio) ? it->positionRatio : 0.0, 0.0, 1.0),
+                              static_cast<int>(std::lround(it->bpmQuarter))});
+        out.decorCandidates += 2;
+    }
 }
 
 void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
@@ -1154,20 +1222,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
     }
 
     // ---- Tempo marks ----
-    {
-        const auto first = std::lower_bound(score.tempos.begin(), score.tempos.end(), static_cast<int>(barIndex),
-                                            [](const TempoChange& t, int bar) { return t.barIndex < bar; });
-        for (auto it = first; it != score.tempos.end() && it->barIndex == static_cast<int>(barIndex) &&
-                              out.tempos.size() < kMaxTempoMarksPerBar;
-             ++it)
-        {
-            if (!std::isfinite(it->bpmQuarter) || it->bpmQuarter < 0.5 || it->bpmQuarter > 999.5)
-                continue;
-            out.tempos.push_back({clampd(std::isfinite(it->positionRatio) ? it->positionRatio : 0.0, 0.0, 1.0),
-                                  static_cast<int>(std::lround(it->bpmQuarter))});
-            out.decorCandidates += 2;
-        }
-    }
+    collectTempos(barIndex, out);
 
     // ---- Grace notes ----
     for (const Item& item : graceBuffer)
@@ -1359,6 +1414,12 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
     if (!out.tuplets.empty())
         out.stemExtent = std::max(out.stemExtent, std::max(maxStem, 1.0) + kTupletRowDepth);
 
+    fillBandNeeds(out, std::max(overlayNeed, restOverflow));
+}
+
+void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
+{
+    const auto& onsets = out.onsets;
     BandHeights& needs = out.needs;
     needs.fill(0.0);
     if (!out.sectionLetter.empty() || !out.sectionText.empty())
@@ -1390,7 +1451,86 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
         needs[static_cast<std::size_t>(AboveBand::Harmonic)] = kRowHarmonic;
     if ((allFlags & (kFlagVibratoSlight | kFlagVibratoWide)) != 0)
         needs[static_cast<std::size_t>(AboveBand::Vibrato)] = kRowVibrato;
-    needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max({kOverlayBase, overlayNeed, restOverflow});
+    needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max(kOverlayBase, overlayNeed);
+}
+
+void Engine::measureStandard(std::size_t barIndex, BarMeasure& out)
+{
+    const MasterBar& master = score.masterBars[barIndex];
+    auto& onsets = out.onsets;
+    const Staff* staff = track->staves.empty() ? nullptr : &track->staves.front();
+    const auto barAt = [&](std::size_t index) -> const Bar*
+    { return staff != nullptr && index < staff->bars.size() ? &staff->bars[index] : nullptr; };
+
+    // What does not depend on the notation: the flags of the runs (palm mute, let ring, vibrato) and the text of the beats.
+    for (const Item& item : itemBuffer)
+    {
+        if (!item.assigned)
+            continue;
+        const Beat& beat = *item.beat;
+        Onset& onset = onsets[item.onsetIndex];
+        for (const Note& note : beat.notes)
+        {
+            if (note.effects.palmMute)
+                onset.flags |= kFlagPalmMute;
+            if (note.effects.letRing)
+                onset.flags |= kFlagLetRing;
+            if (note.effects.vibrato == Vibrato::Wide)
+                onset.flags |= kFlagVibratoWide;
+            else if (note.effects.vibrato == Vibrato::Slight)
+                onset.flags |= kFlagVibratoSlight;
+        }
+        if (!beat.effects.text.empty() && onset.text < 0 && out.texts.size() < kMaxTextsPerBar)
+        {
+            std::string text = sanitizeLabel(beat.effects.text);
+            if (!text.empty())
+            {
+                onset.text = static_cast<int>(out.texts.size());
+                out.texts.push_back({item.onsetIndex, std::move(text)});
+                ++out.decorCandidates;
+            }
+        }
+    }
+    collectTempos(barIndex, out);
+
+    // The notation of the bar.
+    std::vector<Rational> starts;
+    std::vector<double> ppq;
+    starts.reserve(onsets.size());
+    ppq.reserve(onsets.size());
+    for (const Onset& onset : onsets)
+    {
+        starts.push_back(onset.start);
+        ppq.push_back(onset.offsetPpq);
+    }
+    StdMeasureInput input;
+    input.track = track;
+    input.bar = barAt(barIndex);
+    input.nextBar = barAt(barIndex + 1);
+    input.master = &master;
+    input.previousMaster = barIndex > 0 ? &score.masterBars[barIndex - 1] : nullptr;
+    input.previousBar = barIndex > 0 ? barAt(barIndex - 1) : nullptr;
+    input.barDuration = master.duration();
+    input.onsetStarts = starts;
+    input.onsetPpq = ppq;
+    input.decorationsSoFar = out.decorCandidates;
+    out.notation = measureStdBar(input);
+    const StdBar& notation = *out.notation;
+    onsetsTruncated = onsetsTruncated || notation.truncated;
+    decorationsDropped = decorationsDropped || notation.decorationsDropped;
+    out.decorCandidates += notation.spanDecorations;
+
+    for (std::size_t o = 0; o < onsets.size() && o < notation.onsets.size(); ++o)
+    {
+        onsets[o].halfLeft = std::max(kMinElementWidth * 0.5, notation.onsets[o].leftInk);
+        onsets[o].halfRight = std::max(kMinElementWidth * 0.5, notation.onsets[o].rightInk);
+        onsets[o].graceWidth = notation.onsets[o].graceWidth;
+    }
+    out.changeWidth = notation.clefChangeWidth + notation.keyChangeWidth;
+    out.headerWidth = stdHeaderWidth(notation.clef, notation.keyCount);
+    out.rhythmDepth = std::max(kBelowBase, notation.inkBelow);
+    out.stemExtent = 0.0;
+    fillBandNeeds(out, notation.inkAbove);
 }
 
 void Engine::assignRuns()
@@ -1553,6 +1693,7 @@ void Engine::finishMeasure(std::size_t barIndex)
     std::size_t incoming = 0;
     double incomingNeed = 0.0;
     if (barIndex > 0)
+    {
         for (const NoteSpan& span : bars[barIndex - 1].spans)
             if (span.destNextBar)
             {
@@ -1560,15 +1701,33 @@ void Engine::finishMeasure(std::size_t barIndex)
                 if (aboveArc(span))
                     incomingNeed = std::max(incomingNeed, arcReachOf(false, span.lift) - (span.string - 1));
             }
+        if (bar.notation && bars[barIndex - 1].notation)
+        {
+            for (const StdSpan& span : bars[barIndex - 1].notation->spans)
+                if (span.destNextBar)
+                    incoming += stdIncomingSpanCost(span.kind);
+            stdAddIncomingInk(*bar.notation, *bars[barIndex - 1].notation);
+            bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] =
+                std::max(bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], bar.notation->inkAbove);
+            bar.rhythmDepth = std::max(bar.rhythmDepth, bar.notation->inkBelow);
+        }
+    }
     bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] =
         std::max({bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], incomingNeed, spanNeed});
 
     // Upper bound of the primitives (see kMaxLayoutBarPrimitives).
     std::size_t estimate = kMaxBarFixedPrimitives;
-    for (const Onset& onset : onsets)
-        estimate += 1 + 2 * onset.notes.size();
-    estimate += kMaxRhythmPrimitivesPerOnset * bar.rhythm.size();
-    estimate += 2 * bar.graces.size();
+    if (bar.notation)
+    {
+        estimate += kMaxStdChangePrimitives + bar.notation->primitiveEstimate;
+    }
+    else
+    {
+        for (const Onset& onset : onsets)
+            estimate += 1 + 2 * onset.notes.size();
+        estimate += kMaxRhythmPrimitivesPerOnset * bar.rhythm.size();
+        estimate += 2 * bar.graces.size();
+    }
     const std::size_t decorations = bar.decorCandidates + 3 * bar.runs.size() + incoming;
     estimate += std::min(decorations, kMaxBarDecorationPrimitives);
     bar.primEstimate = estimate;
@@ -1597,7 +1756,7 @@ void Engine::finishMeasure(std::size_t barIndex)
     {
         const std::string numerator = std::to_string(bar.timeNum);
         const std::string denominator = std::to_string(bar.timeDen);
-        const double rowHeight = kTimeSigDigitHeight * std::max(staffHeight, kMinSignatureStaff);
+        const double rowHeight = timeSigRowHeight();
         const double scale = rowHeight / 2.0; // digits are 2 staff spaces high
         double numWidth = 0.0;
         double denWidth = 0.0;
@@ -1608,8 +1767,30 @@ void Engine::finishMeasure(std::size_t barIndex)
         bar.timeSigWidth = std::max(numWidth, denWidth) + kTimeSigPad;
     }
 
+    // A tie, slur or slide that comes over the bar line needs room before the first onset to arrive in, where the system break
+    // cuts it: at the start of a system (BarMeasure::startLead; in the middle of a system it is drawn across the bar line).
+    bar.startLead = bar.notation && incoming > 0 ? std::max(0.0, kIncomingLeadHalf - onsets.front().halfLeft) : 0.0;
+
     bar.fixedWidth = bar.leftWidth + bar.timeSigWidth + kLeadPad + onsets.front().graceWidth + onsets.front().halfLeft +
                      bar.rightWidth;
+
+    if (bar.notation)
+    {
+        // The number of the bar sits above the ink under it. Before the justification the onsets are at least as far left as
+        // here (every space is at least its minimum) and the number at most changeWidth further right: what is under the
+        // number then is a subset of what is found here.
+        std::vector<double> xs;
+        xs.reserve(count);
+        double x = bar.leftWidth + bar.timeSigWidth + kLeadPad + onsets.front().graceWidth + onsets.front().halfLeft;
+        for (const Onset& onset : onsets)
+        {
+            xs.push_back(x);
+            x += onset.minSpace;
+        }
+        const double rise = stdBarNumberRise(*bar.notation, xs, 0.25, barNumberWidth(bar.masterBarIndex) + bar.changeWidth, kBarNumberRise);
+        bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] =
+            std::max(bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], rise + kBarNumberHeight);
+    }
 }
 
 std::optional<LayoutResult> Engine::run()
@@ -1640,23 +1821,27 @@ std::optional<LayoutResult> Engine::run()
         return result;
     }
     result.stringCount = strings;
-    staffHeight = static_cast<double>(strings - 1);
+    staffHeight = standard ? kStdStaffHeight : static_cast<double>(strings - 1);
 
-    // Clef and tuning names (prefix of a system).
-    clefBox = strings <= 4 ? &smufl::kTab4StringClefBox : &smufl::kTab6StringClefBox;
-    clefCodepoint = strings <= 4 ? smufl::kTab4StringClef : smufl::kTab6StringClef;
-    const double clefTarget = std::max(staffHeight, 2.0);
-    clefScale = clefTarget / static_cast<double>(clefBox->height());
-    clefRegion = kClefPad + static_cast<double>(clefBox->advance) * clefScale + kClefPad;
-
-    tuningNames.clear();
+    // Clef and tuning names (prefix of a system). The standard staff has neither names nor a fixed clef region: the
+    // header of a system is the clef and the key signature of its first bar (BarMeasure::headerWidth).
     namesWidth = 0.0;
-    for (int s = 0; s < strings; ++s)
+    tuningNames.clear();
+    if (!standard)
     {
-        tuningNames.emplace_back(noteName(track->tuningMidi[static_cast<std::size_t>(s)]));
-        namesWidth = std::max(namesWidth, fm.textAdvance(tuningNames.back()) * kTuningFontSize * kBoldWidthFactor);
+        clefBox = strings <= 4 ? &smufl::kTab4StringClefBox : &smufl::kTab6StringClefBox;
+        clefCodepoint = strings <= 4 ? smufl::kTab4StringClef : smufl::kTab6StringClef;
+        const double clefTarget = std::max(staffHeight, 2.0);
+        clefScale = clefTarget / static_cast<double>(clefBox->height());
+        clefRegion = kClefPad + static_cast<double>(clefBox->advance) * clefScale + kClefPad;
+
+        for (int s = 0; s < strings; ++s)
+        {
+            tuningNames.emplace_back(noteName(track->tuningMidi[static_cast<std::size_t>(s)]));
+            namesWidth = std::max(namesWidth, fm.textAdvance(tuningNames.back()) * kTuningFontSize * kBoldWidthFactor);
+        }
+        namesWidth += kNamesPad;
     }
-    namesWidth += kNamesPad;
 
     // ---- Phase 1: measure every bar ----
     bool truncated = false;
@@ -1704,8 +1889,8 @@ std::optional<LayoutResult> Engine::run()
     // ---- Phase 2: break into systems ----
     const double pageU = settings.availableWidth / unit;
     const double rightEdge = pageU - kPageMargin;
-    const double firstStart = kPageMargin + namesWidth + clefRegion;
-    const double laterStart = kPageMargin + clefRegion;
+    const double firstStart = kPageMargin + namesWidth + headerWidthFor(0);
+    const auto laterStartOf = [&](std::size_t index) { return kPageMargin + headerWidthFor(index); };
 
     struct Plan
     {
@@ -1725,7 +1910,7 @@ std::optional<LayoutResult> Engine::run()
             if (plan.count % kPollInterval == 0 && cancelled())
                 return std::nullopt;
             const BarMeasure& bar = bars[plan.count];
-            const double width = bar.fixedWidth + bar.natFlex;
+            const double width = barWidth(plan.count, plan.count == 0);
             if (plan.count > 0 && ((x + width + kPageMargin) * unit > kMaxLayoutRowWidth ||
                                    plan.estimate + bar.primEstimate > estimateLimit))
             {
@@ -1745,13 +1930,13 @@ std::optional<LayoutResult> Engine::run()
         {
             if (cancelled())
                 return std::nullopt;
-            const double avail = std::max(1.0, rightEdge - (plans.empty() ? firstStart : laterStart));
+            const double avail = std::max(1.0, rightEdge - (plans.empty() ? firstStart : laterStartOf(index)));
             Plan plan;
             plan.first = index;
             double used = 0.0;
             while (index < barCount)
             {
-                const double width = bars[index].fixedWidth + bars[index].natFlex;
+                const double width = barWidth(index, plan.count == 0);
                 if (plan.count > 0 && used + width > avail + 1.0e-6)
                     break;
                 // A system never gets more than kMaxLayoutSystemPrimitives: the bar starts the next one.
@@ -1802,8 +1987,8 @@ std::optional<LayoutResult> Engine::run()
         }
         const bool isFirst = s == 0;
         const bool isLast = s + 1 == plans.size() && !truncated;
-        if (!emitSystem(result, plans[s].first, plans[s].count, isFirst, isLast, y, isFirst ? firstStart : laterStart,
-                        rightEdge, plans[s].estimate))
+        if (!emitSystem(result, plans[s].first, plans[s].count, isFirst, isLast, y,
+                        isFirst ? firstStart : laterStartOf(plans[s].first), rightEdge, plans[s].estimate))
             return std::nullopt;
         y += lastSystemHeight + kSystemGap;
     }
@@ -1865,7 +2050,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     double sumMin = 0.0;
     for (std::size_t i = first; i < first + count; ++i)
     {
-        sumFixed += bars[i].fixedWidth;
+        sumFixed += bars[i].fixedWidth + (i == first ? bars[i].startLead : bars[i].changeWidth);
         sumNat += bars[i].natFlex;
         sumMin += bars[i].minFlex;
     }
@@ -1910,9 +2095,11 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             double flex = 0.0;
             for (const Onset& onset : bar.onsets)
                 flex += spaceOf(onset);
-            g.x1 = x + bar.fixedWidth + flex;
+            // standard notation: the clef and key changes before the bar, or at a system start the room for an arriving tie
+            const double changes = k == 0 ? bar.startLead : bar.changeWidth;
+            g.x1 = x + bar.fixedWidth + changes + flex;
 
-            double ox = x + bar.leftWidth + bar.timeSigWidth + kLeadPad + bar.onsets.front().graceWidth +
+            double ox = x + bar.leftWidth + changes + bar.timeSigWidth + kLeadPad + bar.onsets.front().graceWidth +
                         bar.onsets.front().halfLeft;
             g.onsetX.reserve(bar.onsets.size());
             for (const Onset& onset : bar.onsets)
@@ -1951,18 +2138,26 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
 
     auto& prims = sys.primitives;
     prims.reserve(std::min<std::size_t>(count * 40 + 64, kMaxLayoutSystemPrimitives));
+    sys.staves.push_back({standard ? StaffKind::Standard : StaffKind::Tab, sys.staffTop, sys.staffBottom});
 
     // ---- Staff lines, start line, clef, names ----
     const double lineThickness = std::max(static_cast<double>(smufl::kStaffLineThickness), 1.0 / std::max(unit, 1.0));
-    for (int k = 0; k < strings; ++k)
+    if (standard)
     {
-        const float ly = px(staffTop + k);
-        prims.emplace_back(Line{px(staffLeft), ly, px(ctx.systemEnd), ly, px(lineThickness)});
+        const StdTarget target{&prims, unit, staffTop};
+        const StdBar& firstBar = *bars[first].notation;
+        emitStdStaff(target, staffLeft, ctx.systemEnd, firstBar.clef, firstBar.keyCount);
     }
-    prims.emplace_back(Line{px(staffLeft + kThin * 0.5), px(staffTop), px(staffLeft + kThin * 0.5), px(staffBottom),
-                            px(kThin)});
-
+    else
     {
+        for (int k = 0; k < strings; ++k)
+        {
+            const float ly = px(staffTop + k);
+            prims.emplace_back(Line{px(staffLeft), ly, px(ctx.systemEnd), ly, px(lineThickness)});
+        }
+        prims.emplace_back(Line{px(staffLeft + kThin * 0.5), px(staffTop), px(staffLeft + kThin * 0.5), px(staffBottom),
+                                px(kThin)});
+
         Glyph clef;
         clef.codepoint = clefCodepoint;
         clef.size = px(4.0 * clefScale);
@@ -1971,7 +2166,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         prims.emplace_back(clef);
     }
 
-    if (isFirst)
+    if (isFirst && !standard)
     {
         const double fontSize = kTuningFontSize;
         const double halfDigit = fm.digitHeight * fontSize * 0.5;
@@ -2004,11 +2199,17 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         sys.bars.push_back(std::move(layout));
 
         emitBarContent(ctx, k);
-        emitRhythm(ctx, k);
-        emitNoteMarks(ctx, k);
+        if (!standard)
+        {
+            emitRhythm(ctx, k);
+            emitNoteMarks(ctx, k);
+        }
     }
-    for (std::size_t k = 0; k < count; ++k)
-        emitSpans(ctx, k);
+    if (standard)
+        emitStandardSystem(ctx);
+    else
+        for (std::size_t k = 0; k < count; ++k)
+            emitSpans(ctx, k);
     emitTechniqueRows(ctx);
 
     // No line is thinner than one (logical) pixel, whatever the zoom: it would not be drawn at all.
@@ -2205,6 +2406,7 @@ bool Engine::splitRow(LayoutResult& result, bool& truncated)
         sys.bounds = {left, row.bounds.y, right - left, row.bounds.h};
         sys.staffTop = row.staffTop;
         sys.staffBottom = row.staffBottom;
+        sys.staves = row.staves;
         sys.bars.assign(std::make_move_iterator(row.bars.begin() + static_cast<std::ptrdiff_t>(segments[k].first)),
                         std::make_move_iterator(row.bars.begin() + static_cast<std::ptrdiff_t>(segments[k].last) + 1));
         sys.primitives.reserve(segments[k].count);
@@ -2264,8 +2466,16 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
     const double halfDigit = fm.digitHeight * fretSize * 0.5;
 
     // Bar number.
-    addText(sys, std::to_string(bar.masterBarIndex + 1), x0 + 0.25, staffTop - 0.7, kBarNumberFontSize,
-            TextRole::BarNumber, TextAlign::Left);
+    // (The number of a standard bar stays right of the clef and the key signature that a change puts at its start, and above
+    // the ink under it.)
+    {
+        const double numberX = x0 + 0.25 + (standard && k > 0 ? bar.changeWidth : 0.0);
+        const double rise = standard && bar.notation
+                                ? stdBarNumberRise(*bar.notation, g.onsetX, numberX, barNumberWidth(bar.masterBarIndex), kBarNumberRise)
+                                : 0.7;
+        addText(sys, std::to_string(bar.masterBarIndex + 1), numberX, staffTop - rise, kBarNumberFontSize, TextRole::BarNumber,
+                TextAlign::Left);
+    }
 
     // Left decoration: repeat start (thick, thin, dots).
     if (bar.repeatStart)
@@ -2284,12 +2494,19 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
         }
     }
 
-    // Time signature.
+    // Standard notation: a clef change and a key change before the time signature (the header shows them at a system start).
     double cursorX = x0 + bar.leftWidth;
+    if (standard && k > 0 && bar.notation && bar.changeWidth > 0.0)
+    {
+        emitStdChanges(StdTarget{&prims, unit, staffTop}, cursorX, *bar.notation);
+        cursorX += bar.changeWidth;
+    }
+
+    // Time signature.
     if (bar.showTimeSig)
     {
         const double sigHeight = std::max(staffHeight, kMinSignatureStaff);
-        const double rowHeight = kTimeSigDigitHeight * sigHeight;
+        const double rowHeight = timeSigRowHeight();
         const double scale = rowHeight / 2.0;
         const double centreX = cursorX + (bar.timeSigWidth) * 0.5;
         const std::string rows[2] = {std::to_string(bar.timeNum), std::to_string(bar.timeDen)};
@@ -2314,8 +2531,8 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
         }
     }
 
-    // Onsets: fret numbers, rests, grace notes.
-    for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+    // Onsets: fret numbers, rests, grace notes (the notes of the standard staff are drawn by emitStandardSystem).
+    for (std::size_t o = 0; o < (standard ? 0 : bar.onsets.size()); ++o)
     {
         const Onset& onset = bar.onsets[o];
         const double ox = g.onsetX[o];
@@ -2689,6 +2906,47 @@ void Engine::emitNoteMarks(SysCtx& ctx, std::size_t k)
             addText(sys, label, labelX, labelY, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
         }
     }
+}
+
+void Engine::emitStandardSystem(SysCtx& ctx)
+{
+    SystemLayout& sys = *ctx.sys;
+    const StdTarget target{&sys.primitives, unit, ctx.staffTop};
+
+    ctx.stdGeoms.assign(ctx.count, StdBarGeometry{});
+    StdSystemView view;
+    view.systemEnd = ctx.systemEnd;
+    view.previousBar = ctx.first > 0 && bars[ctx.first - 1].notation ? &*bars[ctx.first - 1].notation : nullptr;
+    for (std::size_t k = 0; k < ctx.count; ++k)
+    {
+        const BarMeasure& bar = bars[ctx.first + k];
+        const BarGeom& g = ctx.geoms[k];
+        StdBarGeometry& sg = ctx.stdGeoms[k];
+        sg.x0 = g.x0;
+        sg.x1 = g.x1;
+        sg.contentLeft = g.x0 + bar.leftWidth + (k == 0 ? 0.0 : bar.changeWidth) + bar.timeSigWidth;
+        sg.contentRight = g.x1 - bar.rightWidth;
+        sg.onsetX = g.onsetX;
+    }
+    for (std::size_t k = 0; k < ctx.count; ++k)
+    {
+        if (!bars[ctx.first + k].notation)
+            return; // (never: every bar is measured in standard mode)
+        view.bars.push_back(&*bars[ctx.first + k].notation);
+        view.geoms.push_back(&ctx.stdGeoms[k]);
+    }
+
+    for (std::size_t k = 0; k < ctx.count; ++k)
+    {
+        if ((ctx.first + k) % kPollInterval == 0 && cancelled())
+            return;
+        emitStdBar(target, *view.bars[k], ctx.stdGeoms[k]);
+    }
+    const StdBudget budget = [&](std::size_t k, std::size_t cost) { return takeDecoration(ctx, k, cost); };
+    if (view.previousBar != nullptr)
+        emitStdIncomingSpans(target, view, budget);
+    for (std::size_t k = 0; k < ctx.count; ++k)
+        emitStdSpans(target, view, k, budget);
 }
 
 void Engine::emitSpans(SysCtx& ctx, std::size_t k)

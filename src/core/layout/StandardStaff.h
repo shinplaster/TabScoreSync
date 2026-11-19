@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#pragma once
+
+#include "core/layout/LayoutEngine.h"
+#include "core/layout/LayoutResult.h"
+#include "core/model/Rational.h"
+#include "core/model/ScoreModel.h"
+#include "core/notation/Accidentals.h"
+#include "core/notation/ChordLayout.h"
+#include "core/notation/KeySignatures.h"
+#include "core/notation/StaffPosition.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <vector>
+
+namespace tss::core
+{
+
+/**
+ * The five-line staff of the layout (Phase 4b, NotationMode::Standard).
+ *
+ * The engine (LayoutEngine.cpp) breaks bars into systems and stacks the rows; this module measures what a bar of the
+ * standard notation needs (the extents of every onset, the height above and below the staff) and draws it.
+ *
+ * UNITS. Everything is in the engine's "u" (the distance between two tab lines at zoom 1). One staff space is
+ * kStdSpace u. Positions on the staff are the steps of core/notation/StaffPosition.h (0 = bottom line, one step =
+ * half a staff space, up is larger); vertical measures inside this module are in steps or in staff spaces ("sp").
+ * The primitives are written in page units: the functions that draw take `unit` (page units per u).
+ */
+
+/** One staff space in u. The five lines are 4 staff spaces high (the tab staff of a guitar is 5 u high). */
+inline constexpr double kStdSpace = 0.8;
+inline constexpr double kStdStaffHeight = 4.0 * kStdSpace;
+
+/**
+ * Limits of one bar. A hostile file can ask for 16 voices of 4096 beats of 64 notes in a bar; everything beyond these
+ * is dropped (the layout is then marked truncated). With them the primitives of a bar stay below kMaxStdBarPrimitives.
+ */
+inline constexpr std::size_t kMaxStdBeatsPerBar = 512;
+inline constexpr std::size_t kMaxStdNotesPerBar = 1024;
+inline constexpr int kMaxStdDots = 3;
+/** Worst case of what the notation of one bar draws: 512 beats of (24 ledger lines + 17) and 1024 notes of 5 more. */
+inline constexpr std::size_t kMaxStdBarNotationPrimitives = kMaxStdBeatsPerBar * (2 * kMaxLedgerLines + 17) + 5 * kMaxStdNotesPerBar;
+/** Signs of a clef change and a key change with the cancellation naturals. */
+inline constexpr std::size_t kMaxStdChangePrimitives = 1 + 14;
+inline constexpr std::size_t kMaxStdBarPrimitives =
+    kMaxBarFixedPrimitives + kMaxStdChangePrimitives + kMaxStdBarNotationPrimitives + kMaxBarDecorationPrimitives;
+static_assert(kMaxStdBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutSystemPrimitives,
+              "a single standard bar must always fit into one system");
+
+/** Draw the letters H and P over the slurs of hammer-ons and pull-offs (as the tab does). To be checked against GP8. */
+inline constexpr bool kStdSlurLetters = true;
+
+/** A tie, slur or slide from a note to the next one. */
+enum class StdSpanKind : std::uint8_t
+{
+    Tie,
+    HammerPull,
+    Slide,
+    LegatoSlide
+};
+
+struct StdSpan
+{
+    StdSpanKind kind = StdSpanKind::Tie;
+    std::size_t beat = 0;       // origin beat (index into StdBar::beats)
+    std::size_t note = 0;       // origin note (index into StdBeat::notes)
+    bool destNextBar = false;
+    Rational destStart;         // start of the destination beat in its bar
+    int voice = 0;
+    int destNoteIndex = -1;     // index into the destination model beat's notes
+    int originFret = 0;
+    int destFret = 0;
+    bool down = false;          // the arc curves below the notehead
+    double tieRank = 0.0;       // ties of a chord: 0 (the middle) .. 1 (the outermost) bulge more
+};
+
+/** One notehead of a beat. */
+struct StdNote
+{
+    SpelledPitch pitch;
+    int position = 0;
+    int string = 0;
+    int fret = 0;
+    AccidentalKind accidental = AccidentalKind::None;
+    NoteheadSide side = NoteheadSide::Normal;
+    NoteheadStyle style = NoteheadStyle::Normal;
+    bool shared = false; // not drawn: the notehead of another voice (a unison) is used
+    bool tieDestination = false;
+    std::uint16_t noteIndex = 0; // index into the model beat's notes
+    /** x of the left edge of the head and its width (u): relative to the onset (grace notes: to their own column). */
+    double headLeft = 0.0;
+    double headWidth = 0.0;
+    /** x of the origin of the accidental glyph, same reference (valid when accidental != None). */
+    double accX = 0.0;
+};
+
+/** A beat of one voice (a chord, a rest or a grace note). */
+struct StdBeat
+{
+    std::size_t onset = 0;
+    int voice = 0;
+    Rational start;
+    GraceType grace = GraceType::None;
+    bool rest = false;
+    int restKind = 0;
+    bool wholeBarRest = false;
+    NoteheadKind head = NoteheadKind::Black;
+    int dots = 0;
+    int level = 0;       // flags / beams (0 for a quarter note and longer)
+    bool hasStem = false;
+    StemDirection stem = StemDirection::Down;
+    bool beamed = false;
+    int beamGroup = -1;
+    std::vector<StdNote> notes;
+    int lowest = 0;      // positions of the notes
+    int highest = 0;
+    LedgerLines ledger;
+    /** u: shift of the whole chord to the right (a voice that would collide with another). */
+    double dx = 0.0;
+    /** x of the centre of the stem (u, relative to the onset; grace notes: to their column). */
+    double stemX = 0.0;
+    /** Steps: the end of the stem when it is not beamed (a beamed stem ends on the beam, see emit). */
+    double stemEnd = 0.0;
+    /** Grace notes: width of the column of the accidentals and of the heads with the flag (u). */
+    double graceAccWidth = 0.0;
+    double graceColumnWidth = 0.0;
+};
+
+struct StdBeamGroup
+{
+    std::vector<std::size_t> members; // indices into StdBar::beats, in order
+    StemDirection dir = StemDirection::Down;
+    int levels = 1;
+};
+
+struct StdTuplet
+{
+    std::vector<std::size_t> members;
+    int numerator = 3;
+    bool coveredByBeam = false;
+};
+
+/** What the notation of an onset needs on the page (u). */
+struct StdOnsetExtent
+{
+    double leftInk = 0.0;  // how far the ink reaches left of the onset x (accidentals, displaced heads)
+    double rightInk = 0.0; // and right of it (displaced heads, dots, flags)
+    double graceWidth = 0.0;
+    /** How far the ink of the onset reaches above the top line (u; 0 = not at all): heads, accidentals, stems, rests, slurs. */
+    double topInk = 0.0;
+};
+
+/** A measured bar of the standard staff. */
+struct StdBar
+{
+    Clef clef = Clef::G2;
+    int keyCount = 0;
+    Clef previousClef = Clef::G2;
+    int previousKeyCount = 0;
+    bool clefChanged = false;
+    bool keyChanged = false;
+    bool multiVoice = false;
+    /** u: room before the time signature for a clef change and a key change (not drawn at the start of a system). */
+    double clefChangeWidth = 0.0;
+    double keyChangeWidth = 0.0;
+
+    std::vector<StdBeat> beats;
+    std::vector<StdBeamGroup> beams;
+    std::vector<StdTuplet> tuplets;
+    std::vector<StdSpan> spans;
+    std::vector<StdOnsetExtent> onsets; // parallel to the onsets of the bar
+
+    /** u: how far the ink reaches above the top line and below the bottom line (0 = not at all). */
+    double inkAbove = 0.0;
+    double inkBelow = 0.0;
+    /** Upper bound of the primitives of the notation of this bar (without the bar number, lines, decorations). */
+    std::size_t primitiveEstimate = 0;
+    /** Decoration budget the spans of this bar may use at most. */
+    std::size_t spanDecorations = 0;
+    bool truncated = false;           // beats or notes were dropped (limits)
+    bool decorationsDropped = false;  // spans were left out (budget)
+};
+
+/** What measureStdBar needs to know about a bar. */
+struct StdMeasureInput
+{
+    const Track* track = nullptr;
+    const Bar* bar = nullptr;          // may be null (no content)
+    const Bar* nextBar = nullptr;      // may be null
+    const MasterBar* master = nullptr;
+    const MasterBar* previousMaster = nullptr; // null for the first bar
+    const Bar* previousBar = nullptr;
+    Rational barDuration;
+    /** Distinct starts of the onsets of the bar (sorted, the first is 0) and their positions in quarter notes. */
+    std::span<const Rational> onsetStarts;
+    std::span<const double> onsetPpq;
+    /** The decoration budget already used by the bar (texts, tempo, ...) when the spans are collected. */
+    std::size_t decorationsSoFar = 0;
+};
+
+/** Measures one bar. Total: bounded by the limits above, no throw (but may run out of memory like everything). */
+StdBar measureStdBar(const StdMeasureInput& input);
+
+/**
+ * Makes room in `current` for the ends of the ties, slurs and slides that come over the bar line from `previous`
+ * (they curve around the destination notes of the first beats). Call once the bar before it is measured.
+ */
+void stdAddIncomingInk(StdBar& current, const StdBar& previous);
+
+/**
+ * Distance (u) from the top line up to the baseline of the number of a bar, so that the number clears the ink of the
+ * onsets under it: `onsetX` are the x of the onsets (any origin, the same as `x`), the number covers [x, x + width].
+ * At least `minimum`; with ink under it, the highest of that ink plus a gap.
+ */
+double stdBarNumberRise(const StdBar& bar, std::span<const double> onsetX, double x, double width, double minimum);
+
+// ---- Header (clef and key signature at the start of a system, changes inside it) ----
+
+/** Width (u) of the clef region and the key signature at the start of a system, from the left edge of the staff. */
+double stdHeaderWidth(Clef clef, int keyCount);
+double stdClefChangeWidth(Clef clef);
+/** Width (u) of the cancellation naturals and the new signature of a key change (0 when nothing is drawn). */
+double stdKeyChangeWidth(int previousCount, int newCount);
+
+/** Where on the page the primitives of the standard staff go. */
+struct StdTarget
+{
+    std::vector<Primitive>* out = nullptr;
+    double unit = 1.0;      // page units per u
+    double staffTop = 0.0;  // u: y of the top line
+};
+
+/** The five lines, the line at the start, the clef and the key signature. `staffLeft`/`staffRight` are in u. */
+void emitStdStaff(const StdTarget& target, double staffLeft, double staffRight, Clef clef, int keyCount);
+
+/** A clef change and a key change before a bar (starting at x, u). */
+void emitStdChanges(const StdTarget& target, double x, const StdBar& bar);
+
+/** Where the content of a bar of a system is (u). */
+struct StdBarGeometry
+{
+    double x0 = 0.0;           // left edge of the bar
+    double x1 = 0.0;           // right edge of the bar
+    double contentLeft = 0.0;  // where the notes may start (after the signs at the start of the bar)
+    double contentRight = 0.0; // where they must end (before the right bar line decoration)
+    std::vector<double> onsetX;
+};
+
+/** Notes, rests, beams, tuplets and grace notes of a bar. */
+void emitStdBar(const StdTarget& target, const StdBar& bar, const StdBarGeometry& geometry);
+
+/** The bars of a system, for the ties, slurs and slides that leave a bar. */
+struct StdSystemView
+{
+    std::vector<const StdBar*> bars;
+    std::vector<const StdBarGeometry*> geoms;
+    const StdBar* previousBar = nullptr; // the bar before the first one of the system (null for the first system)
+    double systemEnd = 0.0;
+};
+
+/** Takes `cost` primitives from the decoration budget of a bar of the system; false = none left. */
+using StdBudget = std::function<bool(std::size_t barInSystem, std::size_t cost)>;
+
+/** The spans that start in bar k of the system (to the end of the system when their destination is not in it). */
+void emitStdSpans(const StdTarget& target, const StdSystemView& view, std::size_t k, const StdBudget& budget);
+/** The ends of the spans that started in the bar before the system. */
+void emitStdIncomingSpans(const StdTarget& target, const StdSystemView& view, const StdBudget& budget);
+
+/** Decoration cost of a span and of the piece of it that continues in the next system. */
+std::size_t stdSpanCost(StdSpanKind kind, bool letter) noexcept;
+std::size_t stdIncomingSpanCost(StdSpanKind kind) noexcept;
+
+} // namespace tss::core

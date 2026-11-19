@@ -1,0 +1,1036 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#include "core/layout/BeamGrouping.h"
+#include "core/layout/SmuflMetrics.h"
+#include "core/layout/StandardStaff.h"
+#include "core/layout/StandardStaffInternal.h"
+#include "core/layout/TechniqueSpans.h"
+#include "core/layout/TupletGrouping.h"
+#include "core/notation/StaffBarAnalysis.h"
+#include "core/notation/StaffPosition.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numeric>
+#include <optional>
+
+namespace tss::core
+{
+
+namespace stdimpl
+{
+
+std::vector<double> beamStemEnds(StemDirection dir, int levels, std::span<const double> t, std::span<const int> lows,
+                                 std::span<const int> highs)
+{
+    const std::size_t n = t.size();
+    std::vector<double> ends(n, static_cast<double>(kMiddleLinePosition));
+    if (n == 0 || lows.size() != n || highs.size() != n)
+        return ends;
+    const bool up = dir == StemDirection::Up;
+    const double length = kStemSteps + kExtraFlagSteps * static_cast<double>(std::max(0, levels - 2));
+    // The stem ends the standard length from the head; the middle line is a limit that only moves the whole beam (so that
+    // far ledger notes still give a slanted beam that follows the interval).
+    std::vector<double> raw(n);
+    std::vector<double> natural(n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        raw[i] = up ? static_cast<double>(highs[i]) + length : static_cast<double>(lows[i]) - length;
+        natural[i] = up ? std::max(raw[i], static_cast<double>(kMiddleLinePosition))
+                        : std::min(raw[i], static_cast<double>(kMiddleLinePosition));
+    }
+
+    const double span = t[n - 1] - t[0];
+    const auto fraction = [&](std::size_t i) { return span > 1.0e-9 ? std::clamp((t[i] - t[0]) / span, 0.0, 1.0) : 0.0; };
+    const double cap = std::min(kMaxBeamRiseSteps, kBeamRisePerGap * static_cast<double>(n - 1));
+    // The slope follows the interval from the first to the last note; a group whose inner notes are more extreme than
+    // both ends (concave) is flat.
+    double rise = std::clamp(raw[n - 1] - raw[0], -cap, cap);
+    for (std::size_t i = 1; i + 1 < n; ++i)
+    {
+        const bool beyond = up ? highs[i] > std::max(highs[0], highs[n - 1]) : lows[i] < std::min(lows[0], lows[n - 1]);
+        if (beyond)
+            rise = 0.0;
+    }
+
+    double origin = natural[0] - rise * fraction(0);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double needed = natural[i] - rise * fraction(i);
+        origin = up ? std::max(origin, needed) : std::min(origin, needed);
+    }
+    for (std::size_t i = 0; i < n; ++i)
+        ends[i] = origin + rise * fraction(i);
+    return ends;
+}
+
+StemDirection tupletSide(const StdBar& bar, const StdTuplet& tuplet) noexcept
+{
+    for (const std::size_t m : tuplet.members)
+        if (m < bar.beats.size() && bar.beats[m].hasStem)
+            return bar.beats[m].stem;
+    return StemDirection::Up;
+}
+
+double tupletExtreme(const StdBar& bar, const StdTuplet& tuplet, StemDirection side, std::span<const double> ends) noexcept
+{
+    const bool up = side == StemDirection::Up;
+    double extreme = up ? 8.0 : 0.0; // the staff itself
+    for (const std::size_t m : tuplet.members)
+    {
+        if (m >= bar.beats.size())
+            continue;
+        const StdBeat& beat = bar.beats[m];
+        double value = 0.0;
+        if (beat.rest)
+        {
+            const int base = restBaseline(bar, beat);
+            const auto& box = smufl::kRestBoxes[static_cast<std::size_t>(beat.restKind)];
+            value = up ? static_cast<double>(base) + 2.0 * static_cast<double>(box.neY)
+                       : static_cast<double>(base) + 2.0 * static_cast<double>(box.swY);
+        }
+        else
+        {
+            value = up ? static_cast<double>(beat.highest) + 1.0 : static_cast<double>(beat.lowest) - 1.0;
+            if (beat.hasStem && m < ends.size())
+                value = up ? std::max(value, ends[m]) : std::min(value, ends[m]);
+        }
+        extreme = up ? std::max(extreme, value) : std::min(extreme, value);
+    }
+    return extreme;
+}
+
+const StdBeat* findStdBeat(const StdBar& bar, int voice, const Rational& start) noexcept
+{
+    const auto it = std::lower_bound(bar.beats.begin(), bar.beats.end(), std::pair<int, Rational>(voice, start),
+                                     [](const StdBeat& b, const std::pair<int, Rational>& key)
+                                     { return b.voice != key.first ? b.voice < key.first : b.start < key.second; });
+    for (auto p = it; p != bar.beats.end() && p->voice == voice && p->start == start; ++p)
+        if (p->grace == GraceType::None)
+            return &*p;
+    return nullptr;
+}
+
+int restBaseline(const StdBar& bar, const StdBeat& beat) noexcept
+{
+    return restBaselinePosition(beat.restKind, voiceStemDirection(beat.voice), bar.multiVoice);
+}
+
+int restDotPosition(const StdBar& bar, const StdBeat& beat) noexcept
+{
+    const int base = restBaseline(bar, beat);
+    return beat.restKind == 0 ? base - 1 : base + 1;
+}
+
+} // namespace stdimpl
+
+namespace
+{
+
+using namespace stdimpl;
+
+int restKindOf(const Beat& beat, const Rational& barDuration) noexcept
+{
+    if (beat.duration >= barDuration)
+        return 0; // a rest that fills the bar is a whole rest whatever the time signature
+    // (the thresholds 1, 1/2, 1/4 ... are made once: a Rational division normalizes with a gcd)
+    static const std::array<Rational, smufl::kRestKindCount> kThresholds = []
+    {
+        std::array<Rational, smufl::kRestKindCount> t{};
+        for (int kind = 0; kind < smufl::kRestKindCount; ++kind)
+            t[static_cast<std::size_t>(kind)] = Rational(1, std::int64_t{1} << kind);
+        return t;
+    }();
+    for (int kind = 0; kind < smufl::kRestKindCount; ++kind)
+        if (beat.noteValue >= kThresholds[static_cast<std::size_t>(kind)])
+            return kind;
+    return smufl::kRestKindCount - 1;
+}
+
+double headWidthOf(NoteheadKind kind, NoteheadStyle style) noexcept
+{
+    return static_cast<double>(noteheadMetrics(kind, style).box.width()) * kSp;
+}
+
+/** Index of an onset start in the sorted list of starts, or npos. */
+std::size_t findOnset(std::span<const Rational> starts, const Rational& start) noexcept
+{
+    const auto it = std::lower_bound(starts.begin(), starts.end(), start, [](const Rational& a, const Rational& b) { return a < b; });
+    if (it == starts.end() || !(*it == start))
+        return static_cast<std::size_t>(-1);
+    return static_cast<std::size_t>(it - starts.begin());
+}
+
+/** The destination note of a tie, hammer-on or slide: the note of the same string (else the same pitch) in the beat. */
+int destinationNote(const Note& origin, const Beat& destination, bool mustBeTieDestination) noexcept
+{
+    if (origin.string >= 1)
+    {
+        const StringIndex index(destination);
+        const int note = index.noteOnString(origin.string);
+        if (note < 0)
+            return -1;
+        if (mustBeTieDestination && !isTieDestination(destination.notes[static_cast<std::size_t>(note)].tie))
+            return -1;
+        return note;
+    }
+    for (std::size_t i = 0; i < destination.notes.size(); ++i)
+    {
+        const Note& n = destination.notes[i];
+        if (n.midiPitch == origin.midiPitch && (!mustBeTieDestination || isTieDestination(n.tie)))
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
+} // namespace
+
+StdBar measureStdBar(const StdMeasureInput& in)
+{
+    StdBar out;
+    const Track& track = *in.track;
+    const MasterBar& master = *in.master;
+    const KeySignature key = writtenKey(master.keySig, track);
+    std::optional<StaffBarPrevious> previous;
+    if (in.previousMaster != nullptr)
+        previous = StaffBarPrevious{writtenKey(in.previousMaster->keySig, track),
+                                    in.previousBar != nullptr ? in.previousBar->clef : Clef::G2};
+
+    // ---- The beats that are kept (limits) ----
+    // A bar within the limits is analysed as it is; only a bar that needs cutting (too many beats or notes, a beat that cannot
+    // be placed) is copied, so that the analysis never sees more than the limits allow.
+    Bar capped; // (empty until a bar needs cutting: it is also the bar of a score that has no content here)
+    const Bar* used = &capped;
+    bool identity = false;
+    std::vector<std::vector<std::size_t>> sourceIndex; // copy only: [voice][kept beat] = index of the beat in the model voice
+    if (in.bar != nullptr)
+    {
+        const double barWhole = in.barDuration.toDouble();
+        const auto scan = [&](bool build)
+        {
+            std::size_t beatCount = 0;
+            std::size_t noteCount = 0;
+            bool clean = true;
+            for (std::size_t v = 0; v < in.bar->voices.size(); ++v)
+            {
+                const auto& beats = in.bar->voices[v].beats;
+                for (std::size_t b = 0; b < beats.size(); ++b)
+                {
+                    const Beat& beat = beats[b];
+                    if (beat.start.isNegative() || beat.start.toDouble() >= barWhole ||
+                        findOnset(in.onsetStarts, beat.start) == static_cast<std::size_t>(-1))
+                    {
+                        clean = false; // outside the bar, or its onset was cut off / a grace note without a beat to belong to
+                        continue;
+                    }
+                    if (beatCount >= kMaxStdBeatsPerBar)
+                    {
+                        out.truncated = true;
+                        return false;
+                    }
+                    const std::size_t room = kMaxStdNotesPerBar - noteCount;
+                    const std::size_t keep = std::min(beat.notes.size(), room);
+                    if (keep < beat.notes.size())
+                    {
+                        out.truncated = true;
+                        clean = false;
+                    }
+                    if (keep == 0 && !beat.notes.empty())
+                        continue; // all its notes were cut: it would be drawn as a rest
+                    noteCount += keep;
+                    ++beatCount;
+                    if (build)
+                    {
+                        Beat copy = beat;
+                        copy.notes.resize(keep);
+                        capped.voices[v].beats.push_back(std::move(copy));
+                        sourceIndex[v].push_back(b);
+                    }
+                }
+            }
+            return clean;
+        };
+        if (scan(false))
+        {
+            used = in.bar;
+            identity = true;
+        }
+        else
+        {
+            capped.clef = in.bar->clef;
+            capped.voices.resize(in.bar->voices.size());
+            sourceIndex.resize(in.bar->voices.size());
+            scan(true);
+            used = &capped;
+        }
+    }
+
+    const StaffBar analysis = analyzeStaffBar(track, *used, key, previous);
+    out.clef = analysis.clef;
+    out.keyCount = analysis.keyAccidentalCount;
+    out.multiVoice = analysis.multiVoice;
+    out.previousClef = analysis.previousClef;
+    out.previousKeyCount = analysis.previousKeyAccidentalCount;
+    out.clefChanged = analysis.clefChanged();
+    out.keyChanged = analysis.keyChanged();
+    out.clefChangeWidth = out.clefChanged ? stdClefChangeWidth(out.clef) : 0.0;
+    out.keyChangeWidth = out.keyChanged ? stdKeyChangeWidth(out.previousKeyCount, out.keyCount) : 0.0;
+
+    // ---- The beats ----
+    struct Source
+    {
+        const Beat* beat = nullptr;
+        std::size_t voice = 0;
+        std::size_t modelIndex = 0; // index in the model voice
+    };
+    std::vector<Source> source;
+    std::vector<std::vector<std::size_t>> voiceMembers(used->voices.size()); // non-grace beats of each voice
+    for (std::size_t v = 0; v < used->voices.size(); ++v)
+    {
+        for (std::size_t b = 0; b < used->voices[v].beats.size(); ++b)
+        {
+            const Beat& beat = used->voices[v].beats[b];
+            const StaffBeat& sb = analysis.voices[v][b];
+            StdBeat sbeat;
+            sbeat.onset = findOnset(in.onsetStarts, beat.start);
+            sbeat.voice = static_cast<int>(v);
+            sbeat.start = beat.start;
+            sbeat.grace = beat.grace;
+            sbeat.rest = beat.notes.empty();
+            sbeat.head = noteheadKindOf(beat.noteValue);
+            sbeat.dots = std::clamp(beat.dots, 0, kMaxStdDots);
+            sbeat.stem = sb.stem;
+            if (sbeat.rest)
+            {
+                sbeat.restKind = restKindOf(beat, in.barDuration);
+                // Only a rest that fills the bar is a whole-bar rest (centred, without dots, whatever its written value).
+                sbeat.wholeBarRest = beat.duration >= in.barDuration && beat.grace == GraceType::None;
+                if (sbeat.wholeBarRest)
+                    sbeat.dots = 0;
+            }
+            else
+            {
+                sbeat.hasStem = stemKindOf(beat.noteValue) != StemKind::None;
+                sbeat.level = sbeat.hasStem ? beamLevelOf(beat.noteValue) : 0;
+                sbeat.lowest = sb.lowestPosition;
+                sbeat.highest = sb.highestPosition;
+                sbeat.ledger = sb.ledger;
+                sbeat.notes.reserve(beat.notes.size());
+                for (std::size_t i = 0; i < beat.notes.size(); ++i)
+                {
+                    const Note& note = beat.notes[i];
+                    StdNote n;
+                    n.pitch = sb.notes[i].pitch;
+                    n.position = sb.notes[i].position;
+                    n.string = note.string;
+                    n.fret = note.fret;
+                    n.accidental = sb.notes[i].accidental;
+                    n.side = sb.notes[i].side;
+                    n.style = noteheadStyleOf(note.effects);
+                    n.tieDestination = isTieDestination(note.tie);
+                    n.noteIndex = static_cast<std::uint16_t>(i);
+                    sbeat.notes.push_back(n);
+                }
+            }
+            if (beat.grace == GraceType::None)
+                voiceMembers[v].push_back(out.beats.size());
+            source.push_back({&beat, v, identity ? b : sourceIndex[v][b]});
+            out.beats.push_back(std::move(sbeat));
+        }
+    }
+
+    // ---- Beams and tuplets of every voice ----
+    for (std::size_t v = 0; v < voiceMembers.size(); ++v)
+    {
+        const auto& members = voiceMembers[v];
+        if (members.empty())
+            continue;
+        std::vector<BeamBeat> beamBeats;
+        std::vector<TupletBeat> tupletBeats;
+        beamBeats.reserve(members.size());
+        tupletBeats.reserve(members.size());
+        for (const std::size_t m : members)
+        {
+            const Beat& mb = *source[m].beat;
+            const StdBeat& sb = out.beats[m];
+            beamBeats.push_back({sb.start, !sb.rest && stemKindOf(mb.noteValue) == StemKind::Full && sb.level >= 1});
+            tupletBeats.push_back({mb.noteValue, mb.duration, mb.tupletNumerator, mb.tupletDenominator});
+        }
+        const auto tuplets = groupTuplets(tupletBeats);
+        // A tuplet is never cut by a segment of the beam grid: all its beats count as starting where the first one does.
+        for (const TupletGroup& group : tuplets)
+            for (std::size_t k = group.first + 1; k < group.first + group.count; ++k)
+                beamBeats[k].start = beamBeats[group.first].start;
+        const auto beams = groupBeams(beamBeats, BeamBoundaries::forMasterBar(master));
+
+        for (const BeamGroup& group : beams)
+        {
+            StdBeamGroup g;
+            for (std::size_t k = group.first; k < group.first + group.count; ++k)
+            {
+                g.members.push_back(members[k]);
+                g.levels = std::max(g.levels, out.beats[members[k]].level);
+                out.beats[members[k]].beamed = true;
+                out.beats[members[k]].beamGroup = static_cast<int>(out.beams.size());
+            }
+            out.beams.push_back(std::move(g));
+        }
+        for (const TupletGroup& group : tuplets)
+        {
+            StdTuplet t;
+            for (std::size_t k = group.first; k < group.first + group.count; ++k)
+                t.members.push_back(members[k]);
+            t.numerator = group.numerator;
+            t.coveredByBeam = tupletCoveredByBeam(group, beams);
+            out.tuplets.push_back(std::move(t));
+        }
+    }
+
+    // ---- Stem direction of the beamed groups, then the sides of the noteheads ----
+    std::vector<int> positions;
+    for (StdBeamGroup& group : out.beams)
+    {
+        positions.clear();
+        for (const std::size_t m : group.members)
+            for (const StdNote& n : out.beats[m].notes)
+                positions.push_back(n.position);
+        group.dir = out.multiVoice ? voiceStemDirection(out.beats[group.members.front()].voice) : stemDirectionFor(positions);
+        for (const std::size_t m : group.members)
+            out.beats[m].stem = group.dir;
+    }
+    for (StdBeat& beat : out.beats)
+    {
+        if (beat.notes.empty())
+            continue;
+        positions.clear();
+        for (const StdNote& n : beat.notes)
+            positions.push_back(n.position);
+        const StemDirection direction = beat.grace != GraceType::None ? StemDirection::Up : beat.stem;
+        const auto sides = noteheadSides(positions, direction);
+        for (std::size_t i = 0; i < beat.notes.size(); ++i)
+            beat.notes[i].side = sides[i];
+    }
+
+    // ---- Beats of an onset (not grace notes) ----
+    const std::size_t onsetCount = in.onsetStarts.size();
+    // (grouped by a counting sort: one array each, not a vector per onset)
+    struct OnsetGroups
+    {
+        std::vector<std::size_t> items;
+        std::vector<std::size_t> start; // start[o] .. start[o + 1] in items
+        std::span<const std::size_t> operator[](std::size_t o) const noexcept
+        {
+            return {items.data() + start[o], start[o + 1] - start[o]};
+        }
+        std::size_t size() const noexcept
+        {
+            return start.empty() ? 0 : start.size() - 1;
+        }
+    };
+    const auto groupByOnset = [&](bool graces)
+    {
+        OnsetGroups g;
+        g.start.assign(onsetCount + 1, 0);
+        for (const StdBeat& beat : out.beats)
+            if (beat.onset < onsetCount && (beat.grace != GraceType::None) == graces)
+                ++g.start[beat.onset + 1];
+        for (std::size_t o = 0; o < onsetCount; ++o)
+            g.start[o + 1] += g.start[o];
+        g.items.resize(g.start[onsetCount]);
+        std::vector<std::size_t> next(g.start.begin(), g.start.end() - 1);
+        for (std::size_t i = 0; i < out.beats.size(); ++i)
+            if (out.beats[i].onset < onsetCount && (out.beats[i].grace != GraceType::None) == graces)
+                g.items[next[out.beats[i].onset]++] = i;
+        return g;
+    };
+    const OnsetGroups atOnset = groupByOnset(false);
+    const OnsetGroups gracesAt = groupByOnset(true);
+
+    // ---- Voices that meet at an onset: shared noteheads and displaced chords ----
+    if (out.multiVoice)
+    {
+        std::vector<int> upper;
+        std::vector<int> lower;
+        for (std::size_t o = 0; o < atOnset.size(); ++o)
+        {
+            const auto list = atOnset[o];
+            for (const std::size_t a : list)
+            {
+                if (out.beats[a].rest || out.beats[a].stem != StemDirection::Up)
+                    continue;
+                for (const std::size_t b : list)
+                {
+                    if (out.beats[b].rest || out.beats[b].stem != StemDirection::Down || out.beats[a].voice == out.beats[b].voice)
+                        continue;
+                    upper.clear();
+                    lower.clear();
+                    for (const StdNote& n : out.beats[a].notes)
+                        upper.push_back(n.position);
+                    for (const StdNote& n : out.beats[b].notes)
+                        if (!n.shared)
+                            lower.push_back(n.position);
+                    const VoiceOverlap overlap = voiceOverlap(upper, out.beats[a].head, lower, out.beats[b].head);
+                    if (overlap == VoiceOverlap::OffsetLowerVoice)
+                        out.beats[b].dx = kRefHead;
+                    else if (overlap == VoiceOverlap::SharedNotehead)
+                    {
+                        // One head is shared only by the same pitch (a C# and a C natural are different notes) and the same
+                        // kind of head (a dead note and a normal one are not); otherwise the lower voice is moved aside.
+                        const int unison = *std::min_element(upper.begin(), upper.end());
+                        const StdNote* top = nullptr;
+                        for (const StdNote& n : out.beats[a].notes)
+                            if (n.position == unison && top == nullptr)
+                                top = &n;
+                        bool same = top != nullptr;
+                        for (const StdNote& n : out.beats[b].notes)
+                            if (n.position == unison && (top == nullptr || !(n.pitch == top->pitch) || n.style != top->style))
+                                same = false;
+                        if (same)
+                        {
+                            for (StdNote& n : out.beats[b].notes)
+                                if (n.position == unison)
+                                    n.shared = true;
+                        }
+                        else
+                            out.beats[b].dx = kRefHead;
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Where the noteheads of a beat are (relative to its onset) ----
+    std::vector<double> leftMost(out.beats.size(), 0.0);
+    std::vector<double> rightMost(out.beats.size(), 0.0);
+    for (std::size_t i = 0; i < out.beats.size(); ++i)
+    {
+        StdBeat& beat = out.beats[i];
+        if (beat.rest || beat.notes.empty())
+            continue;
+        const bool grace = beat.grace != GraceType::None;
+        const double scale = grace ? kGraceScale : 1.0;
+        const bool up = grace || beat.stem == StemDirection::Up;
+
+        std::size_t base = 0;
+        for (std::size_t k = 1; k < beat.notes.size(); ++k)
+            if (up ? beat.notes[k].position < beat.notes[base].position : beat.notes[k].position > beat.notes[base].position)
+                base = k;
+        const smufl::NoteheadMetrics& bm = noteheadMetrics(beat.head, beat.notes[base].style);
+        const double wBase = static_cast<double>(bm.box.width()) * kSp * scale;
+        const double thick = kStemThick * scale;
+        const double upAnchor = bm.stemUpX > 0.0f ? static_cast<double>(bm.stemUpX) * kSp * scale : wBase;
+        const double stemRel = up ? (-wBase * 0.5 + upAnchor - thick * 0.5)
+                                  : (-wBase * 0.5 + static_cast<double>(bm.stemDownX) * kSp * scale + thick * 0.5);
+        // Grace notes are placed in a column of their own: x = 0 is the left edge of their normal heads.
+        const double origin = grace ? wBase * 0.5 : 0.0;
+        beat.stemX = origin + stemRel + beat.dx;
+
+        double left = 1.0e9;
+        double right = -1.0e9;
+        for (StdNote& n : beat.notes)
+        {
+            n.headWidth = static_cast<double>(noteheadMetrics(beat.head, n.style).box.width()) * kSp * scale;
+            if (n.side == NoteheadSide::Normal)
+                n.headLeft = origin - n.headWidth * 0.5 + beat.dx;
+            else if (up)
+                n.headLeft = beat.stemX - thick * 0.5;
+            else
+                n.headLeft = beat.stemX + thick * 0.5 - n.headWidth;
+            left = std::min(left, n.headLeft);
+            right = std::max(right, n.headLeft + n.headWidth);
+        }
+        leftMost[i] = left;
+        rightMost[i] = right;
+    }
+
+    // ---- Stem ends ----
+    for (StdBeat& beat : out.beats)
+    {
+        if (!beat.hasStem)
+            continue;
+        const double extra = kExtraFlagSteps * static_cast<double>(std::max(0, beat.level - 2));
+        if (beat.grace != GraceType::None)
+            beat.stemEnd = static_cast<double>(beat.highest) + 5.0 + extra; // 2.5 staff spaces: grace notes have short stems
+        else if (beat.stem == StemDirection::Up)
+            beat.stemEnd = standardStemEndPosition(beat.lowest, beat.highest, StemDirection::Up) + extra;
+        else
+            beat.stemEnd = standardStemEndPosition(beat.lowest, beat.highest, StemDirection::Down) - extra;
+    }
+    {
+        std::vector<double> t;
+        std::vector<int> lows;
+        std::vector<int> highs;
+        for (const StdBeamGroup& group : out.beams)
+        {
+            t.clear();
+            lows.clear();
+            highs.clear();
+            for (const std::size_t m : group.members)
+            {
+                const StdBeat& beat = out.beats[m];
+                t.push_back(beat.onset < in.onsetPpq.size() ? in.onsetPpq[beat.onset] : 0.0);
+                lows.push_back(beat.lowest);
+                highs.push_back(beat.highest);
+            }
+            const auto ends = beamStemEnds(group.dir, group.levels, t, lows, highs);
+            for (std::size_t k = 0; k < group.members.size(); ++k)
+                out.beats[group.members[k]].stemEnd = ends[k];
+        }
+    }
+
+    // ---- Accidentals of an onset: one set of columns for all voices ----
+    std::vector<AccidentalItem> items;
+    std::vector<std::pair<std::size_t, std::size_t>> itemOwner; // (beat, note)
+    for (std::size_t o = 0; o < onsetCount; ++o)
+    {
+        items.clear();
+        itemOwner.clear();
+        double ref = 0.0;
+        bool any = false;
+        for (const std::size_t i : atOnset[o])
+        {
+            if (out.beats[i].rest)
+                continue;
+            for (std::size_t k = 0; k < out.beats[i].notes.size(); ++k)
+            {
+                const StdNote& n = out.beats[i].notes[k];
+                if (n.shared)
+                    continue;
+                // The ledger lines of the chord reach 0.4 staff spaces beyond its heads: the signs keep clear of them.
+                const double reach = n.headLeft - ((out.beats[i].ledger.above > 0 || out.beats[i].ledger.below > 0)
+                                                       ? static_cast<double>(smufl::kLegerLineExtension) * kSp
+                                                       : 0.0);
+                ref = any ? std::min(ref, reach) : reach;
+                any = true;
+                if (n.accidental != AccidentalKind::None)
+                {
+                    items.push_back({n.position, n.accidental});
+                    itemOwner.emplace_back(i, k);
+                }
+            }
+        }
+        if (items.empty())
+            continue;
+        const auto placed = placeAccidentals(items);
+        for (std::size_t k = 0; k < items.size(); ++k)
+        {
+            StdNote& n = out.beats[itemOwner[k].first].notes[itemOwner[k].second];
+            const auto& box = smufl::kAccidentalBoxes[static_cast<std::size_t>(accidentalGlyphIndex(n.accidental))];
+            n.accX = ref - (static_cast<double>(placed[k].rightEdgeOffset) + static_cast<double>(box.neX)) * kSp;
+        }
+    }
+
+    // ---- Grace notes: columns of their own ----
+    out.onsets.assign(onsetCount, StdOnsetExtent{});
+    for (std::size_t o = 0; o < onsetCount; ++o)
+    {
+        double total = 0.0;
+        for (const std::size_t i : gracesAt[o])
+        {
+            StdBeat& beat = out.beats[i];
+            if (beat.rest)
+                continue;
+            items.clear();
+            for (const StdNote& n : beat.notes)
+                if (n.accidental != AccidentalKind::None)
+                    items.push_back({n.position, n.accidental});
+            const auto placed = placeAccidentals(items);
+            double accWidth = 0.0;
+            std::size_t next = 0;
+            for (StdNote& n : beat.notes)
+            {
+                if (n.accidental == AccidentalKind::None)
+                    continue;
+                const auto& box = smufl::kAccidentalBoxes[static_cast<std::size_t>(accidentalGlyphIndex(n.accidental))];
+                const double extent = (static_cast<double>(placed[next].rightEdgeOffset) + static_cast<double>(box.neX)) * kSp * kGraceScale;
+                n.accX = -extent;
+                accWidth = std::max(accWidth, extent);
+                ++next;
+            }
+            double headsRight = 0.0;
+            for (const StdNote& n : beat.notes)
+                headsRight = std::max(headsRight, n.headLeft + n.headWidth);
+            double flagRight = 0.0;
+            if (beat.hasStem)
+            {
+                flagRight = beat.stemX + kStemThick * kGraceScale * 0.5;
+                if (beat.level >= 1)
+                    flagRight += static_cast<double>(smufl::kFlagUpBoxes[flagIndex(beat.level)].neX) * kSp * kGraceScale;
+            }
+            beat.graceAccWidth = accWidth;
+            beat.graceColumnWidth = accWidth + std::max(headsRight, flagRight) + kGraceColumnPad;
+            total += beat.graceColumnWidth;
+        }
+        out.onsets[o].graceWidth = total > 0.0 ? total + kGraceGap : 0.0;
+    }
+
+    // ---- Horizontal extents of the onsets ----
+    const double ledgerExtension = static_cast<double>(smufl::kLegerLineExtension) * kSp;
+    for (std::size_t o = 0; o < onsetCount; ++o)
+    {
+        double left = 0.0;
+        double right = 0.0;
+        for (const std::size_t i : atOnset[o])
+        {
+            const StdBeat& beat = out.beats[i];
+            if (beat.rest)
+            {
+                if (restHidden(out, beat))
+                    continue;
+                const auto& box = smufl::kRestBoxes[static_cast<std::size_t>(beat.restKind)];
+                const double half = 0.5 * static_cast<double>(box.width()) * kSp;
+                left = std::max(left, half);
+                double r = half;
+                if (beat.dots > 0)
+                    r = half + (kDotGapSp + kDotStepSp * static_cast<double>(beat.dots - 1) + static_cast<double>(smufl::kAugmentationDotBox.advance)) * kSp;
+                right = std::max(right, r);
+                continue;
+            }
+            double l = -leftMost[i];
+            double r = rightMost[i];
+            if (beat.ledger.above > 0 || beat.ledger.below > 0)
+            {
+                l += ledgerExtension;
+                r += ledgerExtension;
+            }
+            if (beat.dots > 0)
+                r = std::max(r, rightMost[i] + (kDotGapSp + kDotStepSp * static_cast<double>(beat.dots - 1) +
+                                                static_cast<double>(smufl::kAugmentationDotBox.advance)) * kSp);
+            if (beat.hasStem && beat.level >= 1 && !beat.beamed)
+            {
+                const auto& flags = beat.stem == StemDirection::Up ? smufl::kFlagUpBoxes : smufl::kFlagBoxes;
+                r = std::max(r, beat.stemX + kStemThick * 0.5 + static_cast<double>(flags[flagIndex(beat.level)].neX) * kSp);
+            }
+            for (const StdNote& n : beat.notes)
+                if (n.accidental != AccidentalKind::None && !n.shared)
+                    l = std::max(l, -n.accX);
+            left = std::max(left, l);
+            right = std::max(right, r);
+        }
+        out.onsets[o].leftInk = left;
+        out.onsets[o].rightInk = right;
+    }
+
+    // ---- Ties, slurs and slides ----
+    std::size_t decorations = in.decorationsSoFar;
+    for (std::size_t i = 0; i < out.beats.size(); ++i)
+    {
+        StdBeat& beat = out.beats[i];
+        if (beat.grace != GraceType::None || beat.rest)
+            continue;
+        const Source& src = source[i];
+        const auto& voiceBeats = in.bar->voices[src.voice].beats;
+        bool looked = false;
+        NextBeat dest;
+        for (std::size_t k = 0; k < beat.notes.size(); ++k)
+        {
+            const Note& note = src.beat->notes[k];
+            const bool legato = note.effects.hammerOnOrigin;
+            const SlideKind slideKind = slideKindOf(note.effects.slides);
+            const bool tieOrigin = isTieOrigin(note.tie);
+            if (!legato && slideKind == SlideKind::None && !tieOrigin)
+                continue;
+            if (!looked)
+            {
+                looked = true;
+                std::span<const Beat> nextBeats;
+                const bool hasNext = in.nextBar != nullptr && src.voice < in.nextBar->voices.size();
+                if (hasNext)
+                    nextBeats = in.nextBar->voices[src.voice].beats;
+                dest = findNextBeat(voiceBeats, src.modelIndex, nextBeats, hasNext);
+            }
+            if (!dest.found())
+                break;
+            StdSpan span;
+            span.beat = i;
+            span.note = k;
+            span.destNextBar = dest.inNextBar;
+            span.destStart = dest.beat->start;
+            span.voice = static_cast<int>(src.voice);
+            span.originFret = note.fret;
+
+            const auto collect = [&](StdSpanKind kind, int destNote)
+            {
+                const int destFret = destNote >= 0 ? dest.beat->notes[static_cast<std::size_t>(destNote)].fret : note.fret;
+                const std::size_t cost = stdSpanCost(kind, kind == StdSpanKind::HammerPull && kStdSlurLetters && destFret != note.fret);
+                if (decorations + cost > kMaxBarDecorationPrimitives)
+                {
+                    out.decorationsDropped = true;
+                    return;
+                }
+                decorations += cost;
+                out.spanDecorations += cost;
+                StdSpan s = span;
+                s.kind = kind;
+                s.destNoteIndex = destNote;
+                s.destFret = destFret;
+                out.spans.push_back(s);
+            };
+            if (legato)
+            {
+                const int destNote = destinationNote(note, *dest.beat, false);
+                if (destNote >= 0)
+                    collect(StdSpanKind::HammerPull, destNote);
+            }
+            if (slideKind != SlideKind::None)
+            {
+                const int destNote = destinationNote(note, *dest.beat, false);
+                if (destNote >= 0)
+                {
+                    // As in the tab: a legato slide next to a hammer-on is drawn as a shift slide.
+                    if (slideKind == SlideKind::Legato && !legato)
+                        collect(StdSpanKind::LegatoSlide, destNote);
+                    else
+                        collect(StdSpanKind::Slide, destNote);
+                }
+            }
+            if (tieOrigin && !legato && slideKind != SlideKind::Legato)
+            {
+                const int destNote = destinationNote(note, *dest.beat, true);
+                if (destNote >= 0)
+                    collect(StdSpanKind::Tie, destNote);
+            }
+        }
+    }
+
+    // Which side of the noteheads the arcs go: ties of a chord split (the upper half up, the lower half down, the middle
+    // of an odd number against the stem), a single tie or slur goes against the stem; in a multi-voice bar by voice.
+    {
+        std::vector<std::size_t> ties;
+        for (std::size_t s = 0; s < out.spans.size(); ++s)
+        {
+            StdSpan& span = out.spans[s];
+            const StdBeat& beat = out.beats[span.beat];
+            const bool against = beat.stem == StemDirection::Up; // an up stem: the arc is below
+            span.down = out.multiVoice ? voiceStemDirection(beat.voice) == StemDirection::Down : against;
+            if (span.kind == StdSpanKind::Tie && !out.multiVoice)
+                ties.push_back(s);
+        }
+        std::sort(ties.begin(), ties.end(),
+                  [&](std::size_t a, std::size_t b)
+                  {
+                      const StdSpan& x = out.spans[a];
+                      const StdSpan& y = out.spans[b];
+                      if (x.beat != y.beat)
+                          return x.beat < y.beat;
+                      const int px = out.beats[x.beat].notes[x.note].position;
+                      const int py = out.beats[y.beat].notes[y.note].position;
+                      if (px != py)
+                          return px > py; // from the top
+                      return a < b;
+                  });
+        for (std::size_t begin = 0; begin < ties.size();)
+        {
+            std::size_t end = begin + 1;
+            while (end < ties.size() && out.spans[ties[end]].beat == out.spans[ties[begin]].beat)
+                ++end;
+            const std::size_t n = end - begin;
+            if (n > 1)
+            {
+                for (std::size_t k = 0; k < n; ++k)
+                {
+                    StdSpan& s = out.spans[ties[begin + k]];
+                    const bool middleOfOdd = n % 2 == 1 && k == n / 2;
+                    if (!middleOfOdd)
+                        s.down = k >= (n + 1) / 2;
+                    const double middle = 0.5 * static_cast<double>(n - 1);
+                    s.tieRank = std::abs(static_cast<double>(k) - middle) / middle;
+                }
+            }
+            begin = end;
+        }
+    }
+
+    // ---- How far the ink reaches above and below the staff (staff spaces above the bottom line) ----
+    double top = 4.0;
+    double bottom = 0.0;
+    const auto touch = [&](double ySp)
+    {
+        top = std::max(top, ySp);
+        bottom = std::min(bottom, ySp);
+    };
+    std::vector<double> ends(out.beats.size(), 0.0);
+    for (std::size_t i = 0; i < out.beats.size(); ++i)
+        ends[i] = out.beats[i].stemEnd;
+    for (std::size_t i = 0; i < out.beats.size(); ++i)
+    {
+        const StdBeat& beat = out.beats[i];
+        const double scale = beat.grace != GraceType::None ? kGraceScale : 1.0;
+        if (beat.rest)
+        {
+            if (restHidden(out, beat))
+                continue;
+            const int base = restBaseline(out, beat);
+            const auto& box = smufl::kRestBoxes[static_cast<std::size_t>(beat.restKind)];
+            touch(spOf(base) + static_cast<double>(box.neY));
+            touch(spOf(base) + static_cast<double>(box.swY));
+            continue;
+        }
+        for (const StdNote& n : beat.notes)
+        {
+            const double y = spOf(n.position);
+            touch(y + 0.5 * scale);
+            touch(y - 0.5 * scale);
+            if (n.accidental != AccidentalKind::None)
+            {
+                const auto& box = smufl::kAccidentalBoxes[static_cast<std::size_t>(accidentalGlyphIndex(n.accidental))];
+                touch(y + static_cast<double>(box.neY) * scale);
+                touch(y + static_cast<double>(box.swY) * scale);
+            }
+        }
+        if (beat.hasStem)
+            touch(spOf(beat.stemEnd));
+    }
+    // A clef change and a key change before the bar (the signs of the key reach up to a space above the staff).
+    if (out.clefChanged)
+    {
+        const int line = out.clef == Clef::F4 ? 6 : (out.clef == Clef::C3 ? 4 : (out.clef == Clef::C4 ? 6 : 2));
+        const smufl::GlyphBox& box = out.clef == Clef::F4 ? smufl::kFClefBox
+                                     : (out.clef == Clef::G2 ? smufl::kGClefBox : smufl::kCClefBox);
+        touch(spOf(line) + static_cast<double>(box.neY) * 0.8);
+        touch(spOf(line) + static_cast<double>(box.swY) * 0.8);
+    }
+    if (out.keyChanged)
+    {
+        std::vector<KeyAccidental> signs = keyCancellationNaturals(out.previousKeyCount, out.keyCount, out.clef);
+        const auto added = keySignatureAccidentals(out.keyCount, out.clef);
+        signs.insert(signs.end(), added.begin(), added.end());
+        for (const KeyAccidental& a : signs)
+        {
+            const auto& box = smufl::kAccidentalBoxes[static_cast<std::size_t>(accidentalGlyphIndex(a.kind))];
+            touch(spOf(a.position) + static_cast<double>(box.neY));
+            touch(spOf(a.position) + static_cast<double>(box.swY));
+        }
+    }
+    // The ink above the top line at each onset (for the number of the bar).
+    {
+        const auto raise = [&](std::size_t onset, double ySp)
+        {
+            if (onset < out.onsets.size() && ySp > 4.0)
+                out.onsets[onset].topInk = std::max(out.onsets[onset].topInk, (ySp - 4.0) * kSp);
+        };
+        for (const StdBeat& beat : out.beats)
+        {
+            if (beat.rest)
+            {
+                if (restHidden(out, beat))
+                    continue;
+                const auto& box = smufl::kRestBoxes[static_cast<std::size_t>(beat.restKind)];
+                raise(beat.onset, spOf(restBaseline(out, beat)) + static_cast<double>(box.neY));
+                continue;
+            }
+            for (const StdNote& n : beat.notes)
+            {
+                raise(beat.onset, spOf(n.position) + 0.5);
+                if (n.accidental != AccidentalKind::None)
+                    raise(beat.onset, spOf(n.position) +
+                                          static_cast<double>(smufl::kAccidentalBoxes[static_cast<std::size_t>(accidentalGlyphIndex(n.accidental))].neY));
+            }
+            if (beat.hasStem)
+                raise(beat.onset, spOf(beat.stemEnd));
+        }
+        for (const StdSpan& span : out.spans)
+        {
+            const double y = spOf(out.beats[span.beat].notes[span.note].position);
+            if (span.kind == StdSpanKind::Slide || (span.kind == StdSpanKind::LegatoSlide && span.down))
+                raise(out.beats[span.beat].onset, y + 0.5 + kLabelRoomSp);
+            else if (!span.down)
+                raise(out.beats[span.beat].onset, y + 0.5 + 0.9);
+        }
+    }
+    for (const StdSpan& span : out.spans)
+    {
+        const StdNote& n = out.beats[span.beat].notes[span.note];
+        const double y = spOf(n.position);
+        const double room = kArcRoomSp + ((span.kind == StdSpanKind::HammerPull && kStdSlurLetters) || span.kind == StdSpanKind::LegatoSlide ? kLabelRoomSp : 0.0);
+        if (span.kind == StdSpanKind::Slide)
+        {
+            // The label "sl." over the line (the end may be higher than the start: some slack).
+            touch(y + 0.5 + kLabelRoomSp + 1.0);
+            continue;
+        }
+        if (span.down)
+        {
+            touch(y - 0.5 - room);
+            if (span.kind == StdSpanKind::LegatoSlide)
+                touch(y + 0.5 + kLabelRoomSp + 1.0); // its label "sl." is above the heads
+        }
+        else
+            touch(y + 0.5 + room);
+    }
+    for (const StdTuplet& tuplet : out.tuplets)
+    {
+        const StemDirection side = tupletSide(out, tuplet);
+        const double extreme = spOf(tupletExtreme(out, tuplet, side, ends));
+        touch(side == StemDirection::Up ? extreme + kTupletRoomSp : extreme - kTupletRoomSp);
+    }
+    out.inkAbove = top > 4.0 + 1.0e-9 ? (top - 4.0 + kMarginSp) * kSp : 0.0;
+    out.inkBelow = bottom < -1.0e-9 ? (-bottom + kMarginSp) * kSp : 0.0;
+    {
+        // The clef at the start of a system reaches below the staff.
+        const smufl::GlyphBox& box = out.clef == Clef::F4 ? smufl::kFClefBox
+                                     : (out.clef == Clef::G2 ? smufl::kGClefBox : smufl::kCClefBox);
+        const int line = out.clef == Clef::F4 ? 6 : (out.clef == Clef::C3 ? 4 : (out.clef == Clef::C4 ? 6 : 2));
+        out.inkBelow = std::max(out.inkBelow, std::max(0.0, -(spOf(line) + static_cast<double>(box.swY))) * kSp);
+    }
+
+    // ---- Upper bound of the primitives (see kMaxStdBarPrimitives) ----
+    std::size_t estimate = 0;
+    for (const StdBeat& beat : out.beats)
+    {
+        if (beat.rest)
+        {
+            estimate += 1 + static_cast<std::size_t>(beat.dots);
+            continue;
+        }
+        estimate += static_cast<std::size_t>(beat.ledger.above + beat.ledger.below);
+        estimate += beat.hasStem ? 1 : 0;
+        estimate += (beat.hasStem && beat.level >= 1 && !beat.beamed) ? 1 : 0;
+        estimate += beat.grace != GraceType::None ? 1 : 0;
+        estimate += beat.notes.size() * (2 + static_cast<std::size_t>(beat.dots));
+    }
+    for (const StdBeamGroup& group : out.beams)
+        estimate += static_cast<std::size_t>(group.levels) * group.members.size();
+    estimate += 6 * out.tuplets.size();
+    out.primitiveEstimate = estimate; // never above kMaxStdBarNotationPrimitives: the beats and notes are capped
+    return out;
+}
+
+double stdBarNumberRise(const StdBar& bar, std::span<const double> onsetX, double x, double width, double minimum)
+{
+    double ink = 0.0;
+    for (std::size_t o = 0; o < bar.onsets.size() && o < onsetX.size(); ++o)
+    {
+        const StdOnsetExtent& e = bar.onsets[o];
+        if (e.topInk <= 0.0)
+            continue;
+        const double left = onsetX[o] - e.leftInk - e.graceWidth;
+        const double right = onsetX[o] + e.rightInk;
+        if (right > x && left < x + width)
+            ink = std::max(ink, e.topInk);
+    }
+    return ink > 0.0 ? std::max(minimum, ink + 0.4) : minimum;
+}
+
+void stdAddIncomingInk(StdBar& current, const StdBar& previous)
+{
+    using namespace stdimpl;
+    for (const StdSpan& span : previous.spans)
+    {
+        if (!span.destNextBar || span.destNoteIndex < 0)
+            continue;
+        const StdBeat* beat = findStdBeat(current, span.voice, span.destStart);
+        if (beat == nullptr || static_cast<std::size_t>(span.destNoteIndex) >= beat->notes.size() || span.kind == StdSpanKind::Slide)
+            continue;
+        const double y = spOf(beat->notes[static_cast<std::size_t>(span.destNoteIndex)].position);
+        const double room = 0.5 + kArcRoomSp;
+        if (span.down)
+            current.inkBelow = std::max(current.inkBelow, std::max(0.0, -(y - room) + kMarginSp) * kSp);
+        else
+            current.inkAbove = std::max(current.inkAbove, std::max(0.0, (y + room) - 4.0 + kMarginSp) * kSp);
+    }
+}
+
+} // namespace tss::core

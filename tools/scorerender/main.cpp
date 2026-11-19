@@ -10,6 +10,7 @@
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
 //               [--horizontal [--pin-header-at X] [--view-x X] [--window-width W]]
+//               [--notation tab|standard]
 //
 // synth:dense32, synth:combo32, synth:combo1024 and synth:normal are generated scores for stress measurements (see
 // buildSynthScore). W is the page width in output units (default 900), Z the zoom (default 1.0), S the number of image
@@ -267,6 +268,7 @@ int main(int argc, char** argv)
     bool crop = false;
     bool canvasMode = false;
     bool horizontal = false;
+    bool standardNotation = false;
     bool noPin = false;
     double pinHeaderAt = -1.0;
     double viewX = 0.0;
@@ -293,6 +295,15 @@ int main(int argc, char** argv)
             canvasMode = true;
         else if (std::string(argv[i]) == "--horizontal")
             horizontal = true;
+        else if (takeValue(argc, argv, i, "--notation", value))
+        {
+            if (value != "tab" && value != "standard")
+            {
+                std::fprintf(stderr, "invalid --notation (expected tab or standard)\n");
+                return 2;
+            }
+            standardNotation = value == "standard";
+        }
         else if (std::string(argv[i]) == "--no-pin")
             noPin = true;
         else if (takeValue(argc, argv, i, "--pin-header-at", value))
@@ -398,6 +409,7 @@ int main(int argc, char** argv)
     settings.zoom = zoom;
     settings.availableWidth = width;
     settings.mode = horizontal ? tss::core::LayoutMode::Horizontal : tss::core::LayoutMode::Page;
+    settings.notation = standardNotation ? tss::core::NotationMode::Standard : tss::core::NotationMode::Tab;
     settings = settings.normalized();
     stageStart = Clock::now();
     const auto layout = tss::core::layoutScore(*loaded.score, settings, fonts.metrics());

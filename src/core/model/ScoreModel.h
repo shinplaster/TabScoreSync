@@ -171,11 +171,25 @@ struct TimeSignature
     }
 };
 
+/** Which accidentals Guitar Pro prefers when a key or a pitch can be spelled either way (GPIF "TransposeAs"). */
+enum class KeySpelling : std::uint8_t
+{
+    Unspecified,
+    Sharps,
+    Flats
+};
+
 struct KeySignature
 {
     /** Number of accidentals: positive = sharps, negative = flats (-7..7). */
     int accidentalCount = 0;
     bool minor = false;
+    /**
+     * GPIF Key/TransposeAs ("Sharps" or "Flats"; anything else Unspecified). Only used by the standard notation to
+     * choose between enharmonic spellings (a written key of 6 sharps or flats, the notes of a key without
+     * accidentals) when a pitch has no spelling of its own.
+     */
+    KeySpelling transposeAs = KeySpelling::Unspecified;
 };
 
 struct Section
@@ -256,6 +270,22 @@ struct NoteEffects
     int accentRaw = 0;
 };
 
+/**
+ * A pitch as it is written on a staff: a letter, an alteration and an octave. This is the SPELLING (E-flat and
+ * D-sharp are different), which a MIDI number cannot express.
+ *
+ * The octave is the scientific one (middle C is C4; MIDI number = 12 * (octave + 1) + semitone of the letter +
+ * alter). GPIF counts one higher (its middle C is octave 5): the parser subtracts 1.
+ */
+struct SpelledPitch
+{
+    int step = 0;   // 0 = C, 1 = D, 2 = E, 3 = F, 4 = G, 5 = A, 6 = B
+    int alter = 0;  // -2 (double flat) .. +2 (double sharp)
+    int octave = 4; // scientific octave number
+
+    bool operator==(const SpelledPitch& other) const noexcept = default;
+};
+
 struct Note
 {
     /**
@@ -272,6 +302,14 @@ struct Note
     int articulation = 0;
     TieState tie = TieState::None;
     NoteEffects effects;
+    /**
+     * The pitch as Guitar Pro writes it on the staff (GPIF note property "TransposedPitch": already transposed for
+     * the instrument, spelled for the key). Absent when the file has none or it was unusable; the standard notation
+     * then derives a spelling from midiPitch / string / fret (see notation/StaffPosition.h). The "ConcertPitch"
+     * property is not kept: it is the sounding pitch, which equals midiPitch (checked on the fixtures; only
+     * harmonics differ, where Midi is the harmonic and ConcertPitch the fretted note). Never set on drum notes.
+     */
+    std::optional<SpelledPitch> writtenPitch;
 };
 
 struct BeatEffects
@@ -328,6 +366,20 @@ struct Track
     /** Flattened OutputMidiNumber of every articulation of the instrument set (drum tracks). */
     std::vector<int> articulationMidi;
     std::vector<Staff> staves; // usually 1
+    /**
+     * GPIF Track/Transpose, as written there: the sounding pitch is the written pitch + transposeChromatic +
+     * 12 * transposeOctave (a guitar has octave -1: it sounds an octave below the notation). Only the octave of a
+     * guitar or a bass is verified (fixtures); the sign of the chromatic part follows the same convention and is not
+     * verified.
+     */
+    int transposeChromatic = 0;
+    int transposeOctave = 0;
+
+    /** Semitones to add to a sounding pitch to get the pitch that is written on the staff. */
+    int writtenOffsetSemitones() const
+    {
+        return -(transposeChromatic + 12 * transposeOctave);
+    }
 
     int stringCount() const
     {

@@ -69,6 +69,29 @@ inline constexpr std::uint32_t kTuplet0 = 0xE880; // tuplet digits 0..9 are cons
 inline constexpr std::uint32_t kMetNoteQuarterUp = 0xECA5;
 inline constexpr std::uint32_t kGuitarVibratoStroke = 0xEAB2;
 inline constexpr std::uint32_t kGuitarWideVibratoStroke = 0xEAB3;
+// Standard notation (Phase 4b). Values from Bravura.json bravura-1.482 (glyph boxes, stem anchors) and glyphnames.json.
+inline constexpr std::uint32_t kGClef = 0xE050;
+inline constexpr std::uint32_t kFClef = 0xE062;
+inline constexpr std::uint32_t kCClef = 0xE05C;
+inline constexpr std::uint32_t kNoteheadWhole = 0xE0A2;
+inline constexpr std::uint32_t kNoteheadHalf = 0xE0A3;
+inline constexpr std::uint32_t kNoteheadBlack = 0xE0A4;
+inline constexpr std::uint32_t kNoteheadXWhole = 0xE0A7;
+inline constexpr std::uint32_t kNoteheadXHalf = 0xE0A8;
+inline constexpr std::uint32_t kNoteheadXBlack = 0xE0A9;
+inline constexpr std::uint32_t kNoteheadDiamondWhole = 0xE0D8;
+inline constexpr std::uint32_t kNoteheadDiamondHalf = 0xE0D9;
+inline constexpr std::uint32_t kNoteheadDiamondBlack = 0xE0DB;
+inline constexpr std::uint32_t kAccidentalFlat = 0xE260;
+inline constexpr std::uint32_t kAccidentalNatural = 0xE261;
+inline constexpr std::uint32_t kAccidentalSharp = 0xE262;
+inline constexpr std::uint32_t kAccidentalDoubleSharp = 0xE263;
+inline constexpr std::uint32_t kAccidentalDoubleFlat = 0xE264;
+inline constexpr std::uint32_t kFlag8thUp = 0xE240; // flags of a stem that points up
+inline constexpr std::uint32_t kFlag16thUp = 0xE242;
+inline constexpr std::uint32_t kFlag32ndUp = 0xE244;
+inline constexpr std::uint32_t kFlag64thUp = 0xE246;
+inline constexpr std::uint32_t kFlag128thUp = 0xE248;
 
 // ---- Glyph boxes ----
 inline constexpr GlyphBox kTab6StringClefBox{-0.012f, -2.992f, 1.632f, 3.056f, 1.636f};
@@ -104,6 +127,64 @@ inline constexpr std::array<GlyphBox, kRestKindCount> kRestBoxes{{
     {0.0f, -3.0f, 1.94f, 2.756f, 1.94f},     // 128th
 }};
 
+/**
+ * Clefs. The origin of each glyph is on the line the clef is named after (G line, F line, C line): draw the glyph with
+ * its baseline on that staff line.
+ */
+inline constexpr GlyphBox kGClefBox{0.0f, -2.632f, 2.684f, 4.392f, 2.684f};
+inline constexpr GlyphBox kFClefBox{-0.02f, -2.54f, 2.736f, 1.048f, 2.736f};
+inline constexpr GlyphBox kCClefBox{0.0f, -2.024f, 2.796f, 2.024f, 2.796f};
+
+/**
+ * A notehead and the points where a stem is attached (staff spaces, y up, relative to the glyph origin = the centre of
+ * the notehead on its line). A stem that points up is attached at stemUpSE (right edge), one that points down at
+ * stemDownNW (left edge). Whole notes have no stem: both anchors are zero.
+ */
+struct NoteheadMetrics
+{
+    std::uint32_t codepoint;
+    GlyphBox box;
+    float stemUpX; // stemUpSE
+    float stemUpY;
+    float stemDownX; // stemDownNW
+    float stemDownY;
+};
+
+/** Noteheads by kind: 0 = whole, 1 = half, 2 = black. */
+inline constexpr int kNoteheadKindCount = 3;
+inline constexpr std::array<NoteheadMetrics, kNoteheadKindCount> kNoteheadNormal{{
+    {kNoteheadWhole, {0.0f, -0.5f, 1.688f, 0.5f, 1.688f}, 0.0f, 0.0f, 0.0f, 0.0f},
+    {kNoteheadHalf, {0.0f, -0.5f, 1.18f, 0.5f, 1.18f}, 1.18f, 0.168f, 0.0f, -0.168f},
+    {kNoteheadBlack, {0.0f, -0.5f, 1.18f, 0.5f, 1.18f}, 1.18f, 0.168f, 0.0f, -0.168f},
+}};
+/** Dead notes (an X). */
+inline constexpr std::array<NoteheadMetrics, kNoteheadKindCount> kNoteheadX{{
+    {kNoteheadXWhole, {0.0f, -0.5f, 1.508f, 0.5f, 1.508f}, 0.0f, 0.0f, 0.0f, 0.0f},
+    {kNoteheadXHalf, {0.0f, -0.5f, 1.336f, 0.5f, 1.336f}, 1.336f, 0.412f, 0.0f, -0.412f},
+    {kNoteheadXBlack, {0.0f, -0.5f, 1.16f, 0.5f, 1.16f}, 1.16f, 0.444f, 0.0f, -0.44f},
+}};
+/** Harmonics (a diamond). */
+inline constexpr std::array<NoteheadMetrics, kNoteheadKindCount> kNoteheadDiamond{{
+    {kNoteheadDiamondWhole, {0.001f, -0.564f, 1.666f, 0.564f, 1.664f}, 0.0f, 0.0f, 0.0f, 0.0f},
+    {kNoteheadDiamondHalf, {0.0f, -0.564f, 0.98f, 0.564f, 0.98f}, 0.978f, 0.0f, 0.0f, 0.0f},
+    {kNoteheadDiamondBlack, {0.0f, -0.564f, 0.98f, 0.564f, 0.98f}, 0.978f, 0.0f, 0.0f, 0.0f},
+}};
+
+/**
+ * Accidentals, indexed like notation::AccidentalKind without None: 0 = natural, 1 = sharp, 2 = flat, 3 = double sharp,
+ * 4 = double flat. The origin is the left end of the glyph on the line (or space centre) of the note it belongs to.
+ */
+inline constexpr int kAccidentalGlyphCount = 5;
+inline constexpr std::array<std::uint32_t, kAccidentalGlyphCount> kAccidentalCodepoints{
+    kAccidentalNatural, kAccidentalSharp, kAccidentalFlat, kAccidentalDoubleSharp, kAccidentalDoubleFlat};
+inline constexpr std::array<GlyphBox, kAccidentalGlyphCount> kAccidentalBoxes{{
+    {0.0f, -1.34f, 0.672f, 1.364f, 0.672f}, // natural
+    {0.0f, -1.392f, 0.996f, 1.4f, 0.996f}, // sharp
+    {0.0f, -0.7f, 0.904f, 1.756f, 0.904f}, // flat
+    {0.0f, -0.5f, 0.988f, 0.508f, 1.0f},   // double sharp
+    {0.0f, -0.7f, 1.644f, 1.748f, 1.652f}, // double flat
+}};
+
 /** Augmentation dot. */
 inline constexpr GlyphBox kAugmentationDotBox{0.0f, -0.2f, 0.4f, 0.2f, 0.4f};
 
@@ -123,6 +204,21 @@ inline constexpr std::array<GlyphBox, kFlagKindCount> kFlagBoxes{{
     {0.0f, -2.32f, 1.092f, 3.248f, 1.1f},    // 128th
 }};
 inline constexpr std::array<float, kFlagKindCount> kFlagStemDownAnchorY{0.132f, 0.128f, -0.448f, -1.244f, -2.076f};
+
+/**
+ * Flags of a stem that points up: index 0 = 8th ... 4 = 128th. The anchor stemUpNW gives the y (up) of the stem end
+ * relative to the baseline of the glyph (the glyph hangs below the stem end), x = the left edge of the stem.
+ */
+inline constexpr std::array<std::uint32_t, kFlagKindCount> kFlagUpCodepoints{kFlag8thUp, kFlag16thUp, kFlag32ndUp,
+                                                                            kFlag64thUp, kFlag128thUp};
+inline constexpr std::array<GlyphBox, kFlagKindCount> kFlagUpBoxes{{
+    {0.0f, -3.24f, 1.056f, 0.036f, 1.056f},  // 8th
+    {0.0f, -3.252f, 1.116f, 0.008f, 1.116f}, // 16th
+    {0.0f, -3.248f, 1.044f, 0.596f, 1.048f}, // 32nd
+    {0.0f, -3.248f, 1.044f, 1.388f, 1.048f}, // 64th
+    {0.0f, -3.248f, 1.044f, 2.132f, 1.036f}, // 128th
+}};
+inline constexpr std::array<float, kFlagKindCount> kFlagStemUpAnchorY{-0.04f, -0.088f, 0.376f, 1.172f, 1.9f};
 
 /** Tuplet digits 0..9 (SMuFL tuplet0..tuplet9). */
 inline constexpr std::array<GlyphBox, 10> kTupletDigitBoxes{{
@@ -156,6 +252,9 @@ inline constexpr float kThinThickBarlineSeparation = 0.4f;
 inline constexpr float kBarlineSeparation = 0.4f;
 inline constexpr float kRepeatBarlineDotSeparation = 0.16f;
 inline constexpr float kStemThickness = 0.12f;
+inline constexpr float kLegerLineThickness = 0.16f;
+/** A ledger line extends this far beyond both sides of the notehead. */
+inline constexpr float kLegerLineExtension = 0.4f;
 inline constexpr float kBeamThickness = 0.5f;
 inline constexpr float kBeamSpacing = 0.25f;
 inline constexpr float kTupletBracketThickness = 0.16f;

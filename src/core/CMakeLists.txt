@@ -85,6 +85,10 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/SmuflMetrics.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/StandardEmit.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/StandardMeasure.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/StandardStaff.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/StandardStaffInternal.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TechniqueSpans.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TechniqueSpans.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TrackSelection.cpp
@@ -96,6 +100,16 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/model/Rational.h
     ${CMAKE_CURRENT_SOURCE_DIR}/model/ScoreModel.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/Accidentals.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/Accidentals.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/ChordLayout.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/ChordLayout.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/KeySignatures.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/KeySignatures.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/StaffBarAnalysis.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/StaffBarAnalysis.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/StaffPosition.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/StaffPosition.h
     ${CMAKE_CURRENT_SOURCE_DIR}/score/LoadedScore.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/score/LoadedScore.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/EmbedPolicy.cpp

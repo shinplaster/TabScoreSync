@@ -259,6 +259,14 @@ enum class LayoutStatus : std::uint8_t
     UnsupportedTrack
 };
 
+/** The pinned header strip that applies from a bar on (see LayoutResult::pinnedHeaders). */
+struct PinnedHeaderStart
+{
+    float x = 0.0f;
+    int masterBarIndex = 0;
+    std::uint32_t header = 0;
+};
+
 struct LayoutResult
 {
     LayoutStatus status = LayoutStatus::Ok;
@@ -275,6 +283,21 @@ struct LayoutResult
      * (what stays visible at the left edge while a horizontal layout is scrolled, see the pinned header).
      */
     float headerWidth = 0.0f;
+    /**
+     * The width of the pinned header strip of a row (page units; the same for every scroll position). The header shows the clef,
+     * the key signature and the time signature of the bar at its right, so it is as wide as the widest of those headers; it is
+     * never narrower than `headerWidth`. For a page it is `headerWidth`.
+     */
+    float pinnedHeaderWidth = 0.0f;
+    /**
+     * Horizontal layouts of a track with a five-line or tab staff: the strips that the pinned header draws, one per distinct
+     * (clef, key signature, time signature) of the row (each `bounds.w` = pinnedHeaderWidth, `bounds.x` = 0, the y range of the
+     * row; staff lines, start line, clefs, bracket, tuning names, key signature and time signature). Pick one with
+     * pinnedHeaderIndexAt / pinnedHeaderIndexForBar (PinnedHeader.h). Empty for a page.
+     */
+    std::vector<SystemLayout> pinnedHeaders;
+    /** Where the strip changes: from page x `x` (the left edge of bar `masterBarIndex`) on, strip `header`. Sorted by x. */
+    std::vector<PinnedHeaderStart> pinnedHeaderStarts;
     int stringCount = 0;
     /** Height of the whole page. 0 unless status == Ok. */
     float totalHeight = 0.0f;

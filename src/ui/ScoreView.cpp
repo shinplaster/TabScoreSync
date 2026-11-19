@@ -169,7 +169,7 @@ double ScoreView::pinnedHeaderWidth() const
 {
     if (!headerPinned || !isRow() || viewport->getViewPositionX() <= 0)
         return 0.0;
-    return core::effectivePinnedHeaderWidth(static_cast<double>(layout->headerWidth),
+    return core::effectivePinnedHeaderWidth(static_cast<double>(layout->pinnedHeaderWidth),
                                             static_cast<double>(viewport->getViewWidth()));
 }
 
@@ -239,7 +239,7 @@ void ScoreView::setLayout(std::shared_ptr<const core::LayoutResult> next)
             if (row)
             {
                 const double left = static_cast<double>(placement->barRect.x) -
-                                    (headerPinned ? core::effectivePinnedHeaderWidth(static_cast<double>(layout->headerWidth),
+                                    (headerPinned ? core::effectivePinnedHeaderWidth(static_cast<double>(layout->pinnedHeaderWidth),
                                                                                      static_cast<double>(viewport->getViewWidth()))
                                                   : 0.0) -
                                     core::kRowScrollLeftPadding;
@@ -365,7 +365,7 @@ void ScoreView::update(const std::optional<core::CursorPlacement>& cursorPlace, 
         geometry.barRight = static_cast<double>(cursorPlace->barRect.right());
         geometry.cursorX = static_cast<double>(cursorPlace->x);
         geometry.pinnedHeaderWidth =
-            headerPinned ? core::effectivePinnedHeaderWidth(static_cast<double>(layout->headerWidth), geometry.viewWidth) : 0.0;
+            headerPinned ? core::effectivePinnedHeaderWidth(static_cast<double>(layout->pinnedHeaderWidth), geometry.viewWidth) : 0.0;
         if (scrollMode == core::AutoScrollMode::Smooth)
         {
             // Smooth: follow the scroll anchor (continuous, linear in time) rather than the drawn cursor, so the row moves

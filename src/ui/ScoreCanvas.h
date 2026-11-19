@@ -139,6 +139,7 @@ private:
     bool headerPinned = core::kDefaultPinHeader; // the same default as the view state and the view
     ScoreRenderer::SystemImage headerImage; // the left part of the first segment, drawn at the left edge when pinned
     bool headerFailed = false;
+    std::optional<std::size_t> headerStrip; // which strip of the layout headerImage shows (none: the left of the first segment)
     core::PaintBudget paintBudget = core::kDefaultPaintBudget;
     bool pending = false;
     bool leftButtonPressed = false; // the press that is going on was made with the left button only

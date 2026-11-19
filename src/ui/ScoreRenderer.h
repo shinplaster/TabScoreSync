@@ -75,6 +75,9 @@ public:
     SystemImage renderSystem(const core::LayoutResult& layout, std::size_t index, float scale,
                              float maxWidth = 0.0f) const;
 
+    /** The same for one SystemLayout that is not in a LayoutResult::systems (a strip of the pinned header). */
+    SystemImage renderStrip(const core::SystemLayout& system, float scale, float maxWidth = 0.0f) const;
+
     /** Draws primitives into a context whose origin is the page origin (used by renderSystem and tools). */
     void drawPrimitives(juce::Graphics& g, const core::SystemLayout& system, float physicalScale = 1.0f) const;
 

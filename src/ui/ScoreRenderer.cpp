@@ -319,14 +319,20 @@ ScoreRenderer::ScoreRenderer(const ScoreFonts& fontsToUse, ScorePalette paletteT
 {
 }
 
-ScoreRenderer::SystemImage ScoreRenderer::renderSystem(const core::LayoutResult& layout, std::size_t index,
-                                                        float scale, float maxWidth) const
+ScoreRenderer::SystemImage ScoreRenderer::renderSystem(const core::LayoutResult& layout, std::size_t index, float scale,
+                                                       float maxWidth) const
+{
+    if (index >= layout.systems.size())
+        return {};
+    return renderStrip(layout.systems[index], scale, maxWidth);
+}
+
+ScoreRenderer::SystemImage ScoreRenderer::renderStrip(const core::SystemLayout& system, float scale, float maxWidth) const
 {
     SystemImage out;
-    if (index >= layout.systems.size() || !std::isfinite(scale) || !(scale > 0.0f))
+    if (!std::isfinite(scale) || !(scale > 0.0f))
         return out;
 
-    const auto& system = layout.systems[index];
     scale = std::min(scale, kMaxScale);
 
     // The image covers the bounds of the system: the whole width of the page for a system of a page, the x range of

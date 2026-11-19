@@ -6,6 +6,7 @@
 #include "ui/DisplayModel.h"
 
 #include "core/layout/BarHitTest.h"
+#include "core/layout/PinnedHeader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,6 +54,7 @@ void ScoreCanvas::setLayout(std::shared_ptr<const core::LayoutResult> next)
     layout = std::move(next);
     cache.clear();
     failed.clear();
+    headerStrip.reset();
     headerImage = {};
     headerFailed = false;
     cacheBytes = 0;
@@ -92,7 +94,7 @@ juce::Rectangle<float> ScoreCanvas::pinnedHeaderRect() const
     // Whole device pixels, rounded down: the strip must not reach into the first bar (its section box or bar line would show
     // as a sliver at the right edge of the strip); the bar's own staff lines go on from there.
     const double scale = static_cast<double>(getPhysicalScale());
-    const double effective = core::effectivePinnedHeaderWidth(static_cast<double>(layout->headerWidth),
+    const double effective = core::effectivePinnedHeaderWidth(static_cast<double>(layout->pinnedHeaderWidth),
                                                               static_cast<double>(visibleArea.getWidth()));
     const double width = std::floor(effective * scale) / scale;
     if (!(width > 0.0))
@@ -190,6 +192,7 @@ void ScoreCanvas::paint(juce::Graphics& g)
     {
         cache.clear();
         failed.clear();
+        headerStrip.reset();
         headerImage = {};
         headerFailed = false;
         cacheBytes = 0;
@@ -278,13 +281,23 @@ void ScoreCanvas::paint(juce::Graphics& g)
     // The pinned header goes over the score (the highlight and the cursor included, which scroll beneath it).
     if (const auto header = pinnedHeaderRect(); !header.isEmpty() && clip.toFloat().intersects(header))
     {
+        // The strip of the bar that is right of the header (a row with a five-line or a tab staff has them; otherwise the left part
+        // of the first segment is the header). The width is the same for all of them.
+        const auto strip = core::pinnedHeaderIndexForView(*layout, static_cast<double>(header.getRight()));
+        if (strip != headerStrip)
+        {
+            headerStrip = strip;
+            headerImage = {};
+            headerFailed = false;
+        }
         if (!headerImage.image.isValid() && !headerFailed)
         {
             try
             {
-                headerImage = renderer.renderSystem(
-                    *layout, 0, scale,
-                    static_cast<float>(std::floor(static_cast<double>(layout->headerWidth) * scale) / scale));
+                const auto stripWidth =
+                    static_cast<float>(std::floor(static_cast<double>(layout->pinnedHeaderWidth) * scale) / scale);
+                headerImage = strip ? renderer.renderStrip(layout->pinnedHeaders[*strip], scale, stripWidth)
+                                    : renderer.renderSystem(*layout, 0, scale, stripWidth);
             }
             catch (...)
             {

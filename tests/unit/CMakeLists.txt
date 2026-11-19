@@ -15,6 +15,7 @@ add_executable(ScoreSyncTests
     BarHitTestTests.cpp
     BarSeekTests.cpp
     BothLayoutTests.cpp
+    PinnedHeaderTests.cpp
     BeamGroupingTests.cpp
     CancellationTests.cpp
     ChordLayoutTests.cpp

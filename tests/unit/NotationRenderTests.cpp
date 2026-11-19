@@ -10,6 +10,8 @@
 #include "core/layout/FontMetrics.h"
 #include "core/layout/LayoutDump.h"
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/PinnedHeader.h"
+#include "core/layout/SmuflMetrics.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -327,15 +329,19 @@ TEST_CASE("Rhythm: dots are drawn next to the stem", "[layout][notation][rhythm]
     CHECK(countGlyph(layout, kAugDot) == 3);
 }
 
-TEST_CASE("Rhythm: tuplet numbers, with a bracket when no single beam covers the group", "[layout][notation][rhythm]")
+TEST_CASE("Rhythm: a tuplet always has its number and its bracket, also under one beam", "[layout][notation][rhythm]")
 {
-    // Eighth triplets in one beat: one beam covers the three notes: number, no bracket.
+    // Eighth triplets in one beat: one beam covers the three notes: the number and the bracket (4 lines) as well.
     Voice beamed;
     for (int i = 0; i < 3; ++i)
         beamed.beats.push_back(makeBeat(Rational(i, 12), 8, {makeNote(3, i)}, 0, 3, 2));
     const auto layoutBeamed = mustLayout(oneBar({beamed}), settingsFor(900.0));
     CHECK(countGlyph(layoutBeamed, kTuplet3) == 1);
     CHECK(countFillRects(layoutBeamed) == 1);
+    Voice plainBeamed;
+    for (int i = 0; i < 3; ++i)
+        plainBeamed.beats.push_back(makeBeat(Rational(i, 8), 8, {makeNote(3, i)}));
+    CHECK(countOf<Line>(layoutBeamed) == countOf<Line>(mustLayout(oneBar({plainBeamed}), settingsFor(900.0))) + 4);
 
     // Quarter triplets: no beam, so there is a bracket (lines besides the stems).
     Voice quarters;
@@ -353,7 +359,13 @@ TEST_CASE("Rhythm: tuplet numbers, with a bracket when no single beam covers the
     Voice five;
     for (int i = 0; i < 5; ++i)
         five.beats.push_back(makeBeat(Rational(i, 20), 16, {makeNote(3, i)}, 0, 5, 4));
-    CHECK(countGlyph(mustLayout(oneBar({five}), settingsFor(900.0)), kTuplet5) == 1);
+    const auto layoutFive = mustLayout(oneBar({five}), settingsFor(900.0));
+    CHECK(countGlyph(layoutFive, kTuplet5) == 1);
+    // A quintuplet under one beam has its bracket like a triplet (4 lines more than five plain sixteenths).
+    Voice plainFive;
+    for (int i = 0; i < 5; ++i)
+        plainFive.beats.push_back(makeBeat(Rational(i, 16), 16, {makeNote(3, i)}));
+    CHECK(countOf<Line>(layoutFive) == countOf<Line>(mustLayout(oneBar({plainFive}), settingsFor(900.0))) + 4);
 }
 
 TEST_CASE("Rhythm: only the first voice has a rhythm, fret numbers of all voices are drawn", "[layout][notation][rhythm]")
@@ -925,8 +937,9 @@ TEST_CASE("Fixture rhythm.gp: stems, beams, flags, dots and tuplets per bar", "[
     REQUIRE(layout.systems.size() == 1);
 
     // Every note of voice 1 except the whole note has a stem: 16 + 4 + 3 + 6 + 7 + 12 + 7 + 2 = 57. The two
-    // upright ticks of the bracket of the quarter triplets of bar 7 look like stems to this count: 59.
-    CHECK(stemsOf(layout).size() == 59);
+    // upright ticks of the bracket of every tuplet look like stems to this count (a bracket is always drawn, also where
+    // a beam covers the group: 4 more groups than the one that has a bracket without that): 59 + 8 = 67.
+    CHECK(stemsOf(layout).size() == 67);
     // Beams (primary and secondary, stubs included): bar 1 four groups of two levels = 8, bar 4 two, bar 5
     // three (2+2+3), bar 6 four, bar 7 two dotted pairs of a beam and a stub = 4.
     CHECK(countFillRects(layout) == 8 + 2 + 3 + 4 + 4);
@@ -2256,10 +2269,10 @@ TEST_CASE("Slides: a shift slide is a line, a legato slide adds an arc and the l
     const auto both = mustLayout(
         legatoScore(5, 7, [](Note& n) { n.effects.slides = SlideFlag::kShift | SlideFlag::kLegato; }), settingsFor(900.0));
 
-    // Shift: unchanged, only the diagonal line.
+    // Shift: the diagonal line and the label "sl." over it (no arc).
     CHECK(countOf<Line>(shift) == countOf<Line>(plain) + 1);
     CHECK(countPaths(shift, true) == 0);
-    CHECK(textsOf(shift, TextRole::TechniqueLabel).empty());
+    CHECK(textsOf(shift, TextRole::TechniqueLabel) == std::vector<std::string>{"sl."});
 
     // Legato: the line, an arc and "sl.".
     CHECK(countOf<Line>(legato) == countOf<Line>(plain) + 1);
@@ -2344,9 +2357,10 @@ TEST_CASE("Slides: a legato slide across a system break keeps its label on the f
     REQUIRE(legatoChain.systems.size() >= 3);
     const std::size_t breaks = legatoChain.systems.size() - 1;
 
-    // Shift slides: lines only, one per span and a short one on each side of a break.
+    // Shift slides: lines only (one per span and a short one on each side of a break) and the label "sl." of each slide on its
+    // first side only, no arcs.
     CHECK(countPaths(shiftChain, true) == 0);
-    CHECK(textsOf(shiftChain, TextRole::TechniqueLabel).empty());
+    CHECK(textsOf(shiftChain, TextRole::TechniqueLabel).size() == 9);
     // Legato slides: the same lines, one label per slide, an arc per slide plus one for each break.
     CHECK(countOf<Line>(legatoChain) == countOf<Line>(shiftChain));
     CHECK(textsOf(legatoChain, TextRole::TechniqueLabel).size() == 9);
@@ -3679,4 +3693,263 @@ TEST_CASE("Ties: crowded and tiny layouts give no empty or backward tie arcs", "
             CHECK(system.primitives.size() <= system.primitiveEstimate);
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fixes after the first check in a DAW (Phase 4c): rests on the tab, shift slides, line thickness
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+
+std::vector<Glyph> glyphsWith(const LayoutResult& layout, std::uint32_t codepoint)
+{
+    std::vector<Glyph> out;
+    for (const auto& system : layout.systems)
+        for (const auto& primitive : system.primitives)
+            if (const auto* glyph = std::get_if<Glyph>(&primitive))
+                if (glyph->codepoint == codepoint)
+                    out.push_back(*glyph);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Rests: on the tab staff the whole rest hangs from a line and the half rest sits on a line", "[layout][notation][rest]")
+{
+    constexpr std::uint32_t kRestWholeCode = 0xE4E3;
+    constexpr std::uint32_t kRestHalfCode = 0xE4E4;
+    Voice voice;
+    voice.beats.push_back(makeBeat(Rational(0, 1), 2, {}, 0, 1, 1, true));  // half rest
+    voice.beats.push_back(makeBeat(Rational(1, 2), 4, {}, 0, 1, 1, true));  // quarter rest
+    voice.beats.push_back(makeBeat(Rational(3, 4), 4, {}, 0, 1, 1, true));  // quarter rest
+    Voice whole;
+    whole.beats.push_back(makeBeat(Rational(0, 1), 1, {}, 0, 1, 1, true));  // whole rest
+    const auto halfLayout = mustLayout(oneBar({voice}), settingsFor(900.0));
+    const auto wholeLayout = mustLayout(oneBar({whole}), settingsFor(900.0));
+    const auto& sys = halfLayout.systems[0];
+    const double staffTop = sys.staffTop;
+    const double spacing = (sys.staffBottom - sys.staffTop) / 5.0; // six strings
+
+    // The glyph origin is on the line: the half rest's box is above it, the whole rest's below it.
+    const auto halves = glyphsWith(halfLayout, kRestHalfCode);
+    REQUIRE(halves.size() == 1);
+    const double halfLine = (halves[0].y - staffTop) / spacing;
+    CHECK(halfLine == Approx(3.0).margin(1.0e-3)); // the lower of the two middle lines of six
+    const auto wholes = glyphsWith(wholeLayout, kRestWholeCode);
+    REQUIRE(wholes.size() == 1);
+    const double wholeLine = (wholes[0].y - wholeLayout.systems[0].staffTop) / spacing;
+    CHECK(wholeLine == Approx(2.0).margin(1.0e-3)); // the upper one: the two are distinguishable and symmetric about the centre
+    // The quarter rest stays centred as before.
+    const auto quarters = glyphsWith(halfLayout, kRestQuarter);
+    REQUIRE(quarters.size() == 2);
+    const double centre = staffTop + 0.5 * (sys.staffBottom - sys.staffTop);
+    CHECK(quarters[0].y == Approx(centre + 0.0).margin(spacing * 2.0));
+    CHECK(quarters[0].y != Approx(halves[0].y));
+}
+
+TEST_CASE("Slides: the tab writes sl. over a shift slide, unless an arc is above the same number", "[layout][notation][slide]")
+{
+    const auto shift = mustLayout(legatoScore(5, 7, [](Note& n) { n.effects.slides = SlideFlag::kShift; }), settingsFor(900.0));
+    CHECK(textsOf(shift, TextRole::TechniqueLabel) == std::vector<std::string>{"sl."});
+    // The label is above the slide line and in a knockout box.
+    float labelY = 0.0f;
+    for (const auto& primitive : shift.systems[0].primitives)
+        if (const auto* text = std::get_if<Text>(&primitive))
+            if (text->role == TextRole::TechniqueLabel)
+                labelY = text->y;
+    float lineTop = 1.0e9f;
+    for (const auto& primitive : shift.systems[0].primitives)
+        if (const auto* line = std::get_if<Line>(&primitive))
+            if (line->x1 != line->x2 && line->y1 != line->y2)
+                lineTop = std::min({lineTop, line->y1, line->y2});
+    CHECK(labelY < lineTop);
+    // A hammer-on arc is above the same number: the letter only, no "sl." inside the arc.
+    const auto tied = mustLayout(legatoScore(5, 7, [](Note& n) { n.effects.slides = SlideFlag::kShift; n.effects.hammerOnOrigin = true; }),
+                                 settingsFor(900.0));
+    CHECK(textsOf(tied, TextRole::TechniqueLabel) == std::vector<std::string>{"H"});
+}
+
+TEST_CASE("Staff lines: 0.08 of a space, never thinner than one pixel", "[layout][notation][thickness]")
+{
+    CHECK(smufl::kStaffLineThickness == Approx(0.08f));
+    Voice voice;
+    voice.beats.push_back(makeBeat(Rational(0, 1), 4, {makeNote(3, 1)}));
+    const auto thicknessOfLongestLine = [&](double zoom)
+    {
+        LayoutSettings settings = settingsFor(2000.0);
+        settings.zoom = zoom;
+        const auto layout = mustLayout(oneBar({voice}), settings);
+        float longest = 0.0f;
+        float thickness = 0.0f;
+        for (const auto& primitive : layout.systems[0].primitives)
+            if (const auto* line = std::get_if<Line>(&primitive))
+                if (line->y1 == line->y2 && std::abs(line->x2 - line->x1) > longest)
+                {
+                    longest = std::abs(line->x2 - line->x1);
+                    thickness = line->thickness;
+                }
+        return std::make_pair(thickness, 11.0 * zoom);
+    };
+    const auto [thin, unitThin] = thicknessOfLongestLine(1.0);
+    CHECK(thin == Approx(1.0f)); // 0.08 * 11 = 0.88: one pixel
+    const auto [thick, unitThick] = thicknessOfLongestLine(4.0);
+    CHECK(thick == Approx(0.08 * unitThick).margin(1.0e-3));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review round 1 of the Phase 4c fixes: rests on 4 / 5 / 7 strings, dotted rests, "sl." omission, many pinned strips
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("Rests: the whole and the half rest are on lines whatever the number of strings, dots in the space next to them",
+          "[layout][notation][rest]")
+{
+    constexpr std::uint32_t kRestWholeCode = 0xE4E3;
+    constexpr std::uint32_t kRestHalfCode = 0xE4E4;
+    for (const int strings : {4, 5, 6, 7})
+    {
+        INFO("strings " << strings);
+        const auto layoutOf = [&](int valueDen, int dots)
+        {
+            Voice voice;
+            voice.beats.push_back(makeBeat(Rational(0, 1), valueDen, {}, dots, 1, 1, true));
+            MasterBar master;
+            master.timeSig = TimeSignature{6, 4};
+            return mustLayout(buildScore({{voice}}, {master}, strings), settingsFor(900.0));
+        };
+        for (const int dots : {0, 1})
+        {
+            const auto half = layoutOf(2, dots);
+            const auto whole = layoutOf(1, dots);
+            const auto& sys = half.systems[0];
+            const double spacing = (sys.staffBottom - sys.staffTop) / static_cast<double>(strings - 1);
+            const int halfLine = strings / 2;
+            const int wholeLine = halfLine - 1;
+
+            const auto halves = glyphsWith(half, kRestHalfCode);
+            REQUIRE(halves.size() == 1);
+            CHECK((halves[0].y - sys.staffTop) / spacing == Approx(halfLine).margin(1.0e-3));
+            const auto wholes = glyphsWith(whole, kRestWholeCode);
+            REQUIRE(wholes.size() == 1);
+            CHECK((wholes[0].y - whole.systems[0].staffTop) / spacing == Approx(wholeLine).margin(1.0e-3));
+
+            const auto halfDots = glyphsWith(half, kAugDot);
+            const auto wholeDots = glyphsWith(whole, kAugDot);
+            REQUIRE(halfDots.size() == static_cast<std::size_t>(dots));
+            REQUIRE(wholeDots.size() == static_cast<std::size_t>(dots));
+            if (dots > 0)
+            {
+                // Half rest: the space above its line. Whole rest: the space below its line.
+                CHECK((halfDots[0].y - sys.staffTop) / spacing == Approx(halfLine - 0.5).margin(1.0e-3));
+                CHECK((wholeDots[0].y - whole.systems[0].staffTop) / spacing == Approx(wholeLine + 0.5).margin(1.0e-3));
+            }
+        }
+    }
+}
+
+TEST_CASE("Slides: \"sl.\" over a shift slide is left out only where an arc is above the same number", "[layout][notation][slide]")
+{
+    // Two numbers on one beat: the hammer-on on string 2, the shift slide on string 3: the slide keeps its label.
+    Voice voice;
+    Note hammer = makeNote(2, 5);
+    hammer.effects.hammerOnOrigin = true;
+    Note slide = makeNote(3, 5);
+    slide.effects.slides = SlideFlag::kShift;
+    voice.beats.push_back(makeBeat(Rational(0, 1), 8, {hammer, slide}));
+    voice.beats.push_back(makeBeat(Rational(1, 8), 8, {makeNote(2, 7), makeNote(3, 7)}));
+    auto labels = textsOf(mustLayout(oneBar({voice}), settingsFor(900.0)), TextRole::TechniqueLabel);
+    std::sort(labels.begin(), labels.end());
+    CHECK(labels == std::vector<std::string>{"H", "sl."});
+
+    // The same string: the hammer-on's arc is above the number: no label for the slide.
+    CHECK(textsOf(mustLayout(legatoScore(5, 7,
+                                         [](Note& n)
+                                         {
+                                             n.effects.slides = SlideFlag::kShift;
+                                             n.effects.hammerOnOrigin = true;
+                                         }),
+                             settingsFor(900.0)),
+                  TextRole::TechniqueLabel) == std::vector<std::string>{"H"});
+
+    // Many slides in one bar (the omission is looked up, not scanned): every one has its label.
+    Voice many;
+    for (int i = 0; i < 64; ++i)
+    {
+        // Pairs on one string: the first of a pair slides to the second.
+        Note n = makeNote(1 + (i / 2) % 6, i % 2 == 0 ? 5 : 7);
+        if (i % 2 == 0)
+            n.effects.slides = SlideFlag::kShift;
+        many.beats.push_back(makeBeat(Rational(i, 64), 64, {n}));
+    }
+    MasterBar longBar;
+    longBar.timeSig = TimeSignature{1, 1};
+    const auto manyLayout = mustLayout(oneBar({many}, longBar), settingsFor(4000.0));
+    CHECK(textsOf(manyLayout, TextRole::TechniqueLabel).size() == 32);
+}
+
+TEST_CASE("Pinned header: more than 64 distinct headers keep 64 strips, a truncated row stays consistent", "[layout][pinned]")
+{
+    const auto checkStrips = [](const LayoutResult& row)
+    {
+        CHECK(row.pinnedHeaders.size() <= 64);
+        REQUIRE_FALSE(row.pinnedHeaders.empty());
+        for (const auto& strip : row.pinnedHeaders)
+            CHECK(strip.bounds.w == Approx(row.pinnedHeaderWidth));
+        CHECK(row.pinnedHeaderWidth >= row.headerWidth);
+        for (const auto& start : row.pinnedHeaderStarts)
+        {
+            CHECK(start.header < row.pinnedHeaders.size());
+            CHECK(start.x < row.totalWidth);
+        }
+        for (const double x : {-1.0, 0.0, 100.0, row.totalWidth * 0.5, row.totalWidth, 1.0e9})
+        {
+            const auto index = pinnedHeaderIndexAt(row, x);
+            REQUIRE(index.has_value());
+            CHECK(*index < row.pinnedHeaders.size());
+        }
+    };
+
+    // 15 keys x 6 time signatures = 90 different headers of the five-line staff, one per bar.
+    std::vector<std::vector<Voice>> bars;
+    std::vector<MasterBar> masters;
+    const int denominators[] = {2, 4, 8, 16, 32, 64};
+    for (int key = -7; key <= 7; ++key)
+        for (const int den : denominators)
+        {
+            Voice voice;
+            voice.beats.push_back(makeBeat(Rational(0, 1), 4, {makeNote(3, 2)}));
+            bars.push_back({voice});
+            MasterBar master;
+            master.keySig.accidentalCount = key;
+            master.timeSig = TimeSignature{1, den};
+            masters.push_back(master);
+        }
+    LayoutSettings settings = settingsFor(900.0);
+    settings.mode = LayoutMode::Horizontal;
+    settings.notation = NotationMode::Standard;
+    const auto many = mustLayout(buildScore(bars, masters), settings);
+    CHECK(many.pinnedHeaders.size() == 64);
+    checkStrips(many);
+    // A bar past the 64th header has the last strip that was made (no crash, a valid index).
+    const auto last = pinnedHeaderIndexForBar(many, 89);
+    REQUIRE(last.has_value());
+    CHECK(*last < 64);
+
+    // A row that is cut by the width limit: the strips cover the bars that are there.
+    std::vector<std::vector<Voice>> longBars;
+    std::vector<MasterBar> longMasters;
+    for (int b = 0; b < 1200; ++b)
+    {
+        longBars.push_back({eighthsVoice()});
+        MasterBar master;
+        master.timeSig = TimeSignature{4 + b % 3, 4};
+        longMasters.push_back(master);
+    }
+    LayoutSettings wide = settingsFor(900.0);
+    wide.mode = LayoutMode::Horizontal;
+    wide.zoom = 8.0;
+    const auto cut = mustLayout(buildScore(longBars, longMasters), wide);
+    CHECK(cut.truncated);
+    CHECK(cut.pinnedHeaders.size() <= 3);
+    checkStrips(cut);
 }

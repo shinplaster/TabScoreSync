@@ -23,13 +23,15 @@
 // ScoreCanvas (with its time budget per paint) in as many paints as it needs and reports every paint; --window H
 // paints only the top H output units of the page (a window of that height: the first paint of a big editor).
 // --horizontal lays the score out as one row (LayoutMode::Horizontal; the PNG is as wide as the row, use --crop to see a
-// part of it). --pin-header-at X draws the pinned header (clef and tuning names) at x = X over the row, as the view does
-// when it is scrolled to X. In --canvas mode --view-x X (may be fractional: sub-pixel scrolling) and --window-width W paint the part of the
+// part of it). --pin-header-at X draws the pinned header (clef, key signature, time signature and tuning names of the bar
+// that is right of the header) at x = X over the row, as the view does when it is scrolled to X. In --canvas mode --view-x X (may be fractional: sub-pixel scrolling) and --window-width W paint the part of the
 // row that a window of that width shows when scrolled to X (the header pinned unless --no-pin).
 
 #include "core/gpif/ScoreLoader.h"
 #include "core/layout/CursorMapping.h"
+#include "core/layout/LayoutDump.h"
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/PinnedHeader.h"
 #include "core/layout/NotationDefaults.h"
 #include "ui/ControlPanel.h"
 #include "ui/ScoreCanvas.h"
@@ -41,6 +43,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -273,6 +276,7 @@ int main(int argc, char** argv)
     tss::core::NotationMode notation = tss::core::NotationMode::Tab;
     bool autoNotation = false; // --notation auto: the default of the file for the rendered track
     bool noPin = false;
+    std::string dumpPath; // --dump FILE: the text of the layout (LayoutDump), to compare two builds
     double pinHeaderAt = -1.0;
     double viewX = 0.0;
     double windowWidth = 0.0;
@@ -316,6 +320,8 @@ int main(int argc, char** argv)
         }
         else if (std::string(argv[i]) == "--no-pin")
             noPin = true;
+        else if (takeValue(argc, argv, i, "--dump", value))
+            dumpPath = value;
         else if (takeValue(argc, argv, i, "--pin-header-at", value))
             pinHeaderAt = std::atof(value.c_str());
         else if (takeValue(argc, argv, i, "--view-x", value))
@@ -432,6 +438,11 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "nothing to draw (layout status %d)\n", layout ? static_cast<int>(layout->status) : -1);
         return 1;
     }
+    if (!dumpPath.empty())
+    {
+        std::ofstream dump(dumpPath, std::ios::binary | std::ios::trunc);
+        dump << tss::core::dumpLayout(*layout);
+    }
 
     constexpr double kMaxPixels = 64.0e6;
     constexpr double kMaxSide = 32000.0;
@@ -499,9 +510,16 @@ int main(int argc, char** argv)
                                                   place->lineBottom - place->lineTop + 6.0f));
             }
         }
-        if (pinHeaderAt >= 0.0 && layout->headerWidth > 0.0f)
+        if (pinHeaderAt >= 0.0 && layout->pinnedHeaderWidth > 0.0f)
         {
-            const auto header = renderer.renderSystem(*layout, 0, static_cast<float>(scale), layout->headerWidth);
+            // As the canvas does: the strip of the bar that is right of the header (the whole header is at least headerWidth wide).
+            const auto strip = tss::core::pinnedHeaderIndexForView(*layout, pinHeaderAt + static_cast<double>(layout->pinnedHeaderWidth));
+            const auto header = strip ? renderer.renderStrip(layout->pinnedHeaders[*strip], static_cast<float>(scale),
+                                                             layout->pinnedHeaderWidth)
+                                      : renderer.renderSystem(*layout, 0, static_cast<float>(scale), layout->pinnedHeaderWidth);
+            if (strip)
+                std::printf("pinned header at x %.1f: strip %zu of %zu (width %.1f)\n", pinHeaderAt, *strip,
+                            layout->pinnedHeaders.size(), static_cast<double>(layout->pinnedHeaderWidth));
             if (header.image.isValid())
             {
                 const float inverse = 1.0f / header.scale;
@@ -582,7 +600,7 @@ int main(int argc, char** argv)
 
     if (horizontal)
     {
-        std::printf("row: width %.1f, header %.1f, segments (x ranges):", layout->totalWidth, static_cast<double>(layout->headerWidth));
+        std::printf("row: width %.1f, header %.1f, pinned header %.1f (%zu strips), segments (x ranges):", layout->totalWidth, static_cast<double>(layout->headerWidth), static_cast<double>(layout->pinnedHeaderWidth), layout->pinnedHeaders.size());
         for (const auto& segment : layout->systems)
             std::printf(" [%.1f, %.1f]", static_cast<double>(segment.bounds.x), static_cast<double>(segment.bounds.right()));
         std::printf("\n");

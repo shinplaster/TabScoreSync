@@ -183,6 +183,8 @@ constexpr std::size_t kMaxTempoMarksPerBar = 8;
 constexpr std::size_t kSystemPrimitiveOverhead = kMaxSystemFixedPrimitives;
 constexpr int kMaxTimeSigDisplay = 99;
 constexpr double kMinSignatureStaff = 2.0; // a 1-string staff is 0 high: size the signature as if it were 2 u
+constexpr double kPinnedSignatureGap = 0.4; // pinned header of a row: from the key signature to the time signature
+constexpr std::size_t kMaxPinnedHeaders = 64; // distinct (clef, key, time signature) strips of a row
 constexpr int kMaxFretDisplay = 999;
 constexpr int kPollInterval = 32;
 constexpr int kMaxDots = 3;
@@ -284,6 +286,7 @@ std::size_t spanCost(SpanKind kind, bool hasLetter) noexcept
     case SpanKind::LegatoSlide:
         return 4;
     case SpanKind::Slide:
+        return 3; // the line, the box and the text "sl."
     case SpanKind::Tie:
         break;
     }
@@ -742,6 +745,10 @@ private:
     void closePath(Path& p) const;
     void addArrowHead(SystemLayout& sys, double tipX, double tipY, bool pointsUp) const;
     void addLabelBox(SystemLayout& sys, double centreX, double baselineY, double width, double size) const;
+    /** Width (u) of a time signature drawn with rows `rowHeight` high (digits `rowHeight / 2` high), with its padding. */
+    double timeSigWidthOf(int numerator, int denominator, double rowHeight) const;
+    /** The two digits of a time signature in a box `width` wide that starts at `left`, on a staff centred at `centre`. */
+    void emitTimeSignature(SystemLayout& sys, double centre, double staffHeightU, bool fiveLine, double left, double width, int numerator, int denominator) const;
 
     double textWidth(const std::string& text, double size, bool bold = false) const
     {
@@ -935,6 +942,47 @@ void Engine::addLabelBox(SystemLayout& sys, double centreX, double baselineY, do
 {
     // Hides the staff lines behind a label that sits on them.
     addRect(sys, RectRole::Knockout, centreX - width * 0.5 - 0.1, baselineY - size * 0.8, width + 0.2, size * 1.0);
+}
+
+double Engine::timeSigWidthOf(int numerator, int denominator, double rowHeight) const
+{
+    const double scale = rowHeight / 2.0; // digits are 2 staff spaces high
+    double numWidth = 0.0;
+    double denWidth = 0.0;
+    for (const char c : std::to_string(numerator))
+        numWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
+    for (const char c : std::to_string(denominator))
+        denWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
+    return std::max(numWidth, denWidth) + kTimeSigPad;
+}
+
+void Engine::emitTimeSignature(SystemLayout& sys, double centre, double staffHeightU, bool fiveLine, double left, double width,
+                               int numerator, int denominator) const
+{
+    const double sigHeight = std::max(staffHeightU, kMinSignatureStaff);
+    const double rowHeight = timeSigRowHeightOf(fiveLine);
+    const double scale = rowHeight / 2.0;
+    const double centreX = left + width * 0.5;
+    const std::string rows[2] = {std::to_string(numerator), std::to_string(denominator)};
+    const double centresY[2] = {centre - sigHeight * 0.25, centre + sigHeight * 0.25};
+    for (int row = 0; row < 2; ++row)
+    {
+        double rowWidth = 0.0;
+        for (const char c : rows[row])
+            rowWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
+        double gx = centreX - rowWidth * 0.5;
+        for (const char c : rows[row])
+        {
+            const int digit = c - '0';
+            Glyph glyph;
+            glyph.codepoint = smufl::kTimeSig0 + static_cast<std::uint32_t>(digit);
+            glyph.size = px(4.0 * scale);
+            glyph.x = px(gx);
+            glyph.y = px(centresY[row]);
+            sys.primitives.emplace_back(glyph);
+            gx += smufl::kTimeSigBoxes[static_cast<std::size_t>(digit)].advance * scale;
+        }
+    }
 }
 
 double Engine::xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) const
@@ -1874,17 +1922,7 @@ void Engine::finishMeasure(std::size_t barIndex)
     bar.timeSigWidth = 0.0;
     if (bar.showTimeSig)
     {
-        const std::string numerator = std::to_string(bar.timeNum);
-        const std::string denominator = std::to_string(bar.timeDen);
-        const double rowHeight = timeSigRowHeight();
-        const double scale = rowHeight / 2.0; // digits are 2 staff spaces high
-        double numWidth = 0.0;
-        double denWidth = 0.0;
-        for (const char c : numerator)
-            numWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
-        for (const char c : denominator)
-            denWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
-        bar.timeSigWidth = std::max(numWidth, denWidth) + kTimeSigPad;
+        bar.timeSigWidth = timeSigWidthOf(bar.timeNum, bar.timeDen, timeSigRowHeight());
     }
 
     // A tie, slur or slide that comes over the bar line needs room before the first onset to arrive in, where the system break
@@ -2080,6 +2118,7 @@ std::optional<LayoutResult> Engine::run()
     result.systems.reserve(plans.size());
     double y = kTopMargin;
     result.headerWidth = px(firstStart);
+    result.pinnedHeaderWidth = result.headerWidth; // (a row widens it in emitSystem)
     if (horizontal)
     {
         if (!emitSystem(result, 0, plans[0].count, true, true, y, firstStart, rightEdge, plans[0].estimate))
@@ -2293,58 +2332,69 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
 
     // ---- Staff lines, start line, clef, names ----
     const double lineThickness = std::max(static_cast<double>(smufl::kStaffLineThickness), 1.0 / std::max(unit, 1.0));
-    if (standard || both)
+    // What the start of a system is made of (also what the pinned header of a row draws, with the clef and the key signature of
+    // another bar): the staff lines up to `right` (u), the line at the start, the clefs, the bracket of Both and the tuning names.
+    const auto emitHeaderPrims = [&](SystemLayout& target, double right, Clef stdClef, int keyCount)
     {
-        const StdTarget target{&prims, unit, ctx.stdTop};
-        const StdBar& firstBar = *bars[first].notation;
-        emitStdStaff(target, staffLeft, ctx.systemEnd, firstBar.clef, firstBar.keyCount);
-    }
-    if (!standard)
-    {
-        for (int k = 0; k < strings; ++k)
+        auto& out = target.primitives;
+        if (standard || both)
+            emitStdStaff(StdTarget{&out, unit, ctx.stdTop}, staffLeft, right, stdClef, keyCount);
+        if (!standard)
         {
-            const float ly = px(staffTop + k);
-            prims.emplace_back(Line{px(staffLeft), ly, px(ctx.systemEnd), ly, px(lineThickness)});
-        }
-        prims.emplace_back(Line{px(staffLeft + kThin * 0.5), px(staffTop), px(staffLeft + kThin * 0.5), px(staffBottom),
-                                px(kThin)});
+            for (int k = 0; k < strings; ++k)
+            {
+                const float ly = px(staffTop + k);
+                out.emplace_back(Line{px(staffLeft), ly, px(right), ly, px(lineThickness)});
+            }
+            out.emplace_back(Line{px(staffLeft + kThin * 0.5), px(staffTop), px(staffLeft + kThin * 0.5), px(staffBottom),
+                                  px(kThin)});
 
-        Glyph clef;
-        clef.codepoint = clefCodepoint;
-        clef.size = px(4.0 * clefScale);
-        clef.x = px(staffLeft + kClefPad - static_cast<double>(clefBox->swX) * clefScale);
-        clef.y = px(staffCentre + static_cast<double>(clefBox->centreY()) * clefScale);
-        prims.emplace_back(clef);
-    }
-    if (both)
-    {
-        // The bracket that joins the two staves: a thick line left of the start lines, with a hook at each end that curves
-        // towards the staff.
-        const double bx = kPageMargin - kBracketOffset; // (left of the tuning names of the first system)
-        const double top = ctx.stdTop - 0.1;
-        const double bottom = staffBottom + 0.1;
-        prims.emplace_back(Line{px(bx), px(top), px(bx), px(bottom), px(kBracketThickness)});
-        for (const double outward : {-1.0, 1.0}) // -1: the top hook (up), 1: the bottom hook (down)
+            Glyph clef;
+            clef.codepoint = clefCodepoint;
+            clef.size = px(4.0 * clefScale);
+            clef.x = px(staffLeft + kClefPad - static_cast<double>(clefBox->swX) * clefScale);
+            clef.y = px(staffCentre + static_cast<double>(clefBox->centreY()) * clefScale);
+            out.emplace_back(clef);
+        }
+        if (both)
         {
-            const double base = outward < 0 ? top : bottom;
-            const double tip = base + outward * kBracketHookRise;
-            const double half = 0.5 * kBracketThickness;
-            Path hook = makePath(0.0, true);
-            moveTo(hook, bx - half, base);
-            quadTo(hook, bx - half, tip, bx + kBracketHookReach, tip);
-            quadTo(hook, bx + half + 0.1, tip - outward * 0.3, bx + half, base);
-            closePath(hook);
-            prims.emplace_back(std::move(hook));
+            // The bracket that joins the two staves: a thick line left of the start lines, with a hook at each end that curves
+            // towards the staff.
+            const double bx = kPageMargin - kBracketOffset; // (left of the tuning names of the first system)
+            const double top = ctx.stdTop - 0.1;
+            const double bottom = staffBottom + 0.1;
+            out.emplace_back(Line{px(bx), px(top), px(bx), px(bottom), px(kBracketThickness)});
+            for (const double outward : {-1.0, 1.0}) // -1: the top hook (up), 1: the bottom hook (down)
+            {
+                const double base = outward < 0 ? top : bottom;
+                const double tip = base + outward * kBracketHookRise;
+                const double half = 0.5 * kBracketThickness;
+                Path hook = makePath(0.0, true);
+                moveTo(hook, bx - half, base);
+                quadTo(hook, bx - half, tip, bx + kBracketHookReach, tip);
+                quadTo(hook, bx + half + 0.1, tip - outward * 0.3, bx + half, base);
+                closePath(hook);
+                out.emplace_back(std::move(hook));
+            }
+            // And one line at the left edge of the staves, from the top line of the five-line staff to the bottom line of the tab
+            // staff (the staves' own start lines stop at their own lines).
+            out.emplace_back(Line{px(staffLeft + kThin * 0.5), px(ctx.stdTop), px(staffLeft + kThin * 0.5), px(staffBottom),
+                                  px(kThin)});
         }
-    }
 
-    if (isFirst && !standard)
+        if (isFirst && !standard)
+        {
+            const double fontSize = kTuningFontSize;
+            const double halfDigit = fm.digitHeight * fontSize * 0.5;
+            for (int k = 0; k < strings; ++k)
+                addText(target, tuningNames[static_cast<std::size_t>(k)], kPageMargin + namesWidth - 0.3, staffTop + k + halfDigit,
+                        fontSize, TextRole::TuningName, TextAlign::Right);
+        }
+    };
     {
-        const double fontSize = kTuningFontSize;
-        const double halfDigit = fm.digitHeight * fontSize * 0.5;
-        for (int k = 0; k < strings; ++k)
-            addText(sys, tuningNames[static_cast<std::size_t>(k)], kPageMargin + namesWidth - 0.3, staffTop + k + halfDigit,
-                    fontSize, TextRole::TuningName, TextAlign::Right);
+        const Clef firstClef = (standard || both) ? bars[first].notation->clef : Clef::G2;
+        const int firstKey = (standard || both) ? bars[first].notation->keyCount : 0;
+        emitHeaderPrims(sys, ctx.systemEnd, firstClef, firstKey);
     }
 
     // ---- Rows above the staff with the symbols (first: see emitSymbolRows) ----
@@ -2386,27 +2436,114 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             emitSpans(ctx, k);
     emitTechniqueRows(ctx);
 
-    // No line is thinner than one (logical) pixel, whatever the zoom: it would not be drawn at all.
-    for (Primitive& primitive : sys.primitives)
+    // ---- The pinned header of a row: one strip per distinct (clef, key signature, time signature) ----
+    // A row scrolls under its header, which then shows the clef, the key signature and the time signature of the bar that is
+    // at its right (not those of the first bar). The strips all have the same width (the widest of them), so that the header
+    // does not change its width while the row scrolls. The first strip is the header of the first bar.
+    if (horizontal && isFirst)
     {
-        if (auto* line = std::get_if<Line>(&primitive))
-            line->thickness = std::max(line->thickness, 1.0f);
-        else if (auto* rect = std::get_if<Rect>(&primitive))
+        struct HeaderKey
         {
-            if (rect->role == RectRole::Fill) // beams: no thinner than one pixel either
+            Clef clef = Clef::G2;
+            int keyCount = 0;
+            int numerator = 4;
+            int denominator = 4;
+            bool operator==(const HeaderKey&) const noexcept = default;
+        };
+        const bool fiveLine = standard || both;
+        const auto keyOf = [&](std::size_t index)
+        {
+            HeaderKey key;
+            if (fiveLine && bars[index].notation)
             {
-                rect->rect.h = std::max(rect->rect.h, 1.0f);
-                rect->rect.w = std::max(rect->rect.w, 1.0f);
+                key.clef = bars[index].notation->clef;
+                key.keyCount = bars[index].notation->keyCount;
             }
-        }
-        else if (auto* path = std::get_if<Path>(&primitive))
+            key.numerator = bars[index].timeNum;
+            key.denominator = bars[index].timeDen;
+            return key;
+        };
+        // Where the time signature starts (u): right of the clef and the key signature of the staff that has them (Both: of the
+        // wider of the two staves' clef regions).
+        const auto signatureLeft = [&](const HeaderKey& key)
         {
-            if (!path->fill)
-                path->thickness = std::max(path->thickness, 1.0f);
+            const double region = standard ? stdHeaderWidth(key.clef, key.keyCount)
+                                           : (both ? std::max(stdHeaderWidth(key.clef, key.keyCount), clefRegion) : clefRegion);
+            return staffLeft + region + kPinnedSignatureGap;
+        };
+        const auto signatureWidth = [&](const HeaderKey& key)
+        { return timeSigWidthOf(key.numerator, key.denominator, timeSigRowHeight()); };
+
+        // The key of every bar once; a bar with the same key as the one before adds nothing to the width.
+        std::vector<HeaderKey> barKeys;
+        barKeys.reserve(count);
+        for (std::size_t i = first; i < first + count; ++i)
+            barKeys.push_back(keyOf(i));
+        double widest = ctx.startX;
+        for (std::size_t k = 0; k < count; ++k)
+            if (k == 0 || !(barKeys[k] == barKeys[k - 1]))
+                widest = std::max(widest, signatureLeft(barKeys[k]) + signatureWidth(barKeys[k]));
+        result.pinnedHeaderWidth = px(widest);
+
+        std::vector<HeaderKey> keys;
+        for (std::size_t i = first; i < first + count; ++i)
+        {
+            const HeaderKey& key = barKeys[i - first];
+            if (!keys.empty() && !result.pinnedHeaderStarts.empty() && keys[result.pinnedHeaderStarts.back().header] == key)
+                continue; // the same as the bar before
+            std::size_t index = keys.size();
+            for (std::size_t h = 0; h < keys.size(); ++h)
+                if (keys[h] == key)
+                    index = h;
+            if (index == keys.size())
+            {
+                if (keys.size() >= kMaxPinnedHeaders)
+                    continue; // (only a crafted score has this many: the bar keeps the header of the one before)
+                keys.push_back(key);
+                SystemLayout strip;
+                strip.bounds = {0.0f, sys.bounds.y, px(widest), sys.bounds.h};
+                strip.staffTop = sys.staffTop;
+                strip.staffBottom = sys.staffBottom;
+                strip.staves = sys.staves;
+                emitHeaderPrims(strip, widest, key.clef, key.keyCount);
+                const double centre = fiveLine ? ctx.stdTop + 0.5 * kStdStaffHeight : staffCentre;
+                emitTimeSignature(strip, centre, fiveLine ? kStdStaffHeight : staffHeight, fiveLine, signatureLeft(key),
+                                  signatureWidth(key), key.numerator, key.denominator);
+                strip.primitiveEstimate = strip.primitives.size();
+                result.pinnedHeaders.push_back(std::move(strip));
+            }
+            result.pinnedHeaderStarts.push_back(
+                {i == first ? 0.0f : px(ctx.geoms[i - first].x0), bars[i].masterBarIndex, static_cast<std::uint32_t>(index)});
         }
-        else if (auto* ellipse = std::get_if<Ellipse>(&primitive))
-            ellipse->thickness = std::max(ellipse->thickness, 1.0f);
     }
+
+    // No line is thinner than one (logical) pixel, whatever the zoom: it would not be drawn at all.
+    const auto enforceMinimums = [](std::vector<Primitive>& list)
+    {
+        for (Primitive& primitive : list)
+        {
+            if (auto* line = std::get_if<Line>(&primitive))
+                line->thickness = std::max(line->thickness, 1.0f);
+            else if (auto* rect = std::get_if<Rect>(&primitive))
+            {
+                if (rect->role == RectRole::Fill) // beams: no thinner than one pixel either
+                {
+                    rect->rect.h = std::max(rect->rect.h, 1.0f);
+                    rect->rect.w = std::max(rect->rect.w, 1.0f);
+                }
+            }
+            else if (auto* path = std::get_if<Path>(&primitive))
+            {
+                if (!path->fill)
+                    path->thickness = std::max(path->thickness, 1.0f);
+            }
+            else if (auto* ellipse = std::get_if<Ellipse>(&primitive))
+                ellipse->thickness = std::max(ellipse->thickness, 1.0f);
+        }
+    };
+    enforceMinimums(sys.primitives);
+    for (SystemLayout& strip : result.pinnedHeaders)
+        enforceMinimums(strip.primitives);
 
     primitiveCount += sys.primitives.size();
     result.systems.push_back(std::move(sys));
@@ -2703,30 +2840,7 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
         // Time signature (Both: on the five-line staff only, as Guitar Pro does).
         if (bar.showTimeSig && (!both || box.isFiveLine))
         {
-            const double sigHeight = std::max(box.height, kMinSignatureStaff);
-            const double rowHeight = timeSigRowHeightOf(box.isFiveLine);
-            const double scale = rowHeight / 2.0;
-            const double centreX = cursorX + (bar.timeSigWidth) * 0.5;
-            const std::string rows[2] = {std::to_string(bar.timeNum), std::to_string(bar.timeDen)};
-            const double centresY[2] = {box.centre - sigHeight * 0.25, box.centre + sigHeight * 0.25};
-            for (int row = 0; row < 2; ++row)
-            {
-                double width = 0.0;
-                for (const char c : rows[row])
-                    width += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
-                double gx = centreX - width * 0.5;
-                for (const char c : rows[row])
-                {
-                    const int digit = c - '0';
-                    Glyph glyph;
-                    glyph.codepoint = smufl::kTimeSig0 + static_cast<std::uint32_t>(digit);
-                    glyph.size = px(4.0 * scale);
-                    glyph.x = px(gx);
-                    glyph.y = px(centresY[row]);
-                    prims.emplace_back(glyph);
-                    gx += smufl::kTimeSigBoxes[static_cast<std::size_t>(digit)].advance * scale;
-                }
-            }
+            emitTimeSignature(sys, box.centre, box.height, box.isFiveLine, cursorX, bar.timeSigWidth, bar.timeNum, bar.timeDen);
         }
     }
 
@@ -2797,6 +2911,18 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
             rest.size = px(4.0);
             rest.x = px(ox - static_cast<double>(box.centreX()));
             rest.y = px(staffCentre + static_cast<double>(box.centreY()));
+            double dotY = staffCentre - 0.5;
+            // The whole rest hangs from a line and the half rest sits on a line (as in engraving: the glyph origin is on the line).
+            // The half rest sits on the middle line (the lower of the two middle lines of an even number of strings), the
+            // whole rest hangs from the line above it.
+            if (kind <= 1)
+            {
+                const int halfLine = std::min(std::max(strings / 2, 1), std::max(strings - 1, 0));
+                const int line = kind == 0 ? std::max(halfLine - 1, 0) : halfLine;
+                rest.y = px(staffTop + static_cast<double>(line));
+                // The dots go in the space next to the rest: above the line of a half rest, below the line of a whole rest.
+                dotY = staffTop + static_cast<double>(line) + (kind == 0 ? 0.5 : -0.5);
+            }
             prims.emplace_back(rest);
 
             // Dots of a dotted rest.
@@ -2805,7 +2931,7 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
                 const RhythmBeat& r = bar.rhythm[static_cast<std::size_t>(onset.rhythm)];
                 const double half = 0.5 * static_cast<double>(box.width());
                 for (int d = 0; d < r.dots; ++d)
-                    addGlyph(sys, smufl::kAugmentationDot, ox + half + 0.35 + 0.5 * d - 0.2, staffCentre - 0.5, 4.0 * kDotScale);
+                    addGlyph(sys, smufl::kAugmentationDot, ox + half + 0.35 + 0.5 * d - 0.2, dotY, 4.0 * kDotScale);
             }
         }
 
@@ -2972,7 +3098,8 @@ void Engine::emitRhythm(SysCtx& ctx, std::size_t k)
         }
     }
 
-    // Tuplets: the number under the stems, with a bracket unless one beam covers exactly the group.
+    // Tuplets: the number under the stems, with a bracket (always, whether or not one beam covers the group: as on the
+    // five-line staff).
     for (const TupletGroup& group : bar.tuplets)
     {
         const std::size_t last = group.first + group.count - 1;
@@ -2996,7 +3123,6 @@ void Engine::emitRhythm(SysCtx& ctx, std::size_t k)
             gx += smufl::kTupletDigitBoxes[digit].advance * kTupletScale;
         }
 
-        if (!tupletCoveredByBeam(group, bar.beams))
         {
             const double yLine = baseline - 0.47;
             const double left = xFirst - 0.25;
@@ -3207,7 +3333,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
             addText(sys, label, mid, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
         }
     };
-    const auto drawSlide = [&](double xa, double xb, double y, int fromFret, int toFret)
+    const auto drawSlide = [&](double xa, double xb, double y, int fromFret, int toFret, bool withLabel)
     {
         double ya = y;
         double yb = y;
@@ -3222,6 +3348,15 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
             yb = y + 0.3;
         }
         addLine(sys, xa, ya, xb, yb, kLineThickness);
+        if (withLabel)
+        {
+            // A shift slide is labelled "sl." over its line too (as on the five-line staff); a legato slide has the label on
+            // its arc.
+            const double baseline = std::min(ya, yb) - 0.3;
+            const double mid = 0.5 * (xa + xb);
+            addLabelBox(sys, mid, baseline, textWidth(kLegatoSlideLabel, kLabelFontSize), kLabelFontSize);
+            addText(sys, kLegatoSlideLabel, mid, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
+        }
     };
     // A side tie: a shallow crescent at the height of the string from xa to xb, up or down.
     const auto drawTie = [&](double xa, double xb, double y, const NoteSpan& span)
@@ -3254,6 +3389,13 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
         return static_cast<double>(pos->inkHalf);
     };
 
+    // The numbers that have an arc above them (H/P, a tie above): their shift slide has no "sl." (it would sit inside the arc).
+    std::vector<std::pair<std::size_t, int>> arcNotes;
+    for (const NoteSpan& span : bar.spans)
+        if (aboveArc(span))
+            arcNotes.emplace_back(span.originOnset, span.string);
+    std::sort(arcNotes.begin(), arcNotes.end());
+
     for (const NoteSpan& span : bar.spans)
     {
         if (span.originOnset >= g.onsetX.size())
@@ -3263,6 +3405,9 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
         const double originHalf = halfWidthOf(bar.onsets[span.originOnset], span.string);
         const std::string label = labelOf(span);
         const std::size_t cost = spanCost(span.kind, !label.empty() && span.kind == SpanKind::HammerPull);
+        // The "sl." over a shift slide would sit in the arc of a hammer-on, a pull-off or a tie above the same number: leave it out then.
+        const bool slideLabel = span.kind == SpanKind::Slide &&
+                                !std::binary_search(arcNotes.begin(), arcNotes.end(), std::make_pair(span.originOnset, span.string));
 
         const std::size_t destBar = k + (span.destNextBar ? 1 : 0);
         if (destBar < ctx.count)
@@ -3289,7 +3434,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
                 const double xa = ox + originHalf + 0.15;
                 const double xb = dx - destHalf - 0.15;
                 if (xb - xa > 0.3)
-                    drawSlide(xa, xb, y, span.originFret, span.destFret);
+                    drawSlide(xa, xb, y, span.originFret, span.destFret, slideLabel);
             }
         }
         else if (span.destNextBar && ctx.first + destBar < bars.size())
@@ -3316,7 +3461,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
                 const double xa = ox + originHalf + 0.15;
                 const double xb = std::min(ctx.systemEnd - 0.2, xa + 1.6);
                 if (xb - xa > 0.3)
-                    drawSlide(xa, xb, y, span.originFret, span.destFret);
+                    drawSlide(xa, xb, y, span.originFret, span.destFret, slideLabel);
             }
         }
     }
@@ -3354,7 +3499,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
                 const double xb = dx - destHalf - 0.15;
                 const double xa = std::max(xb - 1.6, g.x0 + 0.1);
                 if (xb - xa > 0.3)
-                    drawSlide(xa, xb, y, span.originFret, span.destFret);
+                    drawSlide(xa, xb, y, span.originFret, span.destFret, false);
             }
         }
     }

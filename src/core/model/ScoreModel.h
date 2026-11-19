@@ -374,6 +374,11 @@ struct Track
      */
     int transposeChromatic = 0;
     int transposeOctave = 0;
+    /**
+     * Notation flags of the track from Content/PartConfiguration (0x01 standard, 0x02 tablature, 0x04 slash,
+     * 0x08 numbered); unset when the file has no such entry or it could not be read.
+     */
+    std::optional<std::uint8_t> partFlags;
 
     /** Semitones to add to a sounding pitch to get the pitch that is written on the staff. */
     int writtenOffsetSemitones() const

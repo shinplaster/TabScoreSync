@@ -34,8 +34,8 @@ namespace tss::ui
  * big or HiDPI screen does not throw away what is on screen. A change of the display scale empties it.
  *
  * Row view (a layout in LayoutMode::Horizontal): the "systems" are the segments of the row, side by side; they are
- * culled by x instead of y. With the header pinned, a strip with the clef and the tuning names (the left part of the
- * first segment) is drawn at the left edge of the visible area, over the score, whenever the row is scrolled.
+ * culled by x instead of y. With the header pinned, a strip with the clefs, the tuning names and the capo (LayoutResult::pinnedHeader)
+ * is drawn at the left edge of the visible area, over the score, whenever the row is scrolled.
  */
 class ScoreCanvas final : public juce::Component
 {
@@ -137,7 +137,7 @@ private:
     juce::Rectangle<int> visibleArea;
     float subPixelOffset = 0.0f;
     bool headerPinned = core::kDefaultPinHeader; // the same default as the view state and the view
-    ScoreRenderer::SystemImage headerImage; // the left part of the first segment, drawn at the left edge when pinned
+    ScoreRenderer::SystemImage headerImage; // the pinned header strip of the layout, drawn at the left edge when pinned
     bool headerFailed = false;
     core::PaintBudget paintBudget = core::kDefaultPaintBudget;
     bool pending = false;

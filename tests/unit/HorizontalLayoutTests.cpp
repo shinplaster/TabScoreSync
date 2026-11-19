@@ -1541,11 +1541,12 @@ TEST_CASE("Scroll anchor: the cursor stays in the view while the view follows th
                     g.barLeft = place->barRect.x;
                     g.barRight = place->barRect.right();
                     g.cursorX = place->x;
-                    g.pinnedHeaderWidth = layout.headerWidth;
+                    g.pinnedHeaderWidth = layout.pinnedHeaderWidth;
+                    g.headerWidth = layout.headerWidth;
                     g.anchorX = *anchor.smoothedX(place->masterBarIndex, place->inBarPpq);
                     const auto target = smoothTargetX(g);
                     REQUIRE(target.has_value());
-                    const double header = effectivePinnedHeaderWidth(layout.headerWidth, viewWidth);
+                    const double header = effectivePinnedHeaderWidth(layout.pinnedHeaderWidth, viewWidth);
                     // Visible, and clear of the pinned header when the view is scrolled.
                     CHECK(place->x <= *target + viewWidth);
                     CHECK(place->x >= *target + (*target > 0.0 ? header : 0.0));
@@ -1967,4 +1968,134 @@ TEST_CASE("Sub-pixel scroll: rest has hysteresis, so a very slow scroll does not
     detector.reset();
     CHECK_FALSE(detector.update(10.0));
     CHECK(detector.update(std::nan("")));
+}
+
+TEST_CASE("Scroll: bar 1 of a keyed row lands at 0, whole, with the real pinned header (narrower than the row start)",
+          "[layout][scroll][row][pinned]")
+{
+    auto loaded = loadFixture("staff");
+    REQUIRE(loaded.ok());
+    ScoreModel score = *loaded.score;
+    score.masterBars[0].keySig.accidentalCount = 3; // a key signature that the pinned strip does not carry
+
+    for (const auto mode : {NotationMode::Standard, NotationMode::Both})
+    {
+        CAPTURE(static_cast<int>(mode));
+        auto settings = rowSettings();
+        settings.notation = mode;
+        const auto layout = mustLayout(score, settings);
+        // The strip is narrower than the start of the row by the key signature (more than the padding), so without the snap
+        // the target for bar 1 would be a few pixels right of 0.
+        REQUIRE(layout.headerWidth > layout.pinnedHeaderWidth + kRowScrollLeftPadding);
+
+        const auto first = locateCursor(layout, 0, 0.0);
+        const auto second = locateCursor(layout, 1, 0.0);
+        REQUIRE(first.has_value());
+        REQUIRE(second.has_value());
+
+        for (const double viewWidth : {600.0, 900.0, 1600.0})
+        {
+            CAPTURE(viewWidth);
+            HorizontalScrollGeometry g;
+            g.viewLeft = 400.0; // scrolled away; a loop restart, a click on bar 1 or a Back to cursor brings it back
+            g.viewWidth = viewWidth;
+            g.contentWidth = layout.totalWidth;
+            g.barLeft = first->barRect.x;
+            g.barRight = first->barRect.right();
+            g.cursorX = first->x;
+            g.pinnedHeaderWidth = effectivePinnedHeaderWidth(layout.pinnedHeaderWidth, viewWidth);
+            g.headerWidth = layout.headerWidth;
+
+            // Auto-follow (Page) and the jump (forced).
+            const auto followed = autoScrollTargetX(AutoScrollMode::Page, g);
+            REQUIRE(followed.has_value());
+            CHECK(*followed == 0.0);
+            const auto jumped = forcedPageTargetX(g);
+            REQUIRE(jumped.has_value());
+            CHECK(*jumped == 0.0);
+            const auto smooth = smoothTargetX(g);
+            REQUIRE(smooth.has_value());
+            CHECK(*smooth == 0.0);
+
+            // Bar 2 is not snapped: it lands right of the strip.
+            g.viewLeft = 0.0;
+            g.barLeft = second->barRect.x;
+            g.barRight = second->barRect.right();
+            g.cursorX = second->x;
+            const auto next = forcedPageTargetX(g);
+            REQUIRE(next.has_value());
+            CHECK(*next == Approx(second->barRect.x - g.pinnedHeaderWidth - kRowScrollLeftPadding));
+            CHECK(*next > 0.0);
+        }
+    }
+}
+
+TEST_CASE("Scroll: snapRowScrollX snaps only a target that would leave the start of the row next to the strip", "[layout][scroll][row]")
+{
+    // The row starts at 100 and the strip is 70 wide: 30 of the start would show right of it, plus the padding.
+    const double threshold = 30.0 + kRowScrollLeftPadding;
+    CHECK(snapRowScrollX(threshold - 0.5, 100.0, 70.0) == 0.0);
+    CHECK(snapRowScrollX(-5.0, 100.0, 70.0) == 0.0);
+    CHECK(snapRowScrollX(threshold + 0.5, 100.0, 70.0) == Approx(threshold + 0.5));
+    // No strip (not pinned) or no known row start: the target stays.
+    CHECK(snapRowScrollX(10.0, 100.0, 0.0) == 10.0);
+    CHECK(snapRowScrollX(10.0, 0.0, 70.0) == 10.0);
+    CHECK(snapRowScrollX(10.0, std::nan(""), 70.0) == 10.0);
+    CHECK(snapRowScrollX(10.0, 100.0, std::nan("")) == 10.0);
+    // A strip as wide as the row start (a row without a key signature): nothing between them, only the old clamp applies.
+    CHECK(snapRowScrollX(-3.0, 100.0, 100.0) == 0.0);
+    CHECK(snapRowScrollX(kRowScrollLeftPadding + 1.0, 100.0, 100.0) == Approx(kRowScrollLeftPadding + 1.0));
+}
+
+TEST_CASE("Scroll: with a capo the strip can be wider than the row start; bar 1 still lands at 0 and bar 2 right of the strip",
+          "[layout][scroll][row][pinned][capo]")
+{
+    auto loaded = loadFixture("staff");
+    REQUIRE(loaded.ok());
+    ScoreModel score = *loaded.score;
+    score.tracks[0].capo = 36;
+    score.masterBars[0].keySig.accidentalCount = 0;
+
+    for (const auto mode : {NotationMode::Tab, NotationMode::Standard, NotationMode::Both})
+    {
+        CAPTURE(static_cast<int>(mode));
+        auto settings = rowSettings();
+        settings.notation = mode;
+        const auto layout = mustLayout(score, settings);
+        const auto first = locateCursor(layout, 0, 0.0);
+        const auto second = locateCursor(layout, 1, 0.0);
+        REQUIRE(first.has_value());
+        REQUIRE(second.has_value());
+        // (Whether the strip is wider than the row start depends on the clef region; both orders must work.)
+        for (const double viewWidth : {600.0, 1600.0})
+        {
+            CAPTURE(viewWidth);
+            HorizontalScrollGeometry g;
+            g.viewLeft = 400.0;
+            g.viewWidth = viewWidth;
+            g.contentWidth = layout.totalWidth;
+            g.pinnedHeaderWidth = effectivePinnedHeaderWidth(layout.pinnedHeaderWidth, viewWidth);
+            g.headerWidth = layout.headerWidth;
+            g.barLeft = first->barRect.x;
+            g.barRight = first->barRect.right();
+            g.cursorX = first->x;
+            const auto jumped = forcedPageTargetX(g);
+            REQUIRE(jumped.has_value());
+            CHECK(*jumped == 0.0);
+
+            g.viewLeft = 0.0;
+            g.barLeft = second->barRect.x;
+            g.barRight = second->barRect.right();
+            g.cursorX = second->x;
+            const auto next = forcedPageTargetX(g);
+            const double expected = second->barRect.x - g.pinnedHeaderWidth - kRowScrollLeftPadding;
+            if (expected > 1.0)
+            {
+                REQUIRE(next.has_value());
+                // Bar 2 lands exactly right of the strip (padding), whatever the strip and the row start are.
+                CHECK(second->barRect.x - *next - g.pinnedHeaderWidth == Approx(kRowScrollLeftPadding));
+                CHECK(*next > 0.0);
+            }
+        }
+    }
 }

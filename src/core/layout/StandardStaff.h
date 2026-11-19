@@ -52,6 +52,16 @@ inline constexpr std::size_t kMaxStdBarPrimitives =
     kMaxBarFixedPrimitives + kMaxStdChangePrimitives + kMaxStdBarNotationPrimitives + kMaxBarDecorationPrimitives;
 static_assert(kMaxStdBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutSystemPrimitives,
               "a single standard bar must always fit into one system");
+/**
+ * Both notations (Phase 4c): a bar has both staves. The five-line staff is as above (its decorations are the one budget
+ * of the bar, shared with the tab staff). The tab staff adds the bar lines and the time signature of the second staff (the
+ * fixed part again), a mark per onset, and a knockout and a text per fret number; the fret numbers of a bar are limited to
+ * kMaxStdNotesPerBar as the notes of the five-line staff are, and there is no rhythm and no rest on the tab staff.
+ */
+inline constexpr std::size_t kMaxBothBarPrimitives = kMaxStdBarPrimitives + kMaxBarFixedPrimitives + kMaxLayoutOnsetsPerBar +
+                                                     2 * kMaxStdNotesPerBar + 2 * kMaxBarGraceMarks;
+static_assert(kMaxBothBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutSystemPrimitives,
+              "a single bar of both staves must always fit into one system");
 
 /** Draw the letters H and P over the slurs of hammer-ons and pull-offs (as the tab does). To be checked against GP8. */
 inline constexpr bool kStdSlurLetters = true;

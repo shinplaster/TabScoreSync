@@ -7,6 +7,8 @@
 #include "core/layout/ScrollPolicy.h"
 #include "core/layout/ViewZoom.h"
 #include "core/state/EmbedLimits.h"
+#include "core/state/NotationOverrides.h"
+#include "core/state/StateLimits.h"
 #include "core/sync/StandaloneSettings.h"
 #include "core/sync/SyncSettings.h"
 
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include <juce_core/juce_core.h>
 
@@ -33,8 +36,6 @@ inline constexpr int kMaxStatePathLength = 4096;           // characters
 inline constexpr double kMaxStateDisplayOffsetMs = 2000.0;
 inline constexpr int kMaxStateEditorSize = 8192;
 inline constexpr int kMaxStateTrackIndex = 65535;
-/** A longer track name is dropped, not cut (a cut name would match another track). Characters. */
-inline constexpr int kMaxStateTrackNameLength = 1024;
 
 /**
  * How the score is shown (Phase 3c): which track, the zoom and the auto-scroll mode; Phase 4a adds the layout mode
@@ -54,13 +55,19 @@ struct ViewState
     LayoutMode layoutMode = LayoutMode::Page;
     /** Horizontal only: keep the clef and the tuning names at the left edge while the row is scrolled. Phase 4a. */
     bool pinHeader = kDefaultPinHeader;
+    /**
+     * Notation chosen by the user per track (Phase 4c); only tracks that differ from the default of the file are
+     * listed. At most kMaxNotationOverrides entries.
+     */
+    std::vector<NotationOverride> notationOverrides;
 
     bool operator==(const ViewState& other) const = default;
 };
 
 /**
  * The view with its values forced into range: a negative or too large track index becomes -1, a name longer than
- * kMaxStateTrackNameLength characters is dropped, the zoom is clamped (NaN gives 1.0).
+ * kMaxStateTrackNameLength characters is dropped, overrides beyond kMaxNotationOverrides or with an invalid index
+ * or a too long name are removed, the zoom is clamped (NaN gives 1.0).
  */
 ViewState sanitizedView(ViewState view);
 
@@ -125,7 +132,9 @@ bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& o
  *     <Embed enabled="1" sha256=".." size=".."/>      (always; sha256 and size only when the trailer is written)
  *     <Sync anchorPpq=".." expandRepeats="1" displayOffsetMs="0" follow="1"/>
  *     <Editor width=".." height=".."/>
- *     <View track="2" trackName="Lead" zoom="1.25" scroll="page|smooth"/>   (track, trackName only when set)
+ *     <View track="2" trackName="Lead" zoom="1.25" scroll="page|smooth" layout=".." pinHeader="..">
+ *       <Notation track="2" trackName="Lead" mode="tab|standard|both"/>   (0..256 times, Phase 4c)
+ *     </View>                                                             (track, trackName only when set)
  *     <Transport mode="score|manual" bpm="120" rate="1"/>   (standalone transport; read by the plugin build, too)
  *   </TabScoreSyncState>
  *

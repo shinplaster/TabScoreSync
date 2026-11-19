@@ -373,6 +373,8 @@ void dump(std::ostream& out, const ScoreModel& score)
         const auto& track = score.tracks[t];
         out << "  [" << (t + 1) << "] \"" << esc(track.name) << "\" (" << esc(track.shortName)
             << ") kind=" << name(track.instrument) << " staves=" << track.staves.size() << " capo=" << track.capo;
+        if (track.partFlags)
+            out << " partFlags=0x" << std::hex << static_cast<int>(*track.partFlags) << std::dec;
         if (!track.tuningMidi.empty())
         {
             out << " tuning(high->low)=";

@@ -19,6 +19,10 @@ namespace tss::core
 struct ArchiveResult
 {
     std::string scoreXml; // UTF-8 text of Content/score.gpif (empty on failure)
+    /** Raw bytes of Content/PartConfiguration; empty when the entry is absent, too large or unreadable. */
+    std::string partConfiguration;
+    /** Why partConfiguration is empty although the entry exists (too large or unreadable); empty otherwise. */
+    std::string partConfigurationProblem;
     LoadError error = LoadError::None;
     std::string message;
 

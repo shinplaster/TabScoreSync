@@ -69,6 +69,8 @@ const char* roleName(TextRole role)
         return "tempo";
     case TextRole::EndingLabel:
         return "ending";
+    case TextRole::Capo:
+        return "capo";
     }
     return "?";
 }
@@ -103,10 +105,11 @@ std::string dumpLayout(const LayoutResult& layout)
            " strings=" + std::to_string(layout.stringCount) + " zoom=" + num(layout.zoom) +
            " width=" + num(layout.pageWidth) + " height=" + num(layout.totalHeight) +
            " truncated=" + (layout.truncated ? "1" : "0") + " systems=" + std::to_string(layout.systems.size());
-    // Only the standard notation says so: the dump of a tab layout stays what it was.
+    // Only the other notations say so: the dump of a tab layout stays what it was. Both has the five-line staff on top of
+    // the tab staff.
     if (!layout.systems.empty() && !layout.systems.front().staves.empty() &&
         layout.systems.front().staves.front().kind == StaffKind::Standard)
-        out += " notation=standard";
+        out += layout.systems.front().staves.size() > 1 ? " notation=both" : " notation=standard";
     out += "\n";
 
     for (std::size_t s = 0; s < layout.systems.size(); ++s)

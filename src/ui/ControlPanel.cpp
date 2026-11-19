@@ -5,6 +5,7 @@
 
 #include "ui/DisplayModel.h"
 
+#include "core/layout/NotationDefaults.h"
 #include "core/layout/ViewZoom.h"
 #include "core/text/ParseInteger.h"
 
@@ -87,6 +88,67 @@ void DropDownButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighl
 }
 
 // ------------------------------------------------------------------------------------------------
+// GlyphToggleButton
+// ------------------------------------------------------------------------------------------------
+
+GlyphToggleButton::GlyphToggleButton(Face faceToDraw, const ScoreFonts& fontsToUse)
+    : juce::Button({})
+    , face(faceToDraw)
+    , fonts(fontsToUse)
+{
+    const char* accessibleName = face == Face::TabText ? "Tablature" : face == Face::TrebleClef ? "Standard notation" : "Pin header";
+    setName(accessibleName);
+    setTitle(accessibleName);
+    setClickingTogglesState(true);
+    setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
+}
+
+void GlyphToggleButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
+                                    bool shouldDrawButtonAsDown)
+{
+    getLookAndFeel().drawButtonBackground(
+        g, *this, findColour(getToggleState() ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId),
+        shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+
+    const auto ink = findColour(getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
+                         .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f);
+    g.setColour(ink);
+    const auto bounds = getLocalBounds().toFloat();
+
+    switch (face)
+    {
+    case Face::TabText:
+        g.setFont(fonts.bold(11.0f));
+        g.drawText("TAB", getLocalBounds(), juce::Justification::centred, false);
+        break;
+    case Face::TrebleClef:
+    {
+        // SMuFL gClef (U+E050): the origin is the G line; the glyph reaches 4.392 staff spaces above it and
+        // 2.632 below, and starts at x = 0 with a width of about 2.7 staff spaces. Centre its ink in the button.
+        constexpr float kStaffSpace = 2.9f;
+        g.setFont(fonts.bravura(4.0f * kStaffSpace));
+        const float baseline = bounds.getCentreY() + 0.88f * kStaffSpace;
+        g.drawSingleLineText(juce::String::charToString(0xE050),
+                             juce::roundToInt(bounds.getCentreX() - 1.34f * kStaffSpace), juce::roundToInt(baseline));
+        break;
+    }
+    case Face::Pin:
+    {
+        // A push pin: head, body, flange and needle, tilted.
+        juce::Path pin;
+        pin.addRectangle(4.5f, 0.0f, 5.0f, 2.0f);
+        pin.addRectangle(5.5f, 2.0f, 3.0f, 5.0f);
+        pin.addRectangle(3.0f, 7.0f, 8.0f, 1.8f);
+        pin.addRectangle(6.5f, 8.8f, 1.0f, 5.0f);
+        pin.applyTransform(juce::AffineTransform::rotation(juce::degreesToRadians(35.0f), 7.0f, 7.0f)
+                               .translated(bounds.getCentreX() - 7.0f, bounds.getCentreY() - 7.0f));
+        g.fillPath(pin);
+        break;
+    }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
 // TransportIconButton
 // ------------------------------------------------------------------------------------------------
 
@@ -139,12 +201,16 @@ void TransportIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAs
 
 ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     : trackButton(fonts)
+    , tabNotationButton(GlyphToggleButton::Face::TabText, fonts)
+    , staffNotationButton(GlyphToggleButton::Face::TrebleClef, fonts)
+    , pinHeaderToggle(GlyphToggleButton::Face::Pin, fonts)
     , standaloneMode(standalone)
 {
     makeNonFocusable(*this);
 
     for (juce::Component* component :
          {static_cast<juce::Component*>(&openButton), static_cast<juce::Component*>(&trackButton),
+          static_cast<juce::Component*>(&tabNotationButton), static_cast<juce::Component*>(&staffNotationButton),
           static_cast<juce::Component*>(&zoomOutButton), static_cast<juce::Component*>(&zoomValueButton),
           static_cast<juce::Component*>(&zoomInButton), static_cast<juce::Component*>(&setCurrentBarButton),
           static_cast<juce::Component*>(&loadNetworkButton), static_cast<juce::Component*>(&saveVersionButton), static_cast<juce::Component*>(&applyButton),
@@ -221,7 +287,16 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     pageViewButton.setTooltip("Systems wrapped to the window, scrolled vertically");
     rowViewButton.setTooltip("One line of bars, scrolled horizontally");
     pinHeaderToggle.setToggleState(true, juce::dontSendNotification);
-    pinHeaderToggle.setTooltip("Keep the clef and the string names at the left edge while the row scrolls");
+    pinHeaderToggle.setTooltip("Pin header");
+
+    // The notation toggles of the shown track; they are enabled once a track with a staff is shown.
+    tabNotationButton.setTooltip("Tablature");
+    staffNotationButton.setTooltip("Standard notation");
+    tabNotationButton.setConnectedEdges(juce::Button::ConnectedOnRight);
+    staffNotationButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
+    tabNotationButton.setToggleState(true, juce::dontSendNotification);
+    tabNotationButton.setEnabled(false);
+    staffNotationButton.setEnabled(false);
     pinHeaderToggle.setVisible(false); // row layout only
 
     infoButton.setClickingTogglesState(true);
@@ -436,6 +511,8 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
         if (rowViewButton.getToggleState() && onLayoutModeChanged)
             onLayoutModeChanged(core::LayoutMode::Horizontal);
     };
+    tabNotationButton.onClick = [this] { notationButtonClicked(tabNotationButton); };
+    staffNotationButton.onClick = [this] { notationButtonClicked(staffNotationButton); };
     pinHeaderToggle.onClick = [this]
     {
         releaseKeyboardFocus();
@@ -774,6 +851,30 @@ void ControlPanel::setPinHeader(bool pinned)
     pinHeaderToggle.setToggleState(pinned, juce::dontSendNotification);
 }
 
+void ControlPanel::setNotation(core::NotationMode mode, bool available)
+{
+    tabNotationButton.setEnabled(available);
+    staffNotationButton.setEnabled(available);
+    if (!available)
+        mode = core::NotationMode::Tab;
+    tabNotationButton.setToggleState(core::tabToggleOn(mode), juce::dontSendNotification);
+    staffNotationButton.setToggleState(core::standardToggleOn(mode), juce::dontSendNotification);
+}
+
+void ControlPanel::notationButtonClicked(GlyphToggleButton& clicked)
+{
+    releaseKeyboardFocus();
+    const auto mode = core::notationFromToggles(tabNotationButton.getToggleState(), staffNotationButton.getToggleState());
+    // The last toggle that is on cannot be turned off.
+    if (!mode)
+    {
+        clicked.setToggleState(true, juce::dontSendNotification);
+        return;
+    }
+    if (onNotationChanged)
+        onNotationChanged(*mode);
+}
+
 void ControlPanel::setBackToCursorVisible(bool visible)
 {
     backToCursorButton.setVisible(visible);
@@ -806,6 +907,9 @@ void ControlPanel::resized()
     openButton.setBounds(row1.removeFromLeft(CP::kOpenWidth));
     row1.removeFromLeft(kGap);
     trackButton.setBounds(row1.removeFromLeft(CP::kTrackWidth));
+    row1.removeFromLeft(kGap);
+    tabNotationButton.setBounds(row1.removeFromLeft(CP::kNotationButtonWidth));
+    staffNotationButton.setBounds(row1.removeFromLeft(CP::kNotationButtonWidth));
     row1.removeFromLeft(kGap);
     zoomOutButton.setBounds(row1.removeFromLeft(CP::kZoomStepWidth));
     zoomValueButton.setBounds(row1.removeFromLeft(CP::kZoomValueWidth));

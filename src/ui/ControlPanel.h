@@ -45,6 +45,31 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DropDownButton)
 };
 
+/**
+ * A compact toggle button with a drawn face (Phase 4c): the text "TAB", the treble clef of the music font, or a
+ * pin. It clicks like a toggle (the owner sees the new state in onClick) and is shown pressed while on.
+ */
+class GlyphToggleButton final : public juce::Button
+{
+public:
+    enum class Face
+    {
+        TabText,
+        TrebleClef,
+        Pin
+    };
+
+    GlyphToggleButton(Face faceToDraw, const ScoreFonts& fontsToUse);
+
+    void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+
+private:
+    Face face;
+    const ScoreFonts& fonts;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GlyphToggleButton)
+};
+
 /** A button that draws a transport symbol (skip to start, play, pause) itself, so that no font needs these glyphs. */
 class TransportIconButton final : public juce::Button
 {
@@ -74,7 +99,8 @@ private:
 
 /**
  * The toolbar, two compact rows.
- *  - Row 1 (view): Open, the track menu, zoom ([-], the percentage that opens a list, [+]), the layout
+ *  - Row 1 (view): Open, the track menu, the notation toggles ([TAB] and the treble clef: one on = that notation
+ *    only, both on = both; the last one on cannot be turned off), zoom ([-], the percentage that opens a list, [+]), the layout
  *    (View: Page / Row) and, while the row is chosen, the toggle that pins its header, the auto-scroll
  *    mode (Scroll: Page / Smooth), Back to cursor (only while auto-scroll is suspended), and the Info toggle
  *    that shows the diagnostics panel.
@@ -110,7 +136,8 @@ public:
     static constexpr int kViewLabelWidth = 36;
     static constexpr int kViewPageWidth = 48;
     static constexpr int kViewRowWidth = 44;
-    static constexpr int kPinHeaderWidth = 96; // "Pin header": a toggle, shown only for the row layout
+    static constexpr int kNotationButtonWidth = 30; // [TAB] and [treble clef]: two buttons side by side
+    static constexpr int kPinHeaderWidth = 28;      // the pin icon: a toggle, shown only for the row layout
     static constexpr int kScrollLabelWidth = 48;
     static constexpr int kPageWidth = 56;
     static constexpr int kSmoothWidth = 66;
@@ -141,10 +168,10 @@ public:
     /** The message is hidden while the network button leaves it less than this. */
     static constexpr int kMessageShownMinWidth = 60;
 
-    static constexpr int kRow1Width = kOpenWidth + kGap + kTrackWidth + kGap + kZoomStepWidth + kZoomValueWidth +
-                                      kZoomStepWidth + kGap + kViewLabelWidth + kViewPageWidth + kViewRowWidth + kGap +
-                                      kPinHeaderWidth + kGap + kScrollLabelWidth + kPageWidth + kSmoothWidth + kGap +
-                                      kBackToCursorWidth + kGap + kInfoWidth;
+    static constexpr int kRow1Width = kOpenWidth + kGap + kTrackWidth + kGap + 2 * kNotationButtonWidth + kGap +
+                                      kZoomStepWidth + kZoomValueWidth + kZoomStepWidth + kGap + kViewLabelWidth +
+                                      kViewPageWidth + kViewRowWidth + kGap + kPinHeaderWidth + kGap + kScrollLabelWidth +
+                                      kPageWidth + kSmoothWidth + kGap + kBackToCursorWidth + kGap + kInfoWidth;
     // The message gets whatever is left, at least kMessageMinWidth. The network button (shown only for a saved
     // score on a network path) is placed in the same slot, from the right; the message gets what remains of it.
     static constexpr int kRow2Width = kExpandWidth + kFollowWidth + kEmbedWidth + kGap + kSetBarWidth + kGap + kBarLabelWidth +
@@ -157,7 +184,9 @@ public:
                                                 kStandaloneMessageMinWidth;
     /** The narrowest width at which both rows fit (the standalone row 2 is narrower than the plugin one). */
     static constexpr int kMinWidth = kRow1Width > kRow2Width ? kRow1Width : kRow2Width;
-    static_assert(kRow1Width <= kRow2Width, "row 1 (with the View buttons and the pin toggle) must not raise the minimum width");
+    static_assert(kRow1Width <= kRow2Width,
+                  "row 1 (with the notation buttons, the View buttons and the pin toggle) must not raise the minimum "
+                  "width");
     static_assert(kStandaloneRow2Width <= kMinWidth, "the standalone row 2 must fit the same minimum width");
 
     /** `standaloneMode` selects the row 2 of the standalone app (see above). */
@@ -180,6 +209,11 @@ public:
     std::function<void(core::LayoutMode)> onLayoutModeChanged;
     /** The user switched "Pin header" (row layout only). */
     std::function<void(bool)> onPinHeaderChanged;
+    /**
+     * The user changed the notation toggles of the shown track: the mode that they now stand for (Tab, Standard or
+     * Both).
+     */
+    std::function<void(core::NotationMode)> onNotationChanged;
     std::function<void()> onBackToCursor;
     std::function<void(bool)> onInfoToggled;
     /** The user chose a track (an index into the list given to setTracks, always a selectable one). */
@@ -203,6 +237,11 @@ public:
     /** Shows the layout and whether the header is pinned; the pin toggle is shown only for the row layout. */
     void setLayoutMode(core::LayoutMode mode);
     void setPinHeader(bool pinned);
+    /**
+     * Shows the notation of the current track on the toggles. `available` false (no score, or a track that is not
+     * drawn as a staff, such as drums) disables both; [TAB] is then shown on.
+     */
+    void setNotation(core::NotationMode mode, bool available);
     /**
      * The tracks of the score and the index of the one that is shown (-1: none). No tracks disables the track
      * button ("No score", or "No tracks" when `hasScore` is true). A change of the list closes the track menu if
@@ -242,6 +281,7 @@ private:
     void showZoomMenu();
     void stepZoom(int direction);
     void updateTrackButton();
+    void notationButtonClicked(GlyphToggleButton& clicked);
 
     DropDownButton trackButton;
     juce::TextButton openButton{"Open..."};
@@ -260,7 +300,9 @@ private:
     juce::Label viewLabel;
     juce::TextButton pageViewButton{"Page"};
     juce::TextButton rowViewButton{"Row"};
-    juce::ToggleButton pinHeaderToggle{"Pin header"};
+    GlyphToggleButton tabNotationButton;
+    GlyphToggleButton staffNotationButton;
+    GlyphToggleButton pinHeaderToggle;
     juce::Label scrollLabel;
     juce::TextButton pageScrollButton{"Page"};
     juce::TextButton smoothScrollButton{"Smooth"};

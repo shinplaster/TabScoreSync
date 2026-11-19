@@ -45,6 +45,7 @@ constexpr double kSystemGap = 1.5;
 // ---- Rows above the staff (heights; a system only gets the rows it uses) ----
 constexpr double kRowSection = 1.9;
 constexpr double kRowTempo = 1.7;
+constexpr double kRowCapo = 1.6; // "Capo 2": one line of text under the tempo marks, at the left edge of the staff
 constexpr double kRowEnding = 1.8;
 constexpr double kRowText = 1.3;
 constexpr double kRowRun = 1.3;
@@ -55,6 +56,45 @@ constexpr double kOverlayBase = 1.5; // bar numbers; arcs and bends may need mor
 constexpr double kIncomingLeadHalf = 1.2; // half width of the first onset of a bar that spans arrive in (u)
 constexpr double kBarNumberRise = 0.7;   // baseline above the top line without ink under it
 constexpr double kBarNumberHeight = 0.8; // from the baseline to the top of the digits, with a little air
+
+// ---- Both notations (Phase 4c): the five-line staff above the tab staff ----
+// The distance (u) from the bottom line of the five-line staff to the top line of the tab staff is at least this (Guitar Pro 8:
+// about 3.0 u in a system without ink in between), and at least the lowest ink of the five-line staff (ledger lines, stems,
+// tuplet brackets) plus kBothInkGap plus what the tab staff needs above its top line (the rows between the staves, bends, arcs,
+// letters). Per system (a row: for the whole row), from the ink the system really has.
+constexpr double kBothStaffGap = 3.0;
+constexpr double kBothInkGap = 1.4;
+// The bracket that joins the two staves at the start of a system (Both): the thick line and its hooks.
+constexpr double kBracketThickness = 0.38;
+constexpr double kBracketOffset = 0.7;  // from the left end of the staves to the centre of the line
+constexpr double kBracketHookReach = 0.65; // how far the hooks reach right of the line
+constexpr double kBracketHookRise = 0.55;
+
+/**
+ * Both notations: the rows above the staff that are placed between the staves (right above the tab staff) instead of above
+ * the five-line staff at the top of the system. The rest (section, tempo, endings, text, let ring, palm mute, vibrato and
+ * the bar numbers) stay above the five-line staff. To move a row, change it here. (Overlay is the row of the staff itself and
+ * is always on its own staff.)
+ */
+constexpr bool isBetweenStaves(AboveBand band) noexcept
+{
+    switch (band)
+    {
+    case AboveBand::Harmonic:
+        return true;
+    case AboveBand::Section:
+    case AboveBand::Tempo:
+    case AboveBand::Ending:
+    case AboveBand::FreeText:
+    case AboveBand::LetRing:
+    case AboveBand::PalmMute:
+    case AboveBand::Vibrato:
+    case AboveBand::Overlay:
+    case AboveBand::Count:
+        break;
+    }
+    return false;
+}
 
 // ---- Rhythm band below the staff ----
 constexpr double kBelowBase = 1.0;     // a system without stems
@@ -82,6 +122,8 @@ constexpr double kRepeatCountFontSize = 1.0;
 constexpr double kLabelFontSize = 0.9;
 constexpr double kFreeTextFontSize = 1.0;
 constexpr double kTempoFontSize = 1.1;
+constexpr double kCapoFontSize = 1.1;    // the same size as the tempo mark, in the score and in the pinned header
+constexpr double kCapoBaselineGap = 0.3;    // baseline above the bottom of the Capo row
 constexpr double kSectionFontSize = 1.0;
 constexpr double kEndingFontSize = 0.95;
 constexpr double kKnockoutPadX = 0.18;
@@ -245,6 +287,7 @@ std::size_t spanCost(SpanKind kind, bool hasLetter) noexcept
     case SpanKind::LegatoSlide:
         return 4;
     case SpanKind::Slide:
+        return 3; // the line, the box and the text "sl."
     case SpanKind::Tie:
         break;
     }
@@ -361,6 +404,13 @@ struct BarMeasure
 
     // What the bar asks of its system.
     BandHeights needs{};
+    /**
+     * Both notations: the rows that are placed between the staves (isBetweenStaves), and in Overlay what the tab staff needs
+     * above its top line. In Overlay of `needs` is what the five-line staff needs; the other notations leave this all 0.
+     */
+    BandHeights needsLower{};
+    double tabOverlay = 0.0; // Both: how far the bends, arcs and circles of the tab staff reach above its top line
+    double stdBelow = 0.0;   // Both: how far the ink of the five-line staff reaches below its bottom line
     double rhythmDepth = kBelowBase; // distance from the bottom tab line to the lowest ink that is not a stem
     double stemExtent = 0.0;         // how far the stems, dots and tuplet numbers reach below the top of the stems (0 = none)
     double stemGap = kStemGap;       // distance from the bottom tab line to the top of the stems (grows for a low ellipse)
@@ -402,6 +452,14 @@ struct SysCtx
     double staffTop = 0.0;
     double staffBottom = 0.0;
     double staffCentre = 0.0;
+    // Both notations: the tab staff is staffTop..staffBottom (all the tab drawing uses these); the five-line staff is above it.
+    double stdTop = 0.0;
+    double stdBottom = 0.0;
+    /** y of the staff that the rows above the staff sit on: the top line of the five-line staff in Both, else staffTop. */
+    double upperAnchor = 0.0;
+    /** Both: y of the top of the rows between the staves (they end at the top line of the tab staff). */
+    double lowerTop = 0.0;
+    BandPlacement bandsLower; // Both: the rows between the staves (Overlay = the room the tab staff needs above itself)
     double stemGap = kStemGap; // staff bottom line to the top of the stems (u)
     double staffLeft = 0.0;
     double startX = 0.0;
@@ -417,6 +475,14 @@ struct SysCtx
     std::vector<BarGeom> geoms;
     std::vector<std::size_t> decorUsed; // per bar of the system
     std::vector<StdBarGeometry> stdGeoms; // standard notation: the same, for StandardStaff
+};
+
+/** The "Capo N" label at the start of the first system: its text and where it starts and how wide it is (u). */
+struct CapoLabel
+{
+    std::string text;
+    double x = 0.0;
+    double width = 0.0;
 };
 
 const char* noteName(int midi) noexcept
@@ -614,6 +680,7 @@ public:
         unit = settings.staffSpacing * settings.zoom;
         horizontal = settings.mode == LayoutMode::Horizontal;
         standard = settings.notation == NotationMode::Standard;
+        both = settings.notation == NotationMode::Both;
     }
 
     std::optional<LayoutResult> run();
@@ -634,7 +701,19 @@ private:
     void measureNotation(std::size_t barIndex, BarMeasure& out);
     /** Standard notation: the same for the five-line staff (the notes themselves are measured by StandardStaff). */
     void measureStandard(std::size_t barIndex, BarMeasure& out);
+    /** True when the band is drawn between the staves (Both only). */
+    bool lowerBand(AboveBand band) const noexcept
+    {
+        return both && isBetweenStaves(band);
+    }
     void collectTempos(std::size_t barIndex, BarMeasure& out) const;
+    /**
+     * The capo label of a system: written once, in the system that starts with bar 0 (the first system of a page, the row), left-
+     * aligned at the left edge of the staff (ctx.staffLeft), above the clefs and the tuning names, below the tempo marks (its row
+     * is AboveBand::Capo). The pinned header of a row has the same label at the same place. nullopt for the other systems and for
+     * a track without a capo.
+     */
+    std::optional<CapoLabel> capoLabel(const SysCtx& ctx) const;
     /** The rows above the staff that the bar uses; `overlayNeed` = how far its ink reaches above the staff (u). */
     void fillBandNeeds(BarMeasure& out, double overlayNeed) const;
     void finishMeasure(std::size_t barIndex);
@@ -656,7 +735,13 @@ private:
      * Horizontal rows: stacks the rows above the staff bar by bar (skyline); gives the height needed above the staff (u)
      * and the number of bars that the linking of spans walked (a diagnostic: it is linear in the bars). False: cancelled.
      */
-    bool planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps) const;
+    bool planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, std::size_t& walkSteps) const;
+    /** The height of a row (u) over the bars of the system; 0 = no bar uses it. */
+    double bandHeightOf(const SysCtx& ctx, AboveBand band) const noexcept
+    {
+        const auto b = static_cast<std::size_t>(band);
+        return lowerBand(band) ? ctx.bandsLower.height[b] : ctx.bands.height[b];
+    }
     /** y (u) of the top and of the bottom of a row above the staff at a bar of the system. */
     double rowTopY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept;
     double rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept;
@@ -676,6 +761,10 @@ private:
     void closePath(Path& p) const;
     void addArrowHead(SystemLayout& sys, double tipX, double tipY, bool pointsUp) const;
     void addLabelBox(SystemLayout& sys, double centreX, double baselineY, double width, double size) const;
+    /** Width (u) of a time signature drawn with rows `rowHeight` high (digits `rowHeight / 2` high), with its padding. */
+    double timeSigWidthOf(int numerator, int denominator, double rowHeight) const;
+    /** The two digits of a time signature in a box `width` wide that starts at `left`, on a staff centred at `centre`. */
+    void emitTimeSignature(SystemLayout& sys, double centre, double staffHeightU, bool fiveLine, double left, double width, int numerator, int denominator) const;
 
     double textWidth(const std::string& text, double size, bool bold = false) const
     {
@@ -700,6 +789,8 @@ private:
     /** x where the notes of a system that starts with bar `index` start, from the left edge of the staff (u). */
     double headerWidthFor(std::size_t index) const noexcept
     {
+        if (both)
+            return std::max(bars[index].headerWidth, clefRegion); // the clef and key of one staff, the TAB clef of the other
         return standard ? bars[index].headerWidth : clefRegion;
     }
     /** Width of the number of a bar (u), about. */
@@ -710,7 +801,12 @@ private:
     /** Height of a row of the digits of a time signature (u). */
     double timeSigRowHeight() const noexcept
     {
-        return standard ? 2.0 * kStdSpace : kTimeSigDigitHeight * std::max(staffHeight, kMinSignatureStaff);
+        return timeSigRowHeightOf(standard || both); // (Both: the time signature is on the five-line staff only)
+    }
+    /** The same for one staff: the five-line staff (digits 2 spaces high), or the tab staff. */
+    double timeSigRowHeightOf(bool fiveLine) const noexcept
+    {
+        return fiveLine ? 2.0 * kStdSpace : kTimeSigDigitHeight * std::max(staffHeight, kMinSignatureStaff);
     }
     /**
      * Width of a bar in a system (u); the room for the changes at the start of a bar is not needed at a system start (the header
@@ -729,6 +825,7 @@ private:
     double unit = 11.0;
     bool horizontal = false; // settings.mode == Horizontal
     bool standard = false;   // settings.notation == Standard: a five-line staff instead of the tab staff
+    bool both = false;       // settings.notation == Both: a five-line staff above the tab staff (rhythm only on the five-line staff)
 
     const Track* track = nullptr;
     int strings = 0;
@@ -863,6 +960,47 @@ void Engine::addLabelBox(SystemLayout& sys, double centreX, double baselineY, do
     addRect(sys, RectRole::Knockout, centreX - width * 0.5 - 0.1, baselineY - size * 0.8, width + 0.2, size * 1.0);
 }
 
+double Engine::timeSigWidthOf(int numerator, int denominator, double rowHeight) const
+{
+    const double scale = rowHeight / 2.0; // digits are 2 staff spaces high
+    double numWidth = 0.0;
+    double denWidth = 0.0;
+    for (const char c : std::to_string(numerator))
+        numWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
+    for (const char c : std::to_string(denominator))
+        denWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
+    return std::max(numWidth, denWidth) + kTimeSigPad;
+}
+
+void Engine::emitTimeSignature(SystemLayout& sys, double centre, double staffHeightU, bool fiveLine, double left, double width,
+                               int numerator, int denominator) const
+{
+    const double sigHeight = std::max(staffHeightU, kMinSignatureStaff);
+    const double rowHeight = timeSigRowHeightOf(fiveLine);
+    const double scale = rowHeight / 2.0;
+    const double centreX = left + width * 0.5;
+    const std::string rows[2] = {std::to_string(numerator), std::to_string(denominator)};
+    const double centresY[2] = {centre - sigHeight * 0.25, centre + sigHeight * 0.25};
+    for (int row = 0; row < 2; ++row)
+    {
+        double rowWidth = 0.0;
+        for (const char c : rows[row])
+            rowWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
+        double gx = centreX - rowWidth * 0.5;
+        for (const char c : rows[row])
+        {
+            const int digit = c - '0';
+            Glyph glyph;
+            glyph.codepoint = smufl::kTimeSig0 + static_cast<std::uint32_t>(digit);
+            glyph.size = px(4.0 * scale);
+            glyph.x = px(gx);
+            glyph.y = px(centresY[row]);
+            sys.primitives.emplace_back(glyph);
+            gx += smufl::kTimeSigBoxes[static_cast<std::size_t>(digit)].advance * scale;
+        }
+    }
+}
+
 double Engine::xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) const
 {
     const auto& onsets = bar.onsets;
@@ -885,6 +1023,17 @@ double Engine::xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) co
         return geom.onsetX[left];
     const double t = clampd((ppq - onsets[left].offsetPpq) / span, 0.0, 1.0);
     return geom.onsetX[left] + (rightX - geom.onsetX[left]) * t;
+}
+
+std::optional<CapoLabel> Engine::capoLabel(const SysCtx& ctx) const
+{
+    if (ctx.first != 0 || ctx.count == 0 || bars.empty() || track == nullptr || track->capo <= 0)
+        return std::nullopt;
+    CapoLabel label;
+    label.text = "Capo " + std::to_string(track->capo);
+    label.width = textWidth(label.text, kCapoFontSize);
+    label.x = ctx.staffLeft;
+    return label;
 }
 
 bool Engine::takeDecoration(SysCtx& ctx, std::size_t barInSystem, std::size_t cost)
@@ -1009,7 +1158,11 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
     if (standard)
         measureStandard(barIndex, out);
     else
+    {
         measureNotation(barIndex, out);
+        if (both)
+            measureStandard(barIndex, out); // after the tab staff: it adds the five-line staff to what the tab measured
+    }
     return true;
 }
 
@@ -1038,6 +1191,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
     const Bar* nextBar = (staff != nullptr && barIndex + 1 < staff->bars.size()) ? &staff->bars[barIndex + 1] : nullptr;
 
     double overlayNeed = 0.0;
+    std::size_t tabNotes = 0; // Both: the fret numbers of the bar are limited as the notes of the five-line staff are
     double circleBelow = 0.0; // how far the lowest circle or ellipse reaches below the bottom tab line, stroke included
 
     // ---- Notes, rests, the rhythm of voice 1, texts, and the spans to the next notes ----
@@ -1061,6 +1215,11 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
                                               [](const NoteMark& m, int s) { return m.string < s; });
             if (pos != onset.notes.end() && pos->string == note.string)
                 continue; // the same string at the same onset from another voice: draw once
+            if (both && ++tabNotes > kMaxStdNotesPerBar)
+            {
+                onsetsTruncated = true; // (keeps the primitives of a bar of both staves within kMaxBothBarPrimitives)
+                continue;
+            }
             anyDrawn = true;
 
             NoteMark mark;
@@ -1186,8 +1345,8 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             }
         }
 
-        // Rhythm of the first voice.
-        if (item.voice == 0 && onset.rhythm < 0)
+        // Rhythm of the first voice (in Both the rhythm is drawn on the five-line staff only).
+        if (!both && item.voice == 0 && onset.rhythm < 0)
         {
             RhythmBeat rhythm;
             rhythm.onset = item.onsetIndex;
@@ -1205,7 +1364,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             onset.rhythm = static_cast<int>(out.rhythm.size());
             out.rhythm.push_back(rhythm);
         }
-        if (item.voice == 0 && beat.isRest && beat.notes.empty() && onset.restKind < 0)
+        if (!both && item.voice == 0 && beat.isRest && beat.notes.empty() && onset.restKind < 0)
             onset.restKind = restKindFor(beat, barDuration);
 
         // Free text above the beat.
@@ -1291,6 +1450,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
     }
 
     // ---- Beams and tuplets of voice 1 ----
+    if (!both)
     {
         std::vector<BeamBeat> beamBeats;
         std::vector<TupletBeat> tupletBeats;
@@ -1414,7 +1574,10 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
     if (!out.tuplets.empty())
         out.stemExtent = std::max(out.stemExtent, std::max(maxStem, 1.0) + kTupletRowDepth);
 
-    fillBandNeeds(out, std::max(overlayNeed, restOverflow));
+    if (both)
+        out.tabOverlay = overlayNeed; // measureStandard stacks the rows of both staves (fillBandNeeds)
+    else
+        fillBandNeeds(out, std::max(overlayNeed, restOverflow));
 }
 
 void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
@@ -1452,10 +1615,25 @@ void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
     if ((allFlags & (kFlagVibratoSlight | kFlagVibratoWide)) != 0)
         needs[static_cast<std::size_t>(AboveBand::Vibrato)] = kRowVibrato;
     needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max(kOverlayBase, overlayNeed);
+
+    // Both notations: the rows of the tab staff go between the staves, and its own room above it is separate from the Overlay row.
+    out.needsLower.fill(0.0);
+    if (both)
+    {
+        for (std::size_t b = 0; b < kAboveBandCount; ++b)
+            if (b != static_cast<std::size_t>(AboveBand::Overlay) && isBetweenStaves(static_cast<AboveBand>(b)))
+            {
+                out.needsLower[b] = needs[b];
+                needs[b] = 0.0;
+            }
+        out.needsLower[static_cast<std::size_t>(AboveBand::Overlay)] = std::max(0.0, out.tabOverlay);
+    }
 }
 
 void Engine::measureStandard(std::size_t barIndex, BarMeasure& out)
 {
+    // Both: the tab staff was measured first; its texts, tempo marks and run flags are in `out` already.
+    const bool afterTab = both;
     const MasterBar& master = score.masterBars[barIndex];
     auto& onsets = out.onsets;
     const Staff* staff = track->staves.empty() ? nullptr : &track->staves.front();
@@ -1465,7 +1643,7 @@ void Engine::measureStandard(std::size_t barIndex, BarMeasure& out)
     // What does not depend on the notation: the flags of the runs (palm mute, let ring, vibrato) and the text of the beats.
     for (const Item& item : itemBuffer)
     {
-        if (!item.assigned)
+        if (!item.assigned || afterTab)
             continue;
         const Beat& beat = *item.beat;
         Onset& onset = onsets[item.onsetIndex];
@@ -1491,7 +1669,8 @@ void Engine::measureStandard(std::size_t barIndex, BarMeasure& out)
             }
         }
     }
-    collectTempos(barIndex, out);
+    if (!afterTab)
+        collectTempos(barIndex, out);
 
     // The notation of the bar.
     std::vector<Rational> starts;
@@ -1522,14 +1701,22 @@ void Engine::measureStandard(std::size_t barIndex, BarMeasure& out)
 
     for (std::size_t o = 0; o < onsets.size() && o < notation.onsets.size(); ++o)
     {
-        onsets[o].halfLeft = std::max(kMinElementWidth * 0.5, notation.onsets[o].leftInk);
-        onsets[o].halfRight = std::max(kMinElementWidth * 0.5, notation.onsets[o].rightInk);
-        onsets[o].graceWidth = notation.onsets[o].graceWidth;
+        // Both: the two staves share the columns, so an onset is as wide as the wider of what the two draw.
+        onsets[o].halfLeft = std::max(afterTab ? onsets[o].halfLeft : kMinElementWidth * 0.5, notation.onsets[o].leftInk);
+        onsets[o].halfRight = std::max(afterTab ? onsets[o].halfRight : kMinElementWidth * 0.5, notation.onsets[o].rightInk);
+        onsets[o].graceWidth = std::max(afterTab ? onsets[o].graceWidth : 0.0, notation.onsets[o].graceWidth);
     }
     out.changeWidth = notation.clefChangeWidth + notation.keyChangeWidth;
     out.headerWidth = stdHeaderWidth(notation.clef, notation.keyCount);
-    out.rhythmDepth = std::max(kBelowBase, notation.inkBelow);
-    out.stemExtent = 0.0;
+    if (afterTab)
+    {
+        out.stdBelow = notation.inkBelow; // (rhythmDepth stays what is below the tab staff)
+    }
+    else
+    {
+        out.rhythmDepth = std::max(kBelowBase, notation.inkBelow);
+        out.stemExtent = 0.0;
+    }
     fillBandNeeds(out, notation.inkAbove);
 }
 
@@ -1709,11 +1896,16 @@ void Engine::finishMeasure(std::size_t barIndex)
             stdAddIncomingInk(*bar.notation, *bars[barIndex - 1].notation);
             bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] =
                 std::max(bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], bar.notation->inkAbove);
-            bar.rhythmDepth = std::max(bar.rhythmDepth, bar.notation->inkBelow);
+            if (both)
+                bar.stdBelow = std::max(bar.stdBelow, bar.notation->inkBelow);
+            else
+                bar.rhythmDepth = std::max(bar.rhythmDepth, bar.notation->inkBelow);
         }
     }
-    bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] =
-        std::max({bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], incomingNeed, spanNeed});
+    // (The arcs of the tab staff reach above the tab staff: in Both that is the room between the staves.)
+    auto& upperOverlayRow = bar.needs[static_cast<std::size_t>(AboveBand::Overlay)];
+    auto& arcRow = both ? bar.needsLower[static_cast<std::size_t>(AboveBand::Overlay)] : upperOverlayRow;
+    arcRow = std::max({arcRow, incomingNeed, spanNeed});
 
     // Upper bound of the primitives (see kMaxLayoutBarPrimitives).
     std::size_t estimate = kMaxBarFixedPrimitives;
@@ -1721,8 +1913,11 @@ void Engine::finishMeasure(std::size_t barIndex)
     {
         estimate += kMaxStdChangePrimitives + bar.notation->primitiveEstimate;
     }
-    else
+    if (both)
+        estimate += kMaxBarFixedPrimitives; // the bar lines and the time signature of the second staff
+    if (!standard)
     {
+        // (In Both the tab staff has no rhythm: bar.rhythm is empty and the rests are not drawn.)
         for (const Onset& onset : onsets)
             estimate += 1 + 2 * onset.notes.size();
         estimate += kMaxRhythmPrimitivesPerOnset * bar.rhythm.size();
@@ -1754,17 +1949,7 @@ void Engine::finishMeasure(std::size_t barIndex)
     bar.timeSigWidth = 0.0;
     if (bar.showTimeSig)
     {
-        const std::string numerator = std::to_string(bar.timeNum);
-        const std::string denominator = std::to_string(bar.timeDen);
-        const double rowHeight = timeSigRowHeight();
-        const double scale = rowHeight / 2.0; // digits are 2 staff spaces high
-        double numWidth = 0.0;
-        double denWidth = 0.0;
-        for (const char c : numerator)
-            numWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
-        for (const char c : denominator)
-            denWidth += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
-        bar.timeSigWidth = std::max(numWidth, denWidth) + kTimeSigPad;
+        bar.timeSigWidth = timeSigWidthOf(bar.timeNum, bar.timeDen, timeSigRowHeight());
     }
 
     // A tie, slur or slide that comes over the bar line needs room before the first onset to arrive in, where the system break
@@ -1860,6 +2045,12 @@ std::optional<LayoutResult> Engine::run()
 
         BarMeasure& bar = bars[b];
         measureBar(b, bar);
+        if (b == 0 && track->capo > 0)
+        {
+            // The capo label at the start of the first system needs a row of its own (below the tempo marks, see AboveBand::Capo).
+            bar.needs[static_cast<std::size_t>(AboveBand::Capo)] = kRowCapo;
+            ++bar.decorCandidates; // (the label takes one of bar 0's decoration slots, see takeDecoration in emitSymbolRows)
+        }
 
         const MasterBar& master = score.masterBars[b];
         bar.showTimeSig = b == 0 || master.timeSig.numerator != score.masterBars[b - 1].timeSig.numerator ||
@@ -2014,7 +2205,9 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
 
     // ---- Rows above the staff and the rhythm band below: only what the bars of this system use ----
     BandHeights needs{};
+    BandHeights needsLower{}; // Both: the rows between the staves
     double below = kBelowBase;
+    double stdBelow = 0.0; // Both: the ink of the five-line staff below its bottom line
     double stemGap = kStemGap; // one gap for the whole system: the stems of all its bars start at the same height
     for (std::size_t i = first; i < first + count; ++i)
         stemGap = std::max(stemGap, bars[i].stemGap);
@@ -2022,27 +2215,56 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     for (std::size_t i = first; i < first + count; ++i)
     {
         mergeBandHeights(needs, bars[i].needs);
+        mergeBandHeights(needsLower, bars[i].needsLower);
         below = std::max(below, bars[i].rhythmDepth);
+        stdBelow = std::max(stdBelow, bars[i].stdBelow);
         if (bars[i].stemExtent > 0.0)
             below = std::max(below, stemGap + bars[i].stemExtent);
     }
     ctx.bands = stackBands(needs);
+    ctx.bandsLower = stackBands(needsLower);
     const double overlayHeight = ctx.bands.height[static_cast<std::size_t>(AboveBand::Overlay)];
-    ctx.staffTop = yTop + ctx.bands.total;
-    ctx.staffBottom = ctx.staffTop + staffHeight;
-    ctx.staffCentre = ctx.staffTop + staffHeight * 0.5;
     ctx.staffLeft = isFirst ? kPageMargin + namesWidth : kPageMargin;
-    double staffTop = ctx.staffTop;
-    double staffBottom = ctx.staffBottom;
-    double staffCentre = ctx.staffCentre;
     const double staffLeft = ctx.staffLeft;
 
-    double systemHeight = ctx.bands.total + staffHeight + below;
-    lastSystemHeight = systemHeight;
+    // The vertical placement of the staves from the height of the rows above the five-line staff (or the only staff) and, in
+    // Both, of the rows between the staves. Done again for a row, once the rows are stacked bar by bar.
+    //
+    // Both: [rows above] / five-line staff / [stdBelow, kBothStaffGap, rows between, room above the tab staff] / tab staff /
+    // [below]. The tab drawing uses ctx.staffTop and so on; the five-line staff is ctx.stdTop.
+    double staffTop = 0.0;
+    double staffBottom = 0.0;
+    double staffCentre = 0.0;
+    double staffSpan = staffHeight; // from the top of the topmost staff to the bottom of the lowest
+    double systemHeight = 0.0;
+    const auto placeStaves = [&](double heightAbove, double heightBetween)
+    {
+        ctx.stdTop = yTop + heightAbove;
+        ctx.stdBottom = ctx.stdTop + kStdStaffHeight;
+        if (both)
+        {
+            ctx.staffTop = ctx.stdBottom + std::max(kBothStaffGap, std::max(stdBelow, 0.0) + kBothInkGap + heightBetween);
+            staffSpan = (ctx.staffTop + staffHeight) - ctx.stdTop;
+        }
+        else
+        {
+            ctx.staffTop = yTop + heightAbove;
+        }
+        ctx.staffBottom = ctx.staffTop + staffHeight;
+        ctx.staffCentre = ctx.staffTop + staffHeight * 0.5;
+        ctx.upperAnchor = both ? ctx.stdTop : ctx.staffTop;
+        ctx.lowerTop = ctx.staffTop - heightBetween;
+        staffTop = ctx.staffTop;
+        staffBottom = ctx.staffBottom;
+        staffCentre = ctx.staffCentre;
+        systemHeight = heightAbove + staffSpan + below;
+        lastSystemHeight = systemHeight;
+        sys.staffTop = px(both ? ctx.stdTop : staffTop);
+        sys.staffBottom = px(staffBottom);
+    };
+    placeStaves(ctx.bands.total, ctx.bandsLower.total);
     // (A horizontal row is as wide as its content: its width is set below, once the bars are placed.)
     sys.bounds = {0.0f, px(yTop), static_cast<float>(settings.availableWidth), px(systemHeight)};
-    sys.staffTop = px(staffTop);
-    sys.staffBottom = px(staffBottom);
 
     // ---- Justification ----
     double sumFixed = 0.0;
@@ -2120,59 +2342,92 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
 
             // The rows above the staff are stacked bar by bar. The staff is as low as the highest of those stacks, the
             // same for every bar (and so for every segment of the row).
-            if (!planLanes(ctx, ctx.bands.total, result.laneWalkSteps))
+            double heightBetween = 0.0;
+            if (!planLanes(ctx, ctx.bands.total, heightBetween, result.laneWalkSteps))
                 return false;
-            ctx.staffTop = yTop + ctx.bands.total;
-            ctx.staffBottom = ctx.staffTop + staffHeight;
-            ctx.staffCentre = ctx.staffTop + staffHeight * 0.5;
-            staffTop = ctx.staffTop;
-            staffBottom = ctx.staffBottom;
-            staffCentre = ctx.staffCentre;
-            systemHeight = ctx.bands.total + staffHeight + below;
-            lastSystemHeight = systemHeight;
+            ctx.bandsLower.total = heightBetween;
+            placeStaves(ctx.bands.total, heightBetween);
             sys.bounds.h = px(systemHeight);
-            sys.staffTop = px(staffTop);
-            sys.staffBottom = px(staffBottom);
         }
     }
 
     auto& prims = sys.primitives;
     prims.reserve(std::min<std::size_t>(count * 40 + 64, kMaxLayoutSystemPrimitives));
-    sys.staves.push_back({standard ? StaffKind::Standard : StaffKind::Tab, sys.staffTop, sys.staffBottom});
+    if (both)
+    {
+        // The staves from top to bottom; sys.staffTop / staffBottom are their union.
+        sys.staves.push_back({StaffKind::Standard, px(ctx.stdTop), px(ctx.stdBottom)});
+        sys.staves.push_back({StaffKind::Tab, px(staffTop), px(staffBottom)});
+    }
+    else
+        sys.staves.push_back({standard ? StaffKind::Standard : StaffKind::Tab, sys.staffTop, sys.staffBottom});
 
     // ---- Staff lines, start line, clef, names ----
     const double lineThickness = std::max(static_cast<double>(smufl::kStaffLineThickness), 1.0 / std::max(unit, 1.0));
-    if (standard)
+    // What the start of a system is made of (also what the pinned header of a row draws, with `keyCount` = 0): the staff lines up
+    // to `right` (u), the line at the start, the clef of the five-line staff and the number of accidentals of its key signature
+    // (`keyCount`), the TAB clef, the bracket of Both and the tuning names.
+    const auto emitHeaderPrims = [&](SystemLayout& target, double right, Clef stdClef, int keyCount)
     {
-        const StdTarget target{&prims, unit, staffTop};
-        const StdBar& firstBar = *bars[first].notation;
-        emitStdStaff(target, staffLeft, ctx.systemEnd, firstBar.clef, firstBar.keyCount);
-    }
-    else
-    {
-        for (int k = 0; k < strings; ++k)
+        auto& out = target.primitives;
+        if (standard || both)
+            emitStdStaff(StdTarget{&out, unit, ctx.stdTop}, staffLeft, right, stdClef, keyCount);
+        if (!standard)
         {
-            const float ly = px(staffTop + k);
-            prims.emplace_back(Line{px(staffLeft), ly, px(ctx.systemEnd), ly, px(lineThickness)});
+            for (int k = 0; k < strings; ++k)
+            {
+                const float ly = px(staffTop + k);
+                out.emplace_back(Line{px(staffLeft), ly, px(right), ly, px(lineThickness)});
+            }
+            out.emplace_back(Line{px(staffLeft + kThin * 0.5), px(staffTop), px(staffLeft + kThin * 0.5), px(staffBottom),
+                                  px(kThin)});
+
+            Glyph clef;
+            clef.codepoint = clefCodepoint;
+            clef.size = px(4.0 * clefScale);
+            clef.x = px(staffLeft + kClefPad - static_cast<double>(clefBox->swX) * clefScale);
+            clef.y = px(staffCentre + static_cast<double>(clefBox->centreY()) * clefScale);
+            out.emplace_back(clef);
         }
-        prims.emplace_back(Line{px(staffLeft + kThin * 0.5), px(staffTop), px(staffLeft + kThin * 0.5), px(staffBottom),
-                                px(kThin)});
+        if (both)
+        {
+            // The bracket that joins the two staves: a thick line left of the start lines, with a hook at each end that curves
+            // towards the staff.
+            const double bx = kPageMargin - kBracketOffset; // (left of the tuning names of the first system)
+            const double top = ctx.stdTop - 0.1;
+            const double bottom = staffBottom + 0.1;
+            out.emplace_back(Line{px(bx), px(top), px(bx), px(bottom), px(kBracketThickness)});
+            for (const double outward : {-1.0, 1.0}) // -1: the top hook (up), 1: the bottom hook (down)
+            {
+                const double base = outward < 0 ? top : bottom;
+                const double tip = base + outward * kBracketHookRise;
+                const double half = 0.5 * kBracketThickness;
+                Path hook = makePath(0.0, true);
+                moveTo(hook, bx - half, base);
+                quadTo(hook, bx - half, tip, bx + kBracketHookReach, tip);
+                quadTo(hook, bx + half + 0.1, tip - outward * 0.3, bx + half, base);
+                closePath(hook);
+                out.emplace_back(std::move(hook));
+            }
+            // And one line at the left edge of the staves, from the top line of the five-line staff to the bottom line of the tab
+            // staff (the staves' own start lines stop at their own lines).
+            out.emplace_back(Line{px(staffLeft + kThin * 0.5), px(ctx.stdTop), px(staffLeft + kThin * 0.5), px(staffBottom),
+                                  px(kThin)});
+        }
 
-        Glyph clef;
-        clef.codepoint = clefCodepoint;
-        clef.size = px(4.0 * clefScale);
-        clef.x = px(staffLeft + kClefPad - static_cast<double>(clefBox->swX) * clefScale);
-        clef.y = px(staffCentre + static_cast<double>(clefBox->centreY()) * clefScale);
-        prims.emplace_back(clef);
-    }
-
-    if (isFirst && !standard)
+        if (isFirst && !standard)
+        {
+            const double fontSize = kTuningFontSize;
+            const double halfDigit = fm.digitHeight * fontSize * 0.5;
+            for (int k = 0; k < strings; ++k)
+                addText(target, tuningNames[static_cast<std::size_t>(k)], kPageMargin + namesWidth - 0.3, staffTop + k + halfDigit,
+                        fontSize, TextRole::TuningName, TextAlign::Right);
+        }
+    };
     {
-        const double fontSize = kTuningFontSize;
-        const double halfDigit = fm.digitHeight * fontSize * 0.5;
-        for (int k = 0; k < strings; ++k)
-            addText(sys, tuningNames[static_cast<std::size_t>(k)], kPageMargin + namesWidth - 0.3, staffTop + k + halfDigit,
-                    fontSize, TextRole::TuningName, TextAlign::Right);
+        const Clef firstClef = (standard || both) ? bars[first].notation->clef : Clef::G2;
+        const int firstKey = (standard || both) ? bars[first].notation->keyCount : 0;
+        emitHeaderPrims(sys, ctx.systemEnd, firstClef, firstKey);
     }
 
     // ---- Rows above the staff with the symbols (first: see emitSymbolRows) ----
@@ -2190,8 +2445,9 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         BarLayout layout;
         layout.masterBarIndex = bar.masterBarIndex;
         layout.lengthPpq = bar.lengthPpq;
-        layout.rect = {px(g.x0), px(staffTop - overlayHeight), px(g.x1 - g.x0),
-                       px(overlayHeight + staffHeight + below)};
+        // (Both: from the room above the five-line staff to the bottom of the tab staff: the cursor and the hit test cover both.)
+        layout.rect = {px(g.x0), px(ctx.upperAnchor - overlayHeight), px(g.x1 - g.x0),
+                       px(overlayHeight + staffSpan + below)};
         layout.endX = px(g.x1);
         layout.beats.reserve(bar.onsets.size());
         for (std::size_t o = 0; o < bar.onsets.size(); ++o)
@@ -2201,38 +2457,73 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         emitBarContent(ctx, k);
         if (!standard)
         {
-            emitRhythm(ctx, k);
+            if (!both)
+                emitRhythm(ctx, k); // (Both: the rhythm is on the five-line staff only)
             emitNoteMarks(ctx, k);
         }
     }
-    if (standard)
+    if (standard || both)
         emitStandardSystem(ctx);
-    else
+    if (!standard)
         for (std::size_t k = 0; k < count; ++k)
             emitSpans(ctx, k);
     emitTechniqueRows(ctx);
 
     // No line is thinner than one (logical) pixel, whatever the zoom: it would not be drawn at all.
-    for (Primitive& primitive : sys.primitives)
+    const auto enforceMinimums = [](std::vector<Primitive>& list)
     {
-        if (auto* line = std::get_if<Line>(&primitive))
-            line->thickness = std::max(line->thickness, 1.0f);
-        else if (auto* rect = std::get_if<Rect>(&primitive))
+        for (Primitive& primitive : list)
         {
-            if (rect->role == RectRole::Fill) // beams: no thinner than one pixel either
+            if (auto* line = std::get_if<Line>(&primitive))
+                line->thickness = std::max(line->thickness, 1.0f);
+            else if (auto* rect = std::get_if<Rect>(&primitive))
             {
-                rect->rect.h = std::max(rect->rect.h, 1.0f);
-                rect->rect.w = std::max(rect->rect.w, 1.0f);
+                if (rect->role == RectRole::Fill) // beams: no thinner than one pixel either
+                {
+                    rect->rect.h = std::max(rect->rect.h, 1.0f);
+                    rect->rect.w = std::max(rect->rect.w, 1.0f);
+                }
             }
+            else if (auto* path = std::get_if<Path>(&primitive))
+            {
+                if (!path->fill)
+                    path->thickness = std::max(path->thickness, 1.0f);
+            }
+            else if (auto* ellipse = std::get_if<Ellipse>(&primitive))
+                ellipse->thickness = std::max(ellipse->thickness, 1.0f);
         }
-        else if (auto* path = std::get_if<Path>(&primitive))
-        {
-            if (!path->fill)
-                path->thickness = std::max(path->thickness, 1.0f);
-        }
-        else if (auto* ellipse = std::get_if<Ellipse>(&primitive))
-            ellipse->thickness = std::max(ellipse->thickness, 1.0f);
+    };
+    // ---- The pinned header of a row ----
+    // A row scrolls under its header: one strip (the same at every scroll position, so its width never changes) with what the
+    // start of the row is made of, less what belongs to the first bar: the clef of each staff (that of the first bar), the
+    // bracket of Both and the tuning names, but no key signature and no time signature. A capo is written above the top staff,
+    // where the score has it.
+    if (horizontal && isFirst)
+    {
+        const Clef clef = (standard || both) ? bars[first].notation->clef : Clef::G2;
+        const double clefs = standard ? stdHeaderWidth(clef, 0)
+                                      : (both ? std::max(stdHeaderWidth(clef, 0), clefRegion) : clefRegion);
+        double right = staffLeft + clefs;
+        const auto capo = capoLabel(ctx);
+        if (capo)
+            right = std::max(right, capo->x + capo->width + kClefPad); // (the strip covers the label of the score completely)
+        SystemLayout strip;
+        strip.bounds = {0.0f, sys.bounds.y, px(right), sys.bounds.h};
+        strip.staffTop = sys.staffTop;
+        strip.staffBottom = sys.staffBottom;
+        strip.staves = sys.staves;
+        emitHeaderPrims(strip, right, clef, 0);
+        if (capo)
+            // Exactly where and as big as the label of the score, so that nothing moves when the header takes over.
+            addText(strip, capo->text, capo->x, rowBottomY(ctx, AboveBand::Capo, 0) - kCapoBaselineGap, kCapoFontSize,
+                    TextRole::Capo, TextAlign::Left);
+        strip.primitiveEstimate = strip.primitives.size();
+        enforceMinimums(strip.primitives);
+        result.pinnedHeaderWidth = px(right);
+        result.pinnedHeader = std::move(strip);
     }
+
+    enforceMinimums(sys.primitives);
 
     primitiveCount += sys.primitives.size();
     result.systems.push_back(std::move(sys));
@@ -2456,6 +2747,7 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
     SystemLayout& sys = *ctx.sys;
     const BarMeasure& bar = bars[ctx.first + k];
     const BarGeom& g = ctx.geoms[k];
+    // The tab staff (the staff* of the context; all the tab drawing below uses them).
     const double staffTop = ctx.staffTop;
     const double staffBottom = ctx.staffBottom;
     const double staffCentre = ctx.staffCentre;
@@ -2464,70 +2756,71 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
     const double x1 = g.x1;
     const double fretSize = kFretFontSize;
     const double halfDigit = fm.digitHeight * fretSize * 0.5;
+    const bool fiveLine = standard || both; // the bar has a five-line staff
+
+    // The staves the bar lines, the repeat signs and the time signature are drawn on: the five-line staff above the tab staff
+    // in Both, else the only staff.
+    struct StaffBox
+    {
+        double top;
+        double bottom;
+        double centre;
+        double height;
+        bool isFiveLine;
+    };
+    std::array<StaffBox, 2> boxes{};
+    std::size_t boxCount = 0;
+    if (both)
+        boxes[boxCount++] = {ctx.stdTop, ctx.stdBottom, ctx.stdTop + 0.5 * kStdStaffHeight, kStdStaffHeight, true};
+    boxes[boxCount++] = {staffTop, staffBottom, staffCentre, staffHeight, standard};
 
     // Bar number.
     // (The number of a standard bar stays right of the clef and the key signature that a change puts at its start, and above
-    // the ink under it.)
+    // the ink under it. In Both it is above the five-line staff.)
     {
-        const double numberX = x0 + 0.25 + (standard && k > 0 ? bar.changeWidth : 0.0);
-        const double rise = standard && bar.notation
+        const double numberX = x0 + 0.25 + (fiveLine && k > 0 ? bar.changeWidth : 0.0);
+        const double rise = fiveLine && bar.notation
                                 ? stdBarNumberRise(*bar.notation, g.onsetX, numberX, barNumberWidth(bar.masterBarIndex), kBarNumberRise)
                                 : 0.7;
-        addText(sys, std::to_string(bar.masterBarIndex + 1), numberX, staffTop - rise, kBarNumberFontSize, TextRole::BarNumber,
-                TextAlign::Left);
-    }
-
-    // Left decoration: repeat start (thick, thin, dots).
-    if (bar.repeatStart)
-    {
-        prims.emplace_back(Line{px(x0 + kThick * 0.5), px(staffTop), px(x0 + kThick * 0.5), px(staffBottom), px(kThick)});
-        const double thinX = x0 + kThick + kSeparation + kThin * 0.5;
-        prims.emplace_back(Line{px(thinX), px(staffTop), px(thinX), px(staffBottom), px(kThin)});
-        for (const double offset : {-1.0, 1.0})
-        {
-            Glyph dot;
-            dot.codepoint = smufl::kRepeatDot;
-            dot.size = px(4.0 * kRepeatDotScale);
-            dot.x = px(x0 + kThick + kSeparation + kThin + kDotGap);
-            dot.y = px(staffCentre + offset);
-            prims.emplace_back(dot);
-        }
+        addText(sys, std::to_string(bar.masterBarIndex + 1), numberX, ctx.upperAnchor - rise, kBarNumberFontSize,
+                TextRole::BarNumber, TextAlign::Left);
     }
 
     // Standard notation: a clef change and a key change before the time signature (the header shows them at a system start).
-    double cursorX = x0 + bar.leftWidth;
-    if (standard && k > 0 && bar.notation && bar.changeWidth > 0.0)
+    const bool hasChange = fiveLine && k > 0 && bar.notation && bar.changeWidth > 0.0;
+    for (std::size_t s = 0; s < boxCount; ++s)
     {
-        emitStdChanges(StdTarget{&prims, unit, staffTop}, cursorX, *bar.notation);
-        cursorX += bar.changeWidth;
-    }
-
-    // Time signature.
-    if (bar.showTimeSig)
-    {
-        const double sigHeight = std::max(staffHeight, kMinSignatureStaff);
-        const double rowHeight = timeSigRowHeight();
-        const double scale = rowHeight / 2.0;
-        const double centreX = cursorX + (bar.timeSigWidth) * 0.5;
-        const std::string rows[2] = {std::to_string(bar.timeNum), std::to_string(bar.timeDen)};
-        const double centresY[2] = {staffCentre - sigHeight * 0.25, staffCentre + sigHeight * 0.25};
-        for (int row = 0; row < 2; ++row)
+        const StaffBox& box = boxes[s];
+        // Left decoration: repeat start (thick, thin, dots).
+        if (bar.repeatStart)
         {
-            double width = 0.0;
-            for (const char c : rows[row])
-                width += smufl::kTimeSigBoxes[static_cast<std::size_t>(c - '0')].advance * scale;
-            double gx = centreX - width * 0.5;
-            for (const char c : rows[row])
+            prims.emplace_back(Line{px(x0 + kThick * 0.5), px(box.top), px(x0 + kThick * 0.5), px(box.bottom), px(kThick)});
+            const double thinX = x0 + kThick + kSeparation + kThin * 0.5;
+            prims.emplace_back(Line{px(thinX), px(box.top), px(thinX), px(box.bottom), px(kThin)});
+            for (const double offset : {-1.0, 1.0})
             {
-                const int digit = c - '0';
-                Glyph glyph;
-                glyph.codepoint = smufl::kTimeSig0 + static_cast<std::uint32_t>(digit);
-                glyph.size = px(4.0 * scale);
-                glyph.x = px(gx);
-                glyph.y = px(centresY[row]);
-                prims.emplace_back(glyph);
-                gx += smufl::kTimeSigBoxes[static_cast<std::size_t>(digit)].advance * scale;
+                Glyph dot;
+                dot.codepoint = smufl::kRepeatDot;
+                dot.size = px(4.0 * kRepeatDotScale);
+                dot.x = px(x0 + kThick + kSeparation + kThin + kDotGap);
+                dot.y = px(box.centre + offset);
+                prims.emplace_back(dot);
             }
+        }
+
+        double cursorX = x0 + bar.leftWidth;
+        if (hasChange)
+        {
+            // (Both: only the five-line staff shows the changes; the tab staff leaves the room empty.)
+            if (box.isFiveLine)
+                emitStdChanges(StdTarget{&prims, unit, box.top}, cursorX, *bar.notation);
+            cursorX += bar.changeWidth;
+        }
+
+        // Time signature (Both: on the five-line staff only, as Guitar Pro does).
+        if (bar.showTimeSig && (!both || box.isFiveLine))
+        {
+            emitTimeSignature(sys, box.centre, box.height, box.isFiveLine, cursorX, bar.timeSigWidth, bar.timeNum, bar.timeDen);
         }
     }
 
@@ -2598,6 +2891,18 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
             rest.size = px(4.0);
             rest.x = px(ox - static_cast<double>(box.centreX()));
             rest.y = px(staffCentre + static_cast<double>(box.centreY()));
+            double dotY = staffCentre - 0.5;
+            // The whole rest hangs from a line and the half rest sits on a line (as in engraving: the glyph origin is on the line).
+            // The half rest sits on the middle line (the lower of the two middle lines of an even number of strings), the
+            // whole rest hangs from the line above it.
+            if (kind <= 1)
+            {
+                const int halfLine = std::min(std::max(strings / 2, 1), std::max(strings - 1, 0));
+                const int line = kind == 0 ? std::max(halfLine - 1, 0) : halfLine;
+                rest.y = px(staffTop + static_cast<double>(line));
+                // The dots go in the space next to the rest: above the line of a half rest, below the line of a whole rest.
+                dotY = staffTop + static_cast<double>(line) + (kind == 0 ? 0.5 : -0.5);
+            }
             prims.emplace_back(rest);
 
             // Dots of a dotted rest.
@@ -2606,7 +2911,7 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
                 const RhythmBeat& r = bar.rhythm[static_cast<std::size_t>(onset.rhythm)];
                 const double half = 0.5 * static_cast<double>(box.width());
                 for (int d = 0; d < r.dots; ++d)
-                    addGlyph(sys, smufl::kAugmentationDot, ox + half + 0.35 + 0.5 * d - 0.2, staffCentre - 0.5, 4.0 * kDotScale);
+                    addGlyph(sys, smufl::kAugmentationDot, ox + half + 0.35 + 0.5 * d - 0.2, dotY, 4.0 * kDotScale);
             }
         }
 
@@ -2645,41 +2950,45 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
     }
 
     // Right decoration.
-    const double thinInside = x1 - kThin * 0.5;
-    switch (bar.right)
+    for (std::size_t s = 0; s < boxCount; ++s)
     {
-    case RightStyle::Normal:
-        prims.emplace_back(Line{px(thinInside), px(staffTop), px(thinInside), px(staffBottom), px(kThin)});
-        break;
-    case RightStyle::Double:
-        prims.emplace_back(Line{px(thinInside), px(staffTop), px(thinInside), px(staffBottom), px(kThin)});
-        prims.emplace_back(Line{px(thinInside - kSeparation - kThin), px(staffTop), px(thinInside - kSeparation - kThin),
-                                px(staffBottom), px(kThin)});
-        break;
-    case RightStyle::Final:
-        prims.emplace_back(Line{px(x1 - kThick * 0.5), px(staffTop), px(x1 - kThick * 0.5), px(staffBottom), px(kThick)});
-        prims.emplace_back(Line{px(x1 - kThick - kSeparation - kThin * 0.5), px(staffTop),
-                                px(x1 - kThick - kSeparation - kThin * 0.5), px(staffBottom), px(kThin)});
-        break;
-    case RightStyle::RepeatEnd:
-    {
-        prims.emplace_back(Line{px(x1 - kThick * 0.5), px(staffTop), px(x1 - kThick * 0.5), px(staffBottom), px(kThick)});
-        const double thinX = x1 - kThick - kSeparation - kThin * 0.5;
-        prims.emplace_back(Line{px(thinX), px(staffTop), px(thinX), px(staffBottom), px(kThin)});
-        for (const double offset : {-1.0, 1.0})
+        const StaffBox& box = boxes[s];
+        const double thinInside = x1 - kThin * 0.5;
+        switch (bar.right)
         {
-            Glyph dot;
-            dot.codepoint = smufl::kRepeatDot;
-            dot.size = px(4.0 * kRepeatDotScale);
-            dot.x = px(x1 - kThick - kSeparation - kThin - kDotGap - kRepeatDotWidth);
-            dot.y = px(staffCentre + offset);
-            prims.emplace_back(dot);
+        case RightStyle::Normal:
+            prims.emplace_back(Line{px(thinInside), px(box.top), px(thinInside), px(box.bottom), px(kThin)});
+            break;
+        case RightStyle::Double:
+            prims.emplace_back(Line{px(thinInside), px(box.top), px(thinInside), px(box.bottom), px(kThin)});
+            prims.emplace_back(Line{px(thinInside - kSeparation - kThin), px(box.top), px(thinInside - kSeparation - kThin),
+                                    px(box.bottom), px(kThin)});
+            break;
+        case RightStyle::Final:
+            prims.emplace_back(Line{px(x1 - kThick * 0.5), px(box.top), px(x1 - kThick * 0.5), px(box.bottom), px(kThick)});
+            prims.emplace_back(Line{px(x1 - kThick - kSeparation - kThin * 0.5), px(box.top),
+                                    px(x1 - kThick - kSeparation - kThin * 0.5), px(box.bottom), px(kThin)});
+            break;
+        case RightStyle::RepeatEnd:
+        {
+            prims.emplace_back(Line{px(x1 - kThick * 0.5), px(box.top), px(x1 - kThick * 0.5), px(box.bottom), px(kThick)});
+            const double thinX = x1 - kThick - kSeparation - kThin * 0.5;
+            prims.emplace_back(Line{px(thinX), px(box.top), px(thinX), px(box.bottom), px(kThin)});
+            for (const double offset : {-1.0, 1.0})
+            {
+                Glyph dot;
+                dot.codepoint = smufl::kRepeatDot;
+                dot.size = px(4.0 * kRepeatDotScale);
+                dot.x = px(x1 - kThick - kSeparation - kThin - kDotGap - kRepeatDotWidth);
+                dot.y = px(box.centre + offset);
+                prims.emplace_back(dot);
+            }
+            if (bar.repeatEndCount > 2 && s == 0)
+                addText(sys, "x" + std::to_string(bar.repeatEndCount), x1 - 0.2, ctx.upperAnchor - 0.7, kRepeatCountFontSize,
+                        TextRole::RepeatCount, TextAlign::Right);
+            break;
         }
-        if (bar.repeatEndCount > 2)
-            addText(sys, "x" + std::to_string(bar.repeatEndCount), x1 - 0.2, staffTop - 0.7, kRepeatCountFontSize,
-                    TextRole::RepeatCount, TextAlign::Right);
-        break;
-    }
+        }
     }
 }
 
@@ -2769,7 +3078,8 @@ void Engine::emitRhythm(SysCtx& ctx, std::size_t k)
         }
     }
 
-    // Tuplets: the number under the stems, with a bracket unless one beam covers exactly the group.
+    // Tuplets: the number under the stems, with a bracket (always, whether or not one beam covers the group: as on the
+    // five-line staff).
     for (const TupletGroup& group : bar.tuplets)
     {
         const std::size_t last = group.first + group.count - 1;
@@ -2793,7 +3103,6 @@ void Engine::emitRhythm(SysCtx& ctx, std::size_t k)
             gx += smufl::kTupletDigitBoxes[digit].advance * kTupletScale;
         }
 
-        if (!tupletCoveredByBeam(group, bar.beams))
         {
             const double yLine = baseline - 0.47;
             const double left = xFirst - 0.25;
@@ -2911,7 +3220,7 @@ void Engine::emitNoteMarks(SysCtx& ctx, std::size_t k)
 void Engine::emitStandardSystem(SysCtx& ctx)
 {
     SystemLayout& sys = *ctx.sys;
-    const StdTarget target{&sys.primitives, unit, ctx.staffTop};
+    const StdTarget target{&sys.primitives, unit, ctx.stdTop};
 
     ctx.stdGeoms.assign(ctx.count, StdBarGeometry{});
     StdSystemView view;
@@ -3004,7 +3313,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
             addText(sys, label, mid, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
         }
     };
-    const auto drawSlide = [&](double xa, double xb, double y, int fromFret, int toFret)
+    const auto drawSlide = [&](double xa, double xb, double y, int fromFret, int toFret, bool withLabel)
     {
         double ya = y;
         double yb = y;
@@ -3019,6 +3328,15 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
             yb = y + 0.3;
         }
         addLine(sys, xa, ya, xb, yb, kLineThickness);
+        if (withLabel)
+        {
+            // A shift slide is labelled "sl." over its line too (as on the five-line staff); a legato slide has the label on
+            // its arc.
+            const double baseline = std::min(ya, yb) - 0.3;
+            const double mid = 0.5 * (xa + xb);
+            addLabelBox(sys, mid, baseline, textWidth(kLegatoSlideLabel, kLabelFontSize), kLabelFontSize);
+            addText(sys, kLegatoSlideLabel, mid, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
+        }
     };
     // A side tie: a shallow crescent at the height of the string from xa to xb, up or down.
     const auto drawTie = [&](double xa, double xb, double y, const NoteSpan& span)
@@ -3051,6 +3369,13 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
         return static_cast<double>(pos->inkHalf);
     };
 
+    // The numbers that have an arc above them (H/P, a tie above): their shift slide has no "sl." (it would sit inside the arc).
+    std::vector<std::pair<std::size_t, int>> arcNotes;
+    for (const NoteSpan& span : bar.spans)
+        if (aboveArc(span))
+            arcNotes.emplace_back(span.originOnset, span.string);
+    std::sort(arcNotes.begin(), arcNotes.end());
+
     for (const NoteSpan& span : bar.spans)
     {
         if (span.originOnset >= g.onsetX.size())
@@ -3060,6 +3385,9 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
         const double originHalf = halfWidthOf(bar.onsets[span.originOnset], span.string);
         const std::string label = labelOf(span);
         const std::size_t cost = spanCost(span.kind, !label.empty() && span.kind == SpanKind::HammerPull);
+        // The "sl." over a shift slide would sit in the arc of a hammer-on, a pull-off or a tie above the same number: leave it out then.
+        const bool slideLabel = span.kind == SpanKind::Slide &&
+                                !std::binary_search(arcNotes.begin(), arcNotes.end(), std::make_pair(span.originOnset, span.string));
 
         const std::size_t destBar = k + (span.destNextBar ? 1 : 0);
         if (destBar < ctx.count)
@@ -3086,7 +3414,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
                 const double xa = ox + originHalf + 0.15;
                 const double xb = dx - destHalf - 0.15;
                 if (xb - xa > 0.3)
-                    drawSlide(xa, xb, y, span.originFret, span.destFret);
+                    drawSlide(xa, xb, y, span.originFret, span.destFret, slideLabel);
             }
         }
         else if (span.destNextBar && ctx.first + destBar < bars.size())
@@ -3113,7 +3441,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
                 const double xa = ox + originHalf + 0.15;
                 const double xb = std::min(ctx.systemEnd - 0.2, xa + 1.6);
                 if (xb - xa > 0.3)
-                    drawSlide(xa, xb, y, span.originFret, span.destFret);
+                    drawSlide(xa, xb, y, span.originFret, span.destFret, slideLabel);
             }
         }
     }
@@ -3151,7 +3479,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
                 const double xb = dx - destHalf - 0.15;
                 const double xa = std::max(xb - 1.6, g.x0 + 0.1);
                 if (xb - xa > 0.3)
-                    drawSlide(xa, xb, y, span.originFret, span.destFret);
+                    drawSlide(xa, xb, y, span.originFret, span.destFret, false);
             }
         }
     }
@@ -3160,23 +3488,24 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
 double Engine::rowTopY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept
 {
     const auto b = static_cast<std::size_t>(band);
+    const double anchor = lowerBand(band) ? ctx.staffTop : ctx.upperAnchor; // the staff the row sits on
     if (!ctx.laneBase.empty() && bar < ctx.laneBase.size())
-        return ctx.staffTop - ctx.laneBase[bar][b] - ctx.laneHeight[bar][b];
-    return ctx.yTop + ctx.bands.top[b];
+        return anchor - ctx.laneBase[bar][b] - ctx.laneHeight[bar][b];
+    return lowerBand(band) ? ctx.lowerTop + ctx.bandsLower.top[b] : ctx.yTop + ctx.bands.top[b];
 }
 
 double Engine::rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept
 {
     const auto b = static_cast<std::size_t>(band);
     if (!ctx.laneBase.empty() && bar < ctx.laneBase.size())
-        return ctx.staffTop - ctx.laneBase[bar][b];
-    return rowTopY(ctx, band, bar) + ctx.bands.height[b];
+        return (lowerBand(band) ? ctx.staffTop : ctx.upperAnchor) - ctx.laneBase[bar][b];
+    return rowTopY(ctx, band, bar) + (lowerBand(band) ? ctx.bandsLower.height[b] : ctx.bands.height[b]);
 }
 
-bool Engine::planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps) const
+bool Engine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, std::size_t& walkSteps) const
 {
     // The rows above the staff, from the staff outward: Overlay, Vibrato, Harmonic, PalmMute, LetRing, FreeText,
-    // Ending, Tempo, Section. In a page every bar of a system gets the same stack (the rows that any of them uses). In a
+    // Ending, Capo, Tempo, Section. In a page every bar of a system gets the same stack (the rows that any of them uses). In a
     // row that would push the symbols of every bar outward because of the one bar that uses many rows, so here each bar
     // stacks only the rows that it uses itself, like a skyline.
     // An item that spans bars (a run of palm mute, let ring or vibrato, an ending bracket, a text, a section name or a
@@ -3188,9 +3517,11 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps)
     std::vector<std::array<bool, kLanes>> occupied(n);
     std::vector<std::array<bool, kLanes>> linked(n); // the row continues from this bar into the next one
     const auto lane = [](AboveBand b) { return static_cast<std::size_t>(b); };
+    // What a bar asks of a row: in Both a row is either above the five-line staff (needs) or between the staves (needsLower).
+    const auto needOf = [&](std::size_t bar, std::size_t b) { return std::max(bars[bar].needs[b], bars[bar].needsLower[b]); };
     for (std::size_t k = 0; k < n; ++k)
         for (std::size_t b = 0; b < kLanes; ++b)
-            occupied[k][b] = bars[ctx.first + k].needs[b] > 0.0;
+            occupied[k][b] = needOf(ctx.first + k, b) > 0.0;
 
     // The item in `band` that starts in bar k and ends at x `xEnd` covers the bars it reaches into. The items of a row are
     // given in the order of their bars, so what an earlier item linked at or after bar k is linked already: the walk starts
@@ -3267,6 +3598,10 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps)
         }
     }
 
+    // The capo label (only in the system of the first bar): like a tempo mark, it may reach over the bar line.
+    if (const auto capo = capoLabel(ctx))
+        spanTo(AboveBand::Capo, 0, capo->x + capo->width);
+
     // Alternate endings: one bracket over the bars that share the ending.
     for (std::size_t k = 0; k + 1 < n; ++k)
     {
@@ -3330,7 +3665,8 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps)
     // The skyline, from the staff outward.
     if (cancelled())
         return false;
-    std::vector<double> top(n, 0.0); // distance from the staff to the top of what is stacked so far
+    std::vector<double> topUpper(n, 0.0); // distance from the staff to the top of what is stacked so far
+    std::vector<double> topLower(n, 0.0); // Both: the same for the rows between the staves, from the tab staff
     ctx.laneBase.assign(n, std::array<double, kLanes>{});
     ctx.laneHeight.assign(n, std::array<double, kLanes>{});
     for (std::size_t b = kLanes; b-- > 0;)
@@ -3341,10 +3677,12 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps)
             for (std::size_t k = 0; k < n; ++k)
             {
                 ctx.laneHeight[k][b] = bars[ctx.first + k].needs[b];
-                top[k] = bars[ctx.first + k].needs[b] > 0.0 ? bars[ctx.first + k].needs[b] : 0.0;
+                topUpper[k] = bars[ctx.first + k].needs[b] > 0.0 ? bars[ctx.first + k].needs[b] : 0.0;
+                topLower[k] = bars[ctx.first + k].needsLower[b] > 0.0 ? bars[ctx.first + k].needsLower[b] : 0.0;
             }
             continue;
         }
+        std::vector<double>& top = lowerBand(static_cast<AboveBand>(b)) ? topLower : topUpper;
         for (std::size_t k = 0; k < n;)
         {
             if (!occupied[k][b])
@@ -3360,7 +3698,7 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps)
             for (std::size_t j = k; j <= last; ++j)
             {
                 base = std::max(base, top[j]);
-                height = std::max(height, bars[ctx.first + j].needs[b]);
+                height = std::max(height, needOf(ctx.first + j, b));
             }
             for (std::size_t j = k; j <= last; ++j)
             {
@@ -3372,9 +3710,13 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, std::size_t& walkSteps)
         }
     }
     double highest = 0.0;
-    for (const double t : top)
+    for (const double t : topUpper)
         highest = std::max(highest, t);
     heightAbove = highest;
+    double highestLower = 0.0;
+    for (const double t : topLower)
+        highestLower = std::max(highestLower, t);
+    heightBetween = highestLower;
     return true;
 }
 
@@ -3391,7 +3733,7 @@ void Engine::emitSymbolRows(SysCtx& ctx)
     const auto rowBottom = [&](AboveBand b, std::size_t bar) { return rowBottomY(ctx, b, bar); };
 
     // ---- Section names: a box with the letter and the text at the start of the bar ----
-    if (ctx.bands.height[band(AboveBand::Section)] > 0.0)
+    if (bandHeightOf(ctx, AboveBand::Section) > 0.0)
     {
         for (std::size_t k = 0; k < ctx.count; ++k)
         {
@@ -3442,7 +3784,7 @@ void Engine::emitSymbolRows(SysCtx& ctx)
     }
 
     // ---- Tempo marks: a quarter note and the value, at the position of the change ----
-    if (ctx.bands.height[band(AboveBand::Tempo)] > 0.0)
+    if (bandHeightOf(ctx, AboveBand::Tempo) > 0.0)
     {
         constexpr double kNoteScale = 0.45;
         double nextFree = -1.0e9; // x from which the next mark may start (marks never overlap)
@@ -3475,8 +3817,14 @@ void Engine::emitSymbolRows(SysCtx& ctx)
         }
     }
 
+    // ---- The capo, under the tempo marks ----
+    // (It takes one of the decoration slots of bar 0, like a tempo mark; measureBar reserved it in decorCandidates.)
+    if (const auto capo = capoLabel(ctx); capo && bandHeightOf(ctx, AboveBand::Capo) > 0.0 && takeDecoration(ctx, 0, 1))
+        addText(sys, capo->text, capo->x, rowBottom(AboveBand::Capo, 0) - kCapoBaselineGap, kCapoFontSize, TextRole::Capo,
+                TextAlign::Left);
+
     // ---- Alternate endings: one bracket over bars that share the same ending ----
-    if (ctx.bands.height[band(AboveBand::Ending)] > 0.0)
+    if (bandHeightOf(ctx, AboveBand::Ending) > 0.0)
     {
         for (std::size_t k = 0; k < ctx.count;)
         {
@@ -3521,7 +3869,7 @@ void Engine::emitSymbolRows(SysCtx& ctx)
     }
 
     // ---- Free text of the beats ----
-    if (ctx.bands.height[band(AboveBand::FreeText)] > 0.0)
+    if (bandHeightOf(ctx, AboveBand::FreeText) > 0.0)
     {
         struct Placed
         {
@@ -3558,7 +3906,7 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
     const auto rowBottom = [&](AboveBand b, std::size_t bar) { return rowBottomY(ctx, b, bar); };
 
     // ---- Harmonic labels ----
-    if (ctx.bands.height[band(AboveBand::Harmonic)] > 0.0)
+    if (bandHeightOf(ctx, AboveBand::Harmonic) > 0.0)
     {
         for (std::size_t k = 0; k < ctx.count; ++k)
         {

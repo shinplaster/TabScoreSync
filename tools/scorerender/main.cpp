@@ -10,7 +10,7 @@
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
 //               [--horizontal [--pin-header-at X] [--view-x X] [--window-width W]]
-//               [--notation tab|standard]
+//               [--notation tab|standard|both|auto]
 //
 // synth:dense32, synth:combo32, synth:combo1024 and synth:normal are generated scores for stress measurements (see
 // buildSynthScore). W is the page width in output units (default 900), Z the zoom (default 1.0), S the number of image
@@ -23,13 +23,15 @@
 // ScoreCanvas (with its time budget per paint) in as many paints as it needs and reports every paint; --window H
 // paints only the top H output units of the page (a window of that height: the first paint of a big editor).
 // --horizontal lays the score out as one row (LayoutMode::Horizontal; the PNG is as wide as the row, use --crop to see a
-// part of it). --pin-header-at X draws the pinned header (clef and tuning names) at x = X over the row, as the view does
-// when it is scrolled to X. In --canvas mode --view-x X (may be fractional: sub-pixel scrolling) and --window-width W paint the part of the
-// row that a window of that width shows when scrolled to X (the header pinned unless --no-pin).
+// part of it). --pin-header-at X draws the pinned header (clefs, tuning names and capo) at x = X over the row, as the view
+// does when it is scrolled to X. In --canvas mode --view-x X (may be fractional: sub-pixel scrolling) and --window-width W
+// paint the part of the row that a window of that width shows when scrolled to X (the header pinned unless --no-pin).
 
 #include "core/gpif/ScoreLoader.h"
 #include "core/layout/CursorMapping.h"
+#include "core/layout/LayoutDump.h"
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/NotationDefaults.h"
 #include "ui/ControlPanel.h"
 #include "ui/ScoreCanvas.h"
 #include "ui/ScoreFonts.h"
@@ -40,6 +42,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -205,6 +208,7 @@ int main(int argc, char** argv)
                          {"2. Lead guitar with a very long name that has to be cut by the button", true},
                          {"3. Bass", true}},
                         1, true);
+        panel.setNotation(tss::core::NotationMode::Both, true);
         panel.setZoom(1.25);
         panel.setScrollMode(tss::core::AutoScrollMode::Smooth);
         panel.setLayoutMode(tss::core::LayoutMode::Horizontal); // shows the pin toggle
@@ -268,8 +272,10 @@ int main(int argc, char** argv)
     bool crop = false;
     bool canvasMode = false;
     bool horizontal = false;
-    bool standardNotation = false;
+    tss::core::NotationMode notation = tss::core::NotationMode::Tab;
+    bool autoNotation = false; // --notation auto: the default of the file for the rendered track
     bool noPin = false;
+    std::string dumpPath; // --dump FILE: the text of the layout (LayoutDump), to compare two builds
     double pinHeaderAt = -1.0;
     double viewX = 0.0;
     double windowWidth = 0.0;
@@ -297,15 +303,24 @@ int main(int argc, char** argv)
             horizontal = true;
         else if (takeValue(argc, argv, i, "--notation", value))
         {
-            if (value != "tab" && value != "standard")
+            if (value == "tab")
+                notation = tss::core::NotationMode::Tab;
+            else if (value == "standard")
+                notation = tss::core::NotationMode::Standard;
+            else if (value == "both")
+                notation = tss::core::NotationMode::Both;
+            else if (value == "auto")
+                autoNotation = true;
+            else
             {
-                std::fprintf(stderr, "invalid --notation (expected tab or standard)\n");
+                std::fprintf(stderr, "invalid --notation (expected tab, standard, both or auto)\n");
                 return 2;
             }
-            standardNotation = value == "standard";
         }
         else if (std::string(argv[i]) == "--no-pin")
             noPin = true;
+        else if (takeValue(argc, argv, i, "--dump", value))
+            dumpPath = value;
         else if (takeValue(argc, argv, i, "--pin-header-at", value))
             pinHeaderAt = std::atof(value.c_str());
         else if (takeValue(argc, argv, i, "--view-x", value))
@@ -409,7 +424,11 @@ int main(int argc, char** argv)
     settings.zoom = zoom;
     settings.availableWidth = width;
     settings.mode = horizontal ? tss::core::LayoutMode::Horizontal : tss::core::LayoutMode::Page;
-    settings.notation = standardNotation ? tss::core::NotationMode::Standard : tss::core::NotationMode::Tab;
+    settings.notation = notation;
+    if (autoNotation && settings.trackIndex >= 0 &&
+        static_cast<std::size_t>(settings.trackIndex) < loaded.score->tracks.size())
+        settings.notation =
+            tss::core::defaultNotationFor(loaded.score->tracks[static_cast<std::size_t>(settings.trackIndex)]);
     settings = settings.normalized();
     stageStart = Clock::now();
     const auto layout = tss::core::layoutScore(*loaded.score, settings, fonts.metrics());
@@ -417,6 +436,11 @@ int main(int argc, char** argv)
     {
         std::fprintf(stderr, "nothing to draw (layout status %d)\n", layout ? static_cast<int>(layout->status) : -1);
         return 1;
+    }
+    if (!dumpPath.empty())
+    {
+        std::ofstream dump(dumpPath, std::ios::binary | std::ios::trunc);
+        dump << tss::core::dumpLayout(*layout);
     }
 
     constexpr double kMaxPixels = 64.0e6;
@@ -485,9 +509,12 @@ int main(int argc, char** argv)
                                                   place->lineBottom - place->lineTop + 6.0f));
             }
         }
-        if (pinHeaderAt >= 0.0 && layout->headerWidth > 0.0f)
+        if (pinHeaderAt >= 0.0 && layout->pinnedHeaderWidth > 0.0f)
         {
-            const auto header = renderer.renderSystem(*layout, 0, static_cast<float>(scale), layout->headerWidth);
+            // As the canvas does: the one strip of the layout.
+            const auto header = layout->pinnedHeader
+                                    ? renderer.renderStrip(*layout->pinnedHeader, static_cast<float>(scale), layout->pinnedHeaderWidth)
+                                    : renderer.renderSystem(*layout, 0, static_cast<float>(scale), layout->pinnedHeaderWidth);
             if (header.image.isValid())
             {
                 const float inverse = 1.0f / header.scale;
@@ -568,7 +595,8 @@ int main(int argc, char** argv)
 
     if (horizontal)
     {
-        std::printf("row: width %.1f, header %.1f, segments (x ranges):", layout->totalWidth, static_cast<double>(layout->headerWidth));
+        std::printf("row: width %.1f, header %.1f, pinned header %.1f, segments (x ranges):", layout->totalWidth,
+                    static_cast<double>(layout->headerWidth), static_cast<double>(layout->pinnedHeaderWidth));
         for (const auto& segment : layout->systems)
             std::printf(" [%.1f, %.1f]", static_cast<double>(segment.bounds.x), static_cast<double>(segment.bounds.right()));
         std::printf("\n");

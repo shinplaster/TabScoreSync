@@ -245,7 +245,7 @@ inline constexpr GlyphBox kGuitarVibratoStrokeBox{-0.056f, 0.0f, 0.668f, 0.476f,
 inline constexpr GlyphBox kGuitarWideVibratoStrokeBox{-0.096f, 0.0f, 0.908f, 0.896f, 0.82f};
 
 // ---- Engraving defaults (staff spaces) ----
-inline constexpr float kStaffLineThickness = 0.13f;
+inline constexpr float kStaffLineThickness = 0.08f;
 inline constexpr float kThinBarlineThickness = 0.16f;
 inline constexpr float kThickBarlineThickness = 0.5f;
 inline constexpr float kThinThickBarlineSeparation = 0.4f;

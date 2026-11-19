@@ -92,7 +92,7 @@ juce::Rectangle<float> ScoreCanvas::pinnedHeaderRect() const
     // Whole device pixels, rounded down: the strip must not reach into the first bar (its section box or bar line would show
     // as a sliver at the right edge of the strip); the bar's own staff lines go on from there.
     const double scale = static_cast<double>(getPhysicalScale());
-    const double effective = core::effectivePinnedHeaderWidth(static_cast<double>(layout->headerWidth),
+    const double effective = core::effectivePinnedHeaderWidth(static_cast<double>(layout->pinnedHeaderWidth),
                                                               static_cast<double>(visibleArea.getWidth()));
     const double width = std::floor(effective * scale) / scale;
     if (!(width > 0.0))
@@ -282,9 +282,11 @@ void ScoreCanvas::paint(juce::Graphics& g)
         {
             try
             {
-                headerImage = renderer.renderSystem(
-                    *layout, 0, scale,
-                    static_cast<float>(std::floor(static_cast<double>(layout->headerWidth) * scale) / scale));
+                const auto stripWidth =
+                    static_cast<float>(std::floor(static_cast<double>(layout->pinnedHeaderWidth) * scale) / scale);
+                // The one strip of the layout (clefs, tuning names, capo); without one, the left part of the first segment.
+                headerImage = layout->pinnedHeader ? renderer.renderStrip(*layout->pinnedHeader, scale, stripWidth)
+                                                   : renderer.renderSystem(*layout, 0, scale, stripWidth);
             }
             catch (...)
             {

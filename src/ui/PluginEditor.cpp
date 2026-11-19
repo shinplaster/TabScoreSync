@@ -6,8 +6,10 @@
 #include "core/Version.h"
 #include "core/layout/CursorMapping.h"
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/NotationDefaults.h"
 #include "core/layout/TrackSelection.h"
 #include "core/layout/ViewZoom.h"
+#include "core/state/NotationOverrides.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/SyncAnchor.h"
 #include "core/sync/StandaloneTransport.h"
@@ -197,6 +199,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         next.pinHeader = pinned;
         changeView(next, false);
     };
+    controlPanel.onNotationChanged = [this](core::NotationMode mode) { chooseNotation(mode); };
     controlPanel.onTrackSelected = [this](int index) { chooseTrack(index); };
     controlPanel.onZoomSelected = [this](double zoom)
     {
@@ -544,6 +547,26 @@ void PluginEditor::applyViewToControls()
     scoreView.setHeaderPinned(view.pinHeader);
     resolvedTrack = score != nullptr ? core::resolveTrackIndex(score->model, view.trackIndex, view.trackName) : -1;
     controlPanel.setTracks(trackChoices, resolvedTrack, score != nullptr);
+    controlPanel.setNotation(currentNotation(), score != nullptr && core::isTabTrackIndex(score->model, resolvedTrack));
+}
+
+core::NotationMode PluginEditor::currentNotation() const
+{
+    if (score == nullptr)
+        return core::NotationMode::Tab;
+    return core::effectiveNotation(score->model, view.notationOverrides, resolvedTrack);
+}
+
+void PluginEditor::chooseNotation(core::NotationMode mode)
+{
+    if (score == nullptr || !core::isTabTrackIndex(score->model, resolvedTrack))
+        return;
+
+    auto next = view;
+    next.notationOverrides = core::withNotationOverride(
+        score->model, view.notationOverrides, resolvedTrack, mode,
+        core::defaultNotationFor(score->model.tracks[static_cast<std::size_t>(resolvedTrack)]));
+    changeView(next, false);
 }
 
 std::vector<TrackChoice> PluginEditor::buildTrackChoices() const
@@ -573,7 +596,8 @@ void PluginEditor::changeView(const core::ViewState& requested, bool debounceLay
 
     // The layout changes with the zoom, the track and the view mode (the pinned header only changes what is drawn on top).
     const bool pageChanges = next.zoom != view.zoom || next.trackIndex != view.trackIndex ||
-                             next.trackName != view.trackName || next.layoutMode != view.layoutMode;
+                             next.trackName != view.trackName || next.layoutMode != view.layoutMode ||
+                             next.notationOverrides != view.notationOverrides;
     view = next;
     applyViewToControls();
     processor.setViewState(view); // keeps it for the saved state and tells the host that the project changed
@@ -623,6 +647,7 @@ void PluginEditor::requestLayout(bool debounce)
     layoutSettings.zoom = core::clampViewZoom(view.zoom);
     layoutSettings.availableWidth = static_cast<double>(width);
     layoutSettings.mode = view.layoutMode;
+    layoutSettings.notation = core::effectiveNotation(score->model, view.notationOverrides, layoutSettings.trackIndex);
     // A row does not depend on the width of the window: normalised, so that resizing it does not lay the row out again.
     layoutSettings = layoutSettings.normalized();
 

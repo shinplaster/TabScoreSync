@@ -45,7 +45,7 @@ constexpr double kSystemGap = 1.5;
 // ---- Rows above the staff (heights; a system only gets the rows it uses) ----
 constexpr double kRowSection = 1.9;
 constexpr double kRowTempo = 1.7;
-constexpr double kRowCapo = 1.6; // "Capo 2": one line of text under the tempo marks
+constexpr double kRowCapo = 1.6; // "Capo 2": one line of text under the tempo marks, at the left edge of the staff
 constexpr double kRowEnding = 1.8;
 constexpr double kRowText = 1.3;
 constexpr double kRowRun = 1.3;
@@ -122,8 +122,7 @@ constexpr double kRepeatCountFontSize = 1.0;
 constexpr double kLabelFontSize = 0.9;
 constexpr double kFreeTextFontSize = 1.0;
 constexpr double kTempoFontSize = 1.1;
-constexpr double kCapoFontSize = 1.1;       // the same size as the tempo mark that it sits under
-constexpr double kCapoPinnedFontSize = 0.9; // in the pinned header of a row
+constexpr double kCapoFontSize = 1.1;    // the same size as the tempo mark, in the score and in the pinned header
 constexpr double kCapoBaselineGap = 0.3;    // baseline above the bottom of the Capo row
 constexpr double kSectionFontSize = 1.0;
 constexpr double kEndingFontSize = 0.95;
@@ -478,7 +477,7 @@ struct SysCtx
     std::vector<StdBarGeometry> stdGeoms; // standard notation: the same, for StandardStaff
 };
 
-/** The "Capo N" label above the first bar: its text and where it starts and how wide it is (u). */
+/** The "Capo N" label at the start of the first system: its text and where it starts and how wide it is (u). */
 struct CapoLabel
 {
     std::string text;
@@ -709,8 +708,10 @@ private:
     }
     void collectTempos(std::size_t barIndex, BarMeasure& out) const;
     /**
-     * The capo label of a system: written once, above the first bar of the score (the system that starts with bar 0), left-aligned
-     * with the tempo mark at the start of that bar. nullopt for the other systems and for a track without a capo. Needs ctx.geoms.
+     * The capo label of a system: written once, in the system that starts with bar 0 (the first system of a page, the row), left-
+     * aligned at the left edge of the staff (ctx.staffLeft), above the clefs and the tuning names, below the tempo marks (its row
+     * is AboveBand::Capo). The pinned header of a row has the same label at the same place. nullopt for the other systems and for
+     * a track without a capo.
      */
     std::optional<CapoLabel> capoLabel(const SysCtx& ctx) const;
     /** The rows above the staff that the bar uses; `overlayNeed` = how far its ink reaches above the staff (u). */
@@ -1026,14 +1027,12 @@ double Engine::xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) co
 
 std::optional<CapoLabel> Engine::capoLabel(const SysCtx& ctx) const
 {
-    if (ctx.first != 0 || ctx.count == 0 || ctx.geoms.empty() || bars.empty() || track == nullptr || track->capo <= 0)
+    if (ctx.first != 0 || ctx.count == 0 || bars.empty() || track == nullptr || track->capo <= 0)
         return std::nullopt;
     CapoLabel label;
     label.text = "Capo " + std::to_string(track->capo);
     label.width = textWidth(label.text, kCapoFontSize);
-    // Where the tempo mark of the first beat starts, but inside the system.
-    const double x = std::min(xAtPpq(bars[0], ctx.geoms[0], 0.0), ctx.rightEdge - label.width);
-    label.x = std::max(x, ctx.geoms[0].x0);
+    label.x = ctx.staffLeft;
     return label;
 }
 
@@ -2048,7 +2047,7 @@ std::optional<LayoutResult> Engine::run()
         measureBar(b, bar);
         if (b == 0 && track->capo > 0)
         {
-            // The capo label above the first bar needs a row of its own (below the tempo marks, see AboveBand::Capo).
+            // The capo label at the start of the first system needs a row of its own (below the tempo marks, see AboveBand::Capo).
             bar.needs[static_cast<std::size_t>(AboveBand::Capo)] = kRowCapo;
             ++bar.decorCandidates; // (the label takes one of bar 0's decoration slots, see takeDecoration in emitSymbolRows)
         }
@@ -2497,7 +2496,8 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     // ---- The pinned header of a row ----
     // A row scrolls under its header: one strip (the same at every scroll position, so its width never changes) with what the
     // start of the row is made of, less what belongs to the first bar: the clef of each staff (that of the first bar), the
-    // bracket of Both and the tuning names, but no key signature and no time signature. A capo is written above the top staff.
+    // bracket of Both and the tuning names, but no key signature and no time signature. A capo is written above the top staff,
+    // where the score has it.
     if (horizontal && isFirst)
     {
         const Clef clef = (standard || both) ? bars[first].notation->clef : Clef::G2;
@@ -2506,7 +2506,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         double right = staffLeft + clefs;
         const auto capo = capoLabel(ctx);
         if (capo)
-            right = std::max(right, staffLeft + textWidth(capo->text, kCapoPinnedFontSize) + kClefPad);
+            right = std::max(right, capo->x + capo->width + kClefPad); // (the strip covers the label of the score completely)
         SystemLayout strip;
         strip.bounds = {0.0f, sys.bounds.y, px(right), sys.bounds.h};
         strip.staffTop = sys.staffTop;
@@ -2514,8 +2514,8 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         strip.staves = sys.staves;
         emitHeaderPrims(strip, right, clef, 0);
         if (capo)
-            // At the height of the label above the first bar, so that it does not jump when the header takes over.
-            addText(strip, capo->text, staffLeft, rowBottomY(ctx, AboveBand::Capo, 0) - kCapoBaselineGap, kCapoPinnedFontSize,
+            // Exactly where and as big as the label of the score, so that nothing moves when the header takes over.
+            addText(strip, capo->text, capo->x, rowBottomY(ctx, AboveBand::Capo, 0) - kCapoBaselineGap, kCapoFontSize,
                     TextRole::Capo, TextAlign::Left);
         strip.primitiveEstimate = strip.primitives.size();
         enforceMinimums(strip.primitives);

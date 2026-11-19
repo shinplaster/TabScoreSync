@@ -2046,3 +2046,56 @@ TEST_CASE("Scroll: snapRowScrollX snaps only a target that would leave the start
     CHECK(snapRowScrollX(-3.0, 100.0, 100.0) == 0.0);
     CHECK(snapRowScrollX(kRowScrollLeftPadding + 1.0, 100.0, 100.0) == Approx(kRowScrollLeftPadding + 1.0));
 }
+
+TEST_CASE("Scroll: with a capo the strip can be wider than the row start; bar 1 still lands at 0 and bar 2 right of the strip",
+          "[layout][scroll][row][pinned][capo]")
+{
+    auto loaded = loadFixture("staff");
+    REQUIRE(loaded.ok());
+    ScoreModel score = *loaded.score;
+    score.tracks[0].capo = 36;
+    score.masterBars[0].keySig.accidentalCount = 0;
+
+    for (const auto mode : {NotationMode::Tab, NotationMode::Standard, NotationMode::Both})
+    {
+        CAPTURE(static_cast<int>(mode));
+        auto settings = rowSettings();
+        settings.notation = mode;
+        const auto layout = mustLayout(score, settings);
+        const auto first = locateCursor(layout, 0, 0.0);
+        const auto second = locateCursor(layout, 1, 0.0);
+        REQUIRE(first.has_value());
+        REQUIRE(second.has_value());
+        // (Whether the strip is wider than the row start depends on the clef region; both orders must work.)
+        for (const double viewWidth : {600.0, 1600.0})
+        {
+            CAPTURE(viewWidth);
+            HorizontalScrollGeometry g;
+            g.viewLeft = 400.0;
+            g.viewWidth = viewWidth;
+            g.contentWidth = layout.totalWidth;
+            g.pinnedHeaderWidth = effectivePinnedHeaderWidth(layout.pinnedHeaderWidth, viewWidth);
+            g.headerWidth = layout.headerWidth;
+            g.barLeft = first->barRect.x;
+            g.barRight = first->barRect.right();
+            g.cursorX = first->x;
+            const auto jumped = forcedPageTargetX(g);
+            REQUIRE(jumped.has_value());
+            CHECK(*jumped == 0.0);
+
+            g.viewLeft = 0.0;
+            g.barLeft = second->barRect.x;
+            g.barRight = second->barRect.right();
+            g.cursorX = second->x;
+            const auto next = forcedPageTargetX(g);
+            const double expected = second->barRect.x - g.pinnedHeaderWidth - kRowScrollLeftPadding;
+            if (expected > 1.0)
+            {
+                REQUIRE(next.has_value());
+                // Bar 2 lands exactly right of the strip (padding), whatever the strip and the row start are.
+                CHECK(second->barRect.x - *next - g.pinnedHeaderWidth == Approx(kRowScrollLeftPadding));
+                CHECK(*next > 0.0);
+            }
+        }
+    }
+}

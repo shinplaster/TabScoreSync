@@ -95,7 +95,7 @@ enum class TextRole : std::uint8_t
     SectionText,   // regular, inside the section box
     TempoValue,    // "= 120" (after a quarter note glyph)
     EndingLabel,   // "1.", "1., 2." of an alternate ending bracket
-    Capo           // "Capo 2" (regular weight), once above the first bar and in the pinned header of a row
+    Capo           // "Capo 2" (regular weight), once at the start of the first system and in the pinned header of a row
 };
 
 enum class TextAlign : std::uint8_t

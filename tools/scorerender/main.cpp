@@ -10,7 +10,7 @@
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
 //               [--horizontal [--pin-header-at X] [--view-x X] [--window-width W]]
-//               [--notation tab|standard]
+//               [--notation tab|standard|both|auto]
 //
 // synth:dense32, synth:combo32, synth:combo1024 and synth:normal are generated scores for stress measurements (see
 // buildSynthScore). W is the page width in output units (default 900), Z the zoom (default 1.0), S the number of image
@@ -30,6 +30,7 @@
 #include "core/gpif/ScoreLoader.h"
 #include "core/layout/CursorMapping.h"
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/NotationDefaults.h"
 #include "ui/ControlPanel.h"
 #include "ui/ScoreCanvas.h"
 #include "ui/ScoreFonts.h"
@@ -205,6 +206,7 @@ int main(int argc, char** argv)
                          {"2. Lead guitar with a very long name that has to be cut by the button", true},
                          {"3. Bass", true}},
                         1, true);
+        panel.setNotation(tss::core::NotationMode::Both, true);
         panel.setZoom(1.25);
         panel.setScrollMode(tss::core::AutoScrollMode::Smooth);
         panel.setLayoutMode(tss::core::LayoutMode::Horizontal); // shows the pin toggle
@@ -268,7 +270,8 @@ int main(int argc, char** argv)
     bool crop = false;
     bool canvasMode = false;
     bool horizontal = false;
-    bool standardNotation = false;
+    tss::core::NotationMode notation = tss::core::NotationMode::Tab;
+    bool autoNotation = false; // --notation auto: the default of the file for the rendered track
     bool noPin = false;
     double pinHeaderAt = -1.0;
     double viewX = 0.0;
@@ -297,12 +300,19 @@ int main(int argc, char** argv)
             horizontal = true;
         else if (takeValue(argc, argv, i, "--notation", value))
         {
-            if (value != "tab" && value != "standard")
+            if (value == "tab")
+                notation = tss::core::NotationMode::Tab;
+            else if (value == "standard")
+                notation = tss::core::NotationMode::Standard;
+            else if (value == "both")
+                notation = tss::core::NotationMode::Both;
+            else if (value == "auto")
+                autoNotation = true;
+            else
             {
-                std::fprintf(stderr, "invalid --notation (expected tab or standard)\n");
+                std::fprintf(stderr, "invalid --notation (expected tab, standard, both or auto)\n");
                 return 2;
             }
-            standardNotation = value == "standard";
         }
         else if (std::string(argv[i]) == "--no-pin")
             noPin = true;
@@ -409,7 +419,11 @@ int main(int argc, char** argv)
     settings.zoom = zoom;
     settings.availableWidth = width;
     settings.mode = horizontal ? tss::core::LayoutMode::Horizontal : tss::core::LayoutMode::Page;
-    settings.notation = standardNotation ? tss::core::NotationMode::Standard : tss::core::NotationMode::Tab;
+    settings.notation = notation;
+    if (autoNotation && settings.trackIndex >= 0 &&
+        static_cast<std::size_t>(settings.trackIndex) < loaded.score->tracks.size())
+        settings.notation =
+            tss::core::defaultNotationFor(loaded.score->tracks[static_cast<std::size_t>(settings.trackIndex)]);
     settings = settings.normalized();
     stageStart = Clock::now();
     const auto layout = tss::core::layoutScore(*loaded.score, settings, fonts.metrics());

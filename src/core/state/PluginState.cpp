@@ -98,6 +98,26 @@ ViewState sanitizedView(ViewState view)
     if (view.trackName.length() > kMaxStateTrackNameLength)
         view.trackName = juce::String(); // dropped, not cut: a cut name could match another track
     view.zoom = clampViewZoom(view.zoom);
+    std::erase_if(view.notationOverrides,
+                  [](const NotationOverride& entry)
+                  {
+                      return entry.trackIndex < 0 || entry.trackIndex > kMaxStateTrackIndex ||
+                             entry.trackName.length() > kMaxStateTrackNameLength;
+                  });
+    // The same track twice (a hand-edited state): the first entry wins.
+    std::vector<NotationOverride> unique;
+    unique.reserve(view.notationOverrides.size());
+    for (auto& entry : view.notationOverrides)
+    {
+        const bool seen = std::any_of(unique.begin(), unique.end(),
+                                      [&](const NotationOverride& kept)
+                                      { return kept.trackIndex == entry.trackIndex && kept.trackName == entry.trackName; });
+        if (!seen)
+            unique.push_back(std::move(entry));
+    }
+    view.notationOverrides = std::move(unique);
+    if (view.notationOverrides.size() > kMaxNotationOverrides)
+        view.notationOverrides.resize(kMaxNotationOverrides);
     return view;
 }
 
@@ -108,6 +128,7 @@ ViewState viewAfterLoadingFile(const ViewState& view, const juce::String& stateP
     ViewState next = view;
     next.trackIndex = -1;
     next.trackName = juce::String();
+    next.notationOverrides.clear(); // they belong to the tracks of another file
     return next;
 }
 
@@ -160,6 +181,16 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
         viewElement->setAttribute("scroll", view.scrollMode == AutoScrollMode::Smooth ? "smooth" : "page");
         viewElement->setAttribute("layout", view.layoutMode == LayoutMode::Horizontal ? "horizontal" : "page");
         viewElement->setAttribute("pinHeader", view.pinHeader ? 1 : 0);
+        for (const auto& entry : view.notationOverrides)
+        {
+            auto* notation = viewElement->createNewChildElement("Notation");
+            notation->setAttribute("track", entry.trackIndex);
+            if (entry.trackName.isNotEmpty())
+                notation->setAttribute("trackName", entry.trackName);
+            notation->setAttribute("mode", entry.mode == NotationMode::Tab        ? "tab"
+                                           : entry.mode == NotationMode::Standard ? "standard"
+                                                                                  : "both");
+        }
 
         const StandaloneSettings standalone = sanitizedStandalone(state.standalone);
         auto* transportElement = root->createNewChildElement("Transport");
@@ -234,6 +265,27 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::Stri
             parsed.layoutMode = view->getStringAttribute("layout").trim() == "horizontal" ? LayoutMode::Horizontal
                                                                                           : LayoutMode::Page;
             parsed.pinHeader = readBool(*view, "pinHeader", parsed.pinHeader);
+            for (const auto* notation : view->getChildWithTagNameIterator("Notation"))
+            {
+                if (parsed.notationOverrides.size() >= kMaxNotationOverrides)
+                    break;
+                const juce::String mode = notation->getStringAttribute("mode").trim();
+                NotationOverride entry;
+                if (mode == "tab")
+                    entry.mode = NotationMode::Tab;
+                else if (mode == "standard")
+                    entry.mode = NotationMode::Standard;
+                else if (mode == "both")
+                    entry.mode = NotationMode::Both;
+                else
+                    continue; // unknown mode: ignored
+                entry.trackIndex = readInt(*notation, "track", -1, -1, std::numeric_limits<int>::max());
+                entry.trackName = notation->getStringAttribute("trackName");
+                if (entry.trackIndex < 0 || entry.trackIndex > kMaxStateTrackIndex ||
+                    entry.trackName.length() > kMaxStateTrackNameLength)
+                    continue;
+                parsed.notationOverrides.push_back(std::move(entry));
+            }
             state.view = sanitizedView(std::move(parsed));
         }
 
@@ -279,7 +331,8 @@ std::optional<PluginState> parsePluginState(const void* data, std::size_t size, 
         // recurses and allocates per node) away from hostile input.
         XmlLimits limits;
         limits.maxDepth = 8;
-        limits.maxNodes = 256;
+        // Room for the per-track notation choices of Phase 4c: an element and up to 3 attributes each.
+        limits.maxNodes = 256 + 4 * kMaxNotationOverrides;
         limits.maxDistinctNames = 64;
         limits.maxAttributesPerElement = 16;
         limits.maxNameLength = 64;

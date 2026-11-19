@@ -14,6 +14,7 @@ add_executable(ScoreSyncTests
     CircleGroupsTests.cpp
     BarHitTestTests.cpp
     BarSeekTests.cpp
+    BothLayoutTests.cpp
     BeamGroupingTests.cpp
     CancellationTests.cpp
     ChordLayoutTests.cpp
@@ -57,6 +58,7 @@ add_executable(ScoreSyncTests
     SyncMapperTests.cpp
     TechniqueSpansTests.cpp
     TempoMapTests.cpp
+    PartConfigurationTests.cpp
     TrackSelectionTests.cpp
     TransportSnapshotTests.cpp
     TupletGroupingTests.cpp

@@ -3,6 +3,8 @@
 
 #include "core/gpif/GpArchiveReader.h"
 
+#include "core/gpif/PartConfiguration.h"
+
 #include <memory>
 #include <new>
 #include <utility>
@@ -14,6 +16,7 @@ namespace
 {
 
 constexpr const char* kScoreEntryName = "Content/score.gpif";
+constexpr const char* kPartConfigurationEntryName = "Content/PartConfiguration";
 constexpr const char* kCancelledMessage = "The load was cancelled.";
 
 ArchiveResult makeError(LoadError error, std::string message)
@@ -39,6 +42,44 @@ template<typename Body> ArchiveResult guarded(Body&& body)
     {
         return makeError(LoadError::InternalError, "Unexpected error while opening the file.");
     }
+}
+
+/** Reads the optional Content/PartConfiguration entry; any problem leaves `out` empty (old files lack it). */
+void readPartConfiguration(juce::ZipFile& zip, std::string& out, std::string& problem)
+{
+    out.clear();
+    problem.clear();
+    const int index = zip.getIndexOfFileName(kPartConfigurationEntryName);
+    const auto* entry = zip.getEntry(index);
+    if (index < 0 || entry == nullptr)
+        return;
+    if (entry->uncompressedSize > static_cast<juce::int64>(kMaxPartConfigurationBytes))
+    {
+        problem = "PartConfiguration is too large.";
+        return;
+    }
+    std::unique_ptr<juce::InputStream> in(zip.createStreamForEntry(index));
+    if (in == nullptr)
+    {
+        problem = "PartConfiguration cannot be read.";
+        return;
+    }
+    std::string buffer(kMaxPartConfigurationBytes + 1, '\0');
+    std::size_t total = 0;
+    while (total < buffer.size())
+    {
+        const int got = in->read(buffer.data() + total, static_cast<int>(buffer.size() - total));
+        if (got <= 0)
+            break;
+        total += static_cast<std::size_t>(got);
+    }
+    if (total == 0 || total > kMaxPartConfigurationBytes)
+    {
+        problem = total == 0 ? "PartConfiguration cannot be read." : "PartConfiguration is too large.";
+        return;
+    }
+    buffer.resize(total);
+    out = std::move(buffer);
 }
 
 } // namespace
@@ -131,6 +172,7 @@ ArchiveResult GpArchiveReader::readScoreXml(juce::ZipFile& zip, const Cancellati
 
     ArchiveResult result;
     result.scoreXml = std::move(buffer);
+    readPartConfiguration(zip, result.partConfiguration, result.partConfigurationProblem);
     return result;
 }
 

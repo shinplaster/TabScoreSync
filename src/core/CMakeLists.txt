@@ -38,6 +38,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpifParser.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpifParser.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/LoadResult.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/PartConfiguration.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpif/PartConfiguration.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ScoreFileLoader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ScoreFileLoader.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/ScoreLoader.cpp
@@ -75,6 +77,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LabelCharsetTable.inc
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LabelCombiningTable.inc
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationDefaults.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationDefaults.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationText.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationText.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/PaintBudget.h
@@ -115,6 +119,9 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/state/EmbedPolicy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/EmbedPolicy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/EmbedLimits.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/StateLimits.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/NotationOverrides.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/NotationOverrides.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginState.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/PluginStateBytes.cpp

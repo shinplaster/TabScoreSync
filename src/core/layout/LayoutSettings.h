@@ -29,7 +29,12 @@ enum class NotationMode : std::uint8_t
     /** The tab staff (the notation of Phases 3 and 4a). */
     Tab,
     /** A five-line staff with clef, key signature, accidentals and rhythm notation. */
-    Standard
+    Standard,
+    /**
+     * The five-line staff above the tab staff (Phase 4c). The rhythm (stems, beams, flags) is drawn on the five-line
+     * staff only; the tab staff shows the fret numbers and the techniques.
+     */
+    Both
 };
 
 /**

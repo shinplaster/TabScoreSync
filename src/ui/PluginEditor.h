@@ -102,6 +102,10 @@ private:
     /** The entries of the track menu for the current score (empty without one). */
     std::vector<TrackChoice> buildTrackChoices() const;
     void chooseTrack(int index);
+    /** The notation of the shown track: the user's choice for it, else the default of the file (Tab without a score). */
+    core::NotationMode currentNotation() const;
+    /** The user turned the notation toggles: stores the choice for the shown track and lays the score out again. */
+    void chooseNotation(core::NotationMode mode);
     void stepZoom(int steps);
 
     /** Re-reads settings, score and load status from the processor. */

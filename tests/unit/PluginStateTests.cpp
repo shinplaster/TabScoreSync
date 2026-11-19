@@ -839,3 +839,112 @@ TEST_CASE("PluginState: the standalone transport is validated when read", "[stat
         CHECK(state->standalone.rate == 1.0);
     }
 }
+
+TEST_CASE("Notation overrides round-trip as children of <View> and are read tolerantly", "[state][view][notation]")
+{
+    PluginState state;
+    state.view.notationOverrides = {{2, "Lead", NotationMode::Tab},
+                                    {0, "", NotationMode::Standard},
+                                    {5, "Bass", NotationMode::Both}};
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* view = xml->getChildByName("View");
+    REQUIRE(view != nullptr);
+    const auto* first = view->getChildByName("Notation");
+    REQUIRE(first != nullptr);
+    CHECK(first->getIntAttribute("track") == 2);
+    CHECK(first->getStringAttribute("trackName") == "Lead");
+    CHECK(first->getStringAttribute("mode") == "tab");
+    CHECK_FALSE(first->getNextElement()->hasAttribute("trackName"));
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->view == state.view);
+
+    // No overrides: no children, and a state from before Phase 4c reads as no overrides.
+    CHECK(toXml(PluginState{})->getChildByName("View")->getNumChildElements() == 0);
+    const auto old = parseText("<TabScoreSyncState version=\"2\"><View track=\"1\"/></TabScoreSyncState>");
+    REQUIRE(old.has_value());
+    CHECK(old->view.notationOverrides.empty());
+
+    // Invalid entries are ignored; valid ones around them are kept.
+    const auto text = std::string("<TabScoreSyncState version=\"2\"><View>") +
+                      "<Notation track=\"1\" mode=\"tab\"/>" +
+                      "<Notation track=\"2\" mode=\"both \"/>" +         // trimmed
+                      "<Notation track=\"3\" mode=\"slash\"/>" +        // unknown mode
+                      "<Notation track=\"-4\" mode=\"tab\"/>" +         // bad index
+                      "<Notation mode=\"tab\"/>" +                       // no index
+                      "<Notation track=\"99999999\" mode=\"tab\"/>" +   // index too large
+                      "<Notation track=\"5\" trackName=\"" + std::string(1025, 'x') + "\" mode=\"tab\"/>" +
+                      "<Notation track=\"6\" mode=\"standard\" extra=\"1\"/>" +
+                      "</View></TabScoreSyncState>";
+    const auto parsed = parseText(text);
+    REQUIRE(parsed.has_value());
+    const auto& list = parsed->view.notationOverrides;
+    REQUIRE(list.size() == 3);
+    CHECK(list[0].trackIndex == 1);
+    CHECK(list[0].mode == NotationMode::Tab);
+    CHECK(list[1].trackIndex == 2);
+    CHECK(list[1].mode == NotationMode::Both);
+    CHECK(list[2].trackIndex == 6);
+    CHECK(list[2].mode == NotationMode::Standard);
+}
+
+TEST_CASE("Notation overrides are bounded", "[state][view][notation]")
+{
+    std::string text = "<TabScoreSyncState version=\"2\"><View>";
+    for (int i = 0; i < 300; ++i)
+        text += "<Notation track=\"" + std::to_string(i) + "\" mode=\"tab\"/>";
+    text += "</View></TabScoreSyncState>";
+    const auto parsed = parseText(text);
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->view.notationOverrides.size() == kMaxNotationOverrides);
+
+    // Writing never exceeds the limit either.
+    PluginState state;
+    for (int i = 0; i < 300; ++i)
+        state.view.notationOverrides.push_back({i, "t", NotationMode::Tab});
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    CHECK(xml->getChildByName("View")->getNumChildElements() == static_cast<int>(kMaxNotationOverrides));
+}
+
+TEST_CASE("A repeated notation override of the same track keeps the first", "[state][view][notation]")
+{
+    const std::string text = "<TabScoreSyncState version=\"2\"><View>"
+                             "<Notation track=\"1\" trackName=\"Lead\" mode=\"tab\"/>"
+                             "<Notation track=\"2\" trackName=\"Lead\" mode=\"both\"/>"
+                             "<Notation track=\"1\" trackName=\"Lead\" mode=\"standard\"/>"
+                             "<Notation track=\"1\" mode=\"standard\"/>"
+                             "</View></TabScoreSyncState>";
+    const auto parsed = parseText(text);
+    REQUIRE(parsed.has_value());
+    const auto& list = parsed->view.notationOverrides;
+    REQUIRE(list.size() == 3); // (1, Lead) twice: the first wins; (1, "") is another entry
+    CHECK(list[0].mode == NotationMode::Tab);
+    CHECK(list[1].trackIndex == 2);
+    CHECK(list[2].trackName.isEmpty());
+
+    ViewState view;
+    view.notationOverrides = {{1, "A", NotationMode::Tab}, {1, "A", NotationMode::Both}};
+    CHECK(sanitizedView(view).notationOverrides.size() == 1);
+}
+
+TEST_CASE("Opening another file drops the notation overrides", "[state][view][notation]")
+{
+    ViewState view;
+    view.trackIndex = 1;
+    view.notationOverrides = {{1, "Lead", NotationMode::Tab}};
+    const auto next = viewAfterLoadingFile(view, "C:/music/a.gp", juce::File("C:/music/b.gp"));
+    CHECK(next.notationOverrides.empty());
+}
+
+TEST_CASE("A state with the maximum number of notation overrides is read back whole", "[state][view][notation]")
+{
+    PluginState state;
+    for (std::size_t i = 0; i < kMaxNotationOverrides; ++i)
+        state.view.notationOverrides.push_back({static_cast<int>(i), "Track " + juce::String(static_cast<int>(i)),
+                                                i % 2 ? NotationMode::Tab : NotationMode::Standard});
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->view == state.view);
+}

@@ -5,6 +5,8 @@
 
 #include "core/gpif/GpArchiveReader.h"
 #include "core/gpif/GpifParser.h"
+#include "core/gpif/ParseDiagnostics.h"
+#include "core/gpif/PartConfiguration.h"
 
 #include <new>
 #include <utility>
@@ -27,7 +29,15 @@ LoadResult fromArchive(ArchiveResult archive, const CancellationToken* cancel)
 {
     if (!archive.ok())
         return failure(archive.error, std::move(archive.message));
-    return GpifParser::parse(archive.scoreXml, cancel);
+    LoadResult result = GpifParser::parse(archive.scoreXml, cancel);
+    if (result.ok() && !archive.partConfiguration.empty())
+        applyPartConfiguration(*result.score, archive.partConfiguration.data(), archive.partConfiguration.size(),
+                               result.warnings);
+    else if (result.ok() && !archive.partConfigurationProblem.empty() &&
+             result.warnings.size() < ParseDiagnostics::kMaxWarnings)
+        result.warnings.push_back(archive.partConfigurationProblem +
+                                  " The default notation of the tracks is not available.");
+    return result;
 }
 
 } // namespace

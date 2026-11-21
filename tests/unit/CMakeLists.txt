@@ -24,6 +24,8 @@ add_executable(ScoreSyncTests
     EditorSizeTests.cpp
     EmbedPolicyTests.cpp
     EmbedStateTests.cpp
+    EffectsLayoutTests.cpp
+    EffectsParseTests.cpp
     ExternalTextTests.cpp
     GpifFixtureTests.cpp
     GpifRobustnessTests.cpp

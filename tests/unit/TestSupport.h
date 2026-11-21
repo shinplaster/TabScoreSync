@@ -125,7 +125,11 @@ inline std::string describeModel(const ScoreModel& score)
                         o << "   beat|" << frac(b.start) << '|' << frac(b.duration) << '|' << frac(b.noteValue)
                           << "|dots=" << b.dots << "|tup=" << b.tupletNumerator << ':' << b.tupletDenominator
                           << "|rest=" << b.isRest << "|grace=" << static_cast<int>(b.grace)
-                          << "|dyn=" << static_cast<int>(b.dynamic) << "|text=" << b.effects.text << '\n';
+                          << "|dyn=" << static_cast<int>(b.dynamic) << "|text=" << b.effects.text
+                          << "|trem=" << b.effects.tremoloSlashes << "|brush=" << static_cast<int>(b.effects.brush)
+                          << "|arp=" << static_cast<int>(b.effects.arpeggio)
+                          << "|pick=" << static_cast<int>(b.effects.pickStroke) << "|slap=" << b.effects.slapped
+                          << "|pop=" << b.effects.popped << '\n';
                         for (const auto& n : b.notes)
                         {
                             const auto& e = n.effects;
@@ -137,7 +141,8 @@ inline std::string describeModel(const ScoreModel& score)
                                 o << ';' << p.offset << '@' << p.quarterTones;
                             o << "|pm=" << e.palmMute << "|dead=" << e.deadNote << "|lr=" << e.letRing
                               << "|vib=" << static_cast<int>(e.vibrato) << "|har=" << static_cast<int>(e.harmonic)
-                              << '@' << e.harmonicFret << "|acc=" << e.accentRaw << '\n';
+                              << '@' << e.harmonicFret << "|acc=" << e.staccato << e.heavyAccent << e.accent << e.tenuto
+                              << "|ghost=" << e.ghost << "|tap=" << e.tapped << e.leftHandTapped << '\n';
                         }
                     }
                 }
@@ -161,7 +166,10 @@ inline std::string describeModel(const ScoreModel& score)
         o << "|beams=";
         for (const int g : mb.beamGroups)
             o << g << ',';
-        o << '/' << mb.beamGroupUnit << '\n';
+        o << '/' << mb.beamGroupUnit << "|ferm=";
+        for (const auto& f : mb.fermatas)
+            o << static_cast<int>(f.type) << '@' << frac(f.offsetQuarters) << ',';
+        o << '\n';
     }
 
     for (const auto& t : score.tempos)

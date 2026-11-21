@@ -244,6 +244,54 @@ inline constexpr GlyphBox kMetNoteQuarterUpBox{0.0f, -0.564f, 1.328f, 2.752f, 1.
 inline constexpr GlyphBox kGuitarVibratoStrokeBox{-0.056f, 0.0f, 0.668f, 0.476f, 0.608f};
 inline constexpr GlyphBox kGuitarWideVibratoStrokeBox{-0.096f, 0.0f, 0.908f, 0.896f, 0.82f};
 
+// ---- Articulations, dynamics, fermatas and bowing (Phase 4d-1) ----
+// Values from Bravura.json bravura-1.482 (bounding boxes, advance widths) and glyphnames.json. The "Above" glyphs have their
+// baseline at the bottom edge of the ink; the "Below" glyphs have it at the top edge (the ink hangs below the baseline).
+inline constexpr std::uint32_t kArticAccentAbove = 0xE4A0;
+inline constexpr std::uint32_t kArticAccentBelow = 0xE4A1;
+inline constexpr std::uint32_t kArticStaccatoAbove = 0xE4A2;
+inline constexpr std::uint32_t kArticStaccatoBelow = 0xE4A3;
+inline constexpr std::uint32_t kArticTenutoAbove = 0xE4A4;
+inline constexpr std::uint32_t kArticTenutoBelow = 0xE4A5;
+inline constexpr std::uint32_t kArticMarcatoAbove = 0xE4AC;
+inline constexpr std::uint32_t kArticMarcatoBelow = 0xE4AD;
+inline constexpr GlyphBox kArticAccentAboveBox{0.0f, 0.004f, 1.356f, 0.98f, 1.356f};
+inline constexpr GlyphBox kArticAccentBelowBox{0.0f, -0.976f, 1.356f, 0.0f, 1.356f};
+inline constexpr GlyphBox kArticStaccatoAboveBox{0.0f, 0.0f, 0.336f, 0.336f, 0.336f};
+inline constexpr GlyphBox kArticStaccatoBelowBox{0.0f, -0.336f, 0.336f, 0.0f, 0.336f};
+inline constexpr GlyphBox kArticTenutoAboveBox{-0.004f, 0.0f, 1.352f, 0.192f, 1.352f};
+inline constexpr GlyphBox kArticTenutoBelowBox{-0.004f, -0.192f, 1.352f, 0.0f, 1.352f};
+inline constexpr GlyphBox kArticMarcatoAboveBox{-0.004f, -0.004f, 0.94f, 1.012f, 0.944f};
+inline constexpr GlyphBox kArticMarcatoBelowBox{-0.004f, -1.016f, 0.94f, 0.0f, 0.944f};
+
+inline constexpr std::uint32_t kFermataAbove = 0xE4C0;      // Guitar Pro "medium"
+inline constexpr std::uint32_t kFermataShortAbove = 0xE4C4; // "short"
+inline constexpr std::uint32_t kFermataLongAbove = 0xE4C6;  // "long"
+inline constexpr GlyphBox kFermataAboveBox{0.012f, -0.012f, 2.42f, 1.316f, 2.42f};
+inline constexpr GlyphBox kFermataShortAboveBox{0.0f, 0.0f, 2.416f, 1.364f, 2.412f};
+inline constexpr GlyphBox kFermataLongAboveBox{0.0f, -0.004f, 2.412f, 1.332f, 2.42f};
+
+inline constexpr std::uint32_t kStringsDownBow = 0xE610; // the "n" shaped bow sign (Guitar Pro: pick stroke down)
+inline constexpr std::uint32_t kStringsUpBow = 0xE612;   // the "V" shaped bow sign (pick stroke up)
+inline constexpr GlyphBox kStringsDownBowBox{0.0f, 0.0f, 1.248f, 1.272f, 1.248f};
+inline constexpr GlyphBox kStringsUpBowBox{0.004f, 0.004f, 0.996f, 1.98f, 1.0f};
+
+/** The dynamics ppp, pp, p, mp, mf, f, ff, fff (the order of the model's Dynamic enum). Baseline = the baseline of the letters. */
+inline constexpr std::array<std::uint32_t, 8> kDynamicCodepoints{0xE52A, 0xE52B, 0xE520, 0xE52C, 0xE52D, 0xE522, 0xE52F, 0xE530};
+inline constexpr std::array<GlyphBox, 8> kDynamicBoxes{{
+    {-0.368f, -0.568f, 4.292f, 1.096f, 4.288f}, // ppp
+    {-0.328f, -0.568f, 2.912f, 1.096f, 2.908f}, // pp
+    {-0.356f, -0.568f, 1.464f, 1.096f, 1.46f},  // p
+    {-0.08f, -0.568f, 3.3f, 1.096f, 3.304f},    // mp
+    {-0.08f, -0.66f, 3.272f, 1.724f, 3.188f},   // mf
+    {-0.564f, -0.608f, 1.456f, 1.776f, 1.456f}, // f
+    {-0.54f, -0.608f, 2.44f, 1.776f, 2.436f},   // ff
+    {-0.62f, -0.608f, 3.32f, 1.776f, 3.324f},   // fff
+}};
+/** The highest and the lowest ink of any dynamic glyph (staff spaces from the baseline). */
+inline constexpr float kDynamicTop = 1.776f;
+inline constexpr float kDynamicBottom = -0.66f;
+
 // ---- Engraving defaults (staff spaces) ----
 inline constexpr float kStaffLineThickness = 0.08f;
 inline constexpr float kThinBarlineThickness = 0.16f;

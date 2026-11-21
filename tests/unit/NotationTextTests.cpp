@@ -267,3 +267,11 @@ TEST_CASE("NotationText: half notes and longer are circled, judged by the base n
     CHECK_FALSE(isFretCircled(Rational()));
     CHECK_FALSE(isFretCircled(Rational(-1, 2)));
 }
+
+TEST_CASE("fretText: a ghost note is in parentheses, once", "[layout][notation][effects]")
+{
+    CHECK(fretText(5, FretStyle::kGhost) == "(5)");
+    CHECK(fretText(5, FretStyle::kGhost | FretStyle::kTieDestination) == "(5)");
+    CHECK(fretText(5, FretStyle::kGhost | FretStyle::kDead) == "(x)");
+    CHECK(fretText(12, FretStyle::kGhost | FretStyle::kNaturalHarmonic) == "(<12>)");
+}

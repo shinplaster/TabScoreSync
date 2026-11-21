@@ -42,6 +42,61 @@ inline constexpr double kTupletRoomSp = 2.3;
 inline constexpr double kLabelRoomSp = 1.6;
 inline constexpr double kMarginSp = 0.5;
 
+// ---- Marks of Phase 4d-1 (staff spaces unless a name says u) ----
+/** Space between a notehead and the first articulation, and between two articulations. */
+inline constexpr double kArticGapSp = 0.15;
+inline constexpr double kArticStepSp = 0.2;
+/** An accent or a marcato lies outside the staff: at least this far beyond the outer line. */
+inline constexpr double kArticOutsideSp = 0.3;
+/** Ghost note: parentheses this far from the heads, bulging this much, drawn this thick. */
+inline constexpr double kGhostGapSp = 0.25;
+inline constexpr double kGhostBulgeSp = 0.3;
+inline constexpr double kGhostThickSp = 0.11;
+inline constexpr double kGhostPadSp = 0.2; // the parentheses reach this far above and below the heads
+/** How far the parentheses of a ghost note reach beyond the heads (u). */
+inline constexpr double kGhostReach = (kGhostGapSp + kGhostBulgeSp + 0.5 * kGhostThickSp) * kSp;
+/** Brush stroke and arpeggio: the arrow is this far left of the ink of the chord and this wide (u). */
+inline constexpr double kStrokeGap = 0.25 * kSp;
+inline constexpr double kStrokeWidth = 0.9 * kSp;
+/** Tremolo slashes across a stem. */
+inline constexpr double kTremoloWidthSp = 1.2;
+inline constexpr double kTremoloThickSp = 0.32;
+inline constexpr double kTremoloRiseSp = 0.45;
+inline constexpr double kTremoloPitchSp = 0.55;
+
+/** One articulation symbol of a beat: the glyph, where its origin is and how far its ink reaches. */
+struct ArticSymbol
+{
+    std::uint32_t codepoint = 0;
+    double x = 0.0;        // u, relative to the onset: the left end of the glyph
+    double yBaseline = 0.0; // staff spaces above the bottom line
+    double top = 0.0;      // the ink, staff spaces above the bottom line
+    double bottom = 0.0;
+};
+
+/** The symbols of the articulations of a beat from the notehead outward (at most 4); 0 for a rest, a grace note or none. */
+std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4]) noexcept;
+
+/** One pair of parentheses of a ghost chord: the positions it spans and the x range (u, relative to the onset) it encloses. */
+struct GhostRun
+{
+    int low = 0;
+    int high = 0;
+    double left = 0.0;
+    double right = 0.0;
+};
+
+/**
+ * The parentheses of a ghost beat. A chord of ghost notes only has one pair around everything (heads and stem); in a chord
+ * where only some notes are ghost notes every contiguous run of ghost heads (in the order of the pitches, a head that is not
+ * a ghost note breaks the run) has its own pair around those heads, so a head that is not a ghost note is never enclosed. At
+ * most kMaxGhostRuns runs are returned (the highest ones). Returns the number of runs; 0 for a beat without ghost notes.
+ */
+std::size_t ghostRuns(const StdBeat& beat, GhostRun (&out)[kMaxGhostRuns]);
+
+/** The span (staff spaces above the bottom line; yTop > yBottom) of the arrow of a brush stroke or an arpeggio of a beat. */
+void strokeSpan(const StdBeat& beat, double& yTop, double& yBottom) noexcept;
+
 /** Steps above the bottom line -> staff spaces above it. */
 inline constexpr double spOf(double steps) noexcept
 {

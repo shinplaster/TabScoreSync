@@ -93,6 +93,22 @@ enum class Dynamic
     FFF
 };
 
+/** GPIF "Direction" of a brush stroke, an arpeggio or a pick stroke. GPIF Up is drawn as an arrow that points DOWN. */
+enum class StrokeDirection : std::uint8_t
+{
+    None,
+    Up,
+    Down
+};
+
+/** Kind of a fermata (GPIF Fermata/Type). */
+enum class FermataType : std::uint8_t
+{
+    Short,
+    Medium,
+    Long
+};
+
 enum class TieState
 {
     None,
@@ -219,6 +235,14 @@ struct TempoChange
     bool linear = false;
 };
 
+/** A fermata of a master bar (GPIF MasterBar/Fermatas/Fermata). */
+struct Fermata
+{
+    FermataType type = FermataType::Medium;
+    /** Position from the start of the bar in QUARTER NOTES (GPIF Offset; verified in 4/4 only). Never negative. */
+    Rational offsetQuarters;
+};
+
 struct MasterBar
 {
     TimeSignature timeSig;
@@ -239,6 +263,8 @@ struct MasterBar
      */
     std::vector<int> beamGroups;
     int beamGroupUnit = 0;
+    /** The fermatas of the bar, in the order of the file (at most GpifParser::kMaxFermatasPerBar). */
+    std::vector<Fermata> fermatas;
 
     /** Length of the bar in whole notes. */
     Rational duration() const
@@ -266,8 +292,20 @@ struct NoteEffects
     Vibrato vibrato = Vibrato::None;
     HarmonicType harmonic = HarmonicType::None;
     double harmonicFret = 0.0; // GPIF "HarmonicFret" (HFret)
-    /** Raw value of the Accent element (bit meaning not verified), 0 = none. */
-    int accentRaw = 0;
+    // Articulations (GPIF Note/Accent bit flags: 1 staccato, 4 heavy accent, 8 accent, 16 tenuto).
+    bool staccato = false;
+    bool accent = false;      // ">"
+    bool heavyAccent = false; // "^" (marcato)
+    bool tenuto = false;
+    bool ghost = false;       // GPIF Note/AntiAccent "Normal": a note in parentheses
+    bool tapped = false;      // Note property "Tapped"
+    bool leftHandTapped = false; // Note property "LeftHandTapped"
+
+    /** True when the note carries any of the staccato, accent, heavy accent and tenuto marks. */
+    bool hasArticulation() const noexcept
+    {
+        return staccato || accent || heavyAccent || tenuto;
+    }
 };
 
 /**
@@ -315,6 +353,13 @@ struct Note
 struct BeatEffects
 {
     std::string text; // free text above the beat
+    /** Slashes of a tremolo picking across the stem: 0 = none, 1 (eighth), 2 (sixteenth), 3 (thirty-second). */
+    int tremoloSlashes = 0;
+    StrokeDirection brush = StrokeDirection::None;     // GPIF Beat property "Brush"
+    StrokeDirection arpeggio = StrokeDirection::None;  // GPIF Beat element "Arpeggio"
+    StrokeDirection pickStroke = StrokeDirection::None; // GPIF Beat property "PickStroke" (Up = up bow V, Down = down bow)
+    bool slapped = false;
+    bool popped = false;
 };
 
 struct Beat

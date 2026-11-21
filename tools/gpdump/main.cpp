@@ -319,6 +319,17 @@ std::string effectsText(const Note& n)
         add("tapped");
     if (e.leftHandTapped)
         add("left-hand-tapped");
+    if (e.trillMidi > 0)
+        add("trill:" + std::to_string(e.trillMidi));
+    if (e.ornament != Ornament::None)
+    {
+        static const char* const kOrnaments[] = {"", "turn", "inverted-turn", "upper-mordent", "lower-mordent"};
+        add(std::string("ornament:") + kOrnaments[static_cast<int>(e.ornament)]);
+    }
+    if ((e.slides & SlideFlag::kPickScrapeDown) != 0)
+        add("pick-scrape-down");
+    if ((e.slides & SlideFlag::kPickScrapeUp) != 0)
+        add("pick-scrape-up");
     return out;
 }
 
@@ -389,6 +400,25 @@ void dumpBar(std::ostream& out, const Track& track, const Bar& bar)
                 out << " slap";
             if (beat.effects.popped)
                 out << " pop";
+            if (const auto& w = beat.effects.whammy)
+                out << " whammy=" << fmtDouble(w->originValue, 0) << "@" << fmtDouble(w->originOffset, 0) << ","
+                    << fmtDouble(w->middleValue, 0) << "@" << fmtDouble(w->middleOffset1, 0) << "-"
+                    << fmtDouble(w->middleOffset2, 0) << "," << fmtDouble(w->destinationValue, 0) << "@"
+                    << fmtDouble(w->destinationOffset, 0);
+            if (beat.effects.wah != WahKind::None)
+                out << (beat.effects.wah == WahKind::Open ? " wah=open" : " wah=closed");
+            if (beat.effects.rasgueado)
+                out << " rasgueado";
+            if (beat.effects.golpe != GolpeKind::None)
+                out << (beat.effects.golpe == GolpeKind::Finger ? " golpe=finger" : " golpe=thumb");
+            if (beat.effects.deadSlapped)
+                out << " dead-slap";
+            if (beat.effects.hairpin != HairpinKind::None)
+                out << (beat.effects.hairpin == HairpinKind::Crescendo ? " hairpin=cresc" : " hairpin=decresc");
+            if (beat.effects.fade != FadeKind::None)
+                out << (beat.effects.fade == FadeKind::FadeIn    ? " fade=in"
+                        : beat.effects.fade == FadeKind::FadeOut ? " fade=out"
+                                                                 : " fade=swell");
             if (beat.isRest)
                 out << "  rest";
             for (const auto& note : beat.notes)

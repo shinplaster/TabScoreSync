@@ -71,6 +71,8 @@ const char* roleName(TextRole role)
         return "ending";
     case TextRole::Capo:
         return "capo";
+    case TextRole::TechniqueItalic:
+        return "italic";
     }
     return "?";
 }

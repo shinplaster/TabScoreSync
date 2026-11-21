@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Shin-plaster
 
-// Phase 4d-1: the articulations, tremolo picking, brush strokes, arpeggios, pick strokes, tapping, slap, pop and fermatas
+// Phase 4d-1 and 4d-2: the articulations, tremolo picking, brush strokes, arpeggios, pick strokes, tapping, slap, pop and fermatas
 // that the parser reads (synthetic documents with malformed values, and the Guitar Pro 8 fixture effects.gp).
 
 #include "TestSupport.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <string>
 
 using namespace tss::test;
+using Catch::Approx;
 
 namespace
 {
@@ -338,4 +340,244 @@ TEST_CASE("effects.gp: the articulations, beat techniques and fermatas of the fi
     // The other bars have none of these on the master bar.
     CHECK(score.masterBars.at(0).fermatas.empty());
     CHECK(score.masterBars.at(10).fermatas.empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phase 4d-2: whammy bar, trills, ornaments, wah, rasgueado, golpe, dead slap, pick scrape, hairpins and fades
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("Whammy bar: the attributes of the element are read", "[gpif][effects][whammy]")
+{
+    const auto r = loadBeat(noteWith(""),
+                            "<Whammy originValue=\"0.000000\" middleValue=\"-50.000000\" destinationValue=\"-100.000000\" "
+                            "originOffset=\"0.000000\" middleOffset1=\"25.000000\" middleOffset2=\"42.000000\" "
+                            "destinationOffset=\"68.000000\" />");
+    REQUIRE(r.ok());
+    REQUIRE(theBeat(r).effects.whammy.has_value());
+    const auto& w = *theBeat(r).effects.whammy;
+    CHECK(w.originValue == Approx(0.0));
+    CHECK(w.middleValue == Approx(-50.0));
+    CHECK(w.destinationValue == Approx(-100.0));
+    CHECK(w.originOffset == Approx(0.0));
+    CHECK(w.middleOffset1 == Approx(25.0));
+    CHECK(w.middleOffset2 == Approx(42.0));
+    CHECK(w.destinationOffset == Approx(68.0));
+    CHECK_FALSE(anyWarningContains(r, "whammy"));
+}
+
+TEST_CASE("Whammy bar: a missing or unusable attribute keeps its default, values are limited", "[gpif][effects][whammy]")
+{
+    {
+        const auto r = loadBeat(noteWith(""), "<Whammy destinationValue=\"-100\" middleValue=\"oops\" />");
+        REQUIRE(r.ok());
+        REQUIRE(theBeat(r).effects.whammy.has_value());
+        const auto& w = *theBeat(r).effects.whammy;
+        CHECK(w.destinationValue == Approx(-100.0));
+        CHECK(w.middleValue == Approx(0.0));
+        CHECK(w.middleOffset1 == Approx(50.0));
+        CHECK(w.destinationOffset == Approx(100.0));
+    }
+    {
+        const auto r = loadBeat(noteWith(""),
+                                "<Whammy originValue=\"1e9\" destinationValue=\"-1e9\" originOffset=\"-5\" destinationOffset=\"900\" />");
+        REQUIRE(r.ok());
+        const auto& w = *theBeat(r).effects.whammy;
+        CHECK(w.originValue == Approx(1000.0));
+        CHECK(w.destinationValue == Approx(-1000.0));
+        CHECK(w.originOffset == Approx(0.0));
+        CHECK(w.destinationOffset == Approx(100.0));
+    }
+}
+
+TEST_CASE("Whammy bar: an element without attributes (another form) is ignored with a message", "[gpif][effects][whammy]")
+{
+    const auto r = loadBeat(noteWith(""), "<Whammy><Origin>0</Origin><Middle>-50</Middle></Whammy>");
+    REQUIRE(r.ok());
+    CHECK_FALSE(theBeat(r).effects.whammy.has_value());
+    CHECK(anyWarningContains(r, "whammy bar form"));
+}
+
+TEST_CASE("Trill: the MIDI number of the second note", "[gpif][effects][trill]")
+{
+    {
+        const auto r = loadBeat(noteWith("<Trill>62</Trill>"));
+        REQUIRE(r.ok());
+        CHECK(theNote(r).effects.trillMidi == 62);
+        CHECK_FALSE(anyWarningContains(r, "trill"));
+    }
+    for (const char* bad : {"-1", "200", "x", ""})
+    {
+        const auto r = loadBeat(noteWith(std::string("<Trill>") + bad + "</Trill>"));
+        REQUIRE(r.ok());
+        CAPTURE(bad);
+        CHECK(theNote(r).effects.trillMidi == 0);
+        CHECK(anyWarningContains(r, "trill note"));
+    }
+}
+
+TEST_CASE("Ornaments: the four kinds, anything else is ignored with a message", "[gpif][effects][ornament]")
+{
+    const std::pair<const char*, Ornament> cases[] = {{"Turn", Ornament::Turn},
+                                                      {"InvertedTurn", Ornament::InvertedTurn},
+                                                      {"UpperMordent", Ornament::UpperMordent},
+                                                      {"LowerMordent", Ornament::LowerMordent}};
+    for (const auto& [name, kind] : cases)
+    {
+        const auto r = loadBeat(noteWith(std::string("<Ornament>") + name + "</Ornament>"));
+        REQUIRE(r.ok());
+        CAPTURE(name);
+        CHECK(theNote(r).effects.ornament == kind);
+        CHECK_FALSE(anyWarningContains(r, "ornament"));
+    }
+    const auto r = loadBeat(noteWith("<Ornament>Slide</Ornament>"));
+    REQUIRE(r.ok());
+    CHECK(theNote(r).effects.ornament == Ornament::None);
+    CHECK(anyWarningContains(r, "ornament 'Slide'"));
+}
+
+TEST_CASE("Wah, golpe, hairpin and fade: the known values, unknown ones are ignored with a message", "[gpif][effects]")
+{
+    {
+        const auto open = loadBeat(noteWith(""), "<Wah>Open</Wah>");
+        const auto closed = loadBeat(noteWith(""), "<Wah>Closed</Wah>");
+        const auto bad = loadBeat(noteWith(""), "<Wah>Half</Wah>");
+        REQUIRE((open.ok() && closed.ok() && bad.ok()));
+        CHECK(theBeat(open).effects.wah == WahKind::Open);
+        CHECK(theBeat(closed).effects.wah == WahKind::Closed);
+        CHECK(theBeat(bad).effects.wah == WahKind::None);
+        CHECK(anyWarningContains(bad, "wah 'Half'"));
+    }
+    {
+        const auto finger = loadBeat(noteWith(""), "<Golpe>Finger</Golpe>");
+        const auto thumb = loadBeat(noteWith(""), "<Golpe>Thumb</Golpe>");
+        const auto bad = loadBeat(noteWith(""), "<Golpe>Palm</Golpe>");
+        REQUIRE((finger.ok() && thumb.ok() && bad.ok()));
+        CHECK(theBeat(finger).effects.golpe == GolpeKind::Finger);
+        CHECK(theBeat(thumb).effects.golpe == GolpeKind::Thumb);
+        CHECK(theBeat(bad).effects.golpe == GolpeKind::None);
+        CHECK(anyWarningContains(bad, "golpe 'Palm'"));
+    }
+    {
+        const auto up = loadBeat(noteWith(""), "<Hairpin>Crescendo</Hairpin>");
+        const auto down = loadBeat(noteWith(""), "<Hairpin>Decrescendo</Hairpin>");
+        const auto bad = loadBeat(noteWith(""), "<Hairpin>Sforzando</Hairpin>");
+        REQUIRE((up.ok() && down.ok() && bad.ok()));
+        CHECK(theBeat(up).effects.hairpin == HairpinKind::Crescendo);
+        CHECK(theBeat(down).effects.hairpin == HairpinKind::Decrescendo);
+        CHECK(theBeat(bad).effects.hairpin == HairpinKind::None);
+        CHECK(anyWarningContains(bad, "hairpin 'Sforzando'"));
+    }
+    {
+        const auto in = loadBeat(noteWith(""), "<Fadding>FadeIn</Fadding>");
+        const auto out = loadBeat(noteWith(""), "<Fadding>FadeOut</Fadding>");
+        const auto swell = loadBeat(noteWith(""), "<Fadding>VolumeSwell</Fadding>");
+        const auto bad = loadBeat(noteWith(""), "<Fadding>Dip</Fadding>");
+        REQUIRE((in.ok() && out.ok() && swell.ok() && bad.ok()));
+        CHECK(theBeat(in).effects.fade == FadeKind::FadeIn);
+        CHECK(theBeat(out).effects.fade == FadeKind::FadeOut);
+        CHECK(theBeat(swell).effects.fade == FadeKind::VolumeSwell);
+        CHECK(theBeat(bad).effects.fade == FadeKind::None);
+        CHECK(anyWarningContains(bad, "fade 'Dip'"));
+    }
+}
+
+TEST_CASE("Rasgueado and dead slap", "[gpif][effects]")
+{
+    const auto rasg = loadBeat(noteWith(""), "", "<Property name=\"Rasgueado\"><Rasgueado>ii_1</Rasgueado></Property>");
+    REQUIRE(rasg.ok());
+    CHECK(theBeat(rasg).effects.rasgueado);
+    CHECK_FALSE(anyWarningContains(rasg, "beat property"));
+
+    // A dead slap is a beat without notes.
+    GpifBuilder g;
+    g.beats = "<Beat id=\"0\"><Rhythm ref=\"0\"/><DeadSlapped /></Beat>";
+    g.voices = "<Voice id=\"0\"><Beats>0</Beats></Voice>";
+    const auto r = loadFromZip(g.str());
+    REQUIRE(r.ok());
+    CHECK(theBeat(r).effects.deadSlapped);
+    CHECK(theBeat(r).isRest);
+    CHECK(theBeat(r).notes.empty());
+    CHECK_FALSE(anyWarningContains(r, "beat element"));
+}
+
+TEST_CASE("Pick scrape: the slide flags 64 and 128", "[gpif][effects][scrape]")
+{
+    const auto prop = [](int flags) { return "<Property name=\"Slide\"><Flags>" + std::to_string(flags) + "</Flags></Property>"; };
+    {
+        const auto r = loadBeat(noteWith("", prop(64)));
+        REQUIRE(r.ok());
+        CHECK(theNote(r).effects.slides == SlideFlag::kPickScrapeDown);
+        CHECK_FALSE(anyWarningContains(r, "slide flag"));
+    }
+    {
+        const auto r = loadBeat(noteWith("", prop(128 | 1)));
+        REQUIRE(r.ok());
+        CHECK(theNote(r).effects.slides == (SlideFlag::kPickScrapeUp | SlideFlag::kShift));
+    }
+    {
+        const auto r = loadBeat(noteWith("", prop(256)));
+        REQUIRE(r.ok());
+        CHECK(theNote(r).effects.slides == 0);
+        CHECK(anyWarningContains(r, "slide flag"));
+    }
+}
+
+TEST_CASE("effects.gp: the whammy bar, trills, ornaments and the other effects of bars 12 to 19", "[gpif][effects][fixture]")
+{
+    const auto r = loadFixture("effects");
+    REQUIRE(r.ok());
+    const auto& score = *r.score;
+    const auto beatAt = [&](std::size_t bar, std::size_t index) -> const Beat& { return beatOf(score, 0, bar - 1, index); };
+    const auto noteAt = [&](std::size_t bar, std::size_t index, std::size_t note = 0) -> const NoteEffects&
+    { return beatAt(bar, index).notes.at(note).effects; };
+
+    // Bars 12 and 13: the whammy bar.
+    for (std::size_t i = 0; i < 3; ++i)
+        CHECK(beatAt(12, i).effects.whammy.has_value());
+    CHECK_FALSE(beatAt(12, 3).effects.whammy.has_value());
+    REQUIRE(beatAt(12, 0).effects.whammy.has_value());
+    CHECK(beatAt(12, 0).effects.whammy->middleValue == Approx(-50.0));
+    CHECK(beatAt(12, 0).effects.whammy->destinationValue == Approx(-100.0));
+    for (std::size_t i = 0; i < 4; ++i)
+        CHECK(beatAt(13, i).effects.whammy.has_value());
+    CHECK(beatAt(13, 3).effects.whammy->middleOffset1 == Approx(25.0));
+    CHECK(beatAt(13, 3).effects.whammy->middleOffset2 == Approx(42.0));
+    CHECK(beatAt(13, 3).effects.whammy->destinationOffset == Approx(68.0));
+    // Bar 14: trills of 62, 62 and 61 on a note of MIDI 60; the fourth beat has none.
+    CHECK(noteAt(14, 0).trillMidi == 62);
+    CHECK(noteAt(14, 1).trillMidi == 62);
+    CHECK(noteAt(14, 2).trillMidi == 61);
+    CHECK(noteAt(14, 3).trillMidi == 0);
+    CHECK(beatAt(14, 0).notes.at(0).midiPitch == 60);
+    // Bar 15: ornaments.
+    CHECK(noteAt(15, 0).ornament == Ornament::Turn);
+    CHECK(noteAt(15, 1).ornament == Ornament::InvertedTurn);
+    CHECK(noteAt(15, 2).ornament == Ornament::UpperMordent);
+    CHECK(noteAt(15, 3).ornament == Ornament::LowerMordent);
+    // Bar 16: wah open and closed, rasgueado on a chord of three, golpe with a finger.
+    CHECK(beatAt(16, 0).effects.wah == WahKind::Open);
+    CHECK(beatAt(16, 1).effects.wah == WahKind::Closed);
+    CHECK(beatAt(16, 2).effects.rasgueado);
+    CHECK(beatAt(16, 2).notes.size() == 3);
+    CHECK(beatAt(16, 3).effects.golpe == GolpeKind::Finger);
+    // Bar 17: golpe with the thumb, a dead slap (a beat without notes), pick scrapes down and up.
+    CHECK(beatAt(17, 0).effects.golpe == GolpeKind::Thumb);
+    CHECK(beatAt(17, 1).effects.deadSlapped);
+    CHECK(beatAt(17, 1).notes.empty());
+    CHECK(beatAt(17, 1).isRest);
+    CHECK((noteAt(17, 2).slides & SlideFlag::kPickScrapeDown) != 0);
+    CHECK((noteAt(17, 3).slides & SlideFlag::kPickScrapeUp) != 0);
+    // Bar 18: a hairpin on beat 1 (crescendo) and on beat 3 (decrescendo).
+    CHECK(beatAt(18, 0).effects.hairpin == HairpinKind::Crescendo);
+    CHECK(beatAt(18, 1).effects.hairpin == HairpinKind::None);
+    CHECK(beatAt(18, 2).effects.hairpin == HairpinKind::Decrescendo);
+    // Bar 19: fades.
+    CHECK(beatAt(19, 0).effects.fade == FadeKind::FadeIn);
+    CHECK(beatAt(19, 1).effects.fade == FadeKind::FadeOut);
+    CHECK(beatAt(19, 2).effects.fade == FadeKind::VolumeSwell);
+    CHECK(beatAt(19, 3).effects.fade == FadeKind::None);
+    // None of these is reported as unknown any more.
+    for (const char* name : {"Whammy", "Wah", "Golpe", "DeadSlapped", "Hairpin", "Fadding", "Trill", "Ornament", "Rasgueado"})
+        CHECK_FALSE(anyWarningContains(r, name));
+    CHECK_FALSE(anyWarningContains(r, "slide flag"));
 }

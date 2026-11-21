@@ -137,7 +137,7 @@ const StdBeat* findStdBeat(const StdBar& bar, int voice, const Rational& start) 
  */
 inline bool restHidden(const StdBar& bar, const StdBeat& beat) noexcept
 {
-    return beat.rest && bar.multiVoice && beat.voice >= 1;
+    return beat.rest && ((bar.multiVoice && beat.voice >= 1) || beat.deadSlap);
 }
 
 /** Flag glyph index (0 = 8th ...) of a level. */

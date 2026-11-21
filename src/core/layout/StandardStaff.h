@@ -73,6 +73,10 @@ inline constexpr std::size_t kMaxBothBarPrimitives = kMaxStdBarPrimitives + kMax
 static_assert(kMaxBothBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutSystemPrimitives,
               "a single bar of both staves must always fit into one system");
 
+/** Half the width and the thickness of the X of a dead slap (u): drawn over the whole height of a staff, in place of a rest. */
+inline constexpr double kDeadSlapHalfWidth = 1.1;
+inline constexpr double kDeadSlapThickness = 0.3;
+
 /** Draw the letters H and P over the slurs of hammer-ons and pull-offs (as the tab does). To be checked against GP8. */
 inline constexpr bool kStdSlurLetters = true;
 
@@ -131,6 +135,8 @@ struct StdBeat
     bool rest = false;
     int restKind = 0;
     bool wholeBarRest = false;
+    /** A rest that is a dead slap (an X over the staff, drawn by the engine): no rest sign, no dots; it needs the room of the X. */
+    bool deadSlap = false;
     NoteheadKind head = NoteheadKind::Black;
     int dots = 0;
     int level = 0;       // flags / beams (0 for a quarter note and longer)

@@ -25,6 +25,9 @@ add_executable(ScoreSyncTests
     EmbedPolicyTests.cpp
     EmbedStateTests.cpp
     EffectsLayoutTests.cpp
+    StdTechniquesTests.cpp
+    RunMarksTests.cpp
+    StdVoicesSpansTests.cpp
     EffectsParseTests.cpp
     ExternalTextTests.cpp
     GpifFixtureTests.cpp

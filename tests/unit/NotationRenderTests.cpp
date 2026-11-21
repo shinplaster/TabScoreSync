@@ -163,7 +163,7 @@ std::vector<std::string> textsOf(const LayoutResult& layout, TextRole role)
     for (const auto& system : layout.systems)
         for (const auto& primitive : system.primitives)
             if (const auto* text = std::get_if<Text>(&primitive))
-                if (text->role == role)
+                if (hasRole(*text, role))
                     out.push_back(text->utf8);
     return out;
 }
@@ -867,7 +867,7 @@ TEST_CASE("Height: a hammer-on on the top string reserves room above the staff, 
     // The arc and its letter are inside the band of the system.
     for (const auto& primitive : top.systems[0].primitives)
         if (const auto* text = std::get_if<Text>(&primitive))
-            if (text->role == TextRole::TechniqueLabel)
+            if (isTechniqueLabel(*text))
                 CHECK(text->y - text->size * 0.8f >= top.systems[0].bounds.y - 0.01f);
 }
 
@@ -2289,7 +2289,7 @@ TEST_CASE("Slides: a shift slide is a line, a legato slide adds an arc and the l
     {
         for (const auto& primitive : layout.systems[0].primitives)
             if (const auto* text = std::get_if<Text>(&primitive))
-                if (text->role == TextRole::TechniqueLabel)
+                if (isTechniqueLabel(*text))
                     return std::make_pair(text->x, text->y);
         return std::make_pair(0.0f, 0.0f);
     };
@@ -2328,7 +2328,7 @@ TEST_CASE("Slides: a legato slide needs room above the staff for the arc and the
     CHECK(legato.systems[0].bounds.h > shift.systems[0].bounds.h);
     for (const auto& primitive : legato.systems[0].primitives)
         if (const auto* text = std::get_if<Text>(&primitive))
-            if (text->role == TextRole::TechniqueLabel)
+            if (isTechniqueLabel(*text))
                 CHECK(text->y - text->size * 0.8f >= legato.systems[0].bounds.y - 0.01f);
 }
 
@@ -2577,7 +2577,7 @@ TEST_CASE("Circles: a legato slide between half notes is inside the band and kee
     for (const auto& primitive : system.primitives)
     {
         if (const auto* text = std::get_if<Text>(&primitive))
-            if (text->role == TextRole::TechniqueLabel)
+            if (isTechniqueLabel(*text))
                 CHECK(text->y - text->size * 0.8f >= system.bounds.y - 0.01f);
     }
     CHECK(arcTop(arcsOf(layout)[0]) >= system.bounds.y - 0.01f);
@@ -2705,10 +2705,11 @@ TEST_CASE("Spans: one arc per note and destination: hammer-on, then legato slide
     { return mustLayout(eighthPair(5, 7, configure, tieDestination), settingsFor(900.0)); };
     const auto plainLines = countOf<Line>(build(nothing));
 
-    // Hammer-on + legato slide + tie: the arc and the letter of the hammer-on, the slide as a plain line.
+    // Hammer-on + legato slide + tie: the arc and the letter of the hammer-on, the slide as a plain line whose "sl." stands over the
+    // letter (Phase 4d-3: Guitar Pro 8 draws both labels over the one arc).
     const auto all = build(both(hammerOn, both(legatoSlide, tieOrigin)));
     CHECK(arcsOf(all).size() == 1);
-    CHECK(textsOf(all, TextRole::TechniqueLabel) == std::vector<std::string>{"H"});
+    CHECK(textsOf(all, TextRole::TechniqueLabel) == std::vector<std::string>{"H", "sl."});
     CHECK(countOf<Line>(all) == plainLines + 1);
 
     // Hammer-on + tie: one arc, the letter.
@@ -2717,10 +2718,10 @@ TEST_CASE("Spans: one arc per note and destination: hammer-on, then legato slide
     CHECK(textsOf(hammerTie, TextRole::TechniqueLabel) == std::vector<std::string>{"H"});
     CHECK(countOf<Line>(hammerTie) == plainLines);
 
-    // Hammer-on + legato slide: one arc, the letter, the line.
+    // Hammer-on + legato slide: one arc, the letter with the "sl." above it, the line.
     const auto hammerSlide = build(both(hammerOn, legatoSlide));
     CHECK(arcsOf(hammerSlide).size() == 1);
-    CHECK(textsOf(hammerSlide, TextRole::TechniqueLabel) == std::vector<std::string>{"H"});
+    CHECK(textsOf(hammerSlide, TextRole::TechniqueLabel) == std::vector<std::string>{"H", "sl."});
     CHECK(countOf<Line>(hammerSlide) == plainLines + 1);
 
     // Legato slide + tie (no hammer-on): the legato slide as always, no separate tie arc.
@@ -2735,13 +2736,13 @@ TEST_CASE("Spans: one arc per note and destination: hammer-on, then legato slide
     CHECK(textsOf(shiftTie, TextRole::TechniqueLabel).empty());
     CHECK(countOf<Line>(shiftTie) == plainLines + 1);
 
-    // The same across system breaks: one arc per span and break, one letter per span, never an "sl.".
+    // The same across system breaks: one arc per span and break, one letter and one "sl." per span (on the piece that starts it).
     const auto chain = mustLayout(spanChain(both(hammerOn, both(legatoSlide, tieOrigin)), tieDestination), settingsFor(300.0));
     REQUIRE(chain.systems.size() >= 3);
     CHECK(arcsOf(chain).size() == 9 + (chain.systems.size() - 1));
-    CHECK(textsOf(chain, TextRole::TechniqueLabel).size() == 9);
+    CHECK(textsOf(chain, TextRole::TechniqueLabel).size() == 18);
     for (const auto& label : textsOf(chain, TextRole::TechniqueLabel))
-        CHECK(label == "P"); // the last note of a bar (fret 5) leads to the first note of the next one (fret 1)
+        CHECK((label == "P" || label == "sl.")); // the last note of a bar (fret 5) leads to the first note of the next one (fret 1)
 
     // The estimate follows what is drawn, in all of these, at several widths.
     for (const double width : {120.0, 300.0, 900.0})
@@ -3747,7 +3748,7 @@ TEST_CASE("Rests: on the tab staff the whole rest hangs from a line and the half
     CHECK(quarters[0].y != Approx(halves[0].y));
 }
 
-TEST_CASE("Slides: the tab writes sl. over a shift slide, unless an arc is above the same number", "[layout][notation][slide]")
+TEST_CASE("Slides: the tab writes sl. over a shift slide, over the arc of a hammer-on on the same note, unless a tie arc is above it", "[layout][notation][slide]")
 {
     const auto shift = mustLayout(legatoScore(5, 7, [](Note& n) { n.effects.slides = SlideFlag::kShift; }), settingsFor(900.0));
     CHECK(textsOf(shift, TextRole::TechniqueLabel) == std::vector<std::string>{"sl."});
@@ -3755,7 +3756,7 @@ TEST_CASE("Slides: the tab writes sl. over a shift slide, unless an arc is above
     float labelY = 0.0f;
     for (const auto& primitive : shift.systems[0].primitives)
         if (const auto* text = std::get_if<Text>(&primitive))
-            if (text->role == TextRole::TechniqueLabel)
+            if (isTechniqueLabel(*text))
                 labelY = text->y;
     float lineTop = 1.0e9f;
     for (const auto& primitive : shift.systems[0].primitives)
@@ -3763,10 +3764,17 @@ TEST_CASE("Slides: the tab writes sl. over a shift slide, unless an arc is above
             if (line->x1 != line->x2 && line->y1 != line->y2)
                 lineTop = std::min({lineTop, line->y1, line->y2});
     CHECK(labelY < lineTop);
-    // A hammer-on arc is above the same number: the letter only, no "sl." inside the arc.
+    // A hammer-on arc is above the same number (Phase 4d-3): both labels stand over the one arc, the "sl." above the letter.
     const auto tied = mustLayout(legatoScore(5, 7, [](Note& n) { n.effects.slides = SlideFlag::kShift; n.effects.hammerOnOrigin = true; }),
                                  settingsFor(900.0));
-    CHECK(textsOf(tied, TextRole::TechniqueLabel) == std::vector<std::string>{"H"});
+    CHECK(textsOf(tied, TextRole::TechniqueLabel) == std::vector<std::string>{"H", "sl."});
+    float yOfH = 0.0f;
+    float yOfSl = 0.0f;
+    for (const auto& primitive : tied.systems[0].primitives)
+        if (const auto* text = std::get_if<Text>(&primitive))
+            if (isTechniqueLabel(*text))
+                (text->utf8 == "H" ? yOfH : yOfSl) = text->y;
+    CHECK(yOfSl < yOfH);
 }
 
 TEST_CASE("Staff lines: 0.08 of a space, never thinner than one pixel", "[layout][notation][thickness]")
@@ -3846,7 +3854,7 @@ TEST_CASE("Rests: the whole and the half rest are on lines whatever the number o
     }
 }
 
-TEST_CASE("Slides: \"sl.\" over a shift slide is left out only where an arc is above the same number", "[layout][notation][slide]")
+TEST_CASE("Slides: \"sl.\" over a shift slide is left out only where a tie arc is above the same number", "[layout][notation][slide]")
 {
     // Two numbers on one beat: the hammer-on on string 2, the shift slide on string 3: the slide keeps its label.
     Voice voice;
@@ -3860,7 +3868,7 @@ TEST_CASE("Slides: \"sl.\" over a shift slide is left out only where an arc is a
     std::sort(labels.begin(), labels.end());
     CHECK(labels == std::vector<std::string>{"H", "sl."});
 
-    // The same string: the hammer-on's arc is above the number: no label for the slide.
+    // The same string: the hammer-on's arc is above the number: the label of the slide stands over the arc, above the letter.
     CHECK(textsOf(mustLayout(legatoScore(5, 7,
                                          [](Note& n)
                                          {
@@ -3868,7 +3876,7 @@ TEST_CASE("Slides: \"sl.\" over a shift slide is left out only where an arc is a
                                              n.effects.hammerOnOrigin = true;
                                          }),
                              settingsFor(900.0)),
-                  TextRole::TechniqueLabel) == std::vector<std::string>{"H"});
+                  TextRole::TechniqueLabel) == std::vector<std::string>{"H", "sl."});
 
     // Many slides in one bar (the omission is looked up, not scanned): every one has its label.
     Voice many;

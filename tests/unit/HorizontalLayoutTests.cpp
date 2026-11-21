@@ -199,7 +199,7 @@ std::vector<std::string> distinctTexts(const LayoutResult& layout, TextRole role
     for (const auto& system : layout.systems)
         for (const auto& primitive : system.primitives)
             if (const auto* text = std::get_if<Text>(&primitive))
-                if (text->role == role && seen.insert({text->utf8, text->x, text->y}).second)
+                if (hasRole(*text, role) && seen.insert({text->utf8, text->x, text->y}).second)
                     out.push_back(text->utf8);
     return out;
 }
@@ -1222,7 +1222,7 @@ float textY(const LayoutResult& layout, TextRole role, const std::string& utf8)
     for (const auto& segment : layout.systems)
         for (const auto& primitive : segment.primitives)
             if (const auto* text = std::get_if<Text>(&primitive))
-                if (text->role == role && text->utf8 == utf8)
+                if (hasRole(*text, role) && text->utf8 == utf8)
                     return text->y;
     return std::nanf("");
 }

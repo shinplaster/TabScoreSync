@@ -5,6 +5,7 @@
 
 #include "core/layout/FontMetrics.h"
 #include "core/layout/LabelCharset.h"
+#include "core/layout/LayoutResult.h"
 #include "core/model/ScoreModel.h"
 
 #include <cstdint>
@@ -50,6 +51,13 @@ int bendQuarterTonesOf(const NoteEffects& effects) noexcept;
 
 /** Label of an alternate ending from its pass mask: "1.", "1., 2.", "2., 3." ... "" for 0. */
 std::string endingLabel(std::uint32_t passMask);
+
+/**
+ * The text role of a technique label: "sl." and "let ring" are written in italics (as Guitar Pro 8 does, like "rasg."), every
+ * other label ("P.M.", "H", "P", "A.H.", the bend amounts ...) in the plain face. The italic face is the regular face sheared about
+ * the baseline, so the advance widths (and so every width the layout measures with textWidth) are the same for both roles.
+ */
+TextRole techniqueRoleFor(std::string_view label) noexcept;
 
 /** Label above the staff for the harmonic type; "" for none and for natural harmonics (they are "<12>"). */
 const char* harmonicLabel(HarmonicType type) noexcept;

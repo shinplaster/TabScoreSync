@@ -40,6 +40,8 @@ inline constexpr double kBeamPitch = (static_cast<double>(smufl::kBeamThickness)
 inline constexpr double kArcRoomSp = 1.4;
 inline constexpr double kTupletRoomSp = 2.3;
 inline constexpr double kLabelRoomSp = 1.6;
+/** A second label over an arc (the "sl." of a slide above the letter of a hammer-on on the same note) is this far above the first. */
+inline constexpr double kLabelStepSp = 1.3;
 inline constexpr double kMarginSp = 0.5;
 
 // ---- Marks of Phase 4d-1 (staff spaces unless a name says u) ----
@@ -63,6 +65,56 @@ inline constexpr double kTremoloWidthSp = 1.2;
 inline constexpr double kTremoloThickSp = 0.32;
 inline constexpr double kTremoloRiseSp = 0.45;
 inline constexpr double kTremoloPitchSp = 0.55;
+
+// ---- Phase 4d-3: pitch curves, slides before and after a note (staff spaces unless a name says u) ----
+/** The small heads of a curve are as small as grace notes. */
+inline constexpr double kCurveHeadScale = kGraceScale;
+/** From the main head to the first small head after it (the least), between the centres of the small heads, and to what follows. */
+inline constexpr double kCurveFirstGapSp = 0.5;
+inline constexpr double kCurveStepSp = 1.5;
+inline constexpr double kCurveEndGapSp = 0.3;
+inline constexpr double kCurveBarGapSp = 0.6;
+/** The head in parentheses of a note that starts bent: from its parenthesis to the main head, from the heads to the parentheses. */
+inline constexpr double kPreGapSp = 1.2;
+inline constexpr double kPreParenGapSp = 0.25;
+inline constexpr double kPreParenBulgeSp = 0.3;
+inline constexpr double kPreParenThickSp = 0.11;
+/** Where the line starts (right of a head's centre, beyond it on the side of the line) and where it ends (left of the next head's centre). */
+inline constexpr double kCurveStartDxSp = 0.25;
+inline constexpr double kCurveStartOffSp = 0.7;
+inline constexpr double kCurveEndDxSp = -0.2;
+inline constexpr double kCurveEndOffSp = 0.65;
+/** The roof of a segment: this far beyond the head it goes towards, or beyond the head it starts at (growing with the length). */
+inline constexpr double kCurveTowardSp = 2.0;
+inline constexpr double kCurveAwayMinSp = 1.0;
+inline constexpr double kCurveAwayMaxSp = 1.5;
+/** Thickness of the line of a curve and of the slides before and after a note (u). */
+inline constexpr double kCurveLineThick = 0.09;
+inline constexpr double kSlideLineThick = 0.12;
+/** A slide before or after a note: this wide and this high, this far from the head. */
+inline constexpr double kSlideWidthSp = 1.0;
+inline constexpr double kSlideHeightSp = 1.0;
+inline constexpr double kSlideGapInSp = 0.5;
+inline constexpr double kSlideGapOutSp = 0.6;
+
+/** Width (u) of the augmentation dots of a chord (the first dot's gap, the steps, the last dot): 0 without dots. */
+inline double dotsWidthOf(int dots) noexcept
+{
+    return dots > 0 ? (kDotGapSp + kDotStepSp * static_cast<double>(dots - 1) + static_cast<double>(smufl::kAugmentationDotBox.advance)) * kSp
+                    : 0.0;
+}
+
+/** Width (u) of a small head of a curve. */
+double curveHeadWidth() noexcept;
+
+/**
+ * The height (staff spaces above the bottom line) of the peak of the line between two heads at `yA` and `yB`: on the side of the
+ * line (`above`), 2 staff spaces beyond the head it goes towards, else 1 to 1.5 beyond the head it starts at (`lengthSp` long).
+ */
+double curveApexSp(double yA, double yB, bool above, double lengthSp) noexcept;
+
+/** The centres (u, relative to the onset) of the small heads after a main head whose right edge is at `mainRight`: the least positions. */
+double curveHeadMinCentre(double mainRight, std::size_t index) noexcept;
 
 /** One articulation symbol of a beat: the glyph, where its origin is and how far its ink reaches. */
 struct ArticSymbol
@@ -96,6 +148,13 @@ std::size_t ghostRuns(const StdBeat& beat, GhostRun (&out)[kMaxGhostRuns]);
 
 /** The span (staff spaces above the bottom line; yTop > yBottom) of the arrow of a brush stroke or an arpeggio of a beat. */
 void strokeSpan(const StdBeat& beat, double& yTop, double& yBottom) noexcept;
+
+/**
+ * The staff space (above the bottom line) of the head that an arc of the span clears: the head it starts at, and for the arc that
+ * a hammer-on / pull-off draws over a legato slide too (StdSpan::mergedTail), the heads of the slide's origin and of the
+ * destination in the same bar. `up` = the outermost head above, else below. 0 when the heads are not in the bar.
+ */
+double spanArcHeadSp(const StdBar& bar, const StdSpan& span, bool up) noexcept;
 
 /** Steps above the bottom line -> staff spaces above it. */
 inline constexpr double spOf(double steps) noexcept

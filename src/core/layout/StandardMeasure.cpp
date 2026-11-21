@@ -115,7 +115,7 @@ const StdBeat* findStdBeat(const StdBar& bar, int voice, const Rational& start) 
 
 int restBaseline(const StdBar& bar, const StdBeat& beat) noexcept
 {
-    return restBaselinePosition(beat.restKind, voiceStemDirection(beat.voice), bar.multiVoice);
+    return restBaselinePosition(beat.restKind, beat.stem, bar.multiVoice); // (a rest's stem is the direction of its voice)
 }
 
 std::size_t ghostRuns(const StdBeat& beat, GhostRun (&out)[kMaxGhostRuns])
@@ -166,6 +166,26 @@ std::size_t ghostRuns(const StdBeat& beat, GhostRun (&out)[kMaxGhostRuns])
         out[count++] = run;
     }
     return count;
+}
+
+double curveHeadWidth() noexcept
+{
+    return static_cast<double>(noteheadMetrics(NoteheadKind::Black, NoteheadStyle::Normal).box.width()) * kSp * kCurveHeadScale;
+}
+
+double curveApexSp(double yA, double yB, bool above, double lengthSp) noexcept
+{
+    const double toward = above ? 1.0 : -1.0;
+    const bool goesToward = above ? yB > yA + 1.0e-9 : yB < yA - 1.0e-9;
+    if (goesToward)
+        return yB + toward * kCurveTowardSp;
+    const double away = std::clamp(0.8 + 0.08 * (std::isfinite(lengthSp) ? lengthSp : 0.0), kCurveAwayMinSp, kCurveAwayMaxSp);
+    return yA + toward * away;
+}
+
+double curveHeadMinCentre(double mainRight, std::size_t index) noexcept
+{
+    return mainRight + kCurveFirstGapSp * kSp + 0.5 * curveHeadWidth() + static_cast<double>(index) * kCurveStepSp * kSp;
 }
 
 std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4]) noexcept
@@ -240,6 +260,29 @@ void strokeSpan(const StdBeat& beat, double& yTop, double& yBottom) noexcept
     }
 }
 
+double spanArcHeadSp(const StdBar& bar, const StdSpan& span, bool up) noexcept
+{
+    double best = up ? -1.0e9 : 1.0e9;
+    bool any = false;
+    const auto pick = [&](std::size_t beat, std::size_t note)
+    {
+        if (beat >= bar.beats.size() || note >= bar.beats[beat].notes.size())
+            return;
+        const double y = spOf(bar.beats[beat].notes[note].position);
+        best = up ? std::max(best, y) : std::min(best, y);
+        any = true;
+    };
+    pick(span.beat, span.note);
+    if (span.mergedTail)
+    {
+        pick(span.mergedFromBeat, span.mergedFromNote);
+        if (!span.destNextBar && span.destNoteIndex >= 0)
+            if (const StdBeat* destination = findStdBeat(bar, span.voice, span.destStart))
+                pick(static_cast<std::size_t>(destination - bar.beats.data()), static_cast<std::size_t>(span.destNoteIndex));
+    }
+    return any ? best : 0.0;
+}
+
 int restDotPosition(const StdBar& bar, const StdBeat& beat) noexcept
 {
     const int base = restBaseline(bar, beat);
@@ -283,6 +326,59 @@ std::size_t findOnset(std::span<const Rational> starts, const Rational& start) n
     if (it == starts.end() || !(*it == start))
         return static_cast<std::size_t>(-1);
     return static_cast<std::size_t>(it - starts.begin());
+}
+
+/**
+ * Phase 4d-3: a legato slide whose destination (in the same bar) starts a plain hammer-on / pull-off of the same voice shares one
+ * arc with it (see StdSpan::mergedHead). Each hammer-on / pull-off joins at most one slide.
+ */
+void mergeLegatoArcs(StdBar& bar)
+{
+    struct Key
+    {
+        std::size_t beat;
+        std::size_t note;
+        std::size_t span;
+        bool operator<(const Key& o) const noexcept
+        {
+            if (beat != o.beat)
+                return beat < o.beat;
+            if (note != o.note)
+                return note < o.note;
+            return span < o.span;
+        }
+    };
+    std::vector<Key> tails;
+    bool anyHead = false;
+    for (std::size_t i = 0; i < bar.spans.size(); ++i)
+    {
+        const StdSpan& span = bar.spans[i];
+        if (span.kind == StdSpanKind::HammerPull && !span.stackedLabel)
+            tails.push_back({span.beat, span.note, i});
+        anyHead = anyHead || (span.kind == StdSpanKind::LegatoSlide && !span.destNextBar && span.destNoteIndex >= 0);
+    }
+    if (!anyHead || tails.empty())
+        return;
+    std::sort(tails.begin(), tails.end());
+    for (StdSpan& head : bar.spans)
+    {
+        if (head.kind != StdSpanKind::LegatoSlide || head.destNextBar || head.destNoteIndex < 0)
+            continue;
+        const StdBeat* destBeat = findStdBeat(bar, head.voice, head.destStart);
+        if (destBeat == nullptr)
+            continue;
+        const Key wanted{static_cast<std::size_t>(destBeat - bar.beats.data()), static_cast<std::size_t>(head.destNoteIndex), 0};
+        const auto it = std::lower_bound(tails.begin(), tails.end(), wanted);
+        if (it == tails.end() || it->beat != wanted.beat || it->note != wanted.note)
+            continue;
+        StdSpan& tail = bar.spans[it->span];
+        if (tail.mergedTail)
+            continue;
+        head.mergedHead = true;
+        tail.mergedTail = true;
+        tail.mergedFromBeat = head.beat;
+        tail.mergedFromNote = head.note;
+    }
 }
 
 /** The destination note of a tie, hammer-on or slide: the note of the same string (else the same pitch) in the beat. */
@@ -389,7 +485,18 @@ StdBar measureStdBar(const StdMeasureInput& in)
         }
     }
 
-    const StaffBar analysis = analyzeStaffBar(track, *used, key, previous);
+    // The techniques of Phase 4d-3 (curves, diamonds) may add notes, but never beyond the limit of the notes of a bar.
+    StaffBarOptions staffOptions;
+    staffOptions.techniques = true;
+    {
+        std::size_t noteCount = 0;
+        for (const Voice& voice : used->voices)
+            for (const Beat& beat : voice.beats)
+                noteCount += beat.notes.size();
+        staffOptions.extraNoteBudget = noteCount < kMaxStdNotesPerBar ? kMaxStdNotesPerBar - noteCount : 0;
+        staffOptions.curveBudget = kMaxStdCurvesPerBar;
+    }
+    const StaffBar analysis = analyzeStaffBar(track, *used, key, previous, staffOptions);
     out.clef = analysis.clef;
     out.keyCount = analysis.keyAccidentalCount;
     out.multiVoice = analysis.multiVoice;
@@ -408,6 +515,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         std::size_t modelIndex = 0; // index in the model voice
     };
     std::vector<Source> source;
+    std::vector<StdCurve> rawCurves; // (the geometry is set when the heads are placed)
     std::vector<std::vector<std::size_t>> voiceMembers(used->voices.size()); // non-grace beats of each voice
     for (std::size_t v = 0; v < used->voices.size(); ++v)
     {
@@ -455,6 +563,15 @@ StdBar measureStdBar(const StdMeasureInput& in)
                     n.tieDestination = isTieDestination(note.tie);
                     n.ghost = note.effects.ghost;
                     n.noteIndex = static_cast<std::uint16_t>(i);
+                    // The short lines before and after the head: a slide that starts or ends at no other note.
+                    if ((note.effects.slides & SlideFlag::kInFromBelow) != 0)
+                        n.slideIn = 1;
+                    else if ((note.effects.slides & SlideFlag::kInFromAbove) != 0)
+                        n.slideIn = -1;
+                    if ((note.effects.slides & SlideFlag::kOutUp) != 0)
+                        n.slideOut = 1;
+                    else if ((note.effects.slides & SlideFlag::kOutDown) != 0)
+                        n.slideOut = -1;
                     sbeat.notes.push_back(n);
 
                     if (note.effects.staccato)
@@ -471,6 +588,42 @@ StdBar measureStdBar(const StdMeasureInput& in)
                         sbeat.ghostHigh = sbeat.ghost ? std::max(sbeat.ghostHigh, n.position) : n.position;
                         sbeat.ghost = true;
                     }
+                }
+                // The diamonds of the harmonics (notes of the chord that the model does not have) follow the notes of the model.
+                for (std::size_t k = 0; k < sb.extra.size(); ++k)
+                {
+                    StdNote d;
+                    d.pitch = sb.extra[k].pitch;
+                    d.position = sb.extra[k].position;
+                    d.accidental = sb.extra[k].accidental;
+                    d.side = sb.extra[k].side;
+                    d.style = NoteheadStyle::Diamond;
+                    d.extra = true;
+                    d.noteIndex = static_cast<std::uint16_t>(sb.extraSource[k]);
+                    // The diamond of a ghost note is part of it: the parentheses of the chord enclose it too.
+                    d.ghost = sb.extraSource[k] < beat.notes.size() && beat.notes[sb.extraSource[k]].effects.ghost;
+                    if (d.ghost)
+                    {
+                        sbeat.ghostLow = sbeat.ghost ? std::min(sbeat.ghostLow, d.position) : d.position;
+                        sbeat.ghostHigh = sbeat.ghost ? std::max(sbeat.ghostHigh, d.position) : d.position;
+                        sbeat.ghost = true;
+                    }
+                    sbeat.notes.push_back(d);
+                }
+                for (const StaffNoteCurve& c : sb.curves)
+                {
+                    StdCurve curve;
+                    curve.beat = out.beats.size();
+                    curve.note = c.note;
+                    curve.hasPre = c.hasPre;
+                    if (c.hasPre)
+                    {
+                        curve.prePosition = c.pre.position;
+                        curve.preAccidental = c.pre.accidental;
+                    }
+                    for (const StaffCurveNode& node : c.nodes)
+                        curve.nodes.push_back({node.position, node.accidental, node.head});
+                    rawCurves.push_back(std::move(curve));
                 }
                 if (beat.grace == GraceType::None)
                 {
@@ -543,7 +696,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         for (const std::size_t m : group.members)
             for (const StdNote& n : out.beats[m].notes)
                 positions.push_back(n.position);
-        group.dir = out.multiVoice ? voiceStemDirection(out.beats[group.members.front()].voice) : stemDirectionFor(positions);
+        group.dir = out.multiVoice ? out.beats[group.members.front()].stem : stemDirectionFor(positions);
         for (const std::size_t m : group.members)
             out.beats[m].stem = group.dir;
     }
@@ -770,6 +923,88 @@ StdBar measureStdBar(const StdMeasureInput& in)
         }
     }
 
+    // ---- The left edge of the notes of every onset (all voices, all columns of accidentals) ----
+    std::vector<double> noteLeft(onsetCount, 0.0);
+    for (std::size_t o = 0; o < onsetCount; ++o)
+    {
+        bool any = false;
+        double edge = 0.0;
+        for (const std::size_t i : atOnset[o])
+        {
+            const StdBeat& beat = out.beats[i];
+            if (beat.rest)
+                continue;
+            for (const StdNote& n : beat.notes)
+            {
+                if (n.shared)
+                    continue;
+                double e = n.headLeft - (beat.ghost ? kGhostReach : 0.0);
+                if (n.accidental != AccidentalKind::None)
+                    e = std::min(e, n.accX); // (placed left of the parenthesis already)
+                edge = any ? std::min(edge, e) : e;
+                any = true;
+            }
+        }
+        noteLeft[o] = any ? edge : 0.0;
+    }
+
+    // ---- Pitch curves (Phase 4d-3): the side of the line, the head in parentheses before the main head, the room after it ----
+    {
+        const double w = curveHeadWidth();
+        const double scale = kCurveHeadScale;
+        for (StdCurve& c : rawCurves)
+        {
+            const StdBeat& beat = out.beats[c.beat];
+            const StdNote& main = beat.notes[c.note];
+            c.above = beat.stem == StemDirection::Down;
+            if (c.hasPre)
+            {
+                const double ref = std::min(main.headLeft, noteLeft[beat.onset]); // (clear of every note of the onset)
+                const double bulge = (kPreParenBulgeSp + 0.5 * kPreParenThickSp) * kSp;
+                c.preParenRight = ref - kPreGapSp * kSp - bulge;
+                const double headRight = c.preParenRight - kPreParenGapSp * kSp;
+                c.preHeadLeft = headRight - w;
+                double edge = c.preHeadLeft;
+                if (c.preAccidental != AccidentalKind::None)
+                {
+                    const auto& box = smufl::kAccidentalBoxes[static_cast<std::size_t>(accidentalGlyphIndex(c.preAccidental))];
+                    c.preAccX = c.preHeadLeft - (static_cast<double>(kAccidentalNoteGap) + static_cast<double>(box.neX)) * kSp * scale;
+                    edge = std::min(edge, c.preAccX + static_cast<double>(box.swX) * kSp * scale);
+                }
+                c.preParenLeft = edge - kPreParenGapSp * kSp;
+                c.preInkLeft = c.preParenLeft - bulge;
+            }
+            std::size_t heads = 0;
+            for (const StdCurveNode& node : c.nodes)
+                heads += node.head ? 1 : 0;
+            // The small heads start right of the rightmost head of the chord (a displaced one) and of its dots.
+            double base = main.headLeft + main.headWidth;
+            for (const StdNote& n : beat.notes)
+                if (!n.shared)
+                    base = std::max(base, n.headLeft + n.headWidth);
+            if (beat.ghost)
+                base += kGhostReach;
+            if (beat.dots > 0)
+                base += dotsWidthOf(beat.dots);
+            c.rightBase = base;
+            c.rightInk = heads > 0 ? curveHeadMinCentre(base, heads - 1) + 0.5 * w +
+                                         static_cast<double>(smufl::kLegerLineExtension) * kSp * scale
+                                   : 0.0;
+            // The primitives: heads, accidentals, ledger lines, the parentheses and the lines between the heads.
+            const auto headCost = [](int position, AccidentalKind accidental)
+            {
+                const LedgerLines ledger = ledgerLinesFor(position);
+                return std::size_t{1} + (accidental != AccidentalKind::None ? 1 : 0) + static_cast<std::size_t>(ledger.above + ledger.below);
+            };
+            std::size_t cost = c.hasPre ? headCost(c.prePosition, c.preAccidental) + 2 : 0;
+            for (const StdCurveNode& node : c.nodes)
+                cost += node.head ? headCost(node.position, node.accidental) : 0;
+            cost += c.nodes.size() + (c.hasPre ? 1 : 0); // one line per segment
+            c.primitives = cost;
+        }
+        out.curves = std::move(rawCurves);
+    }
+
     // ---- Grace notes: columns of their own ----
     out.onsets.assign(onsetCount, StdOnsetExtent{});
     for (std::size_t o = 0; o < onsetCount; ++o)
@@ -865,6 +1100,24 @@ StdBar measureStdBar(const StdMeasureInput& in)
             for (const StdNote& n : beat.notes) // (the signs were placed left of the parenthesis already: see `reach`)
                 if (n.accidental != AccidentalKind::None && !n.shared)
                     l = std::max(l, -n.accX);
+            // Slides before and after the heads, and the small heads of the pitch curves.
+            for (const StdNote& n : beat.notes)
+            {
+                if (n.extra || n.shared)
+                    continue;
+                if (n.slideIn != 0)
+                    l = std::max(l, -std::min(n.headLeft, noteLeft[o]) + (kSlideGapInSp + kSlideWidthSp) * kSp);
+                if (n.slideOut != 0)
+                    r = std::max(r, n.headLeft + n.headWidth + dotsWidthOf(beat.dots) + (kSlideGapOutSp + kSlideWidthSp) * kSp);
+            }
+            for (const StdCurve& c : out.curves)
+            {
+                if (c.beat != i)
+                    continue;
+                if (c.hasPre)
+                    l = std::max(l, -c.preInkLeft);
+                r = std::max(r, c.rightInk);
+            }
             if (beat.brush != StrokeDirection::None || beat.arpeggio != StrokeDirection::None)
             {
                 // The arrow of a brush stroke or an arpeggio is left of everything else of the chord.
@@ -876,6 +1129,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         }
         out.onsets[o].leftInk = left;
         out.onsets[o].rightInk = right;
+        out.onsets[o].noteLeft = noteLeft[o];
     }
 
     // ---- Ties, slurs and slides ----
@@ -889,7 +1143,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         const auto& voiceBeats = in.bar->voices[src.voice].beats;
         bool looked = false;
         NextBeat dest;
-        for (std::size_t k = 0; k < beat.notes.size(); ++k)
+        for (std::size_t k = 0; k < std::min(beat.notes.size(), src.beat->notes.size()); ++k) // (not the diamonds of harmonics)
         {
             const Note& note = src.beat->notes[k];
             const bool legato = note.effects.hammerOnOrigin;
@@ -923,7 +1177,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
                 if (decorations + cost > kMaxBarDecorationPrimitives)
                 {
                     out.decorationsDropped = true;
-                    return;
+                    return false;
                 }
                 decorations += cost;
                 out.spanDecorations += cost;
@@ -932,12 +1186,18 @@ StdBar measureStdBar(const StdMeasureInput& in)
                 s.destNoteIndex = destNote;
                 s.destFret = destFret;
                 out.spans.push_back(s);
+                return true;
             };
+            bool hammered = false;
+            bool hammerLetter = false;
             if (legato)
             {
                 const int destNote = destinationNote(note, *dest.beat, false);
                 if (destNote >= 0)
-                    collect(StdSpanKind::HammerPull, destNote);
+                {
+                    hammered = collect(StdSpanKind::HammerPull, destNote);
+                    hammerLetter = kStdSlurLetters && dest.beat->notes[static_cast<std::size_t>(destNote)].fret != note.fret;
+                }
             }
             if (slideKind != SlideKind::None)
             {
@@ -948,7 +1208,13 @@ StdBar measureStdBar(const StdMeasureInput& in)
                     if (slideKind == SlideKind::Legato && !legato)
                         collect(StdSpanKind::LegatoSlide, destNote);
                     else
-                        collect(StdSpanKind::Slide, destNote);
+                    {
+                        // On the note of a hammer-on / pull-off the "sl." stands over its arc, above its letter.
+                        span.slideOnArc = hammered;
+                        if (collect(StdSpanKind::Slide, destNote) && hammered)
+                            out.spans[out.spans.size() - 2].stackedLabel = hammerLetter; // (the hammer-on was pushed just before)
+                        span.slideOnArc = false;
+                    }
                 }
             }
             if (tieOrigin && !legato && slideKind != SlideKind::Legato)
@@ -960,6 +1226,8 @@ StdBar measureStdBar(const StdMeasureInput& in)
         }
     }
 
+    mergeLegatoArcs(out);
+
     // Which side of the noteheads the arcs go: ties of a chord split (the upper half up, the lower half down, the middle
     // of an odd number against the stem), a single tie or slur goes against the stem; in a multi-voice bar by voice.
     {
@@ -969,7 +1237,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
             StdSpan& span = out.spans[s];
             const StdBeat& beat = out.beats[span.beat];
             const bool against = beat.stem == StemDirection::Up; // an up stem: the arc is below
-            span.down = out.multiVoice ? voiceStemDirection(beat.voice) == StemDirection::Down : against;
+            span.down = out.multiVoice ? beat.stem == StemDirection::Down : against;
             if (span.kind == StdSpanKind::Tie && !out.multiVoice)
                 ties.push_back(s);
         }
@@ -1068,6 +1336,54 @@ StdBar measureStdBar(const StdMeasureInput& in)
             touch(yBottom);
         }
     }
+    // The pitch curves: how far the small heads, their accidentals and the peaks of the lines reach (staff spaces above the
+    // bottom line). The ledger lines of a head are between it and the staff.
+    const auto curveExtent = [&](const StdCurve& c, double& curveTop, double& curveBottom)
+    {
+        const double scale = kCurveHeadScale;
+        double lowest = spOf(out.beats[c.beat].notes[c.note].position);
+        double highest = lowest;
+        curveTop = lowest;
+        curveBottom = lowest;
+        const auto head = [&](int position, AccidentalKind accidental)
+        {
+            const double y = spOf(position);
+            curveTop = std::max(curveTop, y + 0.5 * scale);
+            curveBottom = std::min(curveBottom, y - 0.5 * scale);
+            if (accidental != AccidentalKind::None)
+            {
+                const auto& box = smufl::kAccidentalBoxes[static_cast<std::size_t>(accidentalGlyphIndex(accidental))];
+                curveTop = std::max(curveTop, y + static_cast<double>(box.neY) * scale);
+                curveBottom = std::min(curveBottom, y + static_cast<double>(box.swY) * scale);
+            }
+        };
+        if (c.hasPre)
+        {
+            head(c.prePosition, c.preAccidental);
+            lowest = std::min(lowest, spOf(c.prePosition));
+            highest = std::max(highest, spOf(c.prePosition));
+        }
+        for (const StdCurveNode& node : c.nodes)
+        {
+            lowest = std::min(lowest, spOf(node.position));
+            highest = std::max(highest, spOf(node.position));
+            if (node.head)
+                head(node.position, node.accidental);
+        }
+        // The peaks are at most kCurveTowardSp beyond the heads on the side of the line.
+        if (c.above)
+            curveTop = std::max(curveTop, highest + kCurveTowardSp);
+        else
+            curveBottom = std::min(curveBottom, lowest - kCurveTowardSp);
+    };
+    for (const StdCurve& c : out.curves)
+    {
+        double curveTop = 0.0;
+        double curveBottom = 0.0;
+        curveExtent(c, curveTop, curveBottom);
+        touch(curveTop);
+        touch(curveBottom);
+    }
     // A clef change and a key change before the bar (the signs of the key reach up to a space above the staff).
     if (out.clefChanged)
     {
@@ -1129,20 +1445,30 @@ StdBar measureStdBar(const StdMeasureInput& in)
                 raise(beat.onset, yTop);
             }
         }
+        for (const StdCurve& c : out.curves)
+        {
+            double curveTop = 0.0;
+            double curveBottom = 0.0;
+            curveExtent(c, curveTop, curveBottom);
+            raise(out.beats[c.beat].onset, curveTop);
+        }
         for (const StdSpan& span : out.spans)
         {
-            const double y = spOf(out.beats[span.beat].notes[span.note].position);
+            const double y = spanArcHeadSp(out, span, !span.down);
             if (span.kind == StdSpanKind::Slide || (span.kind == StdSpanKind::LegatoSlide && span.down))
                 raise(out.beats[span.beat].onset, y + 0.5 + kLabelRoomSp);
             else if (!span.down)
-                raise(out.beats[span.beat].onset, y + 0.5 + 0.9);
+                raise(out.beats[span.beat].onset, y + 0.5 + 0.9 + (span.stackedLabel ? kLabelStepSp : 0.0));
         }
     }
     for (const StdSpan& span : out.spans)
     {
-        const StdNote& n = out.beats[span.beat].notes[span.note];
-        const double y = spOf(n.position);
-        const double room = kArcRoomSp + ((span.kind == StdSpanKind::HammerPull && kStdSlurLetters) || span.kind == StdSpanKind::LegatoSlide ? kLabelRoomSp : 0.0);
+        const double y = spanArcHeadSp(out, span, !span.down);
+        // (a hammer-on / pull-off whose letter has the "sl." of a slide above it, or that shares its arc with a legato slide: one
+        // more label, or the label of the slide at the same height)
+        const double room = kArcRoomSp +
+                            ((span.kind == StdSpanKind::HammerPull && kStdSlurLetters) || span.kind == StdSpanKind::LegatoSlide ? kLabelRoomSp : 0.0) +
+                            (span.stackedLabel ? kLabelStepSp : 0.0);
         if (span.kind == StdSpanKind::Slide)
         {
             // The label "sl." over the line (the end may be higher than the start: some slack).
@@ -1198,6 +1524,11 @@ StdBar measureStdBar(const StdMeasureInput& in)
     for (const StdBeamGroup& group : out.beams)
         estimate += static_cast<std::size_t>(group.levels) * group.members.size();
     estimate += 6 * out.tuplets.size();
+    for (const StdBeat& beat : out.beats)
+        for (const StdNote& n : beat.notes)
+            estimate += (n.slideIn != 0 ? 1 : 0) + (n.slideOut != 0 ? 1 : 0);
+    for (const StdCurve& c : out.curves)
+        estimate += c.primitives;
     out.primitiveEstimate = estimate; // never above kMaxStdBarNotationPrimitives: the beats and notes are capped
     return out;
 }

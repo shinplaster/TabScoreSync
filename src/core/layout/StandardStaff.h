@@ -10,6 +10,7 @@
 #include "core/notation/Accidentals.h"
 #include "core/notation/ChordLayout.h"
 #include "core/notation/KeySignatures.h"
+#include "core/notation/PitchCurves.h"
 #include "core/notation/StaffPosition.h"
 
 #include <cstddef>
@@ -52,10 +53,22 @@ inline constexpr std::size_t kMaxGhostRuns = 2;
  */
 inline constexpr std::size_t kMaxStdBeatMarkPrimitives = 2 * kMaxGhostRuns + 4 + 3 + 2;
 /**
- * Worst case of what the notation of one bar draws: 512 beats of (24 ledger lines + 17 + the marks) and 1024 notes of 5 more.
+ * The pitch curves of Phase 4d-3 (bends, whammy bar): at most this many notes of a bar get one (the rest are left out), each
+ * with a head in parentheses before the main head and kMaxCurveNodes after it; a small head draws the head, its accidental and up
+ * to kMaxLedgerLines ledger lines, a line goes from one head to the next, the parentheses are 2 more.
+ */
+inline constexpr std::size_t kMaxStdCurvesPerBar = 32;
+inline constexpr std::size_t kMaxStdCurveHeads = 1 + kMaxCurveNodes;
+inline constexpr std::size_t kMaxStdCurvePrimitives = kMaxStdCurveHeads * (2 + kMaxLedgerLines) + 2 + kMaxStdCurveHeads;
+/** A note draws its head, its accidental, 3 dots and the two lines of the slides before and after it. */
+inline constexpr std::size_t kMaxStdNotePrimitives = 7;
+/**
+ * Worst case of what the notation of one bar draws: 512 beats of (24 ledger lines + 17 + the marks) and 1024 notes of 7 more
+ * (the diamonds of the harmonics are notes too: the bar never has more than kMaxStdNotesPerBar), and the pitch curves.
  */
 inline constexpr std::size_t kMaxStdBarNotationPrimitives =
-    kMaxStdBeatsPerBar * (2 * kMaxLedgerLines + 17 + kMaxStdBeatMarkPrimitives) + 5 * kMaxStdNotesPerBar;
+    kMaxStdBeatsPerBar * (2 * kMaxLedgerLines + 17 + kMaxStdBeatMarkPrimitives) + kMaxStdNotePrimitives * kMaxStdNotesPerBar +
+    kMaxStdCurvesPerBar * kMaxStdCurvePrimitives;
 /** Signs of a clef change and a key change with the cancellation naturals. */
 inline constexpr std::size_t kMaxStdChangePrimitives = 1 + 14;
 inline constexpr std::size_t kMaxStdBarPrimitives =
@@ -102,6 +115,20 @@ struct StdSpan
     int destFret = 0;
     bool down = false;          // the arc curves below the notehead
     double tieRank = 0.0;       // ties of a chord: 0 (the middle) .. 1 (the outermost) bulge more
+    /**
+     * Phase 4d-3 (labels over one arc, as in the tab). A slide on the note of a hammer-on / pull-off has its "sl." over the arc of
+     * the hammer-on / pull-off (`slideOnArc` on the Slide), above its letter (`stackedLabel` on the HammerPull when it has one).
+     * A legato slide whose destination (in the same bar) starts a plain hammer-on / pull-off shares one arc with it: the arc runs
+     * from the origin of the slide to the destination of the hammer-on / pull-off, with "sl." over the first part and the letter
+     * over the second. The LegatoSlide (`mergedHead`) then draws its line only, the HammerPull (`mergedTail`) the arc from
+     * the head (`mergedFromBeat`, `mergedFromNote`) of the slide.
+     */
+    bool slideOnArc = false;
+    bool stackedLabel = false;
+    bool mergedHead = false;
+    bool mergedTail = false;
+    std::size_t mergedFromBeat = 0;
+    std::size_t mergedFromNote = 0;
 };
 
 /** One notehead of a beat. */
@@ -117,6 +144,11 @@ struct StdNote
     bool shared = false; // not drawn: the notehead of another voice (a unison) is used
     bool tieDestination = false;
     bool ghost = false;          // drawn inside parentheses (see StdBeat::ghost)
+    /** A diamond added to the chord for a harmonic (Phase 4d-3): not a note of the model (noteIndex is the note it belongs to). */
+    bool extra = false;
+    /** A short line before the head (+1: from below, rising; -1: from above, falling) and after it (+1: up, -1: down). */
+    std::int8_t slideIn = 0;
+    std::int8_t slideOut = 0;
     std::uint16_t noteIndex = 0; // index into the model beat's notes
     /** x of the left edge of the head and its width (u): relative to the onset (grace notes: to their own column). */
     double headLeft = 0.0;
@@ -186,6 +218,42 @@ inline constexpr std::uint8_t kAccent = 4;
 inline constexpr std::uint8_t kHeavyAccent = 8;
 } // namespace StdArtic
 
+/** A point of a pitch curve after the main head: a small notehead, or the end of the line at the next beat. */
+struct StdCurveNode
+{
+    int position = 0;
+    AccidentalKind accidental = AccidentalKind::None;
+    bool head = true;
+};
+
+/**
+ * The small heads that Guitar Pro 8 draws next to a note for a bend or a whammy bar, and the line through them (Phase 4d-3).
+ * The line runs from the main head (or from the head in parentheses before it) over a roof to the next head, on the side of the
+ * heads opposite the stem; the last head is next to the next beat.
+ */
+struct StdCurve
+{
+    std::size_t beat = 0; // index into StdBar::beats
+    std::size_t note = 0; // index into StdBeat::notes (the head the line starts at)
+    bool above = false;   // the line is above the heads (the stem is down)
+    bool hasPre = false;
+    int prePosition = 0;
+    AccidentalKind preAccidental = AccidentalKind::None;
+    /** u, relative to the onset (see StdNote): the head in parentheses, its accidental, the two parentheses, the left end of the ink. */
+    double preHeadLeft = 0.0;
+    double preAccX = 0.0;
+    double preParenLeft = 0.0;
+    double preParenRight = 0.0;
+    double preInkLeft = 0.0;
+    /** u, relative to the onset: the right edge of what the heads after the main head start from (the rightmost head of the chord, its dots). */
+    double rightBase = 0.0;
+    std::vector<StdCurveNode> nodes;
+    /** u: the least room after the main head that the heads need (the right edge of the last head, from the onset). */
+    double rightInk = 0.0;
+    /** Upper bound of the primitives of the curve. */
+    std::size_t primitives = 0;
+};
+
 struct StdBeamGroup
 {
     std::vector<std::size_t> members; // indices into StdBar::beats, in order
@@ -208,6 +276,12 @@ struct StdOnsetExtent
     double graceWidth = 0.0;
     /** How far the ink of the onset reaches above the top line (u; 0 = not at all): heads, accidentals, stems, rests, slurs. */
     double topInk = 0.0;
+    /**
+     * u, relative to the onset (negative: left of it): the left edge of the notes of the onset, over all voices: the heads and every
+     * column of accidentals (and the parenthesis of a ghost note). What a slide into a note and the head in parentheses before a bent
+     * note keep clear of. 0 for an onset without notes.
+     */
+    double noteLeft = 0.0;
 };
 
 /** A measured bar of the standard staff. */
@@ -228,6 +302,7 @@ struct StdBar
     std::vector<StdBeamGroup> beams;
     std::vector<StdTuplet> tuplets;
     std::vector<StdSpan> spans;
+    std::vector<StdCurve> curves;
     std::vector<StdOnsetExtent> onsets; // parallel to the onsets of the bar
 
     /** u: how far the ink reaches above the top line and below the bottom line (0 = not at all). */
@@ -334,5 +409,10 @@ void emitStdIncomingSpans(const StdTarget& target, const StdSystemView& view, co
 /** Decoration cost of a span and of the piece of it that continues in the next system. */
 std::size_t stdSpanCost(StdSpanKind kind, bool letter) noexcept;
 std::size_t stdIncomingSpanCost(StdSpanKind kind) noexcept;
+/**
+ * What a collected span draws at most: stdSpanCost, but a legato slide that shares its arc draws its line only (1) and the
+ * hammer-on / pull-off that draws the shared arc, its two labels (3 or 5): together less than the 4 + 3 they were given.
+ */
+std::size_t stdDrawnCost(const StdSpan& span, bool letter) noexcept;
 
 } // namespace tss::core

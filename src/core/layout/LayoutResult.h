@@ -89,14 +89,14 @@ enum class TextRole : std::uint8_t
     TuningName,    // bold
     RepeatCount,   // regular weight ("x3")
     GraceFret,     // small fret number of a grace note
-    TechniqueLabel, // "P.M.", "let ring", "H", "P", "sl.", "A.H.", bend amounts
+    TechniqueLabel, // "P.M.", "H", "P", "A.H.", bend amounts (the regular face)
     FreeText,      // text of a beat
     SectionLetter, // bold, inside the section box
     SectionText,   // regular, inside the section box
     TempoValue,    // "= 120" (after a quarter note glyph)
     EndingLabel,   // "1.", "1., 2." of an alternate ending bracket
     Capo,          // "Capo 2" (regular weight), once at the start of the first system and in the pinned header of a row
-    TechniqueItalic // "rasg." (the regular face, slanted)
+    TechniqueItalic // "rasg.", "sl." and "let ring" (the regular face, slanted; the advance widths are those of the regular face)
 };
 
 enum class TextAlign : std::uint8_t

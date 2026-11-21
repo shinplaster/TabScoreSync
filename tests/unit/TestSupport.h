@@ -6,6 +6,7 @@
 #include "core/gpif/GpArchiveReader.h"
 #include "core/gpif/GpifParser.h"
 #include "core/gpif/ScoreLoader.h"
+#include "core/layout/LayoutResult.h"
 #include "core/model/Rational.h"
 
 #include <cstddef>
@@ -36,6 +37,21 @@ namespace tss::test
 {
 
 using namespace tss::core;
+
+/**
+ * True for a technique label of either face: the plain TechniqueLabel ("P.M.", "H", "P", "A.H." ...) and the italic labels
+ * "sl." and "let ring" (TextRole::TechniqueItalic since Phase 4d-3). "rasg." is italic too, but it is a mark and not a label.
+ */
+inline bool isTechniqueLabel(const Text& text)
+{
+    return text.role == TextRole::TechniqueLabel || (text.role == TextRole::TechniqueItalic && text.utf8 != "rasg.");
+}
+
+/** `isTechniqueLabel` when the wanted role is TechniqueLabel, else the role itself. */
+inline bool hasRole(const Text& text, TextRole wanted)
+{
+    return wanted == TextRole::TechniqueLabel ? isTechniqueLabel(text) : text.role == wanted;
+}
 
 inline juce::File fixtureFile(const std::string& name)
 {

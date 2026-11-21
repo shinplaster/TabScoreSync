@@ -78,14 +78,17 @@ constexpr double kBracketHookRise = 0.55;
 
 /**
  * Both notations: the rows above the staff that are placed between the staves (right above the tab staff) instead of above
- * the five-line staff at the top of the system. The rest (section, tempo, endings, text, let ring, palm mute, vibrato and
- * the bar numbers) stay above the five-line staff. To move a row, change it here. (Overlay is the row of the staff itself and
- * is always on its own staff.)
+ * the five-line staff at the top of the system. The rest (section, tempo, endings, text, vibrato and the bar numbers) stay
+ * above the five-line staff. Let ring and palm mute are written above the tab staff in Both (Phase 4d-3, as Guitar Pro 8 does;
+ * in the other notations they are above the only staff that is shown). To move a row, change it here. (Overlay is the row of
+ * the staff itself and is always on its own staff.)
  */
 constexpr bool isBetweenStaves(AboveBand band) noexcept
 {
     switch (band)
     {
+    case AboveBand::LetRing:
+    case AboveBand::PalmMute:
     case AboveBand::Harmonic:
     case AboveBand::TabMarks:
         return true;
@@ -93,8 +96,6 @@ constexpr bool isBetweenStaves(AboveBand band) noexcept
     case AboveBand::Tempo:
     case AboveBand::Ending:
     case AboveBand::FreeText:
-    case AboveBand::LetRing:
-    case AboveBand::PalmMute:
     case AboveBand::Vibrato:
     case AboveBand::StdMarks:
     case AboveBand::Overlay:
@@ -312,6 +313,21 @@ struct NoteSpan
     double tieRank = 0.0;    // ties: 0 (the middle of a chord, or a single tie) .. 1 (the outermost): the outer ones bulge more
     bool tieAbove = false;   // ties: drawn as an arc above the numbers (as H/P) because something else is on the string between
     Rational destStart;  // start of the destination beat inside its bar
+    /**
+     * Phase 4d-3 (labels over one arc). A slide on the note of a hammer-on / pull-off has no arc of its own: its "sl." stands
+     * above the letter of the arc of the hammer-on / pull-off (`slideOnArc`, on the Slide; `stackedLabel` on the HammerPull when
+     * it has a letter). A legato slide whose destination starts a hammer-on / pull-off shares its arc: one arc from the slide's
+     * origin to the destination of the hammer-on / pull-off, "sl." over the first part and the letter over the second
+     * (`mergedHead` on the LegatoSlide, which then draws its line only; `mergedTail` on the HammerPull, which draws the arc from
+     * the onset `mergedFromOnset` of the same bar).
+     */
+    bool slideOnArc = false;
+    bool stackedLabel = false;
+    /** On a HammerPull without a letter (same fret): a slide on its note puts its "sl." where the letter would be (the arc needs the room). */
+    bool labelledBySlide = false;
+    bool mergedHead = false;
+    bool mergedTail = false;
+    std::size_t mergedFromOnset = 0;
 };
 
 /** True for the spans with an arc above the numbers (H/P, legato slide). A tie is a side arc and has its own drawing. */
@@ -346,6 +362,19 @@ std::size_t spanCost(SpanKind kind, bool hasLetter) noexcept
         break;
     }
     return 1;
+}
+
+/**
+ * What a collected span draws at most. The arcs that are shared (NoteSpan::mergedHead / mergedTail) draw less than the
+ * two spans were given (4 + 3 = 7): the legato slide only its line, the hammer-on / pull-off the one arc with two labels (5).
+ */
+std::size_t drawnCostOf(const NoteSpan& span, bool hasLetter) noexcept
+{
+    if (span.mergedHead)
+        return 1;
+    if (span.mergedTail)
+        return (hasLetter ? 3 : 1) + 2;
+    return spanCost(span.kind, hasLetter);
 }
 
 /** The same for the piece of a span that continues in the next system: no label. */
@@ -384,6 +413,12 @@ struct BarRun
 {
     int kind = 0; // bit index in the onset flags
     RunPiece piece;
+    /**
+     * The whole run (not only its piece in this bar) covers one onset: a palm mute or let ring on one beat (one note or one
+     * chord) is written as its text alone, without the dashed line and the hook (Guitar Pro 8). A run that goes on in the
+     * next bar, or that started in the previous one, has two beats at least.
+     */
+    bool singleBeat = false;
 };
 
 /** What the beats of one onset carry that is drawn as a mark (Phase 4d-1). Collected from all voices; the lowest voice wins. */
@@ -594,9 +629,14 @@ struct SysCtx
     // Horizontal rows only: where the rows above the staff of each bar are. A row is as far above the staff as the rows
     // inside it that this bar (or what the row's items span) needs, not as the whole row does: laneBase = the distance
     // from the staff to the bottom of the row, laneHeight = its height (0 = the bar has no item in the row). Empty
-    // for a page, where the rows are the same for the whole system.
+    // for a page, where the rows are the same for the whole system, except the palm mute and let ring rows of the five-line
+    // staff alone (Phase 4d-3: planRunLanes: the marks, palm mute and let ring rows), which are the only rows with a lane in a page.
     std::vector<std::array<double, kAboveBandCount>> laneBase;
     std::vector<std::array<double, kAboveBandCount>> laneHeight;
+    /** The rows that have a lane per bar (all of them in a row; the marks, palm mute and let ring rows in a standard page). */
+    std::array<bool, kAboveBandCount> laneOwn{};
+    /** The row that the palm mute runs are written on: its own, or the harmonic row (sharePalmMuteRow). */
+    AboveBand pmBand = AboveBand::PalmMute;
     std::vector<BarGeom> geoms;
     // The dynamics row (below the lowest staff of the system): its height (0 = none), the distance from the bottom line of the
     // staff that it hangs under (the five-line staff in Both) to the top of the row, and the right end of the last dynamic.
@@ -656,11 +696,13 @@ double arcBulge(double length) noexcept
 }
 constexpr double kArcReachNoLetter = kArcBase + kArcMaxBulge + 0.1;
 constexpr double kArcReachLetter = kArcBase + kArcMaxBulge + 0.2 + 0.85;
+/** A second label over an arc ("sl." above the letter of a hammer-on on the same note) stands this far above the first. */
+constexpr double kArcLabelStep = 1.05;
 
-/** How far above the line of its string an arc (with or without a letter or label) reaches (u). */
-double arcReachOf(bool letter, double lift) noexcept
+/** How far above the line of its string an arc (with or without a letter or label, `extraLabels` more above it) reaches (u). */
+double arcReachOf(bool letter, double lift, int extraLabels = 0) noexcept
 {
-    return (letter ? kArcReachLetter : kArcReachNoLetter) + lift;
+    return (letter ? kArcReachLetter : kArcReachNoLetter) + lift + kArcLabelStep * static_cast<double>(extraLabels);
 }
 
 /**
@@ -684,9 +726,68 @@ double markLiftAt(const Onset& onset, int string) noexcept
 /** True when an arc of the span has a letter or label (H, P, sl.) above it. */
 bool spanHasLabel(const NoteSpan& span) noexcept
 {
-    if (span.kind == SpanKind::LegatoSlide)
+    if (span.kind == SpanKind::LegatoSlide || span.mergedTail)
         return true;
     return span.kind == SpanKind::HammerPull && hammerLetterFor(span.originFret, span.destFret) != HammerLetter::None;
+}
+
+/**
+ * Phase 4d-3: a legato slide whose destination (in the same bar) is the origin of a hammer-on / pull-off of the same string and
+ * voice shares one arc with it, as Guitar Pro 8 draws it (5 slide to 7, hammer-on to 9: one arc from 5 to 9, "sl." over the first
+ * part and "H" over the second). Only a plain hammer-on / pull-off joins (one that has a slide label of its own on its note does
+ * not), and each one at most once. Other chains of hammer-ons and pull-offs keep one arc for each connection.
+ */
+void mergeLegatoArcs(BarMeasure& bar)
+{
+    // The arcs that could be the second part, ordered by their origin (onset, string, voice).
+    struct Key
+    {
+        std::size_t onset;
+        int string;
+        std::uint16_t voice;
+        std::size_t span;
+        bool operator<(const Key& o) const noexcept
+        {
+            if (onset != o.onset)
+                return onset < o.onset;
+            if (string != o.string)
+                return string < o.string;
+            if (voice != o.voice)
+                return voice < o.voice;
+            return span < o.span;
+        }
+    };
+    std::vector<Key> tails;
+    bool anyHead = false;
+    for (std::size_t i = 0; i < bar.spans.size(); ++i)
+    {
+        const NoteSpan& span = bar.spans[i];
+        if (span.kind == SpanKind::HammerPull && !span.stackedLabel)
+            tails.push_back({span.originOnset, span.string, span.voice, i});
+        anyHead = anyHead || (span.kind == SpanKind::LegatoSlide && !span.destNextBar);
+    }
+    if (!anyHead || tails.empty())
+        return;
+    std::sort(tails.begin(), tails.end());
+    for (NoteSpan& head : bar.spans)
+    {
+        if (head.kind != SpanKind::LegatoSlide || head.destNextBar)
+            continue;
+        const auto onset = std::lower_bound(bar.onsets.begin(), bar.onsets.end(), head.destStart,
+                                            [](const Onset& o, const Rational& s) { return o.start < s; });
+        if (onset == bar.onsets.end() || !(onset->start == head.destStart))
+            continue;
+        const Key wanted{static_cast<std::size_t>(onset - bar.onsets.begin()), head.string, head.voice, 0};
+        const auto it = std::lower_bound(tails.begin(), tails.end(), wanted);
+        if (it == tails.end() || it->onset != wanted.onset || it->string != wanted.string || it->voice != wanted.voice)
+            continue;
+        NoteSpan& tail = bar.spans[it->span];
+        if (tail.mergedTail)
+            continue;
+        head.mergedHead = true;
+        tail.mergedTail = true;
+        tail.mergedFromOnset = head.originOnset;
+    }
 }
 
 /** Side room (u) a number needs for its slide marks and bends: {left, right}. */
@@ -876,6 +977,34 @@ private:
      * and the number of bars that the linking of spans walked (a diagnostic: it is linear in the bars). False: cancelled.
      */
     bool planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, std::size_t& walkSteps) const;
+    /**
+     * A page of the five-line staff alone (Phase 4d-3): the marks row (StdMarks) and the palm mute and let ring rows are placed
+     * item by item instead of at one height for the whole system: right above the ink of the bars the item covers (the highest of
+     * them for a run over several bars), above the lanes below it and above the rows of the system that those bars use (vibrato,
+     * harmonic labels). The other rows stay as the system stacked them (stackBands). `squeezed` = the heights of the rows for a
+     * system that is only as high as these lanes need (the same as `ctx.bands.height` for the rows that have no lane); the caller
+     * stacks them again. False: cancelled.
+     */
+    bool planRunLanes(SysCtx& ctx, BandHeights& squeezed) const;
+    /**
+     * Tab staff alone and Both (Phase 4d-3): the palm mute runs of the system are written on the row of the harmonic labels
+     * (Guitar Pro 8), when no run touches a label. Moves the need of the palm mute row into the harmonic row of the bars and
+     * sets ctx.pmBand. False (nothing changed): there is no run, or a run overlaps a label (it keeps its own row above).
+     */
+    bool sharePalmMuteRow(SysCtx& ctx);
+    /** True when the row has something in the system (a lane of a bar with an item, else a row of the stack with a height). */
+    bool rowInUse(const SysCtx& ctx, AboveBand band) const noexcept
+    {
+        const auto b = static_cast<std::size_t>(band);
+        if (ctx.laneOwn[b])
+        {
+            for (const auto& height : ctx.laneHeight)
+                if (height[b] > 0.0)
+                    return true;
+            return false;
+        }
+        return bandHeightOf(ctx, band) > 0.0;
+    }
     /** The height of a row (u) over the bars of the system; 0 = no bar uses it. */
     double bandHeightOf(const SysCtx& ctx, AboveBand band) const noexcept
     {
@@ -1648,18 +1777,29 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
                 if (out.decorCandidates + cost > kMaxBarDecorationPrimitives)
                 {
                     decorationsDropped = true;
-                    return;
+                    return false;
                 }
                 span.kind = kind;
                 out.decorCandidates += cost;
                 out.spans.push_back(span);
+                return true;
             };
-            if (legato)
-                collect(SpanKind::HammerPull, hammerLetterFor(span.originFret, span.destFret) != HammerLetter::None);
+            // (a slide on the note of a hammer-on / pull-off: its label goes over the arc, above the letter)
+            const bool letterOnArc = hammerLetterFor(span.originFret, span.destFret) != HammerLetter::None;
+            const bool hammered = legato && collect(SpanKind::HammerPull, letterOnArc);
             if (slideKind == SlideKind::Legato && !legato)
                 collect(SpanKind::LegatoSlide, true);
             else if (slideKind != SlideKind::None)
-                collect(SpanKind::Slide, false);
+            {
+                span.slideOnArc = hammered;
+                if (collect(SpanKind::Slide, false) && hammered)
+                {
+                    // (the hammer-on / pull-off was pushed just before)
+                    out.spans[out.spans.size() - 2].stackedLabel = letterOnArc;
+                    out.spans[out.spans.size() - 2].labelledBySlide = !letterOnArc;
+                }
+                span.slideOnArc = false;
+            }
             if (tieOrigin && !legato && slideKind != SlideKind::Legato && tieDestinationOf(note, dest, *destIndex) >= 0)
             {
                 // A shift slide runs on the same string between the same numbers: the tie goes above the numbers.
@@ -1703,6 +1843,9 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             }
         }
     }
+
+    // ---- Legato slides that lead into a hammer-on / pull-off: one arc over both (Phase 4d-3) ----
+    mergeLegatoArcs(out);
 
     // ---- Tempo marks ----
     collectTempos(barIndex, out);
@@ -2153,7 +2296,7 @@ void Engine::assignRuns()
         const auto runs = findFlagRuns(grid, 1u << kind);
         for (const FlagRun& run : runs)
             for (std::size_t b = run.first.bar; b <= run.last.bar && b < bars.size(); ++b)
-                bars[b].runs.push_back({kind, pieceOfRunInBar(run, b, bars[b].onsets.size() - 1)});
+                bars[b].runs.push_back({kind, pieceOfRunInBar(run, b, bars[b].onsets.size() - 1), run.first == run.last});
     }
 }
 
@@ -2285,7 +2428,8 @@ void Engine::finishMeasure(std::size_t barIndex)
     double spanNeed = 0.0;
     for (NoteSpan& span : bar.spans)
     {
-        if (!aboveArc(span))
+        const bool labelOnly = span.kind == SpanKind::Slide && span.slideOnArc; // its label stands over the arc of the same note
+        if (!aboveArc(span) && !labelOnly)
             continue; // a side tie, a slide: nothing above the numbers
         double lift = span.originOnset < onsets.size() ? markLiftAt(onsets[span.originOnset], span.string) : 0.0;
         const std::size_t destBar = barIndex + (span.destNextBar ? 1 : 0);
@@ -2297,10 +2441,11 @@ void Engine::finishMeasure(std::size_t barIndex)
             if (it != target.end() && it->start == span.destStart)
                 lift = std::max(lift, markLiftAt(*it, span.string));
         }
+        if (span.mergedTail && span.mergedFromOnset < onsets.size())
+            lift = std::max(lift, markLiftAt(onsets[span.mergedFromOnset], span.string)); // (the arc starts at the legato slide)
         span.lift = lift;
-        {
-            spanNeed = std::max(spanNeed, arcReachOf(spanHasLabel(span), lift) - (span.string - 1));
-        }
+        if (!labelOnly)
+            spanNeed = std::max(spanNeed, arcReachOf(spanHasLabel(span) || span.labelledBySlide, lift, span.stackedLabel ? 1 : 0) - (span.string - 1));
     }
 
     // Decorations that continue from the bar before (an arc that crosses the bar line).
@@ -2772,6 +2917,8 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         // The staff stops at the last bar line (a short last system is not stretched, and a single bar
         // that is wider than the page overflows it).
         ctx.systemEnd = x;
+        // The palm mute runs on the row of the harmonic labels (the tab staff; a row stacks bar by bar below).
+        const bool sharedPalmMute = !standard && sharePalmMuteRow(ctx);
         if (horizontal)
         {
             // The text rows end where the row ends; the row is as wide as its bars plus the margin.
@@ -2785,6 +2932,36 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
                 return false;
             ctx.bandsLower.total = heightBetween;
             placeStaves(ctx.bands.total, heightBetween);
+            sys.bounds.h = px(systemHeight);
+        }
+        else if (standard)
+        {
+            // The marks row and the two run rows are placed bar by bar (inside the room the stack gave them). The room they really
+            // need is the highest of their items: the rows above them (and the system) are only as high as that, not as the
+            // highest bar.
+            BandHeights squeezed{};
+            if (!planRunLanes(ctx, squeezed))
+                return false;
+            if (squeezed != ctx.bands.height)
+            {
+                ctx.bands = stackBands(squeezed);
+                placeStaves(ctx.bands.total, ctx.bandsLower.total);
+                sys.bounds.h = px(systemHeight);
+            }
+        }
+        else if (sharedPalmMute)
+        {
+            // The palm mute runs moved into the harmonic row: stack the rows again.
+            needs = {};
+            needsLower = {};
+            for (std::size_t i = first; i < first + count; ++i)
+            {
+                mergeBandHeights(needs, bars[i].needs);
+                mergeBandHeights(needsLower, bars[i].needsLower);
+            }
+            ctx.bands = stackBands(needs);
+            ctx.bandsLower = stackBands(needsLower);
+            placeStaves(ctx.bands.total, ctx.bandsLower.total);
             sys.bounds.h = px(systemHeight);
         }
     }
@@ -3766,6 +3943,14 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
         return {};
     };
 
+    // The baseline of the first label over an arc from xa to xb over the number at line y (lifted when it starts at a circle).
+    const auto arcLabelBaseline = [&](double xa, double xb, double y, double lift)
+    { return y - kArcBase - lift - arcBulge(xb - xa) - 0.2; };
+    const auto drawLabel = [&](double x, double baseline, const std::string& label)
+    {
+        addLabelBox(sys, x, baseline, textWidth(label, kLabelFontSize), kLabelFontSize);
+        addText(sys, label, x, baseline, kLabelFontSize, techniqueRoleFor(label), TextAlign::Centre);
+    };
     // A crescent shaped arc from xa to xb over the number at line y (lifted when it starts at a circle).
     const auto drawArc = [&](double xa, double xb, double y, double lift, const std::string& label)
     {
@@ -3779,11 +3964,23 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
         closePath(arc);
         sys.primitives.emplace_back(std::move(arc));
         if (!label.empty())
-        {
-            const double baseline = baseY - h - 0.2;
-            addLabelBox(sys, mid, baseline, textWidth(label, kLabelFontSize), kLabelFontSize);
-            addText(sys, label, mid, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
-        }
+            drawLabel(mid, arcLabelBaseline(xa, xb, y, lift), label);
+    };
+    // One arc from xa over xm to xb: a legato slide ("sl." over xa..xm) and a hammer-on / pull-off (its letter over xm..xb).
+    const auto drawMergedArc = [&](double xa, double xm, double xb, double y, double lift, const std::string& letter)
+    {
+        drawArc(xa, xb, y, lift, {});
+        const double baseline = arcLabelBaseline(xa, xb, y, lift);
+        drawLabel(0.5 * (xa + xm), baseline, kLegatoSlideLabel);
+        if (!letter.empty())
+            drawLabel(0.5 * (xm + xb), baseline, letter);
+    };
+    // The "sl." of a slide on the note of a hammer-on / pull-off: over its arc (from ox to xb), above the letter if there is one.
+    const auto drawStackedSlideLabel = [&](double ox, double xb, double y, const NoteSpan& span)
+    {
+        const bool letter = hammerLetterFor(span.originFret, span.destFret) != HammerLetter::None;
+        const double baseline = arcLabelBaseline(ox, xb, y, span.lift) - (letter ? kArcLabelStep : 0.0);
+        drawLabel(0.5 * (ox + xb), baseline, kLegatoSlideLabel);
     };
     const auto drawSlide = [&](double xa, double xb, double y, int fromFret, int toFret, bool withLabel)
     {
@@ -3807,7 +4004,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
             const double baseline = std::min(ya, yb) - 0.3;
             const double mid = 0.5 * (xa + xb);
             addLabelBox(sys, mid, baseline, textWidth(kLegatoSlideLabel, kLabelFontSize), kLabelFontSize);
-            addText(sys, kLegatoSlideLabel, mid, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
+            addText(sys, kLegatoSlideLabel, mid, baseline, kLabelFontSize, techniqueRoleFor(kLegatoSlideLabel), TextAlign::Centre);
         }
     };
     // A side tie: a shallow crescent at the height of the string from xa to xb, up or down.
@@ -3841,10 +4038,11 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
         return static_cast<double>(pos->inkHalf);
     };
 
-    // The numbers that have an arc above them (H/P, a tie above): their shift slide has no "sl." (it would sit inside the arc).
+    // The numbers that have a tie arc above them: their shift slide has no "sl." (it would sit inside the arc). A slide on the
+    // note of a hammer-on / pull-off puts its label above the letter of the arc instead (NoteSpan::slideOnArc).
     std::vector<std::pair<std::size_t, int>> arcNotes;
     for (const NoteSpan& span : bar.spans)
-        if (aboveArc(span))
+        if (span.kind == SpanKind::Tie && span.tieAbove)
             arcNotes.emplace_back(span.originOnset, span.string);
     std::sort(arcNotes.begin(), arcNotes.end());
 
@@ -3856,9 +4054,10 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
         const double y = ctx.staffTop + (span.string - 1);
         const double originHalf = halfWidthOf(bar.onsets[span.originOnset], span.string);
         const std::string label = labelOf(span);
-        const std::size_t cost = spanCost(span.kind, !label.empty() && span.kind == SpanKind::HammerPull);
-        // The "sl." over a shift slide would sit in the arc of a hammer-on, a pull-off or a tie above the same number: leave it out then.
-        const bool slideLabel = span.kind == SpanKind::Slide &&
+        const std::size_t cost = drawnCostOf(span, !label.empty() && span.kind == SpanKind::HammerPull);
+        // The "sl." over a shift slide would sit in the arc of a tie above the same number: leave it out then. On the note of a
+        // hammer-on / pull-off it stands over the arc, above its letter.
+        const bool slideLabel = span.kind == SpanKind::Slide && !span.slideOnArc &&
                                 !std::binary_search(arcNotes.begin(), arcNotes.end(), std::make_pair(span.originOnset, span.string));
 
         const std::size_t destBar = k + (span.destNextBar ? 1 : 0);
@@ -3872,8 +4071,15 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
             const double destHalf = halfWidthOf(bars[ctx.first + destBar].onsets[*destOnset], span.string);
             if (!takeDecoration(ctx, k, cost))
                 continue;
-            if (aboveArc(span) && dx - ox > 0.4)
-                drawArc(ox, dx, y, span.lift, label);
+            if (aboveArc(span) && !span.mergedHead && dx - ox > 0.4)
+            {
+                if (span.mergedTail && span.mergedFromOnset < g.onsetX.size() && g.onsetX[span.mergedFromOnset] < ox)
+                    drawMergedArc(g.onsetX[span.mergedFromOnset], ox, dx, y, span.lift, label);
+                else
+                    drawArc(ox, dx, y, span.lift, label);
+            }
+            if (span.kind == SpanKind::Slide && span.slideOnArc)
+                drawStackedSlideLabel(ox, dx, y, span);
             if (span.kind == SpanKind::Tie && !span.tieAbove)
             {
                 const double xa = ox + inkRightAt(bar.onsets[span.originOnset], span.string) + kTieGap;
@@ -3895,12 +4101,19 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
             // this side (the part that starts the span), as the letter of a hammer-on does.
             if (!takeDecoration(ctx, k, cost))
                 continue;
-            if (aboveArc(span))
+            if (aboveArc(span) && !span.mergedHead)
             {
                 const double xb = ctx.systemEnd - 0.2;
                 if (xb - ox > 0.4)
-                    drawArc(ox, xb, y, span.lift, label);
+                {
+                    if (span.mergedTail && span.mergedFromOnset < g.onsetX.size() && g.onsetX[span.mergedFromOnset] < ox)
+                        drawMergedArc(g.onsetX[span.mergedFromOnset], ox, xb, y, span.lift, label);
+                    else
+                        drawArc(ox, xb, y, span.lift, label);
+                }
             }
+            if (span.kind == SpanKind::Slide && span.slideOnArc && ctx.systemEnd - 0.2 - ox > 0.4)
+                drawStackedSlideLabel(ox, ctx.systemEnd - 0.2, y, span);
             if (span.kind == SpanKind::Tie && !span.tieAbove)
             {
                 const double xa = ox + inkRightAt(bar.onsets[span.originOnset], span.string) + kTieGap;
@@ -3961,7 +4174,7 @@ double Engine::rowTopY(const SysCtx& ctx, AboveBand band, std::size_t bar) const
 {
     const auto b = static_cast<std::size_t>(band);
     const double anchor = lowerBand(band) ? ctx.staffTop : ctx.upperAnchor; // the staff the row sits on
-    if (!ctx.laneBase.empty() && bar < ctx.laneBase.size())
+    if (ctx.laneOwn[b] && bar < ctx.laneBase.size())
         return anchor - ctx.laneBase[bar][b] - ctx.laneHeight[bar][b];
     return lowerBand(band) ? ctx.lowerTop + ctx.bandsLower.top[b] : ctx.yTop + ctx.bands.top[b];
 }
@@ -3969,7 +4182,7 @@ double Engine::rowTopY(const SysCtx& ctx, AboveBand band, std::size_t bar) const
 double Engine::rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept
 {
     const auto b = static_cast<std::size_t>(band);
-    if (!ctx.laneBase.empty() && bar < ctx.laneBase.size())
+    if (ctx.laneOwn[b] && bar < ctx.laneBase.size())
         return (lowerBand(band) ? ctx.staffTop : ctx.upperAnchor) - ctx.laneBase[bar][b];
     return rowTopY(ctx, band, bar) + (lowerBand(band) ? ctx.bandsLower.height[b] : ctx.bands.height[b]);
 }
@@ -4116,7 +4329,7 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, 
         for (const BarRun& run : bars[ctx.first + k].runs)
         {
             const std::uint32_t flag = 1u << run.kind;
-            const AboveBand band = flag == kFlagPalmMute  ? AboveBand::PalmMute
+            const AboveBand band = flag == kFlagPalmMute  ? ctx.pmBand
                                    : flag == kFlagLetRing ? AboveBand::LetRing
                                                           : AboveBand::Vibrato;
             occupied[k][lane(band)] = true;
@@ -4141,6 +4354,7 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, 
     std::vector<double> topLower(n, 0.0); // Both: the same for the rows between the staves, from the tab staff
     ctx.laneBase.assign(n, std::array<double, kLanes>{});
     ctx.laneHeight.assign(n, std::array<double, kLanes>{});
+    ctx.laneOwn.fill(true);
     for (std::size_t b = kLanes; b-- > 0;)
     {
         if (b == lane(AboveBand::Overlay))
@@ -4189,6 +4403,213 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, 
     for (const double t : topLower)
         highestLower = std::max(highestLower, t);
     heightBetween = highestLower;
+    return true;
+}
+
+bool Engine::planRunLanes(SysCtx& ctx, BandHeights& squeezed) const
+{
+    // The rows that have a lane per bar, from the staff outward: the marks row, then (after the rows the system stacked: vibrato
+    // and harmonic labels) palm mute and let ring.
+    constexpr std::size_t kLaneCount = 3;
+    constexpr std::array<AboveBand, kLaneCount> kLaneBands{AboveBand::StdMarks, AboveBand::PalmMute, AboveBand::LetRing};
+    const auto lane = [](AboveBand b) { return static_cast<std::size_t>(b); };
+    const std::size_t n = ctx.count;
+    std::array<std::vector<bool>, kLaneCount> occupied;
+    std::array<std::vector<bool>, kLaneCount> linked; // the item continues from this bar into the next one
+    for (std::size_t r = 0; r < kLaneCount; ++r)
+    {
+        occupied[r].assign(n, false);
+        linked[r].assign(n, false);
+    }
+    const auto indexOf = [&](std::uint32_t flag) -> int { return flag == kFlagPalmMute ? 1 : (flag == kFlagLetRing ? 2 : -1); };
+
+    // The bars that an item covers in this system: the ones it has a piece in, and the ones its label reaches over (a run that
+    // starts at the last onset of a bar can have its label reach over the bar line: the same walk as planLanes).
+    std::array<std::size_t, kLaneCount> walkedTo{};
+    const auto reachOver = [&](std::size_t r, std::size_t k, double xEnd)
+    {
+        std::size_t j = std::max(k, walkedTo[r]);
+        while (j + 1 < n && ctx.geoms[j + 1].x0 < xEnd - 0.05)
+        {
+            linked[r][j] = true;
+            occupied[r][j + 1] = true;
+            ++j;
+        }
+        walkedTo[r] = j;
+    };
+    for (std::size_t k = 0; k < n; ++k)
+    {
+        if (k % kPollInterval == 0 && cancelled())
+            return false;
+        const BarMeasure& bar = bars[ctx.first + k];
+        const BarGeom& g = ctx.geoms[k];
+        occupied[0][k] = bar.needs[lane(AboveBand::StdMarks)] > 0.0;
+        // The labels of the dashed runs of the marks row ("w/bar", "P.S.") are written from the first onset to the right.
+        const auto labelReach = [&](const OnsetRun& run, const char* label)
+        {
+            if (run.first < g.onsetX.size())
+                reachOver(0, k, g.onsetX[run.first] - kRunLabelPad + textWidth(label, kLabelFontSize));
+        };
+        for (const WhammyRun& run : bar.whammyRuns)
+            labelReach(run.run, "w/bar");
+        for (const OnsetRun& run : bar.scrapeRuns)
+            labelReach(run, "P.S.");
+        for (const BarRun& run : bar.runs)
+        {
+            const std::uint32_t flag = 1u << run.kind;
+            const int r = indexOf(flag);
+            if (r < 0)
+                continue;
+            const auto ri = static_cast<std::size_t>(r);
+            occupied[ri][k] = true;
+            if (!run.piece.endsHere && k + 1 < n)
+            {
+                linked[ri][k] = true;
+                occupied[ri][k + 1] = true;
+            }
+            if (run.piece.startsHere && run.piece.firstOnset < g.onsetX.size())
+                reachOver(ri, k, g.onsetX[run.piece.firstOnset] - 0.45 + textWidth(flag == kFlagPalmMute ? "P.M." : "let ring", kLabelFontSize));
+        }
+    }
+
+    // What each bar has below a row: the ink of its own staff (Overlay of the bar, not of the whole system), the lanes already
+    // placed, and the rows of the system's stack that the bar uses (vibrato and harmonic labels: they stay where the system put
+    // them, above the room that the marks row needs).
+    std::vector<double> top(n, 0.0);
+    for (std::size_t k = 0; k < n; ++k)
+        top[k] = std::max(0.0, bars[ctx.first + k].needs[lane(AboveBand::Overlay)]);
+
+    ctx.laneBase.assign(n, std::array<double, kAboveBandCount>{});
+    ctx.laneHeight.assign(n, std::array<double, kAboveBandCount>{});
+    const auto placeLane = [&](std::size_t r)
+    {
+        const std::size_t b = lane(kLaneBands[r]);
+        ctx.laneOwn[b] = true;
+        double reach = 0.0;
+        for (std::size_t k = 0; k < n;)
+        {
+            if (!occupied[r][k])
+            {
+                ++k;
+                continue;
+            }
+            std::size_t last = k;
+            while (last + 1 < n && linked[r][last])
+                ++last;
+            // One height over the whole run: above the highest of the bars it covers.
+            double base = 0.0;
+            double height = 0.0;
+            for (std::size_t j = k; j <= last; ++j)
+            {
+                base = std::max(base, top[j]);
+                height = std::max(height, bars[ctx.first + j].needs[b]);
+            }
+            for (std::size_t j = k; j <= last; ++j)
+            {
+                ctx.laneBase[j][b] = base;
+                ctx.laneHeight[j][b] = height;
+                top[j] = base + height;
+            }
+            reach = std::max(reach, base + height);
+            k = last + 1;
+        }
+        return reach;
+    };
+
+    squeezed = ctx.bands.height;
+    // The room that the rows of the system give, from the staff outward: the ink (the highest bar) first.
+    double stacked = std::max(0.0, ctx.bands.height[lane(AboveBand::Overlay)]) + std::max(0.0, ctx.bands.height[lane(AboveBand::TabMarks)]);
+    if (ctx.bands.height[lane(AboveBand::StdMarks)] > 0.0)
+    {
+        const double reach = placeLane(0);
+        // The marks row is only as high as the highest of its lanes (above the ink of the system, when it gets there).
+        squeezed[lane(AboveBand::StdMarks)] = std::max(0.0, reach - stacked);
+        stacked += squeezed[lane(AboveBand::StdMarks)];
+    }
+    for (const AboveBand fixedRow : {AboveBand::Vibrato, AboveBand::Harmonic})
+    {
+        const std::size_t b = lane(fixedRow);
+        const double height = ctx.bands.height[b];
+        if (height <= 0.0)
+            continue;
+        stacked += height;
+        for (std::size_t k = 0; k < n; ++k)
+            if (bars[ctx.first + k].needs[b] > 0.0)
+                top[k] = std::max(top[k], stacked);
+    }
+    if (ctx.bands.height[lane(AboveBand::PalmMute)] > 0.0 || ctx.bands.height[lane(AboveBand::LetRing)] > 0.0)
+    {
+        const double reachPalm = placeLane(1); // (palm mute first: let ring stands above it)
+        const double reach = std::max(reachPalm, placeLane(2));
+        squeezed[lane(AboveBand::PalmMute)] = 0.0;
+        squeezed[lane(AboveBand::LetRing)] = std::max(0.0, reach - stacked);
+    }
+    return true;
+}
+
+bool Engine::sharePalmMuteRow(SysCtx& ctx)
+{
+    struct Extent
+    {
+        double from;
+        double to;
+    };
+    std::vector<Extent> labels; // the harmonic labels, centred on their onsets
+    std::vector<Extent> runs;   // the palm mute runs: their text, dashed line and hook
+    for (std::size_t k = 0; k < ctx.count; ++k)
+    {
+        if (k % kPollInterval == 0 && cancelled())
+            return false;
+        const BarMeasure& bar = bars[ctx.first + k];
+        const BarGeom& g = ctx.geoms[k];
+        for (std::size_t o = 0; o < bar.onsets.size() && o < g.onsetX.size(); ++o)
+            if (bar.onsets[o].harmonic != 0)
+            {
+                const std::string label = harmonicLabel(static_cast<HarmonicType>(bar.onsets[o].harmonic));
+                if (!label.empty())
+                {
+                    const double half = 0.5 * textWidth(label, kLabelFontSize);
+                    labels.push_back({g.onsetX[o] - half, g.onsetX[o] + half});
+                }
+            }
+        for (const BarRun& run : bar.runs)
+        {
+            if ((1u << run.kind) != kFlagPalmMute)
+                continue;
+            const RunPiece& piece = run.piece;
+            if (piece.firstOnset >= g.onsetX.size() || piece.lastOnset >= g.onsetX.size())
+                continue;
+            const double xs = piece.startsHere ? g.onsetX[piece.firstOnset] - 0.45 : g.x0 + 0.05;
+            double xe = g.x1 - 0.05;
+            if (piece.endsHere)
+                xe = piece.lastOnset + 1 < g.onsetX.size() ? g.onsetX[piece.lastOnset + 1] - 0.3 : g.x1 - 0.3;
+            if (run.singleBeat)
+                xe = xs + textWidth("P.M.", kLabelFontSize); // (the text alone)
+            else if (piece.startsHere)
+                xe = std::max(xe, xs + textWidth("P.M.", kLabelFontSize));
+            runs.push_back({xs, xe});
+        }
+    }
+    if (runs.empty())
+        return false;
+    // A run that touches a label (the same beat, or a line over it) cannot share the row: the whole system keeps the palm mute row
+    // above the harmonic row (one rule for the system keeps the rows straight; a finer one would mix both rows in one system).
+    constexpr double kLabelClearance = 0.3;
+    for (const Extent& run : runs)
+        for (const Extent& label : labels)
+            if (run.from < label.to + kLabelClearance && label.from < run.to + kLabelClearance)
+                return false;
+    const auto pm = static_cast<std::size_t>(AboveBand::PalmMute);
+    const auto harmonic = static_cast<std::size_t>(AboveBand::Harmonic);
+    for (std::size_t k = 0; k < ctx.count; ++k)
+    {
+        // (Both: both rows are between the staves, else both are above the staff; a bar has the need in one of the two arrays.)
+        BarMeasure& bar = bars[ctx.first + k];
+        BandHeights& heights = lowerBand(AboveBand::Harmonic) ? bar.needsLower : bar.needs;
+        heights[harmonic] = std::max(heights[harmonic], heights[pm]);
+        heights[pm] = 0.0;
+    }
+    ctx.pmBand = AboveBand::Harmonic;
     return true;
 }
 
@@ -4413,21 +4834,25 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
             double xe = g.x1 - 0.05;
             if (piece.endsHere)
                 xe = piece.lastOnset + 1 < g.onsetX.size() ? g.onsetX[piece.lastOnset + 1] - 0.3 : g.x1 - 0.3;
-            if (!(xe > xs + 0.2))
+            const std::uint32_t flag = 1u << run.kind;
+            const bool palmOrLet = flag == kFlagPalmMute || flag == kFlagLetRing;
+            // A palm mute or let ring on one beat is its text alone (no line, no hook): nothing to measure.
+            if (!(xe > xs + 0.2) && !(palmOrLet && run.singleBeat))
                 continue;
 
-            const std::uint32_t flag = 1u << run.kind;
-            if (flag == kFlagPalmMute || flag == kFlagLetRing)
+            if (palmOrLet)
             {
-                const AboveBand which = flag == kFlagPalmMute ? AboveBand::PalmMute : AboveBand::LetRing;
+                const AboveBand which = flag == kFlagPalmMute ? ctx.pmBand : AboveBand::LetRing;
                 const double baseline = rowBottom(which, k) - 0.25;
                 double lineStart = xs;
                 if (piece.startsHere)
                 {
                     const std::string label = flag == kFlagPalmMute ? "P.M." : "let ring";
-                    addText(sys, label, xs, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Left);
+                    addText(sys, label, xs, baseline, kLabelFontSize, techniqueRoleFor(label), TextAlign::Left);
                     lineStart = xs + textWidth(label, kLabelFontSize) + 0.25;
                 }
+                if (run.singleBeat)
+                    continue;
                 const double yLine = baseline - 0.28;
                 if (xe > lineStart + 0.2)
                 {
@@ -4460,7 +4885,7 @@ void Engine::emitMarkRows(SysCtx& ctx)
 
     // ---- Fermatas: in the marks row of the topmost visible staff, at the position of the beat they are on ----
     const AboveBand fermataBand = (standard || both) ? AboveBand::StdMarks : AboveBand::TabMarks;
-    if (bandHeightOf(ctx, fermataBand) > 0.0)
+    if (rowInUse(ctx, fermataBand))
     {
         for (std::size_t k = 0; k < ctx.count; ++k)
         {
@@ -4742,8 +5167,8 @@ void Engine::emitMarkRows(SysCtx& ctx)
         }
     };
 
-    const bool stdRow = bandHeightOf(ctx, AboveBand::StdMarks) > 0.0;
-    const bool tabRow = bandHeightOf(ctx, AboveBand::TabMarks) > 0.0;
+    const bool stdRow = rowInUse(ctx, AboveBand::StdMarks);
+    const bool tabRow = rowInUse(ctx, AboveBand::TabMarks);
     if (!stdRow && !tabRow)
         return;
     for (std::size_t k = 0; k < ctx.count; ++k)
@@ -4950,7 +5375,7 @@ void Engine::emitEffectLines(SysCtx& ctx, std::size_t k)
                     continue;
                 const StdNote* head = nullptr;
                 for (const StdNote& n : beat.notes)
-                    if (n.noteIndex == sym.scrapeNote && !n.shared)
+                    if (n.noteIndex == sym.scrapeNote && !n.shared && !n.extra)
                         head = &n;
                 if (head == nullptr)
                     break;

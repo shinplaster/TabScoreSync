@@ -1158,6 +1158,9 @@ std::vector<Path> polylines(const LayoutResult& layout)
             {
                 if (path->fill || path->dashOn > 0.0f || path->segments.size() < 2)
                     continue;
+                // (the lines of the pitch curves of the five-line staff, Phase 4d-3, are 0.09 u: one pixel, counted by StdTechniquesTests)
+                if (std::abs(static_cast<double>(path->thickness) - 1.0) < 0.02)
+                    continue;
                 const bool straight = std::all_of(path->segments.begin(), path->segments.end(),
                                                   [](const PathSegment& s)
                                                   { return s.kind == PathSegmentKind::MoveTo || s.kind == PathSegmentKind::LineTo; });
@@ -1178,13 +1181,14 @@ std::size_t countDashedPaths(const LayoutResult& layout)
     return total;
 }
 
+/** The "rasg." marks (the italic texts that are not the labels "sl." and "let ring", which are italic since Phase 4d-3). */
 std::vector<Text> italicTexts(const LayoutResult& layout)
 {
     std::vector<Text> out;
     for (const auto& system : layout.systems)
         for (const auto& primitive : system.primitives)
             if (const auto* text = std::get_if<Text>(&primitive))
-                if (text->role == TextRole::TechniqueItalic)
+                if (text->role == TextRole::TechniqueItalic && text->utf8 == "rasg.")
                     out.push_back(*text);
     return out;
 }

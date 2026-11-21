@@ -355,7 +355,7 @@ TEST_CASE("Both: the header covers the clef and key of the five-line staff and t
     CHECK(names == 6);
 }
 
-TEST_CASE("Both: the bar numbers and the rows above the staff are above the five-line staff, harmonics between the staves", "[both]")
+TEST_CASE("Both: the bar numbers and the rows above the staff are above the five-line staff, harmonics, palm mute and let ring between the staves", "[both]")
 {
     auto loaded = loadFixture("techniques");
     REQUIRE(loaded.ok());
@@ -379,11 +379,13 @@ TEST_CASE("Both: the bar numbers and the rows above the staff are above the five
             else if (text->role == TextRole::TempoValue || text->role == TextRole::SectionLetter ||
                      text->role == TextRole::SectionText || text->role == TextRole::EndingLabel || text->role == TextRole::FreeText)
                 CHECK(text->y < sys.staves[0].top);
-            else if (text->role == TextRole::TechniqueLabel)
+            else if (isTechniqueLabel(*text))
             {
                 if (text->utf8 == "P.M." || text->utf8 == "let ring")
                 {
-                    CHECK(text->y < sys.staves[0].top);
+                    // Phase 4d-3: above the tab staff (Guitar Pro 8), not at the top of the system.
+                    CHECK(text->y > sys.staves[0].bottom);
+                    CHECK(text->y < sys.staves[1].top);
                     ++aboveLabels;
                 }
                 else if (text->utf8.find("H") != std::string::npos && text->y > sys.staves[0].bottom && text->y < sys.staves[1].top)

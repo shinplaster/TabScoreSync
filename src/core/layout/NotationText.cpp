@@ -143,6 +143,11 @@ std::string endingLabel(std::uint32_t passMask)
     return label;
 }
 
+TextRole techniqueRoleFor(std::string_view label) noexcept
+{
+    return label == "sl." || label == "let ring" ? TextRole::TechniqueItalic : TextRole::TechniqueLabel;
+}
+
 const char* harmonicLabel(HarmonicType type) noexcept
 {
     switch (type)

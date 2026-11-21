@@ -84,6 +84,14 @@ int standardStemEndPosition(int lowestPosition, int highestPosition, StemDirecti
 /** Voices 1 and 3 (indices 0 and 2) have their stems up, 2 and 4 down, as in Guitar Pro. Any index is accepted. */
 StemDirection voiceStemDirection(int voiceIndex) noexcept;
 
+/**
+ * The stem direction of every voice slot of `bar` (parallel to bar.voices). Normally voiceStemDirection(slot). But when the voices
+ * that have beats would all go the same way (voices 1 and 3, or 2 and 4, without the voice between them: Guitar Pro 8 draws
+ * the second of them with its stems down), the active voices alternate by their order: up, down, up ... A bar with one active
+ * voice gives it voiceStemDirection too (the engine decides per chord or beam group then). Total; linear in the voices.
+ */
+std::vector<StemDirection> voiceStemDirections(const Bar& bar);
+
 /** Voice slots of the bar that have at least one beat (a voice of only rests counts). */
 int activeVoiceCount(const Bar& bar) noexcept;
 

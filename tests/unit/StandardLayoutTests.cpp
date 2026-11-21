@@ -1381,7 +1381,7 @@ TEST_CASE("Standard: slides carry the label sl. over the heads, shift and legato
     const auto layout = mustLayout(b.score, standardSettings());
     int labels = 0;
     for (const auto& text : collect<Text>(layout))
-        if (text.role == TextRole::TechniqueLabel && text.utf8 == "sl.")
+        if (isTechniqueLabel(text) && text.utf8 == "sl.")
             ++labels;
     CHECK(labels == 2);
     CHECK(countFillPaths(layout) == 1); // the slur of the legato slide only

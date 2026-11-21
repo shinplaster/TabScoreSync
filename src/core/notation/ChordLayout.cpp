@@ -96,6 +96,31 @@ StemDirection voiceStemDirection(int voiceIndex) noexcept
     return voiceIndex % 2 == 0 ? StemDirection::Up : StemDirection::Down;
 }
 
+std::vector<StemDirection> voiceStemDirections(const Bar& bar)
+{
+    std::vector<StemDirection> directions(bar.voices.size());
+    std::size_t active = 0;
+    bool anyUp = false;
+    bool anyDown = false;
+    for (std::size_t v = 0; v < bar.voices.size(); ++v)
+    {
+        directions[v] = voiceStemDirection(static_cast<int>(v));
+        if (bar.voices[v].beats.empty())
+            continue;
+        ++active;
+        (directions[v] == StemDirection::Up ? anyUp : anyDown) = true;
+    }
+    if (active >= 2 && !(anyUp && anyDown))
+    {
+        // The voices that are there would all point the same way: the first is up, the next one down, and so on.
+        std::size_t rank = 0;
+        for (std::size_t v = 0; v < bar.voices.size(); ++v)
+            if (!bar.voices[v].beats.empty())
+                directions[v] = rank++ % 2 == 0 ? StemDirection::Up : StemDirection::Down;
+    }
+    return directions;
+}
+
 int activeVoiceCount(const Bar& bar) noexcept
 {
     int count = 0;

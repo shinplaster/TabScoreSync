@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Shin-plaster
 
 #include "core/layout/MarkShapes.h"
+#include "core/layout/NotationText.h"
 #include "core/layout/SmuflMetrics.h"
 #include "core/layout/StandardStaff.h"
 #include "core/layout/StandardStaffInternal.h"
@@ -186,6 +187,35 @@ struct Pen
         close(arc);
         target.out->emplace_back(std::move(arc));
     }
+    /**
+     * A crescent from (xa, ya) to (xb, yb) that bulges `bulge` away from the chord on the up side (or the down side): a tie that
+     * ends at another height (a clef change between its notes). With ya == yb it is the crescent above.
+     */
+    void crescentBetween(double xa, double ya, double xb, double yb, double bulge, double thick, bool down) const
+    {
+        if (std::abs(yb - ya) < 1.0e-9)
+        {
+            crescent(xa, xb, ya, bulge, thick, down);
+            return;
+        }
+        const double dx = xb - xa;
+        const double dy = yb - ya;
+        const double length = std::hypot(dx, dy);
+        if (!(length > 1.0e-9))
+            return;
+        const double sign = down ? -1.0 : 1.0; // the normal (dy, -dx) / length points up
+        const double nx = sign * dy / length;
+        const double ny = sign * -dx / length;
+        const double mx = 0.5 * (xa + xb);
+        const double my = 0.5 * (ya + yb);
+        Path arc = fillPath();
+        moveTo(arc, xa, ya);
+        quadTo(arc, mx + nx * 2.0 * bulge, my + ny * 2.0 * bulge, xb, yb);
+        const double inner = std::max(bulge - thick, 0.02);
+        quadTo(arc, mx + nx * 2.0 * inner, my + ny * 2.0 * inner, xa, ya);
+        close(arc);
+        target.out->emplace_back(std::move(arc));
+    }
 };
 
 /** The head the stem of a beat starts at (the lowest note for an up stem, the highest for a down stem). */
@@ -345,6 +375,153 @@ void emitTremolo(const StdTarget& target, const StdBeat& beat, double ox, double
                          kTremoloWidthSp * kSp, kTremoloRiseSp * kSp, thick, pitch);
 }
 
+/** The short lines before and after the heads of the notes of a beat that slide in or out (Phase 4d-3). */
+void emitNoteSlides(const Pen& pen, const StdBeat& beat, double ox, double noteLeft)
+{
+    if (beat.rest || beat.grace != GraceType::None)
+        return;
+    const double dotsWidth = dotsWidthOf(beat.dots);
+    const double halfHeight = 0.5 * kSlideHeightSp * kSp;
+    for (const StdNote& n : beat.notes)
+    {
+        if (n.extra || n.shared || (n.slideIn == 0 && n.slideOut == 0))
+            continue;
+        const double y = pen.y(n.position);
+        if (n.slideIn != 0)
+        {
+            const double edge = std::min(n.headLeft, noteLeft); // (clear of every note of the onset and its accidentals)
+            const double xEnd = ox + edge - kSlideGapInSp * kSp;
+            const double xStart = xEnd - kSlideWidthSp * kSp;
+            // From below the line rises to the head, from above it falls (page y grows downwards).
+            pen.line(xStart, y + (n.slideIn > 0 ? halfHeight : -halfHeight), xEnd, y + (n.slideIn > 0 ? -halfHeight : halfHeight),
+                     kSlideLineThick);
+        }
+        if (n.slideOut != 0)
+        {
+            const double xStart = ox + n.headLeft + n.headWidth + dotsWidth + kSlideGapOutSp * kSp;
+            const double xEnd = xStart + kSlideWidthSp * kSp;
+            pen.line(xStart, y + (n.slideOut > 0 ? halfHeight : -halfHeight), xEnd, y + (n.slideOut > 0 ? -halfHeight : halfHeight),
+                     kSlideLineThick);
+        }
+    }
+}
+
+/** A small head (a grace-sized black head) with its accidental and ledger lines; `left` = x of its left edge (u). */
+void emitSmallHead(const Pen& pen, double left, int position, AccidentalKind accidental)
+{
+    const double scale = kCurveHeadScale;
+    const double w = curveHeadWidth();
+    const double em = 4.0 * kSp * scale;
+    const LedgerLines ledger = ledgerLinesFor(position);
+    const double ledgerThick = static_cast<double>(smufl::kLegerLineThickness) * kSp;
+    const double extension = static_cast<double>(smufl::kLegerLineExtension) * kSp * scale;
+    for (int k = 1; k <= ledger.above; ++k)
+        pen.line(left - extension, pen.y(kTopLinePosition + 2 * k), left + w + extension, pen.y(kTopLinePosition + 2 * k), ledgerThick);
+    for (int k = 1; k <= ledger.below; ++k)
+        pen.line(left - extension, pen.y(kBottomLinePosition - 2 * k), left + w + extension, pen.y(kBottomLinePosition - 2 * k),
+                 ledgerThick);
+    pen.glyph(noteheadMetrics(NoteheadKind::Black, NoteheadStyle::Normal).codepoint, left, pen.y(position), em);
+    if (accidental != AccidentalKind::None)
+    {
+        const auto& box = smufl::kAccidentalBoxes[static_cast<std::size_t>(accidentalGlyphIndex(accidental))];
+        const double accX = left - (static_cast<double>(kAccidentalNoteGap) + static_cast<double>(box.neX)) * kSp * scale;
+        pen.glyph(smufl::kAccidentalCodepoints[static_cast<std::size_t>(accidentalGlyphIndex(accidental))], accX, pen.y(position), em);
+    }
+}
+
+/** The small heads and the line of the pitch curves (bends, whammy bar) of a bar (Phase 4d-3). */
+void emitCurves(const Pen& pen, const StdTarget& target, const StdBar& bar, const StdBarGeometry& g)
+{
+    const double w = curveHeadWidth();
+    const double extension = static_cast<double>(smufl::kLegerLineExtension) * kSp * kCurveHeadScale;
+    struct Point
+    {
+        double x = 0.0;
+        int position = 0;
+    };
+    std::vector<Point> chain;
+    for (const StdCurve& c : bar.curves)
+    {
+        if (c.beat >= bar.beats.size() || c.note >= bar.beats[c.beat].notes.size())
+            continue;
+        const StdBeat& beat = bar.beats[c.beat];
+        if (beat.onset >= g.onsetX.size())
+            continue;
+        const StdNote& main = beat.notes[c.note];
+        const double ox = g.onsetX[beat.onset];
+        const double sideSign = c.above ? -1.0 : 1.0; // (page y grows downwards)
+
+        // What follows: the last small head is next to the ink of the next beat (or the bar line).
+        const std::size_t o = beat.onset;
+        double nextX = 0.0;
+        double limit = 0.0;
+        if (o + 1 < g.onsetX.size())
+        {
+            nextX = g.onsetX[o + 1];
+            const double ink = o + 1 < bar.onsets.size() ? bar.onsets[o + 1].leftInk + bar.onsets[o + 1].graceWidth : 0.0;
+            limit = nextX - ink - kCurveEndGapSp * kSp;
+        }
+        else
+        {
+            nextX = g.contentRight > g.contentLeft ? g.contentRight : g.x1;
+            limit = nextX - kCurveBarGapSp * kSp;
+        }
+        std::size_t heads = 0;
+        for (const StdCurveNode& node : c.nodes)
+            heads += node.head ? 1 : 0;
+
+        chain.clear();
+        if (c.hasPre)
+        {
+            chain.push_back({ox + c.preHeadLeft + 0.5 * w, c.prePosition});
+            emitSmallHead(pen, ox + c.preHeadLeft, c.prePosition, c.preAccidental);
+            const double yTop = pen.y(c.prePosition) - (0.5 + kGhostPadSp) * kSp;
+            const double yBottom = pen.y(c.prePosition) + (0.5 + kGhostPadSp) * kSp;
+            appendParentheses(*target.out, target.unit, ox + c.preParenLeft, ox + c.preParenRight, yTop, yBottom,
+                              kPreParenBulgeSp * kSp, kPreParenThickSp * kSp);
+        }
+        chain.push_back({ox + main.headLeft + 0.5 * main.headWidth, main.position});
+        std::size_t head = 0;
+        for (const StdCurveNode& node : c.nodes)
+        {
+            if (!node.head)
+            {
+                chain.push_back({nextX, node.position});
+                continue;
+            }
+            const double minCentre = ox + curveHeadMinCentre(c.rightBase, head);
+            const double fromEnd = limit - 0.5 * w - extension - static_cast<double>(heads - 1 - head) * kCurveStepSp * kSp;
+            const double centre = std::max(minCentre, fromEnd);
+            emitSmallHead(pen, centre - 0.5 * w, node.position, node.accidental);
+            chain.push_back({centre, node.position});
+            ++head;
+        }
+
+        // The line: from each head over a roof to the next one, on the side opposite the stem.
+        for (std::size_t k = 0; k + 1 < chain.size(); ++k)
+        {
+            const Point& a = chain[k];
+            const Point& b = chain[k + 1];
+            const double ya = pen.y(a.position);
+            const double yb = pen.y(b.position);
+            const double startX = a.x + kCurveStartDxSp * kSp;
+            const double startY = ya + sideSign * kCurveStartOffSp * kSp;
+            const double endX = std::max(b.x + kCurveEndDxSp * kSp, startX + 0.3 * kSp);
+            const double endY = yb + sideSign * kCurveEndOffSp * kSp;
+            const double lengthSp = (endX - startX) / kSp;
+            const double apexSp = curveApexSp(spOf(a.position), spOf(b.position), c.above, lengthSp);
+            const bool toward = c.above ? b.position > a.position : b.position < a.position;
+            const double apexX = startX + (toward ? 0.5 : 0.4) * (endX - startX);
+            Path line;
+            line.thickness = static_cast<float>(kCurveLineThick * target.unit);
+            pen.moveTo(line, startX, startY);
+            pen.lineTo(line, apexX, pen.y(2.0 * apexSp));
+            pen.lineTo(line, endX, endY);
+            target.out->emplace_back(std::move(line));
+        }
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -486,7 +663,9 @@ void emitStdBar(const StdTarget& target, const StdBar& bar, const StdBarGeometry
         emitChord(pen, beat, ox, ends[i], !beat.beamed);
         emitBeatMarks(pen, target, beat, ox);
         emitTremolo(target, beat, ox, pen.y(ends[i]));
+        emitNoteSlides(pen, beat, ox, beat.onset < bar.onsets.size() ? bar.onsets[beat.onset].noteLeft : 0.0);
     }
+    emitCurves(pen, target, bar, g);
 
     // Grace notes: columns left of the main notes, the last grace note nearest.
     {
@@ -645,6 +824,15 @@ std::size_t stdIncomingSpanCost(StdSpanKind kind) noexcept
     return kind == StdSpanKind::LegatoSlide ? 2 : 1;
 }
 
+std::size_t stdDrawnCost(const StdSpan& span, bool letter) noexcept
+{
+    if (span.mergedHead)
+        return 1; // the line of the slide
+    if (span.mergedTail)
+        return stdSpanCost(StdSpanKind::HammerPull, letter) + 2; // the arc, the letter, and the label "sl." (box and text)
+    return stdSpanCost(span.kind, letter);
+}
+
 namespace
 {
 
@@ -666,10 +854,21 @@ HeadBox headOf(const Pen& pen, const StdBar& bar, const StdBarGeometry& g, const
     return {ox + n.headLeft, ox + n.headLeft + n.headWidth, pen.y(n.position), true};
 }
 
-void drawSpan(const Pen& pen, const StdSpan& span, const StdBar& originBar, const StdBeat& originBeat, const HeadBox& from,
-              const HeadBox* to, double xStart, double xEnd, bool pieceStart, bool pieceEnd)
+constexpr double kSlurClearance = 0.4;  // u, between the top of a slur and the letter over it
+
+/** The bulge (u) of the slur of a hammer-on, a pull-off or a legato slide over a distance of `length` u. */
+double slurBulge(double length) noexcept
 {
-    (void) originBar;
+    return std::clamp(0.35 * kSp + 0.03 * length, 0.35 * kSp, 0.9 * kSp);
+}
+
+/**
+ * `mergedFrom`: the head of the legato slide whose arc the hammer-on / pull-off draws (StdSpan::mergedTail), when it is in view.
+ * `originBar` gives the heads that the arc has to clear (spanArcHeadSp).
+ */
+void drawSpan(const Pen& pen, const StdSpan& span, const StdBar& originBar, const StdBeat& originBeat, const HeadBox& from,
+              const HeadBox* to, double xStart, double xEnd, bool pieceStart, bool pieceEnd, const HeadBox* mergedFrom = nullptr)
+{
     const bool down = span.down;
     const double sign = down ? 1.0 : -1.0;
     double slurApex = 1.0e9; // page y (u) of the top of the slur above the heads, when there is one
@@ -684,6 +883,11 @@ void drawSpan(const Pen& pen, const StdSpan& span, const StdBar& originBar, cons
         pen.crescent(xa, xb, yBase, bulge, 0.22 * kSp, down);
         return bulge;
     };
+    const auto labelAt = [&](const std::string& s, double x, double baseline, double boxWidth)
+    {
+        pen.knockout(x - 0.5 * boxWidth, baseline - 0.75 * kLabelFontSize, boxWidth, 0.85 * kLabelFontSize);
+        pen.text(s, x, baseline, kLabelFontSize, techniqueRoleFor(s), TextAlign::Centre);
+    };
 
     switch (span.kind)
     {
@@ -694,31 +898,49 @@ void drawSpan(const Pen& pen, const StdSpan& span, const StdBar& originBar, cons
         if (xb - xa <= 0.15)
             return; // (a tie is never shorter in practice: the engine keeps room for it)
         const double yBase = yFrom + sign * 0.35 * kSp;
-        const double bulge = std::clamp(0.3 * kSp + 0.025 * (xb - xa) + 0.1 * kSp * span.tieRank, 0.35 * kSp, 0.8 * kSp);
-        pen.crescent(xa, xb, yBase, bulge, 0.22 * kSp, down);
+        // A tie whose notes are at different heights (the clef changed between them: the same pitch is written elsewhere on the
+        // staff) runs from the first head to the second one as it is written, over the clef.
+        const double yBaseTo = yTo + sign * 0.35 * kSp;
+        const double length = std::hypot(xb - xa, yBaseTo - yBase);
+        const double bulge = std::clamp(0.3 * kSp + 0.025 * length + 0.1 * kSp * span.tieRank, 0.35 * kSp, 0.8 * kSp);
+        pen.crescentBetween(xa, yBase, xb, yBaseTo, bulge, 0.22 * kSp, down);
         break;
     }
     case StdSpanKind::HammerPull:
     case StdSpanKind::LegatoSlide:
     {
+        // The arc of a legato slide that a hammer-on / pull-off continues is drawn by the hammer-on / pull-off.
+        if (span.mergedHead)
+            break;
         // A slur between the noteheads, on the side of the arc: starts and ends over the middle of the heads.
-        const double xa = pieceStart && from.ok ? 0.5 * (from.left + from.right) : xStart;
+        const bool joined = span.mergedTail && pieceStart && mergedFrom != nullptr && mergedFrom->ok && from.ok;
+        const double xa = joined ? 0.5 * (mergedFrom->left + mergedFrom->right)
+                                 : (pieceStart && from.ok ? 0.5 * (from.left + from.right) : xStart);
         const double xb = pieceEnd && to != nullptr && to->ok ? 0.5 * (to->left + to->right) : xEnd;
         if (xb - xa <= 0.4)
             break;
-        const double yBase = yFrom + sign * (0.5 + 0.3) * kSp;
+        // The arc over a slide and a hammer-on clears the highest head of the three (the one over which it passes).
+        const double yHeads = joined ? pen.y(2.0 * spanArcHeadSp(originBar, span, !down)) : yFrom;
+        const double yBase = yHeads + sign * (0.5 + 0.3) * kSp;
         const double bulge = arc(xa, xb, yBase, 0.35 * kSp, 0.9 * kSp, 0.03);
         if (!down)
             slurApex = yBase - bulge;
-        if (span.kind == StdSpanKind::HammerPull && kStdSlurLetters && pieceStart && span.originFret != span.destFret)
+        const bool letter = span.kind == StdSpanKind::HammerPull && kStdSlurLetters && pieceStart && span.originFret != span.destFret;
+        // Both labels of a shared arc stand over their parts of it, at one height.
+        const double xMiddle = joined ? 0.5 * (from.left + from.right) : 0.0;
+        if (letter)
         {
-            const std::string letter = span.destFret > span.originFret ? "H" : "P";
-            const double mid = 0.5 * (xa + xb);
+            const std::string text = span.destFret > span.originFret ? "H" : "P";
+            const double mid = joined ? 0.5 * (xMiddle + xb) : 0.5 * (xa + xb);
             // The letter clears the apex of the slur by 0.4 u.
-            const double clearance = 0.4;
-            const double baseline = down ? yBase + bulge + clearance + 0.7 * kLabelFontSize : yBase - bulge - clearance;
-            pen.knockout(mid - 0.4, baseline - 0.75 * kLabelFontSize, 0.8, 0.85 * kLabelFontSize);
-            pen.text(letter, mid, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
+            const double baseline = down ? yBase + bulge + kSlurClearance + 0.7 * kLabelFontSize : yBase - bulge - kSlurClearance;
+            labelAt(text, mid, baseline, 0.8);
+        }
+        if (joined)
+        {
+            const double heads = pen.y(2.0 * spanArcHeadSp(originBar, span, true)); // (the highest head: "sl." is above the heads)
+            const double baseline = (down ? heads - 0.5 * kSp : slurApex) - kSlurClearance;
+            labelAt("sl.", 0.5 * (xa + xMiddle), baseline, 1.1);
         }
         break;
     }
@@ -751,14 +973,21 @@ void drawSpan(const Pen& pen, const StdSpan& span, const StdBar& originBar, cons
             }
         }
         pen.line(xa, ya, xb, yb, 0.14);
-        if (pieceStart)
+        if (pieceStart && span.slideOnArc && !down)
+        {
+            // On the note of a hammer-on / pull-off: over its slur, above the letter if it has one.
+            const double slurA = from.ok ? 0.5 * (from.left + from.right) : xStart;
+            const double slurB = to != nullptr && to->ok && pieceEnd ? 0.5 * (to->left + to->right) : xEnd;
+            const double apex = yFrom - (0.5 + 0.3) * kSp - slurBulge(slurB - slurA);
+            const bool letter = kStdSlurLetters && span.originFret != span.destFret;
+            const double baseline = apex - kSlurClearance - (letter ? kLabelStepSp * kSp : 0.0);
+            labelAt("sl.", 0.5 * (slurA + slurB), baseline, 1.1);
+        }
+        else if (pieceStart && !span.mergedHead)
         {
             // The label "sl." above the heads (and above the slur of a legato slide).
             const double above = std::min(slurApex, std::min(yFrom, yTo) - 0.5 * kSp);
-            const double baseline = above - 0.4;
-            const double mid = 0.5 * (xa + xb);
-            pen.knockout(mid - 0.55, baseline - 0.75 * kLabelFontSize, 1.1, 0.85 * kLabelFontSize);
-            pen.text("sl.", mid, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
+            labelAt("sl.", 0.5 * (xa + xb), above - 0.4, 1.1);
         }
     }
 }
@@ -780,7 +1009,12 @@ void emitStdSpans(const StdTarget& target, const StdSystemView& view, std::size_
             continue;
         const std::size_t destBar = k + (span.destNextBar ? 1 : 0);
         const bool letter = span.kind == StdSpanKind::HammerPull && kStdSlurLetters && span.originFret != span.destFret;
-        const std::size_t cost = stdSpanCost(span.kind, letter);
+        const std::size_t cost = stdDrawnCost(span, letter);
+        // The head of the legato slide that shares the arc (it is in this bar, before this beat).
+        HeadBox joinedFrom;
+        if (span.mergedTail)
+            joinedFrom = span.mergedFromBeat < bar.beats.size() ? headOf(pen, bar, g, bar.beats[span.mergedFromBeat], span.mergedFromNote)
+                                                                : HeadBox{};
         if (destBar < view.bars.size())
         {
             const StdBeat* destBeat = findStdBeat(*view.bars[destBar], span.voice, span.destStart);
@@ -789,14 +1023,14 @@ void emitStdSpans(const StdTarget& target, const StdSystemView& view, std::size_
             const HeadBox to = headOf(pen, *view.bars[destBar], *view.geoms[destBar], *destBeat, static_cast<std::size_t>(span.destNoteIndex));
             if (!to.ok || !budget(k, cost))
                 continue;
-            drawSpan(pen, span, bar, beat, from, &to, from.right + kTieGap, to.left - kTieGap, true, true);
+            drawSpan(pen, span, bar, beat, from, &to, from.right + kTieGap, to.left - kTieGap, true, true, &joinedFrom);
         }
         else if (span.destNextBar)
         {
             // The destination is in a later system: draw up to the right edge of this one.
             if (!budget(k, cost))
                 continue;
-            drawSpan(pen, span, bar, beat, from, nullptr, from.right + kTieGap, view.systemEnd - 0.2, true, false);
+            drawSpan(pen, span, bar, beat, from, nullptr, from.right + kTieGap, view.systemEnd - 0.2, true, false, &joinedFrom);
         }
     }
 }

@@ -109,6 +109,49 @@ enum class FermataType : std::uint8_t
     Long
 };
 
+/** Kind of an ornament of a note (GPIF Note/Ornament). */
+enum class Ornament : std::uint8_t
+{
+    None,
+    Turn,
+    InvertedTurn,
+    UpperMordent,
+    LowerMordent
+};
+
+/** GPIF Beat/Wah. */
+enum class WahKind : std::uint8_t
+{
+    None,
+    Open,
+    Closed
+};
+
+/** GPIF Beat/Golpe: a tap on the guitar body with a finger or with the thumb. */
+enum class GolpeKind : std::uint8_t
+{
+    None,
+    Finger,
+    Thumb
+};
+
+/** GPIF Beat/Hairpin. */
+enum class HairpinKind : std::uint8_t
+{
+    None,
+    Crescendo,
+    Decrescendo
+};
+
+/** GPIF Beat/Fadding (sic). */
+enum class FadeKind : std::uint8_t
+{
+    None,
+    FadeIn,
+    FadeOut,
+    VolumeSwell
+};
+
 enum class TieState
 {
     None,
@@ -154,7 +197,12 @@ inline constexpr std::uint32_t kOutDown = 4;
 inline constexpr std::uint32_t kOutUp = 8;
 inline constexpr std::uint32_t kInFromBelow = 16;
 inline constexpr std::uint32_t kInFromAbove = 32;
-inline constexpr std::uint32_t kAll = kShift | kLegato | kOutDown | kOutUp | kInFromBelow | kInFromAbove;
+/** Pick scrape: a rasp along the string after the note, downwards (64) or upwards (128). */
+inline constexpr std::uint32_t kPickScrapeDown = 64;
+inline constexpr std::uint32_t kPickScrapeUp = 128;
+inline constexpr std::uint32_t kPickScrape = kPickScrapeDown | kPickScrapeUp;
+inline constexpr std::uint32_t kAll =
+    kShift | kLegato | kOutDown | kOutUp | kInFromBelow | kInFromAbove | kPickScrapeDown | kPickScrapeUp;
 } // namespace SlideFlag
 
 // ---------------------------------------------------------------------------------------------
@@ -300,6 +348,9 @@ struct NoteEffects
     bool ghost = false;       // GPIF Note/AntiAccent "Normal": a note in parentheses
     bool tapped = false;      // Note property "Tapped"
     bool leftHandTapped = false; // Note property "LeftHandTapped"
+    /** GPIF Note/Trill: the MIDI number of the note the trill alternates with; 0 = no trill. The speed is not kept. */
+    int trillMidi = 0;
+    Ornament ornament = Ornament::None; // GPIF Note/Ornament
 
     /** True when the note carries any of the staccato, accent, heavy accent and tenuto marks. */
     bool hasArticulation() const noexcept
@@ -350,6 +401,21 @@ struct Note
     std::optional<SpelledPitch> writtenPitch;
 };
 
+/**
+ * GPIF Beat/Whammy: the movement of the tremolo bar during the beat. Values are in hundredths of a whole tone (-100 = the bar
+ * pressed down by a whole tone), offsets in percent of the beat (0..100).
+ */
+struct WhammyBar
+{
+    double originValue = 0.0;
+    double middleValue = 0.0;
+    double destinationValue = 0.0;
+    double originOffset = 0.0;
+    double middleOffset1 = 50.0;
+    double middleOffset2 = 50.0;
+    double destinationOffset = 100.0;
+};
+
 struct BeatEffects
 {
     std::string text; // free text above the beat
@@ -360,6 +426,14 @@ struct BeatEffects
     StrokeDirection pickStroke = StrokeDirection::None; // GPIF Beat property "PickStroke" (Up = up bow V, Down = down bow)
     bool slapped = false;
     bool popped = false;
+    // Phase 4d-2.
+    std::optional<WhammyBar> whammy;
+    WahKind wah = WahKind::None;
+    bool rasgueado = false; // GPIF Beat property "Rasgueado" (the pattern is not kept)
+    GolpeKind golpe = GolpeKind::None;
+    bool deadSlapped = false; // GPIF Beat/DeadSlapped: a beat without notes that is a slap on the dead strings (drawn as an X)
+    HairpinKind hairpin = HairpinKind::None;
+    FadeKind fade = FadeKind::None;
 };
 
 struct Beat

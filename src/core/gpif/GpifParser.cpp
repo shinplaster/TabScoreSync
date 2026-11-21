@@ -1007,7 +1007,33 @@ private:
                 }
                 else if (tag == "InstrumentArticulation")
                     def.articulation = std::max(0, parseInt(textOf(child)).value_or(0));
-                else if (tag == "Trill" || tag == "Ornament" || tag == "LeftFingering" || tag == "RightFingering")
+                else if (tag == "Trill")
+                {
+                    // The MIDI number of the second note of the trill. An unusable value drops the trill.
+                    const auto midi = parseInt(textOf(child));
+                    if (midi && *midi >= 0 && *midi <= 127)
+                        def.effects.trillMidi = *midi;
+                    else
+                        diag.unknown("trill note", textOf(child));
+                }
+                else if (tag == "Ornament")
+                {
+                    static const std::pair<const char*, Ornament> kOrnaments[] = {{"Turn", Ornament::Turn},
+                                                                                  {"InvertedTurn", Ornament::InvertedTurn},
+                                                                                  {"UpperMordent", Ornament::UpperMordent},
+                                                                                  {"LowerMordent", Ornament::LowerMordent}};
+                    const std::string v = textOf(child);
+                    bool matched = false;
+                    for (const auto& [text, ornament] : kOrnaments)
+                        if (v == text)
+                        {
+                            def.effects.ornament = ornament;
+                            matched = true;
+                        }
+                    if (!matched)
+                        diag.unknown("ornament", v);
+                }
+                else if (tag == "LeftFingering" || tag == "RightFingering")
                 {
                     // Known, not needed.
                 }
@@ -1026,6 +1052,39 @@ private:
             return StrokeDirection::Down;
         diag.unknown(what, value);
         return StrokeDirection::None;
+    }
+
+    /**
+     * GPIF Beat/Whammy. Guitar Pro 8 writes the seven numbers as attributes; a Whammy element without them (an older
+     * form with child elements, not seen so far) is ignored with a diagnostic. A missing or unusable attribute keeps its
+     * default. Values are limited to +-1000 (ten whole tones) and the offsets to 0..100.
+     */
+    std::optional<WhammyBar> readWhammy(const juce::XmlElement& e)
+    {
+        static const char* const kNames[] = {"originValue",   "middleValue",   "destinationValue", "originOffset",
+                                             "middleOffset1", "middleOffset2", "destinationOffset"};
+        bool any = false;
+        for (const char* name : kNames)
+            any = any || e.hasAttribute(name);
+        if (!any)
+        {
+            diag.unknown("whammy bar form", e.getTagName().toStdString());
+            return std::nullopt;
+        }
+        const auto number = [&](const char* name, double fallback, double low, double high)
+        {
+            const auto value = parseNumber(e.getStringAttribute(name).toStdString());
+            return std::clamp(value.value_or(fallback), low, high);
+        };
+        WhammyBar bar;
+        bar.originValue = number("originValue", 0.0, -1000.0, 1000.0);
+        bar.middleValue = number("middleValue", 0.0, -1000.0, 1000.0);
+        bar.destinationValue = number("destinationValue", 0.0, -1000.0, 1000.0);
+        bar.originOffset = number("originOffset", 0.0, 0.0, 100.0);
+        bar.middleOffset1 = number("middleOffset1", 50.0, 0.0, 100.0);
+        bar.middleOffset2 = number("middleOffset2", 50.0, 0.0, 100.0);
+        bar.destinationOffset = number("destinationOffset", 100.0, 0.0, 100.0);
+        return bar;
     }
 
     void readBeats(const juce::XmlElement& root)
@@ -1096,6 +1155,8 @@ private:
                             def.effects.slapped = enabled;
                         else if (name == "Popped")
                             def.effects.popped = enabled;
+                        else if (name == "Rasgueado")
+                            def.effects.rasgueado = true; // (the pattern, e.g. "ii_1", is not kept)
                         else if (name != "PrimaryPickupVolume" && name != "PrimaryPickupTone")
                             diag.unknown("beat property", name);
                     }
@@ -1114,6 +1175,52 @@ private:
                         def.effects.tremoloSlashes = 3;
                     else
                         diag.unknown("tremolo picking", v);
+                }
+                else if (tag == "Whammy")
+                    def.effects.whammy = readWhammy(*child);
+                else if (tag == "Wah")
+                {
+                    const std::string v = textOf(child);
+                    if (v == "Open")
+                        def.effects.wah = WahKind::Open;
+                    else if (v == "Closed")
+                        def.effects.wah = WahKind::Closed;
+                    else
+                        diag.unknown("wah", v);
+                }
+                else if (tag == "Golpe")
+                {
+                    const std::string v = textOf(child);
+                    if (v == "Finger")
+                        def.effects.golpe = GolpeKind::Finger;
+                    else if (v == "Thumb")
+                        def.effects.golpe = GolpeKind::Thumb;
+                    else
+                        diag.unknown("golpe", v);
+                }
+                else if (tag == "DeadSlapped")
+                    def.effects.deadSlapped = true;
+                else if (tag == "Hairpin")
+                {
+                    const std::string v = textOf(child);
+                    if (v == "Crescendo")
+                        def.effects.hairpin = HairpinKind::Crescendo;
+                    else if (v == "Decrescendo")
+                        def.effects.hairpin = HairpinKind::Decrescendo;
+                    else
+                        diag.unknown("hairpin", v);
+                }
+                else if (tag == "Fadding") // (sic: the spelling of the file)
+                {
+                    const std::string v = textOf(child);
+                    if (v == "FadeIn")
+                        def.effects.fade = FadeKind::FadeIn;
+                    else if (v == "FadeOut")
+                        def.effects.fade = FadeKind::FadeOut;
+                    else if (v == "VolumeSwell")
+                        def.effects.fade = FadeKind::VolumeSwell;
+                    else
+                        diag.unknown("fade", v);
                 }
                 else if (tag == "TransposedPitchStemOrientation" || tag == "ConcertPitchStemOrientation" ||
                          tag == "XProperties" || tag == "Legato" || tag == "Variation")

@@ -292,6 +292,33 @@ inline constexpr std::array<GlyphBox, 8> kDynamicBoxes{{
 inline constexpr float kDynamicTop = 1.776f;
 inline constexpr float kDynamicBottom = -0.66f;
 
+// ---- Ornaments, trills, wah and fades (Phase 4d-2). Values from Bravura.json bravura-1.482 and glyphnames.json. ----
+inline constexpr std::uint32_t kOrnamentTrill = 0xE566; // "tr"
+inline constexpr std::uint32_t kOrnamentTurn = 0xE567;
+inline constexpr std::uint32_t kOrnamentTurnInverted = 0xE568;
+inline constexpr std::uint32_t kOrnamentShortTrill = 0xE56C; // the mordent without a line (GPIF UpperMordent)
+inline constexpr std::uint32_t kOrnamentMordent = 0xE56D;    // the mordent with a line (GPIF LowerMordent)
+inline constexpr GlyphBox kOrnamentTrillBox{0.0f, -0.04f, 2.084f, 1.56f, 2.084f};
+inline constexpr GlyphBox kOrnamentTurnBox{0.0f, 0.0f, 1.84f, 0.872f, 1.84f};
+inline constexpr GlyphBox kOrnamentTurnInvertedBox{-0.012f, 0.0f, 1.828f, 0.872f, 1.828f};
+inline constexpr GlyphBox kOrnamentShortTrillBox{0.0f, 0.0f, 2.9f, 0.98f, 2.92f};
+inline constexpr GlyphBox kOrnamentMordentBox{0.004f, -0.292f, 2.916f, 1.276f, 2.916f};
+/** One segment of the wavy line after a "tr"; repeated along the trill. */
+inline constexpr std::uint32_t kWiggleTrill = 0xEAA4;
+inline constexpr GlyphBox kWiggleTrillBox{-0.144f, 0.392f, 1.08f, 0.836f, 0.948f};
+/** Guitar Pro's wah: an open circle ("o") and a plus ("+"), here the brass mutes of SMuFL. */
+inline constexpr std::uint32_t kBrassMuteClosed = 0xE5E5; // "+"
+inline constexpr std::uint32_t kBrassMuteOpen = 0xE5E7;   // "o"
+inline constexpr GlyphBox kBrassMuteClosedBox{0.0f, 0.0f, 1.088f, 1.088f, 1.088f};
+inline constexpr GlyphBox kBrassMuteOpenBox{0.0f, 0.0f, 1.216f, 1.216f, 1.22f};
+/** The fades of a guitar part: "<", ">" and "<>". */
+inline constexpr std::uint32_t kGuitarFadeIn = 0xE843;
+inline constexpr std::uint32_t kGuitarFadeOut = 0xE844;
+inline constexpr std::uint32_t kGuitarVolumeSwell = 0xE845;
+inline constexpr GlyphBox kGuitarFadeInBox{0.0f, 0.0f, 1.448f, 1.46f, 1.448f};
+inline constexpr GlyphBox kGuitarFadeOutBox{0.0f, 0.0f, 1.448f, 1.46f, 1.448f};
+inline constexpr GlyphBox kGuitarVolumeSwellBox{0.0f, 0.0f, 2.896f, 1.46f, 2.896f};
+
 // ---- Engraving defaults (staff spaces) ----
 inline constexpr float kStaffLineThickness = 0.08f;
 inline constexpr float kThinBarlineThickness = 0.16f;

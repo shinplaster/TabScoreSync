@@ -57,4 +57,15 @@ void appendTremoloSlashes(std::vector<Primitive>& out, double unit, int count, d
 void appendParentheses(std::vector<Primitive>& out, double unit, double xLeft, double xRight, double yTop, double yBottom,
                        double bulge, double thickness);
 
+/** The upper bound of the teeth of a zigzag line, two segments each (the teeth get longer, not denser, beyond it). */
+inline constexpr int kMaxZigzagTeeth = 64;
+
+/**
+ * A zigzag line from (x0, y0) to (x1, y1) (a pick scrape): a stroked polyline that alternates `amplitude` above and below the
+ * straight line every `halfPeriod` along it, and starts and ends on the line. Appends 1 primitive. A line that is not longer
+ * than a tooth gets a single tooth.
+ */
+void appendZigzag(std::vector<Primitive>& out, double unit, double x0, double y0, double x1, double y1, double amplitude,
+                  double halfPeriod, double thickness);
+
 } // namespace tss::core

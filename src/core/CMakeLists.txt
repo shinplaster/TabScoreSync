@@ -64,6 +64,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/CursorMapping.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/DynamicMarks.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/DynamicMarks.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/EffectMarks.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/EffectMarks.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/EditorSize.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/EditorSize.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/FontMetrics.cpp

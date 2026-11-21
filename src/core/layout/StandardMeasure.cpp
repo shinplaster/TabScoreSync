@@ -421,6 +421,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
             sbeat.start = beat.start;
             sbeat.grace = beat.grace;
             sbeat.rest = beat.notes.empty();
+            sbeat.deadSlap = sbeat.rest && beat.effects.deadSlapped && beat.grace == GraceType::None;
             sbeat.head = noteheadKindOf(beat.noteValue);
             sbeat.dots = std::clamp(beat.dots, 0, kMaxStdDots);
             sbeat.stem = sb.stem;
@@ -824,6 +825,12 @@ StdBar measureStdBar(const StdMeasureInput& in)
             const StdBeat& beat = out.beats[i];
             if (beat.rest)
             {
+                if (beat.deadSlap)
+                {
+                    left = std::max(left, kDeadSlapHalfWidth);
+                    right = std::max(right, kDeadSlapHalfWidth);
+                    continue;
+                }
                 if (restHidden(out, beat))
                     continue;
                 const auto& box = smufl::kRestBoxes[static_cast<std::size_t>(beat.restKind)];

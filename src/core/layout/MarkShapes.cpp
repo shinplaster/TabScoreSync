@@ -106,4 +106,26 @@ void appendParentheses(std::vector<Primitive>& out, double unit, double xLeft, d
     }
 }
 
+void appendZigzag(std::vector<Primitive>& out, double unit, double x0, double y0, double x1, double y1, double amplitude,
+                  double halfPeriod, double thickness)
+{
+    if (!std::isfinite(unit) || !std::isfinite(x0) || !std::isfinite(y0) || !std::isfinite(x1) || !std::isfinite(y1) ||
+        !std::isfinite(amplitude) || !std::isfinite(halfPeriod) || !std::isfinite(thickness))
+        return;
+    const double length = std::hypot(x1 - x0, y1 - y0);
+    const double count = std::ceil(length / std::max(halfPeriod, 1.0e-6));
+    // (A tooth is two segments; the polyline starts and ends on the line, so the last point has no offset.)
+    const int segments = static_cast<int>(std::clamp(count, 1.0, static_cast<double>(2 * kMaxZigzagTeeth)));
+    Path path;
+    path.thickness = static_cast<float>(thickness * unit);
+    path.segments.push_back(segment(PathSegmentKind::MoveTo, unit, x0, y0));
+    for (int i = 1; i <= segments; ++i)
+    {
+        const double t = static_cast<double>(i) / static_cast<double>(segments);
+        const double side = i == segments ? 0.0 : (i % 2 == 1 ? -1.0 : 1.0);
+        path.segments.push_back(segment(PathSegmentKind::LineTo, unit, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + side * amplitude));
+    }
+    out.emplace_back(std::move(path));
+}
+
 } // namespace tss::core

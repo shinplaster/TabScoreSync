@@ -131,6 +131,9 @@ void strokeDashed(juce::Graphics& g, const core::Path& path, const juce::Rectang
     g.fillPath(dashed);
 }
 
+/** The slant of the sheared "italic" (about 11 degrees). */
+constexpr float kItalicSlant = 0.2f;
+
 enum class FaceKind
 {
     Bravura,
@@ -247,14 +250,17 @@ public:
     }
 
     void draw(juce::Graphics& g, FaceKind face, float size, const std::string& utf8, float x, float y,
-              core::TextAlign align)
+              core::TextAlign align, bool slanted = false)
     {
         auto& entry = lookup(face, size, utf8);
         if (align == core::TextAlign::Centre)
             x -= entry.width * 0.5f;
         else if (align == core::TextAlign::Right)
             x -= entry.width;
-        entry.shaped.draw(g, juce::AffineTransform::translation(x, y));
+        // There is no italic face: the regular one is sheared about the baseline (the top leans to the right).
+        const auto placed = slanted ? juce::AffineTransform::shear(-kItalicSlant, 0.0f).followedBy(juce::AffineTransform::translation(x, y))
+                                    : juce::AffineTransform::translation(x, y);
+        entry.shaped.draw(g, placed);
     }
 
 private:
@@ -477,7 +483,7 @@ void ScoreRenderer::drawPrimitives(juce::Graphics& g, const core::SystemLayout& 
             use(text->role == core::TextRole::BarNumber ? colours.barNumber : colours.ink);
             const bool bold = text->role == core::TextRole::TuningName || text->role == core::TextRole::SectionLetter;
             texts.draw(g, bold ? FaceKind::Bold : FaceKind::Regular, text->size, text->utf8, text->x, text->y,
-                       text->align);
+                       text->align, text->role == core::TextRole::TechniqueItalic);
         }
     }
 }

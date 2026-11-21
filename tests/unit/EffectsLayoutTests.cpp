@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Shin-plaster
 
-// Phase 4d-1: where the layout draws articulations, ghost notes, dynamics, tremolo picking, brush strokes, arpeggios,
-// pick strokes, tapping, slap, pop and fermatas, in the tab, the five-line staff and both.
+// Phase 4d-1 and 4d-2: where the layout draws articulations, ghost notes, dynamics, tremolo picking, brush strokes, arpeggios,
+// pick strokes, tapping, slap, pop and fermatas, and the whammy bar, trills, ornaments, wah, rasgueado, golpe, dead slaps, pick
+// scrapes, hairpins and fades, in the tab, the five-line staff and both.
 
 #include "TestSupport.h"
 
 #include "core/layout/DynamicMarks.h"
+#include "core/layout/EffectMarks.h"
 #include "core/layout/FontMetrics.h"
 #include "core/layout/LayoutEngine.h"
 #include "core/layout/MarkShapes.h"
@@ -1117,4 +1119,949 @@ TEST_CASE("Fermatas: an offset at or beyond the end of a 3/4 bar is dropped", "[
         CHECK(countGlyph(layout, smufl::kFermataLongAbove) == 0);
         CHECK(countGlyph(layout, smufl::kFermataShortAbove) == 1);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phase 4d-2
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+
+/** A beat without notes that is a dead slap. */
+void makeDeadSlap(Beat& beat)
+{
+    beat.notes.clear();
+    beat.isRest = true;
+    beat.effects.deadSlapped = true;
+}
+
+/** The lines that are neither horizontal nor vertical (the strokes of an X, the sides of a hairpin). */
+std::vector<Line> diagonalLines(const LayoutResult& layout)
+{
+    std::vector<Line> out;
+    for (const auto& system : layout.systems)
+        for (const auto& primitive : system.primitives)
+            if (const auto* line = std::get_if<Line>(&primitive))
+                if (line->x1 != line->x2 && line->y1 != line->y2)
+                    out.push_back(*line);
+    return out;
+}
+
+/** The stroked paths of straight segments that are not dashed: the line of a whammy bar and the zigzag of a pick scrape. */
+std::vector<Path> polylines(const LayoutResult& layout)
+{
+    std::vector<Path> out;
+    for (const auto& system : layout.systems)
+        for (const auto& primitive : system.primitives)
+            if (const auto* path = std::get_if<Path>(&primitive))
+            {
+                if (path->fill || path->dashOn > 0.0f || path->segments.size() < 2)
+                    continue;
+                const bool straight = std::all_of(path->segments.begin(), path->segments.end(),
+                                                  [](const PathSegment& s)
+                                                  { return s.kind == PathSegmentKind::MoveTo || s.kind == PathSegmentKind::LineTo; });
+                if (straight)
+                    out.push_back(*path);
+            }
+    return out;
+}
+
+std::size_t countDashedPaths(const LayoutResult& layout)
+{
+    std::size_t total = 0;
+    for (const auto& system : layout.systems)
+        for (const auto& primitive : system.primitives)
+            if (const auto* path = std::get_if<Path>(&primitive))
+                if (path->dashOn > 0.0f)
+                    ++total;
+    return total;
+}
+
+std::vector<Text> italicTexts(const LayoutResult& layout)
+{
+    std::vector<Text> out;
+    for (const auto& system : layout.systems)
+        for (const auto& primitive : system.primitives)
+            if (const auto* text = std::get_if<Text>(&primitive))
+                if (text->role == TextRole::TechniqueItalic)
+                    out.push_back(*text);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Dead slap: an X over the whole staff in place of a rest, on every staff that is shown", "[layout][effects][deadslap]")
+{
+    const auto slap = oneBar(fourQuarters([](int i, Beat& beat) { if (i == 1) makeDeadSlap(beat); }));
+    const auto plain = oneBar(fourQuarters([](int i, Beat& beat) { if (i == 1) { beat.notes.clear(); beat.isRest = true; } }));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(slap, mode);
+        const auto reference = mustLayout(plain, mode);
+        CAPTURE(static_cast<int>(mode));
+        // A plain rest is drawn (once: the tab staff of Both has no rests), the dead slap draws none.
+        CHECK(countGlyph(reference, smufl::kRestQuarter) == 1);
+        CHECK(countGlyph(layout, smufl::kRestQuarter) == 0);
+        const auto lines = diagonalLines(layout);
+        const auto& staves = layout.systems.front().staves;
+        REQUIRE(lines.size() == 2 * staves.size());
+        // Two strokes per staff from its top line to its bottom line, centred on the beat.
+        for (const auto& staff : staves)
+        {
+            std::size_t strokes = 0;
+            for (const auto& line : lines)
+                if (std::min(line.y1, line.y2) == Approx(staff.top).margin(0.01) &&
+                    std::max(line.y1, line.y2) == Approx(staff.bottom).margin(0.01))
+                {
+                    ++strokes;
+                    CHECK(0.5f * (line.x1 + line.x2) == Approx(layout.systems.front().bars.front().beats[1].x).margin(0.01));
+                    CHECK(std::abs(line.x2 - line.x1) == Approx(2.0 * kDeadSlapHalfWidth * kUnit).margin(0.01));
+                }
+            CHECK(strokes == 2);
+        }
+    }
+}
+
+TEST_CASE("Dead slap: it takes the room of its X, and has no dots", "[layout][effects][deadslap]")
+{
+    const auto make = [](bool slap)
+    {
+        return oneBar(fourQuarters(
+            [slap](int i, Beat& beat)
+            {
+                if (i != 1)
+                    return;
+                beat.notes.clear();
+                beat.isRest = true;
+                beat.dots = 1;
+                beat.effects.deadSlapped = slap;
+            }));
+    };
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(make(true), mode, LayoutMode::Horizontal);
+        CAPTURE(static_cast<int>(mode));
+        const auto& beats = layout.systems.front().bars.front().beats;
+        // The X reaches 1.1 u left and right of its beat: it clears the neighbouring beats.
+        CHECK(beats[1].x - beats[0].x >= static_cast<float>(kDeadSlapHalfWidth * kUnit));
+        CHECK(beats[2].x - beats[1].x >= static_cast<float>(kDeadSlapHalfWidth * kUnit));
+        CHECK(countGlyph(layout, smufl::kAugmentationDot) == 0);
+        if (mode != NotationMode::Both) // (the tab staff of Both has no rests, the five-line staff hides this dot only for a slap)
+            CHECK(countGlyph(mustLayout(make(false), mode, LayoutMode::Horizontal), smufl::kAugmentationDot) >= 1);
+    }
+}
+
+TEST_CASE("Hairpins: the beats of a voice with the same hairpin are one wedge to the beat after them", "[layout][effects][hairpin]")
+{
+    // Beats 1 and 2 crescendo, beat 3 decrescendo, beat 4 none.
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            if (i < 2)
+                beat.effects.hairpin = HairpinKind::Crescendo;
+            else if (i == 2)
+                beat.effects.hairpin = HairpinKind::Decrescendo;
+        }));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(score, mode);
+        CAPTURE(static_cast<int>(mode));
+        const auto& sys = layout.systems.front();
+        const auto lines = diagonalLines(layout);
+        REQUIRE(lines.size() == 4); // two wedges
+        const float inset = static_cast<float>(0.1 * kUnit);
+        const auto& beats = sys.bars.front().beats;
+        // The crescendo goes from the first beat to the third, the decrescendo from the third to the fourth.
+        std::size_t crescendo = 0;
+        std::size_t decrescendo = 0;
+        for (const auto& line : lines)
+        {
+            if (line.x1 == Approx(beats[0].x + inset).margin(0.01) && line.x2 == Approx(beats[2].x - inset).margin(0.01))
+                ++crescendo;
+            if (line.x1 == Approx(beats[2].x + inset).margin(0.01) && line.x2 == Approx(beats[3].x - inset).margin(0.01))
+                ++decrescendo;
+        }
+        CHECK(crescendo == 2);
+        CHECK(decrescendo == 2);
+        // Under the lowest staff, or between the staves in Both (under the five-line staff).
+        for (const auto& line : lines)
+        {
+            const float y = std::min(line.y1, line.y2);
+            if (mode == NotationMode::Both)
+            {
+                CHECK(y > sys.staves.front().bottom);
+                CHECK(y < sys.staves.back().top);
+            }
+            else
+                CHECK(y > sys.staves.back().bottom);
+        }
+    }
+}
+
+TEST_CASE("Hairpins: a gap ends a run, the last run reaches the end of the bar, the same hairpin of two voices is drawn once",
+          "[layout][effects][hairpin]")
+{
+    const auto adjust = [](int i, Beat& beat)
+    {
+        if (i == 0 || i == 3)
+            beat.effects.hairpin = HairpinKind::Decrescendo;
+    };
+    const auto gap = oneBar(fourQuarters(adjust));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(gap, mode);
+        CAPTURE(static_cast<int>(mode));
+        const auto lines = diagonalLines(layout);
+        REQUIRE(lines.size() == 4);
+        const auto& sys = layout.systems.front();
+        float lastEnd = 0.0f;
+        for (const auto& line : lines)
+            lastEnd = std::max({lastEnd, line.x1, line.x2});
+        // The wedge of the last beat ends before the right bar line.
+        CHECK(lastEnd > sys.bars.front().beats[3].x);
+        CHECK(lastEnd < sys.bars.front().endX);
+    }
+    // The same hairpin in two voices.
+    Voice second = fourQuarters(adjust, 2, 8);
+    const auto twoVoices = scoreOf({{fourQuarters(adjust), second}});
+    for (const auto mode : kModes)
+        CHECK(diagonalLines(mustLayout(twoVoices, mode)).size() == 4);
+}
+
+TEST_CASE("Trill: \"tr\" and a wavy line over the run of beats on every staff, the fret of the second note after the number",
+          "[layout][effects][trill]")
+{
+    // Beats 1 and 2 trill to a note two semitones higher (fret 8 on string 1 = MIDI 72: trill to 74 = fret 10).
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            beat.notes.front().midiPitch = 72;
+            if (i < 2)
+                beat.notes.front().effects.trillMidi = 74;
+        }));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(score, mode);
+        CAPTURE(static_cast<int>(mode));
+        const std::size_t staves = mode == NotationMode::Both ? 2 : 1;
+        const auto trills = glyphsOf(layout, smufl::kOrnamentTrill);
+        const auto waves = glyphsOf(layout, smufl::kWiggleTrill);
+        REQUIRE(trills.size() == staves);
+        REQUIRE(waves.size() == staves);
+        const auto& sys = layout.systems.front();
+        const auto& beats = sys.bars.front().beats;
+        for (const auto& wave : waves)
+        {
+            CHECK(wave.repeat > 1);
+            // From right of the "tr" at the first beat to a little before the third beat, the first beat without a trill.
+            const float end = wave.x + wave.step * static_cast<float>(wave.repeat);
+            CHECK(wave.x > beats[0].x);
+            CHECK(end > beats[2].x - static_cast<float>(1.5 * kUnit));
+            CHECK(end < beats[2].x + wave.step);
+        }
+        // The "tr" is centred on the first beat.
+        for (const auto& tr : trills)
+            CHECK(tr.x + smufl::kOrnamentTrillBox.centreX() * tr.size / 4.0f == Approx(beats[0].x).margin(0.5));
+        // "(10)" is written in the tab, not on the five-line staff.
+        CHECK(textsOf(layout, "(10)").size() == (mode == NotationMode::Standard ? 0u : 2u));
+        if (mode == NotationMode::Both)
+        {
+            // Above the five-line staff, and between the staves above the tab staff.
+            std::vector<float> ys{trills[0].y, trills[1].y};
+            std::sort(ys.begin(), ys.end());
+            CHECK(ys[0] < sys.staves.front().top);
+            CHECK(ys[1] > sys.staves.front().bottom);
+            CHECK(ys[1] < sys.staves.back().top);
+        }
+        else
+            CHECK(trills[0].y < sys.staves.front().top);
+    }
+}
+
+TEST_CASE("Trill: a trill that reaches the end of the bar stops before the bar line, the label needs a fret that exists",
+          "[layout][effects][trill]")
+{
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            beat.notes.front().midiPitch = 72;
+            if (i >= 2)
+                beat.notes.front().effects.trillMidi = i == 2 ? 74 : 60; // (the second is below fret 0: no label)
+        }));
+    const auto layout = mustLayout(score, NotationMode::Tab);
+    const auto waves = glyphsOf(layout, smufl::kWiggleTrill);
+    REQUIRE(waves.size() == 1);
+    CHECK(waves[0].x + waves[0].step * static_cast<float>(waves[0].repeat) < layout.systems.front().bars.front().endX);
+    CHECK(textsOf(layout, "(10)").size() == 1);
+    CHECK(textsOf(layout, "(-4)").empty());
+}
+
+TEST_CASE("Whammy bar: a line over the tab staff, \"w/bar\" over the five-line staff, one run for consecutive beats",
+          "[layout][effects][whammy]")
+{
+    // Beats 1 and 2 dive and return (a run), beat 3 has none, beat 4 dives again (a run of its own).
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            WhammyBar bar;
+            if (i == 0)
+            {
+                bar.destinationValue = -100.0;
+                beat.effects.whammy = bar;
+            }
+            else if (i == 1)
+            {
+                bar.originValue = -100.0;
+                bar.middleValue = -100.0;
+                beat.effects.whammy = bar;
+            }
+            else if (i == 3)
+            {
+                bar.middleValue = -100.0;
+                bar.destinationValue = -100.0;
+                beat.effects.whammy = bar;
+            }
+        }));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(score, mode);
+        CAPTURE(static_cast<int>(mode));
+        const auto& sys = layout.systems.front();
+        const bool tabShown = mode != NotationMode::Standard;
+        const bool stdShown = mode != NotationMode::Tab;
+        const auto lines = polylines(layout);
+        CHECK(lines.size() == (tabShown ? 2u : 0u));
+        CHECK(textsOf(layout, "w/bar").size() == (stdShown ? 2u : 0u));
+        CHECK(countDashedPaths(layout) == (stdShown ? 1u : 0u)); // (the run of one beat is too short for dashes after its label)
+        CHECK(textsOf(layout, "-1").size() == (tabShown ? 2u : 0u)); // a corner of -100 per run
+        if (!tabShown)
+            continue;
+        const float tabTop = sys.staves.back().top;
+        for (const auto& line : lines)
+            for (const auto& segment : line.segments)
+            {
+                CHECK(segment.y1 < tabTop);
+                if (mode == NotationMode::Both)
+                    CHECK(segment.y1 > sys.staves.front().bottom);
+            }
+        // The first run goes from the first beat to the third, down at the second beat.
+        const auto& beats = sys.bars.front().beats;
+        const auto& first = lines[0];
+        REQUIRE(first.segments.size() == 3);
+        CHECK(first.segments[0].x1 == Approx(beats[0].x).margin(0.01));
+        CHECK(first.segments[1].x1 == Approx(beats[1].x).margin(0.01));
+        CHECK(first.segments[1].y1 > first.segments[0].y1);                        // lower: down is -100
+        CHECK(first.segments[2].x1 < beats[2].x);                                  // (stops short of the next beat)
+        CHECK(first.segments[2].x1 > beats[1].x);
+        CHECK(first.segments[2].y1 == Approx(first.segments[0].y1).margin(0.01)); // ... and back up
+    }
+}
+
+TEST_CASE("Whammy bar: a corner in the middle of a beat", "[layout][effects][whammy]")
+{
+    // One beat: 0 -> -100 at 50% -> 0 at 100%: a V with its corner in the middle of the beat.
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            if (i != 1)
+                return;
+            WhammyBar bar;
+            bar.middleValue = -100.0;
+            bar.destinationValue = 0.0;
+            beat.effects.whammy = bar;
+        }));
+    const auto layout = mustLayout(score, NotationMode::Tab);
+    const auto lines = polylines(layout);
+    REQUIRE(lines.size() == 1);
+    const auto& beats = layout.systems.front().bars.front().beats;
+    REQUIRE(lines[0].segments.size() == 3);
+    CHECK(lines[0].segments[1].x1 == Approx(0.5f * (beats[1].x + beats[2].x)).margin(0.01));
+}
+
+TEST_CASE("Whammy bar: the row grows with the depth of the dive", "[layout][effects][whammy]")
+{
+    const auto make = [](double value)
+    {
+        return oneBar(fourQuarters(
+            [value](int i, Beat& beat)
+            {
+                if (i != 0)
+                    return;
+                WhammyBar bar;
+                bar.middleValue = value;
+                bar.destinationValue = value;
+                beat.effects.whammy = bar;
+            }));
+    };
+    const auto shallow = mustLayout(make(-100.0), NotationMode::Tab);
+    const auto deep = mustLayout(make(-200.0), NotationMode::Tab);
+    const auto none = mustLayout(oneBar(fourQuarters()), NotationMode::Tab);
+    CHECK(shallow.systems.front().bounds.h > none.systems.front().bounds.h);
+    CHECK(deep.systems.front().bounds.h > shallow.systems.front().bounds.h);
+    // Deeper than the limit is drawn at the limit but labelled as it is written.
+    const auto beyond = mustLayout(make(-400.0), NotationMode::Tab);
+    CHECK(beyond.systems.front().bounds.h == Approx(deep.systems.front().bounds.h).margin(0.01));
+    CHECK(textsOf(beyond, "-4").size() == 1);
+}
+
+TEST_CASE("Ornaments, wah, rasgueado and golpe: above the five-line staff when it is shown, else above the tab staff",
+          "[layout][effects][marks]")
+{
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            if (i == 0)
+                beat.notes.front().effects.ornament = Ornament::Turn;
+            if (i == 1)
+                beat.effects.wah = WahKind::Closed;
+            if (i == 2)
+            {
+                beat.effects.rasgueado = true;
+                beat.effects.golpe = GolpeKind::Finger;
+            }
+            if (i == 3)
+                beat.effects.wah = WahKind::Open;
+        }));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(score, mode);
+        CAPTURE(static_cast<int>(mode));
+        const auto& sys = layout.systems.front();
+        const auto turn = glyphsOf(layout, smufl::kOrnamentTurn);
+        const auto closed = glyphsOf(layout, smufl::kBrassMuteClosed);
+        const auto open = glyphsOf(layout, smufl::kBrassMuteOpen);
+        const auto rasg = italicTexts(layout);
+        const auto stars = textsOf(layout, "*");
+        REQUIRE(turn.size() == 1); // (once: on the five-line staff in Both)
+        REQUIRE(closed.size() == 1);
+        REQUIRE(open.size() == 1);
+        REQUIRE(rasg.size() == 1);
+        CHECK(rasg[0].utf8 == "rasg.");
+        REQUIRE(stars.size() == 1);
+        // Above the topmost staff, in Both above the five-line staff (not between the staves).
+        for (const float y : {turn[0].y, closed[0].y, open[0].y, rasg[0].y, stars[0].y})
+            CHECK(y < sys.staves.front().top);
+        // At the beats.
+        const auto& beats = sys.bars.front().beats;
+        CHECK(turn[0].x + smufl::kOrnamentTurnBox.centreX() * turn[0].size / 4.0f == Approx(beats[0].x).margin(0.5));
+        CHECK(closed[0].x + smufl::kBrassMuteClosedBox.centreX() * closed[0].size / 4.0f == Approx(beats[1].x).margin(0.5));
+        CHECK(rasg[0].x < beats[2].x); // (side by side around the beat: "rasg." and the star)
+        CHECK(stars[0].x > beats[2].x);
+        CHECK(open[0].x + smufl::kBrassMuteOpenBox.centreX() * open[0].size / 4.0f == Approx(beats[3].x).margin(0.5));
+    }
+}
+
+TEST_CASE("Ornaments: the four glyphs", "[layout][effects][marks]")
+{
+    const Ornament kinds[] = {Ornament::Turn, Ornament::InvertedTurn, Ornament::UpperMordent, Ornament::LowerMordent};
+    const std::uint32_t glyphs[] = {smufl::kOrnamentTurn, smufl::kOrnamentTurnInverted, smufl::kOrnamentShortTrill,
+                                    smufl::kOrnamentMordent};
+    const auto score = oneBar(fourQuarters([&](int i, Beat& beat) { beat.notes.front().effects.ornament = kinds[i]; }));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(score, mode);
+        CAPTURE(static_cast<int>(mode));
+        for (int i = 0; i < 4; ++i)
+            CHECK(countGlyph(layout, glyphs[i]) == 1);
+    }
+}
+
+TEST_CASE("Golpe: a finger above the staff, a thumb under it", "[layout][effects][golpe]")
+{
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            if (i == 0)
+                beat.effects.golpe = GolpeKind::Finger;
+            if (i == 1)
+                beat.effects.golpe = GolpeKind::Thumb;
+        }));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(score, mode);
+        CAPTURE(static_cast<int>(mode));
+        const auto& sys = layout.systems.front();
+        const auto stars = textsOf(layout, "*");
+        REQUIRE(stars.size() == 2);
+        const auto& beats = sys.bars.front().beats;
+        const auto& finger = stars[0].x < stars[1].x ? stars[0] : stars[1];
+        const auto& thumb = stars[0].x < stars[1].x ? stars[1] : stars[0];
+        CHECK(finger.x == Approx(beats[0].x).margin(0.5));
+        CHECK(thumb.x == Approx(beats[1].x).margin(0.5));
+        CHECK(finger.y < sys.staves.front().top);
+        if (mode == NotationMode::Both)
+        {
+            // The thumb is in the row under the five-line staff, between the staves.
+            CHECK(thumb.y > sys.staves.front().bottom);
+            CHECK(thumb.y < sys.staves.back().top);
+        }
+        else
+            CHECK(thumb.y > sys.staves.back().bottom);
+    }
+}
+
+TEST_CASE("Fades: written on the tab staff when there is one, else above the five-line staff", "[layout][effects][marks]")
+{
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            if (i == 0)
+                beat.effects.fade = FadeKind::FadeIn;
+            if (i == 1)
+                beat.effects.fade = FadeKind::FadeOut;
+            if (i == 2)
+                beat.effects.fade = FadeKind::VolumeSwell;
+        }));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(score, mode);
+        CAPTURE(static_cast<int>(mode));
+        const auto& sys = layout.systems.front();
+        const auto in = glyphsOf(layout, smufl::kGuitarFadeIn);
+        const auto out = glyphsOf(layout, smufl::kGuitarFadeOut);
+        const auto swell = glyphsOf(layout, smufl::kGuitarVolumeSwell);
+        REQUIRE(in.size() == 1);
+        REQUIRE(out.size() == 1);
+        REQUIRE(swell.size() == 1);
+        for (const float y : {in[0].y, out[0].y, swell[0].y})
+        {
+            if (mode == NotationMode::Both)
+            {
+                CHECK(y > sys.staves.front().bottom); // between the staves, above the tab staff
+                CHECK(y < sys.staves.back().top);
+            }
+            else
+                CHECK(y < sys.staves.front().top);
+        }
+        CHECK(in[0].x < out[0].x);
+        CHECK(out[0].x < swell[0].x);
+    }
+}
+
+TEST_CASE("Pick scrape: a zigzag to the next beat on every staff, \"P.S.\" over the run on the tab staff", "[layout][effects][scrape]")
+{
+    // Beat 1: downwards, beat 2: upwards (one run), beat 3: none, beat 4: downwards (the last beat of the bar).
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            if (i == 0 || i == 3)
+                beat.notes.front().effects.slides = SlideFlag::kPickScrapeDown;
+            if (i == 1)
+                beat.notes.front().effects.slides = SlideFlag::kPickScrapeUp;
+        }));
+    for (const auto mode : kModes)
+    {
+        const auto layout = mustLayout(score, mode);
+        CAPTURE(static_cast<int>(mode));
+        const auto& sys = layout.systems.front();
+        const std::size_t staves = mode == NotationMode::Both ? 2 : 1;
+        const auto zigzags = polylines(layout);
+        REQUIRE(zigzags.size() == 3 * staves);
+        const auto& beats = sys.bars.front().beats;
+        for (const auto& zigzag : zigzags)
+        {
+            CHECK(zigzag.segments.size() >= 3);
+            const auto& begin = zigzag.segments.front();
+            const auto& end = zigzag.segments.back();
+            // Between a beat and the next (the last one: the bar line).
+            bool placed = false;
+            for (std::size_t b = 0; b < 4; ++b)
+            {
+                const float next = b + 1 < 4 ? beats[b + 1].x : sys.bars.front().endX;
+                if (begin.x1 > beats[b].x && end.x1 < next && end.x1 > begin.x1)
+                    placed = true;
+            }
+            CHECK(placed);
+        }
+        // The slope: downwards (a larger y at the end) for the first, upwards for the second.
+        std::vector<Path> sorted = zigzags;
+        std::sort(sorted.begin(), sorted.end(), [](const Path& a, const Path& b) { return a.segments.front().x1 < b.segments.front().x1; });
+        CHECK(sorted[0].segments.back().y1 > sorted[0].segments.front().y1);
+        CHECK(sorted[staves].segments.back().y1 < sorted[staves].segments.front().y1);
+        // "P.S." once for the run of the first two beats and once for the last beat: on the tab staff (above it, between the
+        // staves in Both), else above the five-line staff.
+        const auto labels = textsOf(layout, "P.S.");
+        REQUIRE(labels.size() == 2);
+        for (const auto& label : labels)
+        {
+            if (mode == NotationMode::Both)
+            {
+                CHECK(label.y > sys.staves.front().bottom);
+                CHECK(label.y < sys.staves.back().top);
+            }
+            else
+                CHECK(label.y < sys.staves.front().top);
+        }
+        CHECK(countDashedPaths(layout) == 1); // (the last beat alone is too short for dashes after its label)
+    }
+}
+
+TEST_CASE("The rows of 4d-2 are only there for the bars that use them", "[layout][effects][marks]")
+{
+    const auto plain = mustLayout(oneBar(fourQuarters()), NotationMode::Both);
+    const auto withMarks =
+        mustLayout(oneBar(fourQuarters([](int i, Beat& beat) { if (i == 0) beat.effects.wah = WahKind::Open; })), NotationMode::Both);
+    CHECK(withMarks.systems.front().bounds.h > plain.systems.front().bounds.h);
+    const auto bare = mustLayout(oneBar(fourQuarters()), NotationMode::Both);
+    CHECK(bare.systems.front().bounds.h == Approx(plain.systems.front().bounds.h).margin(0.001));
+}
+
+TEST_CASE("EffectMarks: runs of equal non-zero kinds", "[layout][effects][runs]")
+{
+    const std::vector<std::uint8_t> kinds{0, 1, 1, 0, 2, 2, 1, 0, 0, 3};
+    const auto runs = findKindRuns(kinds);
+    REQUIRE(runs.size() == 4);
+    CHECK(runs[0] == OnsetRun{1, 2, 1});
+    CHECK(runs[1] == OnsetRun{4, 5, 2});
+    CHECK(runs[2] == OnsetRun{6, 6, 1});
+    CHECK(runs[3] == OnsetRun{9, 9, 3});
+    CHECK(findKindRuns({}).empty());
+    const std::vector<std::uint8_t> none(5, 0);
+    CHECK(findKindRuns(none).empty());
+}
+
+TEST_CASE("EffectMarks: the line of the whammy bar as Guitar Pro 8 draws it", "[layout][effects][whammy]")
+{
+    const auto bar = [](double origin, double middle, double destination, double o = 0.0, double m1 = 50.0, double m2 = 50.0,
+                        double d = 100.0)
+    {
+        WhammyBar b;
+        b.originValue = origin;
+        b.middleValue = middle;
+        b.destinationValue = destination;
+        b.originOffset = o;
+        b.middleOffset1 = m1;
+        b.middleOffset2 = m2;
+        b.destinationOffset = d;
+        return b;
+    };
+    const auto points = [](const WhammyCurve& curve)
+    {
+        std::vector<std::pair<double, double>> out;
+        for (const auto& p : curve.points)
+            out.emplace_back(p.pos, p.value);
+        return out;
+    };
+    using Points = std::vector<std::pair<double, double>>;
+
+    CHECK(buildWhammyCurve({}).points.empty());
+    {
+        // Bar 12 of effects.gp: down, up, down and hold. The middle of the first beat is on the straight line; the held part of
+        // the third beat is not drawn.
+        const std::vector<WhammyBar> beats{bar(0, -50, -100), bar(-100, -100, 0), bar(0, -100, -100)};
+        const auto curve = buildWhammyCurve(beats);
+        CHECK(points(curve) == Points{{0, 0}, {1, -100}, {2, 0}, {3, -100}});
+        CHECK(curve.minDrawn == Approx(-100.0));
+        CHECK(curve.maxDrawn == Approx(0.0));
+    }
+    {
+        // Bar 13: down, up, a V inside the third beat, and a V whose corner lies between its two middle offsets.
+        const std::vector<WhammyBar> beats{bar(0, -100, -100), bar(-100, -100, 0), bar(-100, -100, 0),
+                                           bar(0, -100, 0, 0.0, 25.0, 42.0, 68.0)};
+        const auto curve = buildWhammyCurve(beats);
+        REQUIRE(curve.points.size() == 7);
+        CHECK(curve.points[0].pos == Approx(0.0));
+        CHECK(curve.points[1].pos == Approx(1.0));
+        CHECK(curve.points[2].pos == Approx(2.0));
+        CHECK(curve.points[3].pos == Approx(2.5));
+        CHECK(curve.points[3].value == Approx(-100.0));
+        CHECK(curve.points[4].pos == Approx(3.0));
+        CHECK(curve.points[5].pos == Approx((25.0 / 68.0 + 42.0 / 68.0) / 2.0 + 3.0));
+        CHECK(curve.points[6].pos == Approx(4.0));
+    }
+    {
+        // A held bar over two beats keeps its flat part (a destination at each end).
+        const std::vector<WhammyBar> beats{bar(0, -100, -100), bar(-100, -100, -100)};
+        const auto curve = buildWhammyCurve(beats);
+        CHECK(points(curve) == Points{{0, 0}, {1, -100}, {2, -100}});
+    }
+    {
+        // Nothing moves: a flat line over the run.
+        const std::vector<WhammyBar> beats{bar(-50, -50, -50)};
+        const auto curve = buildWhammyCurve(beats);
+        CHECK(points(curve) == Points{{0, -50}, {1, -50}});
+    }
+    {
+        // What is drawn is limited, what is labelled is not.
+        const std::vector<WhammyBar> beats{bar(0, 300, -900)};
+        const auto curve = buildWhammyCurve(beats);
+        REQUIRE(curve.points.size() == 3);
+        CHECK(curve.points[1].value == Approx(300.0));
+        CHECK(curve.points[1].drawn == Approx(kWhammyDrawMax));
+        CHECK(curve.points[2].drawn == Approx(kWhammyDrawMin));
+        CHECK(curve.minDrawn == Approx(kWhammyDrawMin));
+        CHECK(curve.maxDrawn == Approx(kWhammyDrawMax));
+    }
+    {
+        // Odd numbers never break it (not finite, reversed middle offsets, no destination offset).
+        const std::vector<WhammyBar> beats{bar(std::nan(""), 10.0, 20.0, 0.0, 80.0, 20.0, 0.0)};
+        const auto curve = buildWhammyCurve(beats);
+        CHECK(curve.points.size() >= 2);
+        for (std::size_t i = 1; i < curve.points.size(); ++i)
+            CHECK(curve.points[i].pos >= curve.points[i - 1].pos);
+    }
+}
+
+TEST_CASE("EffectMarks: the amount of the whammy bar in whole tones", "[layout][effects][whammy]")
+{
+    CHECK(whammyLabel(-100.0) == "-1");
+    CHECK(whammyLabel(-50.0) == "-1/2");
+    CHECK(whammyLabel(-150.0) == "-1 1/2");
+    CHECK(whammyLabel(-25.0) == "-1/4");
+    CHECK(whammyLabel(75.0) == "3/4");
+    CHECK(whammyLabel(200.0) == "2");
+    CHECK(whammyLabel(0.0).empty());
+    CHECK(whammyLabel(8.0).empty());
+    CHECK(whammyLabel(std::nan("")).empty());
+    CHECK(whammyLabel(-1.0e12) == "-100"); // (bounded)
+}
+
+TEST_CASE("MarkShapes: a zigzag starts and ends on its line and is bounded", "[layout][effects][shapes]")
+{
+    std::vector<Primitive> out;
+    appendZigzag(out, 10.0, 1.0, 2.0, 5.0, 4.0, 0.2, 0.4, 0.1);
+    REQUIRE(out.size() == 1);
+    const auto& path = std::get<Path>(out[0]);
+    REQUIRE(path.segments.size() >= 3);
+    CHECK(path.segments.front().kind == PathSegmentKind::MoveTo);
+    CHECK(path.segments.front().x1 == Approx(10.0f));
+    CHECK(path.segments.front().y1 == Approx(20.0f));
+    CHECK(path.segments.back().x1 == Approx(50.0f));
+    CHECK(path.segments.back().y1 == Approx(40.0f));
+    // The points between alternate about the line.
+    CHECK(path.segments[1].y1 < path.segments[2].y1 - 1.0f);
+    // A very long line has a bounded number of segments; a very short one has one.
+    out.clear();
+    appendZigzag(out, 10.0, 0.0, 0.0, 1.0e6, 0.0, 0.2, 0.4, 0.1);
+    CHECK(std::get<Path>(out[0]).segments.size() <= static_cast<std::size_t>(2 * kMaxZigzagTeeth + 1));
+    out.clear();
+    appendZigzag(out, 10.0, 0.0, 0.0, 0.1, 0.0, 0.2, 0.4, 0.1);
+    CHECK(std::get<Path>(out[0]).segments.size() == 2);
+}
+
+TEST_CASE("Marks of 4d-2: a bar that carries all of them on every onset stays within the primitive limits",
+          "[layout][effects][limits]")
+{
+    Voice voice;
+    for (int i = 0; i < 1200; ++i)
+    {
+        Beat beat;
+        beat.start = Rational(i, 1200);
+        beat.noteValue = Rational(1, 1024);
+        beat.duration = Rational(1, 1200);
+        beat.notes = {makeNote(1, 5), makeNote(2, 5), makeNote(3, 7), makeNote(6, 0)};
+        for (auto& note : beat.notes)
+        {
+            note.midiPitch = 60;
+            note.effects.trillMidi = 62;
+            note.effects.ornament = Ornament::Turn;
+            note.effects.slides = i % 2 == 0 ? SlideFlag::kPickScrapeDown : SlideFlag::kPickScrapeUp;
+        }
+        WhammyBar whammy;
+        whammy.middleValue = -100.0;
+        whammy.middleOffset1 = 20.0;
+        whammy.middleOffset2 = 60.0;
+        whammy.destinationValue = i % 2 == 0 ? 0.0 : -50.0;
+        beat.effects.whammy = whammy;
+        beat.effects.wah = WahKind::Open;
+        beat.effects.rasgueado = true;
+        beat.effects.golpe = i % 2 == 0 ? GolpeKind::Finger : GolpeKind::Thumb;
+        beat.effects.fade = FadeKind::VolumeSwell;
+        beat.effects.hairpin = i % 3 == 0 ? HairpinKind::Crescendo : (i % 3 == 1 ? HairpinKind::Decrescendo : HairpinKind::None);
+        if (i % 7 == 3) // (some dead slaps among them)
+            makeDeadSlap(beat);
+        voice.beats.push_back(std::move(beat));
+    }
+    const auto score = oneBar(voice);
+    for (const auto mode : kModes)
+        for (const auto layoutMode : {LayoutMode::Page, LayoutMode::Horizontal})
+        {
+            auto result = layoutScore(score, settingsFor(mode, layoutMode), kMetrics);
+            REQUIRE(result.has_value());
+            CAPTURE(static_cast<int>(mode));
+            CHECK(result->status == LayoutStatus::Ok);
+            std::size_t total = 0;
+            for (const auto& sys : result->systems)
+            {
+                CHECK(sys.primitives.size() <= sys.primitiveEstimate);
+                CHECK(sys.primitives.size() <= kMaxLayoutSystemPrimitives);
+                total += sys.primitives.size();
+            }
+            CHECK(total <= kMaxLayoutPrimitives);
+        }
+}
+
+TEST_CASE("effects.gp: the whammy bar, trills and the other effects of bars 12 to 19 in every notation", "[layout][effects][fixture]")
+{
+    auto loaded = loadFixture("effects");
+    REQUIRE(loaded.ok());
+    // The same score without the whammy bars and the pick scrapes.
+    ScoreModel stripped = *loaded.score;
+    for (auto& bar : stripped.tracks[0].staves[0].bars)
+        for (auto& voice : bar.voices)
+            for (auto& beat : voice.beats)
+            {
+                beat.effects.whammy.reset();
+                for (auto& note : beat.notes)
+                    note.effects.slides &= ~SlideFlag::kPickScrape;
+            }
+    for (const auto mode : kModes)
+        for (const auto layoutMode : {LayoutMode::Page, LayoutMode::Horizontal})
+        {
+            auto result = layoutScore(*loaded.score, settingsFor(mode, layoutMode, 1500.0), kMetrics);
+            REQUIRE(result.has_value());
+            CAPTURE(static_cast<int>(mode));
+            CAPTURE(static_cast<int>(layoutMode));
+            CHECK(result->status == LayoutStatus::Ok);
+            CHECK_FALSE(result->decorationsDropped);
+            const bool tabShown = mode != NotationMode::Standard;
+            const bool stdShown = mode != NotationMode::Tab;
+            const std::size_t staves = mode == NotationMode::Both ? 2 : 1;
+            // Bar 14: three beats of trill: one "tr" and wave per staff; the fret of the second note on the tab staff.
+            CHECK(countGlyph(*result, smufl::kOrnamentTrill) == staves);
+            CHECK(countGlyph(*result, smufl::kWiggleTrill) == staves);
+            CHECK(textsOf(*result, "(7)").size() == (tabShown ? 4u : 0u)); // (two trills, and the tied "(7)" of bars 31 and 32)
+            CHECK(textsOf(*result, "(6)").size() == (tabShown ? 1u : 0u));
+            // Bar 15: four ornaments (once each: on the five-line staff when it is shown).
+            CHECK(countGlyph(*result, smufl::kOrnamentTurn) == 1);
+            CHECK(countGlyph(*result, smufl::kOrnamentTurnInverted) == 1);
+            CHECK(countGlyph(*result, smufl::kOrnamentShortTrill) == 1);
+            CHECK(countGlyph(*result, smufl::kOrnamentMordent) == 1);
+            // Bar 16: wah, rasgueado, golpe; bar 17: the other golpe.
+            CHECK(countGlyph(*result, smufl::kBrassMuteOpen) == 1);
+            CHECK(countGlyph(*result, smufl::kBrassMuteClosed) == 1);
+            CHECK(italicTexts(*result).size() == 1);
+            CHECK(textsOf(*result, "*").size() == 2);
+            // Bar 18: two hairpins (four lines), bar 17: the X of the dead slap on each staff (two lines).
+            CHECK(diagonalLines(*result).size() >= 4 + 2 * staves);
+            // Bar 19: three fades.
+            CHECK(countGlyph(*result, smufl::kGuitarFadeIn) == 1);
+            CHECK(countGlyph(*result, smufl::kGuitarFadeOut) == 1);
+            CHECK(countGlyph(*result, smufl::kGuitarVolumeSwell) == 1);
+            // Bars 12 and 13: the line of the whammy bar on the tab staff, "w/bar" on the five-line staff; bar 17: "P.S.".
+            CHECK(textsOf(*result, "w/bar").size() == (stdShown ? 2u : 0u));
+            CHECK(textsOf(*result, "P.S.").size() == 1);
+            // The whammy lines (two) and the pick scrapes of bar 17 (two on each staff): what the same score has without them.
+            auto result2 = layoutScore(stripped, settingsFor(mode, layoutMode, 1500.0), kMetrics);
+            REQUIRE(result2.has_value());
+            CHECK(polylines(*result).size() == polylines(*result2).size() + (tabShown ? 2u : 0u) + 2 * staves);
+            CHECK(textsOf(*result2, "P.S.").empty());
+            CHECK(textsOf(*result2, "w/bar").empty());
+        }
+}
+
+TEST_CASE("Whammy bar: the labels stay inside the row, also for a shallow dive", "[layout][effects][whammy]")
+{
+    for (const double value : {-25.0, -50.0, -100.0, 50.0})
+    {
+        const auto score = oneBar(fourQuarters(
+            [value](int i, Beat& beat)
+            {
+                if (i != 0)
+                    return;
+                WhammyBar bar;
+                bar.middleValue = value;
+                bar.destinationValue = value;
+                beat.effects.whammy = bar;
+            }));
+        const auto layout = mustLayout(score, NotationMode::Tab);
+        CAPTURE(value);
+        const auto& sys = layout.systems.front();
+        std::size_t labels = 0;
+        for (const char* text : {"-1/4", "-1/2", "-1", "1/2"})
+            for (const auto& label : textsOf(layout, text))
+            {
+                ++labels;
+                // (the whammy row is the topmost row of the system: its top is the top of the system)
+                CHECK(label.y - kMetrics.digitHeight * label.size >= sys.bounds.y - 0.01f);
+            }
+        CHECK(labels == 1);
+        for (const auto& line : polylines(layout))
+            for (const auto& segment : line.segments)
+                CHECK(segment.y1 >= sys.bounds.y - 0.01f);
+    }
+}
+
+TEST_CASE("Trill: the wavy line never passes the end it is given", "[layout][effects][trill]")
+{
+    const auto score = oneBar(fourQuarters(
+        [](int i, Beat& beat)
+        {
+            if (i >= 2) // up to the bar line
+                beat.notes.front().effects.trillMidi = 74;
+            if (i >= 2)
+                beat.notes.front().midiPitch = 72;
+        }));
+    const auto layout = mustLayout(score, NotationMode::Tab);
+    const auto waves = glyphsOf(layout, smufl::kWiggleTrill);
+    REQUIRE(waves.size() == 1);
+    const float right = waves[0].x + waves[0].step * static_cast<float>(waves[0].repeat - 1) +
+                        smufl::kWiggleTrillBox.neX * waves[0].size / 4.0f;
+    CHECK(right <= layout.systems.front().bars.front().endX - static_cast<float>(0.4 * kUnit) + 0.01f);
+}
+
+TEST_CASE("Pick scrape: on the five-line staff it starts at the head of a displaced voice", "[layout][effects][scrape]")
+{
+    // Two voices at the same onsets with neighbouring pitches: the second voice is moved sideways.
+    Voice upper = fourQuarters(); // C5, stem down
+    Voice lower;
+    for (int i = 0; i < 4; ++i)
+    {
+        Beat beat = quarter(i, {makeNote(1, 10)}); // D5
+        if (i == 0)
+            beat.notes.front().effects.slides = SlideFlag::kPickScrapeDown;
+        lower.beats.push_back(std::move(beat));
+    }
+    const auto layout = mustLayout(scoreOf({{upper, lower}}), NotationMode::Standard);
+    const auto heads = glyphsOf(layout, smufl::kNoteheadBlack);
+    const auto zigzags = polylines(layout);
+    REQUIRE(zigzags.size() == 1);
+    // The heads of the first onset are at different x (a displaced voice).
+    std::vector<Glyph> first;
+    const float beat0 = layout.systems.front().bars.front().beats[0].x;
+    for (const auto& head : heads)
+        if (std::abs(head.x - beat0) < 1.5f * static_cast<float>(kUnit))
+            first.push_back(head);
+    REQUIRE(first.size() == 2);
+    CHECK(std::abs(first[0].x - first[1].x) > 0.5f);
+    // The line starts a small gap right of the right edge of one of them (the head of the voice that has the scrape).
+    const float start = zigzags[0].segments.front().x1 - 0.12f * static_cast<float>(kUnit);
+    bool atAHead = false;
+    for (const auto& head : first)
+        if (std::abs(head.x + 1.18f * head.size / 4.0f - start) < 0.1f)
+            atAHead = true;
+    CHECK(atAHead);
+    // ... and not at a position that a double shift would give.
+    float rightmost = 0.0f;
+    for (const auto& head : first)
+        rightmost = std::max(rightmost, head.x + 1.18f * head.size / 4.0f);
+    CHECK(start <= rightmost + 0.1f);
+}
+
+TEST_CASE("EffectMarks: hostile offsets never make the line go backwards", "[layout][effects][whammy]")
+{
+    WhammyBar b;
+    b.originValue = -50.0;
+    b.originOffset = 80.0;
+    b.middleValue = 10.0;
+    b.middleOffset1 = 10.0;
+    b.middleOffset2 = 5.0;
+    b.destinationValue = 20.0;
+    b.destinationOffset = 100.0;
+    const std::vector<WhammyBar> beats{b, b};
+    const auto curve = buildWhammyCurve(beats);
+    REQUIRE(curve.points.size() >= 2);
+    for (std::size_t i = 1; i < curve.points.size(); ++i)
+        CHECK(curve.points[i].pos >= curve.points[i - 1].pos);
+}
+
+TEST_CASE("MarkShapes: a zigzag with a number that is not finite draws nothing", "[layout][effects][shapes]")
+{
+    std::vector<Primitive> out;
+    appendZigzag(out, 10.0, 0.0, 0.0, std::nan(""), 0.0, 0.2, 0.4, 0.1);
+    appendZigzag(out, 10.0, 0.0, 0.0, 5.0, 0.0, 0.2, std::nan(""), 0.1);
+    appendZigzag(out, 10.0, 0.0, 0.0, 5.0, 0.0, 0.2, 0.4, INFINITY);
+    appendZigzag(out, 10.0, 0.0, -INFINITY, 5.0, 0.0, 0.2, 0.4, 0.1);
+    CHECK(out.empty());
 }

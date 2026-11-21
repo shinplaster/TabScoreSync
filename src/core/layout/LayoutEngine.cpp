@@ -7,6 +7,7 @@
 #include "core/layout/BeamGrouping.h"
 #include "core/layout/CircleGroups.h"
 #include "core/layout/DynamicMarks.h"
+#include "core/layout/EffectMarks.h"
 #include "core/layout/MarkShapes.h"
 #include "core/layout/NotationText.h"
 #include "core/layout/PrimitiveBounds.h"
@@ -120,6 +121,32 @@ constexpr double kDynamicEm = 4.0 * kStdSpace;       // em size of the dynamics 
 constexpr double kRowDynamics = 2.3;                 // the dynamics row below a staff: air, the letters and their descenders
 constexpr double kDynamicAir = 0.3;
 constexpr double kFermataEm = 4.0 * kStdSpace;
+
+// ---- Marks of Phase 4d-2 ----
+constexpr double kOrnamentEm = 4.0 * kStdSpace;   // "tr", its wiggle and the ornaments: the size of the five-line staff
+constexpr double kTrillGap = 0.15;                // between the "tr" and the wiggle after it
+constexpr double kTrillEndGap = 0.4;              // the wiggle stops this far before the onset after the run
+constexpr double kRunLabelPad = 0.45;             // "w/bar" and "P.S." start this far left of their first onset (as "P.M.")
+constexpr double kRunEndPad = 0.6;                // ... and their dashes end this far right of their last onset
+constexpr double kRunTick = 0.45;                 // the tick at the end of the dashes
+constexpr double kWhammyScale = 0.017;            // u per hundredth of a whole tone
+constexpr double kWhammyBottomGap = 0.3;          // the lowest point of the line is this far above the bottom of its row
+constexpr double kWhammyTopAir = 0.35;            // above the highest point or label
+constexpr double kWhammyEndGap = 0.33;            // the line stops this far before the onset after the run (or the bar line)
+constexpr double kWhammyLabelRise = 0.6;          // baseline of the label above its point
+constexpr double kWhammyLabelFontSize = 0.95;
+constexpr double kHairpinHeight = 1.4;            // opening of a hairpin
+constexpr double kHairpinInset = 0.1;
+constexpr double kHairpinTop = 0.45;              // from the top of the dynamics row to the top of a hairpin
+constexpr double kScrapeAmplitude = 0.16;         // pick scrape: the zigzag
+constexpr double kScrapeHalfPeriod = 0.3;
+constexpr double kScrapeSlope = 0.5;              // how far its end is below (above) its start
+constexpr double kScrapeGap = 0.12;               // between the number or head and the start of the line
+constexpr double kScrapeEndGap = 0.15;
+constexpr double kTrillFontSize = 0.85;           // the "(7)" after a fret number that trills
+constexpr double kTrillLabelGap = 0.1;
+constexpr double kStarFontSize = 1.5;             // the "*" of a golpe
+constexpr double kStarRaise = 0.7;                // from the baseline to the middle of the asterisk
 
 // ---- Rhythm band below the staff ----
 constexpr double kBelowBase = 1.0;     // a system without stems
@@ -240,7 +267,7 @@ struct NoteMark
     int string = 1; // 1 = top line
     int fret = 0;
     std::uint8_t style = 0;     // FretStyle bits
-    std::uint8_t slides = 0;    // SlideFlag in/out bits only
+    std::uint8_t slides = 0;    // SlideFlag in/out bits and the pick scrape bits only
     std::uint8_t bendKind = 0;  // BendKind
     std::uint8_t bendQt = 0;    // quarter tones of the largest bend point
     float textWidth = 0.0f;     // width of the fret text (u)
@@ -249,6 +276,8 @@ struct NoteMark
     std::uint16_t voice = 0;    // the voice of the beat the note belongs to
     int shape = -1;             // index into Onset::circles, -1 = not circled
     int enclosedBy = -1;        // the shape that encloses the number: its own, or the ellipse around it (tie destination in a chord)
+    int trillFret = -1;         // the fret of the note that this one trills with (shown as "(7)"); -1 = no trill
+    float trillWidth = 0.0f;    // width of that text (u)
 };
 
 struct GraceMark
@@ -371,11 +400,46 @@ struct OnsetSymbols
     bool pop = false;
     bool tap = false;
     bool leftTap = false;
+    // Phase 4d-2. The lowest voice wins where only one of a kind can be drawn.
+    bool trill = false;      // a note of the onset trills
+    std::uint8_t ornament = 0;   // Ornament
+    std::uint8_t wah = 0;        // WahKind
+    bool rasgueado = false;
+    std::uint8_t golpe = 0;      // GolpeKind
+    std::uint8_t fade = 0;       // FadeKind
+    bool deadSlap = false;       // a beat without notes that is an X
+    std::uint8_t scrape = 0;     // 1 = pick scrape downwards, 2 = upwards (the first note that has one)
+    std::uint16_t scrapeVoice = 0;
+    std::uint16_t scrapeNote = 0; // index of that note in its beat
+    std::optional<WhammyBar> whammy;
 
     bool anyStroke() const noexcept
     {
         return brush != 0 || arpeggio != 0;
     }
+    /** Marks of the group written on the five-line staff when there is one (the tab staff alone has them in its marks row). */
+    bool anyStaffMark() const noexcept
+    {
+        return ornament != 0 || wah != 0 || rasgueado || golpe == static_cast<std::uint8_t>(GolpeKind::Finger);
+    }
+};
+
+/** A hairpin over the beats of a voice: from the onset `first` to the onset `end` (kBarEnd: the end of the bar). */
+struct HairpinRun
+{
+    static constexpr std::size_t kBarEnd = static_cast<std::size_t>(-1);
+    std::size_t first = 0;
+    std::size_t end = kBarEnd;
+    HairpinKind kind = HairpinKind::Crescendo;
+
+    bool operator==(const HairpinRun&) const noexcept = default;
+};
+
+/** A run of onsets with a whammy bar and the line that Guitar Pro draws for it. */
+struct WhammyRun
+{
+    OnsetRun run;
+    WhammyCurve curve;
 };
 
 struct FermataMark
@@ -453,7 +517,12 @@ struct BarMeasure
     std::vector<TempoMark> tempos;
     std::vector<BarRun> runs;
     std::vector<FermataMark> fermatas; // inside the bar
-    bool hasDynamics = false;          // an onset shows a dynamic: the system gets a dynamics row
+    std::vector<OnsetRun> trillRuns;   // consecutive onsets with a trill
+    std::vector<WhammyRun> whammyRuns; // consecutive onsets with a whammy bar
+    std::vector<OnsetRun> scrapeRuns;  // consecutive onsets with a pick scrape ("P.S.")
+    std::vector<HairpinRun> hairpins;
+    /** An onset shows a dynamic, a hairpin or a thumb golpe: the system gets a dynamics row (the row under the lowest staff). */
+    bool hasDynamics = false;
     std::string sectionLetter;
     std::string sectionText;
     std::uint32_t endingMask = 0;
@@ -798,8 +867,10 @@ private:
     void emitMarkRows(SysCtx& ctx);
     /** The brush strokes and arpeggios of the tab staff and the tremolo slashes under its numbers. */
     void emitOnsetMarks(SysCtx& ctx, std::size_t i);
-    /** The dynamics of the bar, under the lowest staff of the system. */
+    /** The dynamics of the bar, under the lowest staff of the system, and its hairpins and thumb golpes (Phase 4d-2). */
     void emitDynamics(SysCtx& ctx, std::size_t i);
+    /** The X of a dead slap on each staff that is shown, and the pick scrapes of the five-line staff (Phase 4d-2). */
+    void emitEffectLines(SysCtx& ctx, std::size_t i);
     /**
      * Horizontal rows: stacks the rows above the staff bar by bar (skyline); gives the height needed above the staff (u)
      * and the number of bars that the linking of spans walked (a diagnostic: it is linear in the bars). False: cancelled.
@@ -1250,21 +1321,29 @@ void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
     out.decorCandidates += out.fermatas.size();
 
     const BarDynamicMarks* dynamics = barIndex < dynamicMarks.size() ? &dynamicMarks[barIndex] : nullptr;
-    const auto asByte = [](StrokeDirection d) { return static_cast<std::uint8_t>(d); };
+    const auto asByte = [](auto value) { return static_cast<std::uint8_t>(value); };
     for (const Item& item : itemBuffer)
     {
-        if (!item.assigned || item.beat->notes.empty())
-            continue; // (a rest carries no marks)
+        if (!item.assigned)
+            continue;
         const Beat& beat = *item.beat;
         OnsetSymbols& sym = out.onsets[item.onsetIndex].sym;
+        const BeatEffects& fx = beat.effects;
+        if (item.beat->notes.empty())
+        {
+            // (a rest carries no marks; only the X of a dead slap, which is a beat without notes, is drawn)
+            sym.deadSlap = sym.deadSlap || (fx.deadSlapped && beat.grace == GraceType::None);
+            continue;
+        }
         if (sym.dynamic == 0 && dynamics != nullptr &&
             dynamics->isShown(static_cast<std::size_t>(item.voice), item.beatIndex))
         {
             sym.dynamic = static_cast<std::uint8_t>(static_cast<int>(beat.dynamic) + 1);
             out.hasDynamics = true;
         }
-        for (const Note& note : beat.notes)
+        for (std::size_t n = 0; n < beat.notes.size(); ++n)
         {
+            const Note& note = beat.notes[n];
             if (note.effects.staccato)
                 sym.articulations |= StdArtic::kStaccato;
             if (note.effects.tenuto)
@@ -1275,8 +1354,16 @@ void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
                 sym.articulations |= StdArtic::kHeavyAccent;
             sym.tap = sym.tap || note.effects.tapped;
             sym.leftTap = sym.leftTap || note.effects.leftHandTapped;
+            sym.trill = sym.trill || note.effects.trillMidi > 0;
+            if (sym.ornament == 0)
+                sym.ornament = asByte(note.effects.ornament);
+            if (sym.scrape == 0 && (note.effects.slides & SlideFlag::kPickScrape) != 0)
+            {
+                sym.scrape = (note.effects.slides & SlideFlag::kPickScrapeDown) != 0 ? 1 : 2;
+                sym.scrapeVoice = static_cast<std::uint16_t>(std::min(item.voice, 65535));
+                sym.scrapeNote = static_cast<std::uint16_t>(std::min<std::size_t>(n, 65535));
+            }
         }
-        const BeatEffects& fx = beat.effects;
         if (sym.pickStroke == 0)
             sym.pickStroke = asByte(fx.pickStroke);
         if (sym.brush == 0)
@@ -1289,6 +1376,78 @@ void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
         sym.tremolo = std::max(sym.tremolo, slashes);
         if (item.voice == 0)
             sym.stemTremolo = slashes;
+        if (sym.wah == 0)
+            sym.wah = asByte(fx.wah);
+        sym.rasgueado = sym.rasgueado || fx.rasgueado;
+        if (sym.golpe == 0)
+            sym.golpe = asByte(fx.golpe);
+        if (sym.fade == 0)
+            sym.fade = asByte(fx.fade);
+        if (!sym.whammy && fx.whammy)
+            sym.whammy = fx.whammy;
+        if (fx.golpe == GolpeKind::Thumb)
+            out.hasDynamics = true; // (the "*" of a thumb golpe is in the row under the staff)
+    }
+
+    // ---- Runs: trills, whammy bars and pick scrapes over consecutive onsets, hairpins over the beats of a voice ----
+    {
+        std::vector<std::uint8_t> kinds(out.onsets.size(), 0);
+        for (std::size_t o = 0; o < out.onsets.size(); ++o)
+            kinds[o] = out.onsets[o].sym.trill ? 1 : 0;
+        out.trillRuns = findKindRuns(kinds);
+        for (std::size_t o = 0; o < out.onsets.size(); ++o)
+            kinds[o] = out.onsets[o].sym.scrape != 0 ? 1 : 0;
+        out.scrapeRuns = findKindRuns(kinds);
+        for (std::size_t o = 0; o < out.onsets.size(); ++o)
+            kinds[o] = out.onsets[o].sym.whammy ? 1 : 0;
+        std::vector<WhammyBar> beats;
+        for (const OnsetRun& run : findKindRuns(kinds))
+        {
+            beats.clear();
+            for (std::size_t o = run.first; o <= run.last; ++o)
+                beats.push_back(*out.onsets[o].sym.whammy);
+            out.whammyRuns.push_back({run, buildWhammyCurve(beats)});
+        }
+    }
+    {
+        // A hairpin goes from the first beat of a run of beats with the same hairpin in a voice to the next beat of that voice.
+        struct Open
+        {
+            HairpinKind kind = HairpinKind::None;
+            std::size_t first = 0;
+        };
+        std::vector<Open> open;
+        for (const Item& item : itemBuffer)
+        {
+            if (!item.assigned)
+                continue;
+            const auto voice = static_cast<std::size_t>(std::max(item.voice, 0));
+            if (voice >= open.size())
+                open.resize(voice + 1);
+            Open& state = open[voice];
+            const HairpinKind kind = item.beat->effects.hairpin;
+            if (state.kind != HairpinKind::None && kind == state.kind)
+                continue; // the run goes on
+            if (state.kind != HairpinKind::None)
+                out.hairpins.push_back({state.first, item.onsetIndex, state.kind});
+            state = {kind, item.onsetIndex};
+        }
+        for (const Open& state : open)
+            if (state.kind != HairpinKind::None)
+                out.hairpins.push_back({state.first, HairpinRun::kBarEnd, state.kind});
+        // The same hairpin in several voices is one hairpin.
+        std::sort(out.hairpins.begin(), out.hairpins.end(),
+                  [](const HairpinRun& a, const HairpinRun& b)
+                  {
+                      if (a.first != b.first)
+                          return a.first < b.first;
+                      if (a.end != b.end)
+                          return a.end < b.end;
+                      return static_cast<int>(a.kind) < static_cast<int>(b.kind);
+                  });
+        out.hairpins.erase(std::unique(out.hairpins.begin(), out.hairpins.end()), out.hairpins.end());
+        if (!out.hairpins.empty())
+            out.hasDynamics = true;
     }
 
     // What the marks may take from the decoration budget of the bar, at most (whatever the notation shows of them).
@@ -1302,8 +1461,18 @@ void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
         cost += (sym.anyStroke() ? 2 : 0) + sym.tremolo;
         if (both) // (a tap is on both staves of Both: twice)
             cost += (sym.tap ? 1 : 0) + (sym.leftTap ? 2 : 0);
+        // Phase 4d-2: a glyph or a word each (one staff shows them), the X of a dead slap (2 lines on each staff), a scrape (a
+        // zigzag on each staff). The "(7)" of a trilled number (a knockout and a text) is counted with the notes.
+        cost += (sym.ornament != 0 ? 1 : 0) + (sym.wah != 0 ? 1 : 0) + (sym.rasgueado ? 1 : 0) + (sym.golpe != 0 ? 1 : 0) +
+                (sym.fade != 0 ? 1 : 0);
+        cost += sym.deadSlap ? 4 : 0;
+        cost += sym.scrape != 0 ? 1 : 0; // (the tab staff counts a zigzag for each note that has one, with the notes)
         out.decorCandidates += cost;
     }
+    // Runs: a "tr" and its wiggle on each staff; "w/bar" (3) and the line with a label for each point; "P.S." (3); a hairpin (2).
+    out.decorCandidates += 4 * out.trillRuns.size() + 3 * out.scrapeRuns.size() + 2 * out.hairpins.size();
+    for (const WhammyRun& run : out.whammyRuns)
+        out.decorCandidates += 4 + run.curve.points.size();
 }
 
 void Engine::collectTempos(std::size_t barIndex, BarMeasure& out) const
@@ -1374,8 +1543,21 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             if (note.effects.harmonic == HarmonicType::Natural)
                 mark.style |= FretStyle::kNaturalHarmonic;
             mark.slides = static_cast<std::uint8_t>(
-                note.effects.slides &
-                (SlideFlag::kOutDown | SlideFlag::kOutUp | SlideFlag::kInFromBelow | SlideFlag::kInFromAbove));
+                note.effects.slides & (SlideFlag::kOutDown | SlideFlag::kOutUp | SlideFlag::kInFromBelow |
+                                       SlideFlag::kInFromAbove | SlideFlag::kPickScrape));
+            if ((mark.slides & SlideFlag::kPickScrape) != 0)
+                ++out.decorCandidates; // (the zigzag)
+            if (note.effects.trillMidi > 0)
+            {
+                // The fret of the second note of the trill, written small after the number.
+                const int trillFret = note.fret + (note.effects.trillMidi - note.midiPitch);
+                if (trillFret >= 0 && trillFret <= kMaxFretDisplay)
+                {
+                    mark.trillFret = trillFret;
+                    mark.trillWidth = static_cast<float>(textWidth("(" + std::to_string(trillFret) + ")", kTrillFontSize));
+                    out.decorCandidates += 2; // (a knockout and the text)
+                }
+            }
             const int qt = bendQuarterTonesOf(note.effects);
             if (qt > 0)
             {
@@ -1494,7 +1676,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             rhythm.onset = item.onsetIndex;
             rhythm.noteValue = beat.noteValue;
             rhythm.duration = beat.duration;
-            rhythm.dots = std::clamp(beat.dots, 0, kMaxDots);
+            rhythm.dots = (beat.isRest && beat.notes.empty() && beat.effects.deadSlapped) ? 0 : std::clamp(beat.dots, 0, kMaxDots); // (a dead slap is an X: no rest, no dots)
             rhythm.tupletNumerator = beat.tupletNumerator;
             rhythm.tupletDenominator = beat.tupletDenominator;
             if (!beat.isRest && anyDrawn)
@@ -1506,7 +1688,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             onset.rhythm = static_cast<int>(out.rhythm.size());
             out.rhythm.push_back(rhythm);
         }
-        if (!both && item.voice == 0 && beat.isRest && beat.notes.empty() && onset.restKind < 0)
+        if (!both && item.voice == 0 && beat.isRest && beat.notes.empty() && !beat.effects.deadSlapped && onset.restKind < 0)
             onset.restKind = restKindFor(beat, barDuration);
 
         // Free text above the beat.
@@ -1673,8 +1855,15 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             const auto room = sideRoom(note);
             left = std::max(left, half + room.first);
             right = std::max(right, half + room.second);
+            if (note.trillFret >= 0) // "(7)" right after the number
+                right = std::max(right, half + kTrillLabelGap + static_cast<double>(note.trillWidth) + kKnockoutPadX);
         }
         onset.numberHalf = numberHalf;
+        if (onset.sym.deadSlap) // the X of a dead slap
+        {
+            left = std::max(left, kDeadSlapHalfWidth);
+            right = std::max(right, kDeadSlapHalfWidth);
+        }
         if (onset.sym.anyStroke() && !onset.notes.empty())
             left = std::max(left, numberHalf + kTabStrokeGap + kTabStrokeWidth); // the arrow of a brush stroke / an arpeggio
         if (onset.notes.empty() && onset.restKind >= 0)
@@ -1771,21 +1960,25 @@ void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
             const OnsetSymbols& sym = onset.sym;
             const bool taps = sym.tap || sym.leftTap;
             const bool others = sym.pickStroke != 0 || sym.slap || sym.pop;
+            // Phase 4d-2: the ornaments, wah, rasgueado and golpe are written on the five-line staff when there is one; the fades
+            // on the tab staff when there is one.
+            const bool staffMarks = sym.anyStaffMark();
+            const bool fades = sym.fade != 0;
             bool inTopRow = false; // the onset draws marks in the row of the fermatas
             if (standard)
             {
-                inTopRow = taps || others;
+                inTopRow = taps || others || staffMarks || fades;
                 stdMarks = stdMarks || inTopRow;
             }
             else if (both)
             {
-                inTopRow = taps;
-                stdMarks = stdMarks || taps;
-                tabMarks = tabMarks || taps || others;
+                inTopRow = taps || staffMarks;
+                stdMarks = stdMarks || inTopRow;
+                tabMarks = tabMarks || taps || others || fades;
             }
             else
             {
-                inTopRow = taps || others || sym.articulations != 0;
+                inTopRow = taps || others || sym.articulations != 0 || staffMarks || fades;
                 tabMarks = tabMarks || inTopRow;
             }
             if (inTopRow)
@@ -1796,12 +1989,43 @@ void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
                         stacked = true;
                     }
         }
+        // The runs: a trill is written on every staff that is shown, "w/bar" on the five-line staff and the line of the whammy bar
+        // on the tab staff, "P.S." on the tab staff when there is one.
+        const bool stdShown = standard || both;
+        const bool tabShown = !standard;
+        double whammyRow = 0.0;
+        if (!out.trillRuns.empty())
+        {
+            stdMarks = stdMarks || stdShown;
+            tabMarks = tabMarks || tabShown;
+        }
+        if (!out.whammyRuns.empty())
+        {
+            stdMarks = stdMarks || stdShown;
+            tabMarks = tabMarks || tabShown;
+            if (tabShown)
+                for (const WhammyRun& run : out.whammyRuns)
+                {
+                    // The line itself, and the label of every corner that has one (its baseline above the point, the digits on it).
+                    double top = (run.curve.maxDrawn - run.curve.minDrawn) * kWhammyScale + kWhammyTopAir;
+                    for (const WhammyPoint& p : run.curve.points)
+                        if (!whammyLabel(p.value).empty())
+                            top = std::max(top, (p.drawn - run.curve.minDrawn) * kWhammyScale + kWhammyLabelRise +
+                                                    static_cast<double>(fm.digitHeight) * kWhammyLabelFontSize + kWhammyTopAir);
+                    whammyRow = std::max(whammyRow, kWhammyBottomGap + top);
+                }
+        }
+        if (!out.scrapeRuns.empty())
+        {
+            stdMarks = stdMarks || !tabShown;
+            tabMarks = tabMarks || tabShown;
+        }
         const bool anyFermata = !out.fermatas.empty();
         const double marksRow = stacked ? kRowMarks + kMarkStackRise : kRowMarks;
         if (stdMarks || (anyFermata && (standard || both)))
             needs[static_cast<std::size_t>(AboveBand::StdMarks)] = marksRow;
         if (tabMarks || (anyFermata && !standard && !both))
-            needs[static_cast<std::size_t>(AboveBand::TabMarks)] = marksRow;
+            needs[static_cast<std::size_t>(AboveBand::TabMarks)] = std::max(marksRow, whammyRow);
     }
     needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max(kOverlayBase, overlayNeed);
 
@@ -2677,6 +2901,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             emitOnsetMarks(ctx, k);
         }
         emitDynamics(ctx, k);
+        emitEffectLines(ctx, k);
     }
     if (standard || both)
         emitStandardSystem(ctx);
@@ -3097,6 +3322,20 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
             for (const NoteMark& note : onset.notes)
                 addText(sys, fretText(note.fret, note.style), ox, staffTop + (note.string - 1) + halfDigit, fretSize,
                         TextRole::FretNumber, TextAlign::Centre);
+            // The fret of the second note of a trill, small, right after the number: "5 (7)".
+            for (const NoteMark& note : onset.notes)
+            {
+                if (note.trillFret < 0 || !takeDecoration(ctx, k, 2))
+                    continue;
+                const double ly = staffTop + (note.string - 1);
+                const double width = static_cast<double>(note.trillWidth);
+                const double left = ox + static_cast<double>(note.inkHalf) + kTrillLabelGap;
+                const double digits = fm.digitHeight * kTrillFontSize;
+                addRect(sys, RectRole::Knockout, left - kKnockoutPadX * 0.5, ly - 0.5 * digits - kKnockoutPadY, width + kKnockoutPadX,
+                        digits + 2.0 * kKnockoutPadY);
+                addText(sys, "(" + std::to_string(note.trillFret) + ")", left + 0.5 * width, ly + 0.5 * digits, kTrillFontSize,
+                        TextRole::FretNumber, TextAlign::Centre);
+            }
         }
         else if (onset.restKind >= 0)
         {
@@ -3352,11 +3591,25 @@ void Engine::emitNoteMarks(SysCtx& ctx, std::size_t k)
         {
             const bool slideIn = (note.slides & (SlideFlag::kInFromBelow | SlideFlag::kInFromAbove)) != 0;
             const bool slideOut = (note.slides & (SlideFlag::kOutDown | SlideFlag::kOutUp)) != 0;
-            if (!slideIn && !slideOut && note.bendQt == 0)
+            const bool scrape = (note.slides & SlideFlag::kPickScrape) != 0;
+            if (!slideIn && !slideOut && !scrape && note.bendQt == 0)
                 continue;
 
             const double y = ctx.staffTop + (note.string - 1);
             const double hw = static_cast<double>(note.inkHalf);
+
+            // Pick scrape: a zigzag along the string to the next number.
+            if (scrape)
+            {
+                const double xs = ox + hw + kScrapeGap;
+                const double xe = (o + 1 < bar.onsets.size() ? g.onsetX[o + 1] - bar.onsets[o + 1].numberHalf : g.x1 - 0.4) - kScrapeEndGap;
+                const bool down = (note.slides & SlideFlag::kPickScrapeDown) != 0;
+                if (xe > xs + 0.4 && takeDecoration(ctx, k, 1))
+                    appendZigzag(sys.primitives, unit, xs, y, xe, y + (down ? kScrapeSlope : -kScrapeSlope), kScrapeAmplitude,
+                                 kScrapeHalfPeriod, kLineThickness);
+            }
+            if (!slideIn && !slideOut && note.bendQt == 0)
+                continue;
 
             // Slides into and out of the note: a short diagonal before / after the number.
             if (slideIn && takeDecoration(ctx, k, 1))
@@ -4243,21 +4496,25 @@ void Engine::emitMarkRows(SysCtx& ctx)
         {
             Glyph,
             Letter,
-            CircledLetter
+            CircledLetter,
+            Star,  // the "*" of a golpe
+            Italic // the word "rasg."
         };
         Kind kind = Kind::Glyph;
         std::uint32_t codepoint = 0;
         const smufl::GlyphBox* box = nullptr;
         const char* letter = "";
         bool centred = false; // glyph centred in the height of the row (small signs) instead of standing on its bottom
+        double em = kMarkEm;
     };
     std::vector<Mark> marks;
-    const auto addGlyphMark = [&](std::uint32_t codepoint, const smufl::GlyphBox& box, bool centred)
+    const auto addGlyphMark = [&](std::uint32_t codepoint, const smufl::GlyphBox& box, bool centred, double em = kMarkEm)
     {
         Mark m;
         m.codepoint = codepoint;
         m.box = &box;
         m.centred = centred;
+        m.em = em;
         marks.push_back(m);
     };
     const auto addLetterMark = [&](const char* letter, bool circled)
@@ -4267,11 +4524,18 @@ void Engine::emitMarkRows(SysCtx& ctx)
         m.letter = letter;
         marks.push_back(m);
     };
+    const auto addWordMark = [&](Mark::Kind kind, const char* text)
+    {
+        Mark m;
+        m.kind = kind;
+        m.letter = text;
+        marks.push_back(m);
+    };
     const auto markWidth = [&](const Mark& m)
     {
         if (m.kind == Mark::Kind::Glyph)
-            return static_cast<double>(m.box->advance) * kMarkEm / 4.0;
-        const double w = textWidth(m.letter, kLabelFontSize);
+            return static_cast<double>(m.box->advance) * m.em / 4.0;
+        const double w = textWidth(m.letter, m.kind == Mark::Kind::Star ? kStarFontSize : kLabelFontSize);
         return m.kind == Mark::Kind::CircledLetter ? std::max(w, 2.0 * kMarkCircleHalf) : w;
     };
     // Draws the marks of one onset side by side, centred on its x, standing on the bottom of the row.
@@ -4289,12 +4553,18 @@ void Engine::emitMarkRows(SysCtx& ctx)
             {
                 if (takeDecoration(ctx, k, 1))
                 {
-                    const double scale = kMarkEm / 4.0;
+                    const double scale = m.em / 4.0;
                     double y = baseline;
                     if (m.centred)
                         y = baseline - 0.45 + 0.5 * static_cast<double>(m.box->height()) * scale; // (the centre of the ink, 0.45 up)
-                    addGlyph(sys, m.codepoint, x - static_cast<double>(m.box->swX) * scale, y, kMarkEm);
+                    addGlyph(sys, m.codepoint, x - static_cast<double>(m.box->swX) * scale, y, m.em);
                 }
+            }
+            else if (m.kind == Mark::Kind::Star || m.kind == Mark::Kind::Italic)
+            {
+                if (takeDecoration(ctx, k, 1))
+                    addText(sys, m.letter, x + 0.5 * w, baseline, m.kind == Mark::Kind::Star ? kStarFontSize : kLabelFontSize,
+                            m.kind == Mark::Kind::Star ? TextRole::TechniqueLabel : TextRole::TechniqueItalic, TextAlign::Centre);
             }
             else if (takeDecoration(ctx, k, m.kind == Mark::Kind::CircledLetter ? 2 : 1))
             {
@@ -4334,6 +4604,143 @@ void Engine::emitMarkRows(SysCtx& ctx)
         if (sym.leftTap)
             addLetterMark("T", true);
     };
+    // The ornaments, the wah, "rasg." and the golpe of a finger (Phase 4d-2).
+    const auto addStaffMarks = [&](const OnsetSymbols& sym)
+    {
+        switch (static_cast<Ornament>(sym.ornament))
+        {
+        case Ornament::Turn:
+            addGlyphMark(smufl::kOrnamentTurn, smufl::kOrnamentTurnBox, false, kOrnamentEm);
+            break;
+        case Ornament::InvertedTurn:
+            addGlyphMark(smufl::kOrnamentTurnInverted, smufl::kOrnamentTurnInvertedBox, false, kOrnamentEm);
+            break;
+        case Ornament::UpperMordent:
+            addGlyphMark(smufl::kOrnamentShortTrill, smufl::kOrnamentShortTrillBox, false, kOrnamentEm);
+            break;
+        case Ornament::LowerMordent:
+            addGlyphMark(smufl::kOrnamentMordent, smufl::kOrnamentMordentBox, false, kOrnamentEm);
+            break;
+        case Ornament::None:
+            break;
+        }
+        if (sym.wah == static_cast<std::uint8_t>(WahKind::Open))
+            addGlyphMark(smufl::kBrassMuteOpen, smufl::kBrassMuteOpenBox, false);
+        else if (sym.wah == static_cast<std::uint8_t>(WahKind::Closed))
+            addGlyphMark(smufl::kBrassMuteClosed, smufl::kBrassMuteClosedBox, false);
+        if (sym.rasgueado)
+            addWordMark(Mark::Kind::Italic, "rasg.");
+        if (sym.golpe == static_cast<std::uint8_t>(GolpeKind::Finger))
+            addWordMark(Mark::Kind::Star, "*");
+    };
+    // The fade in, the fade out and the swell.
+    const auto addFades = [&](const OnsetSymbols& sym)
+    {
+        switch (static_cast<FadeKind>(sym.fade))
+        {
+        case FadeKind::FadeIn:
+            addGlyphMark(smufl::kGuitarFadeIn, smufl::kGuitarFadeInBox, false);
+            break;
+        case FadeKind::FadeOut:
+            addGlyphMark(smufl::kGuitarFadeOut, smufl::kGuitarFadeOutBox, false);
+            break;
+        case FadeKind::VolumeSwell:
+            addGlyphMark(smufl::kGuitarVolumeSwell, smufl::kGuitarVolumeSwellBox, false);
+            break;
+        case FadeKind::None:
+            break;
+        }
+    };
+
+    // A run of onsets with a label and a dashed line that ends in a tick ("w/bar", "P.S."), as the line of a palm mute.
+    const auto drawDashedRun = [&](AboveBand band, std::size_t k, const OnsetRun& run, const char* label)
+    {
+        const BarGeom& g = ctx.geoms[k];
+        if (run.first >= g.onsetX.size() || run.last >= g.onsetX.size() || !takeDecoration(ctx, k, 3))
+            return;
+        const double xs = g.onsetX[run.first] - kRunLabelPad;
+        const double xe = std::min(g.onsetX[run.last] + kRunEndPad, g.x1 - 0.1);
+        const double baseline = rowBottom(band, k) - 0.25;
+        addText(sys, label, xs, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Left);
+        const double lineStart = xs + textWidth(label, kLabelFontSize) + 0.25;
+        const double yLine = baseline - 0.28;
+        if (xe > lineStart + 0.2)
+        {
+            Path dashes = makePath(kLineThickness, false, kDashOn, kDashOff);
+            moveTo(dashes, lineStart, yLine);
+            lineTo(dashes, xe, yLine);
+            sys.primitives.emplace_back(std::move(dashes));
+        }
+        addLine(sys, xe, yLine, xe, yLine + kRunTick, kLineThickness);
+    };
+    // "tr" and the wavy line to the onset after the run.
+    const auto drawTrill = [&](AboveBand band, std::size_t k, const OnsetRun& run)
+    {
+        const BarGeom& g = ctx.geoms[k];
+        if (run.first >= g.onsetX.size() || run.last >= g.onsetX.size() || !takeDecoration(ctx, k, 2))
+            return;
+        const double scale = kOrnamentEm / 4.0;
+        const smufl::GlyphBox& box = smufl::kOrnamentTrillBox;
+        const double x0 = g.onsetX[run.first];
+        const double baseline = rowBottom(band, k) - kMarkBaselineGap;
+        addGlyph(sys, smufl::kOrnamentTrill, x0 - static_cast<double>(box.centreX()) * scale, baseline, kOrnamentEm);
+        const double xs = x0 + static_cast<double>(box.neX - box.centreX()) * scale + kTrillGap;
+        const double xe = (run.last + 1 < g.onsetX.size() ? g.onsetX[run.last + 1] : g.x1) - kTrillEndGap;
+        if (xe > xs + 0.2)
+        {
+            const smufl::GlyphBox& wiggle = smufl::kWiggleTrillBox;
+            const double step = static_cast<double>(wiggle.advance) * scale;
+            // As many segments as fit: the ink of the last one stops at xe (at least one).
+            const double first = xs - static_cast<double>(wiggle.swX) * scale;
+            const double count = std::floor((xe - first - static_cast<double>(wiggle.neX) * scale) / step) + 1.0;
+            addGlyph(sys, smufl::kWiggleTrill, first, baseline, kOrnamentEm, static_cast<std::uint16_t>(clampd(count, 1.0, 4096.0)),
+                     step);
+        }
+    };
+    // The line of the whammy bar over the tab staff, with the amount at its corners.
+    const auto drawWhammy = [&](std::size_t k, const WhammyRun& whammy)
+    {
+        const BarGeom& g = ctx.geoms[k];
+        const WhammyCurve& curve = whammy.curve;
+        const std::size_t beats = whammy.run.last - whammy.run.first + 1;
+        if (curve.points.size() < 2 || whammy.run.last >= g.onsetX.size())
+            return;
+        std::size_t labels = 0;
+        for (const WhammyPoint& p : curve.points)
+            labels += whammyLabel(p.value).empty() ? 0 : 1;
+        if (!takeDecoration(ctx, k, 1 + labels))
+            return;
+        const double bottom = rowBottom(AboveBand::TabMarks, k) - kWhammyBottomGap;
+        const auto yOf = [&](double drawn) { return bottom - (drawn - curve.minDrawn) * kWhammyScale; };
+        const auto xOf = [&](double pos)
+        {
+            const double clamped = clampd(pos, 0.0, static_cast<double>(beats));
+            const auto i = std::min(static_cast<std::size_t>(clamped), beats - 1);
+            const std::size_t onset = whammy.run.first + i;
+            const double left = g.onsetX[onset];
+            const double right = onset + 1 < g.onsetX.size() ? g.onsetX[onset + 1] : g.x1;
+            const double x = left + (clamped - static_cast<double>(i)) * (right - left);
+            return pos >= static_cast<double>(beats) ? x - kWhammyEndGap : x;
+        };
+        Path line = makePath(0.1, false);
+        for (std::size_t i = 0; i < curve.points.size(); ++i)
+        {
+            const double x = xOf(curve.points[i].pos);
+            const double y = yOf(curve.points[i].drawn);
+            if (i == 0)
+                moveTo(line, x, y);
+            else
+                lineTo(line, x, y);
+        }
+        sys.primitives.emplace_back(std::move(line));
+        for (const WhammyPoint& p : curve.points)
+        {
+            const std::string label = whammyLabel(p.value);
+            if (!label.empty())
+                addText(sys, label, xOf(p.pos), yOf(p.drawn) - kWhammyLabelRise, kWhammyLabelFontSize, TextRole::TechniqueLabel,
+                        TextAlign::Centre);
+        }
+    };
 
     const bool stdRow = bandHeightOf(ctx, AboveBand::StdMarks) > 0.0;
     const bool tabRow = bandHeightOf(ctx, AboveBand::TabMarks) > 0.0;
@@ -4352,6 +4759,9 @@ void Engine::emitMarkRows(SysCtx& ctx)
                 if (standard)
                     addPlucking(sym);
                 addTaps(sym);
+                addStaffMarks(sym);
+                if (standard)
+                    addFades(sym);
                 if (!marks.empty())
                     drawMarks(AboveBand::StdMarks, k, x);
             }
@@ -4359,12 +4769,36 @@ void Engine::emitMarkRows(SysCtx& ctx)
             {
                 marks.clear();
                 if (!both)
+                {
                     addArticulations(sym.articulations);
+                    addStaffMarks(sym);
+                }
                 addPlucking(sym);
                 addTaps(sym);
+                addFades(sym);
                 if (!marks.empty())
                     drawMarks(AboveBand::TabMarks, k, x);
             }
+        }
+        // The runs of the bar: where each of them is written depends on the staves that are shown (see fillBandNeeds).
+        if (stdRow && (standard || both))
+        {
+            for (const OnsetRun& run : bar.trillRuns)
+                drawTrill(AboveBand::StdMarks, k, run);
+            for (const WhammyRun& run : bar.whammyRuns)
+                drawDashedRun(AboveBand::StdMarks, k, run.run, "w/bar");
+            if (standard)
+                for (const OnsetRun& run : bar.scrapeRuns)
+                    drawDashedRun(AboveBand::StdMarks, k, run, "P.S.");
+        }
+        if (tabRow && !standard)
+        {
+            for (const OnsetRun& run : bar.trillRuns)
+                drawTrill(AboveBand::TabMarks, k, run);
+            for (const WhammyRun& run : bar.whammyRuns)
+                drawWhammy(k, run);
+            for (const OnsetRun& run : bar.scrapeRuns)
+                drawDashedRun(AboveBand::TabMarks, k, run, "P.S.");
         }
     }
 }
@@ -4447,6 +4881,89 @@ void Engine::emitDynamics(SysCtx& ctx, std::size_t k)
             continue;
         ctx.dynamicsRight = left + static_cast<double>(box.width()) * scale;
         addGlyph(sys, smufl::kDynamicCodepoints[index], centre - static_cast<double>(box.centreX()) * scale, baseline, kDynamicEm);
+    }
+
+    // Hairpins (from the first beat to the beat after the run) and the "*" of a thumb golpe, in the same row.
+    const BarGeom& g = ctx.geoms[k];
+    const double rowTop = bottomLine + ctx.dynamicsDepth;
+    for (const HairpinRun& hairpin : bar.hairpins)
+    {
+        if (hairpin.first >= g.onsetX.size())
+            continue;
+        const double xa = g.onsetX[hairpin.first] + kHairpinInset;
+        const double xb = (hairpin.end < g.onsetX.size() ? g.onsetX[hairpin.end] : g.x1 - 0.3) - kHairpinInset;
+        if (!(xb > xa + 0.5) || !takeDecoration(ctx, k, 2))
+            continue;
+        const double top = rowTop + kHairpinTop;
+        const double middle = top + 0.5 * kHairpinHeight;
+        const double bottom = top + kHairpinHeight;
+        if (hairpin.kind == HairpinKind::Crescendo)
+        {
+            addLine(sys, xa, middle, xb, top, kLineThickness);
+            addLine(sys, xa, middle, xb, bottom, kLineThickness);
+        }
+        else
+        {
+            addLine(sys, xa, top, xb, middle, kLineThickness);
+            addLine(sys, xa, bottom, xb, middle, kLineThickness);
+        }
+    }
+    for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+        if (bar.onsets[o].sym.golpe == static_cast<std::uint8_t>(GolpeKind::Thumb) && takeDecoration(ctx, k, 1))
+            addText(sys, "*", g.onsetX[o], rowTop + kHairpinTop + 0.5 * kHairpinHeight + kStarRaise, kStarFontSize,
+                    TextRole::TechniqueLabel, TextAlign::Centre);
+}
+
+void Engine::emitEffectLines(SysCtx& ctx, std::size_t k)
+{
+    SystemLayout& sys = *ctx.sys;
+    const BarMeasure& bar = bars[ctx.first + k];
+    const BarGeom& g = ctx.geoms[k];
+    for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+    {
+        const OnsetSymbols& sym = bar.onsets[o].sym;
+        const double x = g.onsetX[o];
+
+        // The X of a dead slap over the whole height of each staff that is shown.
+        if (sym.deadSlap)
+        {
+            const auto drawX = [&](double top, double bottom)
+            {
+                if (!takeDecoration(ctx, k, 2))
+                    return;
+                addLine(sys, x - kDeadSlapHalfWidth, top, x + kDeadSlapHalfWidth, bottom, kDeadSlapThickness);
+                addLine(sys, x - kDeadSlapHalfWidth, bottom, x + kDeadSlapHalfWidth, top, kDeadSlapThickness);
+            };
+            if (standard || both)
+                drawX(ctx.stdTop, ctx.stdBottom);
+            if (!standard)
+                drawX(ctx.staffTop, ctx.staffBottom);
+        }
+
+        // The pick scrape on the five-line staff: a zigzag from the head to the next onset (the tab staff draws its own).
+        if (sym.scrape != 0 && (standard || both) && bar.notation)
+        {
+            const StdBar& notation = *bar.notation;
+            for (const StdBeat& beat : notation.beats)
+            {
+                if (beat.onset != o || beat.voice != static_cast<int>(sym.scrapeVoice) || beat.rest || beat.grace != GraceType::None)
+                    continue;
+                const StdNote* head = nullptr;
+                for (const StdNote& n : beat.notes)
+                    if (n.noteIndex == sym.scrapeNote && !n.shared)
+                        head = &n;
+                if (head == nullptr)
+                    break;
+                const double xs = x + head->headLeft + head->headWidth + kScrapeGap;
+                const double nextLeft = o + 1 < notation.onsets.size() ? std::max(0.5, notation.onsets[o + 1].leftInk) : 0.0;
+                const double xe = (o + 1 < g.onsetX.size() ? g.onsetX[o + 1] - nextLeft : g.x1 - 0.4) - kScrapeEndGap;
+                const double y = ctx.stdBottom - static_cast<double>(head->position) * 0.5 * kStdSpace;
+                if (xe > xs + 0.4 && takeDecoration(ctx, k, 1))
+                    appendZigzag(sys.primitives, unit, xs, y, xe, y + (sym.scrape == 1 ? kScrapeSlope : -kScrapeSlope),
+                                 kScrapeAmplitude, kScrapeHalfPeriod, kLineThickness);
+                break;
+            }
+        }
     }
 }
 

@@ -129,7 +129,15 @@ inline std::string describeModel(const ScoreModel& score)
                           << "|trem=" << b.effects.tremoloSlashes << "|brush=" << static_cast<int>(b.effects.brush)
                           << "|arp=" << static_cast<int>(b.effects.arpeggio)
                           << "|pick=" << static_cast<int>(b.effects.pickStroke) << "|slap=" << b.effects.slapped
-                          << "|pop=" << b.effects.popped << '\n';
+                          << "|pop=" << b.effects.popped << "|wah=" << static_cast<int>(b.effects.wah)
+                          << "|rasg=" << b.effects.rasgueado << "|golpe=" << static_cast<int>(b.effects.golpe)
+                          << "|dslap=" << b.effects.deadSlapped << "|hair=" << static_cast<int>(b.effects.hairpin)
+                          << "|fade=" << static_cast<int>(b.effects.fade);
+                        if (const auto& w = b.effects.whammy)
+                            o << "|whammy=" << w->originValue << '@' << w->originOffset << ',' << w->middleValue << '@'
+                              << w->middleOffset1 << '-' << w->middleOffset2 << ',' << w->destinationValue << '@'
+                              << w->destinationOffset;
+                        o << '\n';
                         for (const auto& n : b.notes)
                         {
                             const auto& e = n.effects;
@@ -142,7 +150,8 @@ inline std::string describeModel(const ScoreModel& score)
                             o << "|pm=" << e.palmMute << "|dead=" << e.deadNote << "|lr=" << e.letRing
                               << "|vib=" << static_cast<int>(e.vibrato) << "|har=" << static_cast<int>(e.harmonic)
                               << '@' << e.harmonicFret << "|acc=" << e.staccato << e.heavyAccent << e.accent << e.tenuto
-                              << "|ghost=" << e.ghost << "|tap=" << e.tapped << e.leftHandTapped << '\n';
+                              << "|ghost=" << e.ghost << "|tap=" << e.tapped << e.leftHandTapped
+                              << "|trill=" << e.trillMidi << "|orn=" << static_cast<int>(e.ornament) << '\n';
                         }
                     }
                 }

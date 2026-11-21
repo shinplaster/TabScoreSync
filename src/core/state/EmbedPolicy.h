@@ -14,7 +14,7 @@ namespace tss::core
  * Security rule: a file that was loaded because a saved state named its path is NEVER copied into the embedded payload
  * by itself. A hostile project can name a guessed path such as "~/Documents/secret.gp"; if the victim's file were
  * embedded automatically, saving and sending the project back would leak it. Only an explicit user action copies bytes
- * into the payload: opening a file, switching "Embed score in project" on, or pressing "Save this version in the project".
+ * into the payload: opening a file, switching "Embed score in project" on, or pressing "Save in project".
  */
 enum class ScoreRequestKind
 {
@@ -44,7 +44,7 @@ enum class SaveOffer
 };
 
 /**
- * Whether to offer "Save this version in the project". Only for a restored file (a user open is adopted already), in the
+ * Whether to offer "Save in project". Only for a restored file (a user open is adopted already), in the
  * plugin build with embedding on, with bytes (a file over 64 MiB has none). Compares the SHA-256 of the loaded file with
  * that of the state's embedded copy (empty = no copy).
  *

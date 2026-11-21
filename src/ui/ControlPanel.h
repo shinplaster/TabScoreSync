@@ -28,6 +28,21 @@ struct TrackChoice
 };
 
 /**
+ * A text field of the toolbar that starts editing only when the user clicks it (or reaches it with Tab).
+ *
+ * When the plug-in window is activated, for example by a click on a button of a window that was not active, JUCE gives
+ * the keyboard focus to a component of its own choice (ComponentPeer::handleFocusGain: the one that had the focus when
+ * the window lost it, or else the first one that wants the focus, which is a field of the toolbar). That put the caret
+ * into the DAW bar number field on a click on [+] or [-]. Such a focus (cause focusChangedDirectly; the panel never
+ * gives a field the focus itself) is handed back at once, so the host keeps its keys (NFR-8).
+ */
+class NumberField final : public juce::TextEditor
+{
+public:
+    void focusGained(FocusChangeType cause) override;
+};
+
+/**
  * A button that shows its text with the embedded font and cuts it with an ellipsis to the width of the
  * button, leaving room for the arrow of a drop-down. Used for the track name, which can be long and comes
  * from the score file.
@@ -104,19 +119,24 @@ private:
  *    (View: Page / Row) and, while the row is chosen, the toggle that pins its header, the auto-scroll
  *    mode (Scroll: Page / Smooth), Back to cursor (only while auto-scroll is suspended), and the Info toggle
  *    that shows the diagnostics panel.
- *  - Row 2 (sync): Expand repeats, Follow, Embed score in project, the sync anchor (button and DAW bar number field), a message about
- *    the last action, and the "Load from network" button (only for a saved score on a network path).
+ *  - Row 2 (sync): Expand repeats, Follow, Embed score in project, the sync anchor (button and DAW bar number
+ *    field), the display offset ("Offset [ +0 ] ms [-][+]": a whole number of milliseconds, signed; [-] and [+]
+ *    step by 5 ms, by 1 ms with Shift held; limited to +-2000 ms), a message about the last action, and the
+ *    "Load from network" button (only for a saved score on a network path).
  *
- * None of the buttons or toggles takes keyboard focus. The bar number field has to, while the user
- * types; it gives the focus away again on Return, Escape and Apply. Because a click on a
+ * None of the buttons or toggles takes keyboard focus. The bar number field and the offset field have to, while
+ * the user types; they give the focus away again on Return, Escape and (the bar number field) Apply. The offset
+ * field commits what was typed on Return, when it loses the focus (a click elsewhere) and when [-] or [+] is
+ * clicked (at once, before the step); Escape drops what was typed. Because a click on a
  * non-focusable component does not move the focus, every button and toggle releases the focus in its
  * onClick, and a click on the blank part of the panel does the same (NFR-8). The pop-up menus (track, zoom)
  * are JUCE PopupMenus, whose windows never take the keyboard focus.
  *
  * The standalone app (`standaloneMode`) has a different row 2, because it has no host transport and no anchor:
  * [Start] [Play/Pause] Tempo: [Score|Manual] [BPM] x[rate field and list], then Expand repeats, Follow and the
- * message. The anchor controls and "Load from network" are hidden. The BPM and rate fields take the keyboard
- * focus while the user types, like the bar number field, and give it back on Return, Escape or a click elsewhere.
+ * message. The anchor controls, the display offset (no host latency to make up for) and "Load from network" are
+ * hidden. The BPM and rate fields take the keyboard focus while the user types, like the bar number field, and
+ * give it back on Return, Escape or a click elsewhere.
  *
  * The panel owns no state: the editor sets the values and reacts to the callbacks.
  */
@@ -148,10 +168,19 @@ public:
     static constexpr int kEmbedWidth = 172; // "Embed score in project" (plugin build only)
     static constexpr int kSetBarWidth = 224;
     static constexpr int kBarLabelWidth = 68;
-    static constexpr int kBarFieldWidth = 56;
+    static constexpr int kBarFieldWidth = 52; // the same width as the offset field: the two number fields of row 2 match
     static constexpr int kApplyWidth = 60;
-    static constexpr int kNetworkWidth = 150;
-    static constexpr int kSaveVersionWidth = 214;
+    static constexpr int kNetworkWidth = 130; // "Load from network"
+    static constexpr int kSaveVersionWidth = 112; // "Save in project"
+    // The display offset (plugin build only): "Offset [ +0 ] ms [-][+]".
+    static constexpr int kOffsetLabelWidth = 44;
+    static constexpr int kOffsetFieldWidth = kBarFieldWidth; // "-2000" fits
+    static constexpr int kOffsetUnitWidth = 24;
+    static constexpr int kOffsetStepWidth = 24; // [-] and [+]: two buttons side by side
+    static constexpr int kOffsetWidth = kOffsetLabelWidth + kOffsetFieldWidth + kOffsetUnitWidth + 2 * kOffsetStepWidth;
+    /** The step of [-] and [+] in milliseconds, and the step with Shift held. */
+    static constexpr int kOffsetStepMs = 5;
+    static constexpr int kOffsetFineStepMs = 1;
     // The standalone row 2.
     static constexpr int kStartWidth = 34;
     static constexpr int kPlayWidth = 40;
@@ -164,7 +193,7 @@ public:
     static constexpr int kRateFieldWidth = 56;
     static constexpr int kRateMenuWidth = 24;
     /** The least room of the message of row 2 (the network button, rarely shown, takes over this slot). */
-    static constexpr int kMessageMinWidth = 200;
+    static constexpr int kMessageMinWidth = 130;
     /** The message is hidden while the network button leaves it less than this. */
     static constexpr int kMessageShownMinWidth = 60;
 
@@ -174,8 +203,11 @@ public:
                                       kPageWidth + kSmoothWidth + kGap + kBackToCursorWidth + kGap + kInfoWidth;
     // The message gets whatever is left, at least kMessageMinWidth. The network button (shown only for a saved
     // score on a network path) is placed in the same slot, from the right; the message gets what remains of it.
-    static constexpr int kRow2Width = kExpandWidth + kFollowWidth + kEmbedWidth + kGap + kSetBarWidth + kGap + kBarLabelWidth +
-                                      kBarFieldWidth + kGap + kApplyWidth + kGap + kMessageMinWidth;
+    static constexpr int kRow2Width = kExpandWidth + kFollowWidth + kEmbedWidth + kGap + kSetBarWidth + kGap +
+                                      kBarLabelWidth + kBarFieldWidth + kGap + kApplyWidth + kGap + kOffsetWidth + kGap +
+                                      kMessageMinWidth;
+    static_assert(kNetworkWidth <= kMessageMinWidth && kSaveVersionWidth <= kMessageMinWidth,
+                  "each of the buttons that take the message's slot must fit the slot at the minimum width");
     static constexpr int kStandaloneMessageMinWidth = 150;
     static constexpr int kStandaloneRow2Width = kStartWidth + 4 + kPlayWidth + kGap + kTempoLabelWidth +
                                                 kTempoScoreWidth + kTempoManualWidth + kGap + kBpmFieldWidth +
@@ -195,7 +227,7 @@ public:
     std::function<void()> onOpenRequested;
     /** The user asked to load the score named by a restored network path. */
     std::function<void()> onLoadFromNetwork;
-    /** The user pressed "Save this version in the project" (plugin build only). */
+    /** The user pressed "Save in project" (copy the shown score into the DAW project; plugin build only). */
     std::function<void()> onSaveVersion;
     std::function<void()> onSetCurrentBarAsOne;
     /** Called with the DAW bar number the user typed. */
@@ -204,6 +236,11 @@ public:
     std::function<void(bool)> onFollowChanged;
     /** The user switched "Embed score in project" (plugin build only). */
     std::function<void(bool)> onEmbedChanged;
+    /**
+     * The user changed the display offset (plugin build only): the new value in milliseconds, a whole number
+     * within +-core::kMaxStateDisplayOffsetMs. Called only when the value differs from the one shown.
+     */
+    std::function<void(double)> onDisplayOffsetChanged;
     std::function<void(core::AutoScrollMode)> onScrollModeChanged;
     /** The user chose the page or the row layout. */
     std::function<void(core::LayoutMode)> onLayoutModeChanged;
@@ -233,6 +270,11 @@ public:
     void setExpandRepeats(bool enabled);
     void setFollow(bool enabled);
     void setEmbedEnabled(bool enabled);
+    /**
+     * Shows the display offset in milliseconds (forced into the range and rounded to a whole number for the field).
+     * The field is left alone while the user is editing it; the value is taken over once the user is done.
+     */
+    void setDisplayOffset(double milliseconds);
     void setScrollMode(core::AutoScrollMode mode);
     /** Shows the layout and whether the header is pinned; the pin toggle is shown only for the row layout. */
     void setLayoutMode(core::LayoutMode mode);
@@ -261,7 +303,7 @@ public:
     void setStandaloneSettings(const core::StandaloneSettings& settings);
     /** Shows or hides the "Load from network" button (never shown in the standalone app). */
     void setNetworkLoadVisible(bool visible);
-    /** Shows or hides "Save this version in the project" (never shown in the standalone app). */
+    /** Shows or hides "Save in project" (never shown in the standalone app). */
     void setSaveVersionVisible(bool visible);
     /** A short message about the last action (e.g. "Score bar 1 = DAW bar 5"). */
     void setFeedback(const juce::String& text, bool isError);
@@ -275,6 +317,12 @@ private:
     void setRateFieldText(const juce::String& text);
     void commitBpmField();
     void commitRateField();
+    void setOffsetFieldText(const juce::String& text);
+    /** Commits what the user typed in the offset field (if anything); safe to call at any time, any number of times. */
+    void commitOffsetField();
+    /** Applies a new offset (already a whole number in range): shows it and calls the callback if it changed. */
+    void applyDisplayOffset(double milliseconds);
+    void stepDisplayOffset(int direction);
     void showRateMenu();
     void updateRowVisibility();
     void showTrackMenu();
@@ -290,10 +338,15 @@ private:
     juce::TextButton zoomInButton{"+"};
     juce::TextButton setCurrentBarButton{"Set current DAW bar as bar 1"};
     juce::TextButton loadNetworkButton{"Load from network"};
-    juce::TextButton saveVersionButton{"Save this version in the project"};
+    juce::TextButton saveVersionButton{"Save in project"};
     juce::Label barNumberLabel;
-    juce::TextEditor barNumberField;
+    NumberField barNumberField;
     juce::TextButton applyButton{"Apply"};
+    juce::Label offsetLabel;
+    NumberField offsetField;
+    juce::Label offsetUnitLabel;
+    juce::TextButton offsetMinusButton{"-"};
+    juce::TextButton offsetPlusButton{"+"};
     juce::ToggleButton expandRepeatsToggle{"Expand repeats"};
     juce::ToggleButton followToggle{"Follow"};
     juce::ToggleButton embedToggle{"Embed score in project"};
@@ -316,15 +369,20 @@ private:
     juce::Label tempoLabel;
     juce::TextButton scoreTempoButton{"Score"};
     juce::TextButton manualTempoButton{"Manual"};
-    juce::TextEditor bpmField;
+    NumberField bpmField;
     juce::Label bpmUnitLabel;
     juce::Label rateLabel;
-    juce::TextEditor rateField;
+    NumberField rateField;
     juce::ArrowButton rateMenuButton{"rate", 0.25f, juce::Colour(0xffc8c8d0)};
 
     // The text last written into the fields by the panel; a field is committed only when the user changed it.
     juce::String bpmShownText;
     juce::String rateShownText;
+    juce::String offsetShownText;
+    // The user changed the text of the offset field and it is not committed (or dropped) yet. While it is set the field
+    // is not rewritten from outside, whether or not it still has the focus (a loss of focus commits late).
+    bool offsetEditing = false;
+    double displayOffsetMs = 0.0; // the offset that the panel stands at (what the callback last reported or was set to)
 
     const bool standaloneMode;
     core::StandaloneSettings standaloneSettings;

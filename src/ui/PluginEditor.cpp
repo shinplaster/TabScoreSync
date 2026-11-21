@@ -13,6 +13,7 @@
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/SyncAnchor.h"
 #include "core/sync/StandaloneTransport.h"
+#include "core/sync/TimeSigMismatch.h"
 #include "core/text/ExternalText.h"
 #include "core/timeline/BarSeek.h"
 #include "plugin/PluginProcessor.h"
@@ -252,6 +253,13 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         applyStandaloneSettings(next, true);
     };
     controlPanel.onEmbedChanged = [this](bool enabled) { processor.setEmbedEnabled(enabled); };
+    controlPanel.onDisplayOffsetChanged = [this](double milliseconds)
+    {
+        // Takes effect at once: tick() reads settings.displayOffsetMs for the next frame.
+        auto next = settings;
+        next.displayOffsetMs = milliseconds;
+        updateSettings(next);
+    };
     controlPanel.onFollowChanged = [this](bool enabled)
     {
         // Turning Follow off keeps displayPpq where it is; turning it on again makes the next frame
@@ -486,6 +494,7 @@ void PluginEditor::refreshFromProcessor()
 
     controlPanel.setExpandRepeats(settings.expandRepeats);
     controlPanel.setFollow(settings.followEnabled);
+    controlPanel.setDisplayOffset(settings.displayOffsetMs);
     controlPanel.setEmbedEnabled(processor.getEmbedEnabled());
     updateBarNumberField();
 
@@ -1190,6 +1199,7 @@ void PluginEditor::tick()
         }
     }
 
+    updateTimeSigMismatch(hasHostPosition, position, nowNs);
     statusBar.setModel(buildPositionModel(position));
     if (infoShown)
         infoPanel.setModel(buildInfoModel(position, nowNs));
@@ -1206,6 +1216,20 @@ void PluginEditor::tick()
     if (layout != nullptr && position)
         placement = core::locateCursor(*layout, *position);
     scoreView.update(placement, steadySeconds());
+}
+
+void PluginEditor::updateTimeSigMismatch(bool hasHostPosition, const std::optional<core::ScorePosition>& position,
+                                         std::int64_t nowNs)
+{
+    std::optional<core::TimeSigObservation> observed;
+    // The standalone app has no host (hasHostPosition is false there). With Follow off the position is frozen
+    // while the host's time signature is not, so they say nothing about each other.
+    if (score != nullptr && hasHostPosition && settings.followEnabled && staleSeconds <= kStaleAfterSeconds &&
+        core::barLengthPpq(transport.timeSigNum, transport.timeSigDen) && position &&
+        position->status == core::SyncStatus::Inside)
+        observed = core::TimeSigObservation{transport.timeSigNum, transport.timeSigDen, position->timeSig.numerator,
+                                            position->timeSig.denominator};
+    timeSigMismatch = timeSigDetector.update(observed, nowNs);
 }
 
 PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePosition>& position) const
@@ -1322,6 +1346,15 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
     {
         model.detail = loadError;
         model.detailTone = Tone::Error;
+    }
+    else if (timeSigMismatch)
+    {
+        // The warning that matters while playing: the bars of the DAW and of the score have different lengths.
+        model.detail = "Time signature: DAW " +
+                       formatTimeSignature(timeSigMismatch->dawNumerator, timeSigMismatch->dawDenominator) +
+                       ", score " +
+                       formatTimeSignature(timeSigMismatch->scoreNumerator, timeSigMismatch->scoreDenominator);
+        model.detailTone = Tone::Warning;
     }
     else if (restoreNotice.isNotEmpty())
     {
@@ -1488,11 +1521,19 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
         if (position)
         {
             const auto& scoreSig = position->timeSig;
-            if (scoreSig.numerator != transport.timeSigNum || scoreSig.denominator != transport.timeSigDen)
+            if (core::barLengthsDiffer(scoreSig.numerator, scoreSig.denominator, transport.timeSigNum,
+                                       transport.timeSigDen))
             {
                 timeSigText << "  (score bar is " << formatTimeSignature(scoreSig.numerator, scoreSig.denominator)
                             << ": mismatch)";
                 timeSigTone = Tone::Warning;
+            }
+            else if (core::barLengthPpq(transport.timeSigNum, transport.timeSigDen) &&
+                     (scoreSig.numerator != transport.timeSigNum || scoreSig.denominator != transport.timeSigDen))
+            {
+                // Written differently, but the bars are equally long: nothing to warn about.
+                timeSigText << "  (score bar is " << formatTimeSignature(scoreSig.numerator, scoreSig.denominator)
+                            << ", same bar length)";
             }
         }
         add("DAW time sig", timeSigText, timeSigTone);
@@ -1520,6 +1561,10 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             anchorText << " (DAW bar " << formatBarNumber(settings.anchorDawPpq / *length + 1.0) << ")";
     }
     add("Anchor", anchorText);
+    {
+        const auto offsetMs = static_cast<int>(std::lround(settings.displayOffsetMs));
+        add("Display offset", (offsetMs > 0 ? "+" : "") + juce::String(offsetMs) + " ms");
+    }
     }
 
     // Diagnostics.
@@ -1540,6 +1585,7 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
         add("State drops", juce::String(static_cast<juce::int64>(dropped)) + " saved state(s) could not be restored",
             Tone::Warning);
 
+    jassert(rows.size() <= static_cast<std::size_t>(InfoPanel::kMaxRows)); // the panel has room for this many rows
     return rows;
 }
 

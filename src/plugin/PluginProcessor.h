@@ -111,7 +111,7 @@ public:
     juce::String getNoticeText();
 
     /**
-     * Whether to offer "Save this version in the project": a score restored from a state's path (never one the user
+     * Whether to offer "Save in project": a score restored from a state's path (never one the user
      * opened) is shown, embedding is on and the project's copy is missing or has another SHA-256 (core::decideSaveOffer).
      * Plugin build only. Message thread.
      */

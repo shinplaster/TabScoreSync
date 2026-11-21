@@ -7,6 +7,7 @@
 
 #include "core/layout/NotationDefaults.h"
 #include "core/layout/ViewZoom.h"
+#include "core/state/PluginState.h"
 #include "core/text/ParseInteger.h"
 
 #include <algorithm>
@@ -48,11 +49,49 @@ juce::String formatRateText(double rate)
     return formatNumber(rate * 100.0) + "%";
 }
 
+constexpr int kMaxOffsetChars = 6; // "+2000" and a little room
+
+/**
+ * Every number field of the panel shows its text the same way: right aligned, like numbers in a column, and centred
+ * vertically (a TextEditor puts its text at the top by default, which looked higher than in a centred field).
+ */
+void setUpNumberField(juce::TextEditor& field)
+{
+    field.setJustification(juce::Justification::centredRight);
+}
+constexpr double kMaxOffsetMs = core::kMaxStateDisplayOffsetMs;
+
+/** The offset forced into +-kMaxOffsetMs and rounded to a whole number of milliseconds (NaN counts as 0). */
+double wholeOffsetMs(double milliseconds)
+{
+    if (!std::isfinite(milliseconds))
+        return 0.0;
+    return std::round(std::clamp(milliseconds, -kMaxOffsetMs, kMaxOffsetMs));
+}
+
+/** "+40", "-40" and "0". */
+juce::String formatOffsetText(double milliseconds)
+{
+    const auto whole = static_cast<int>(wholeOffsetMs(milliseconds));
+    return whole > 0 ? "+" + juce::String(whole) : juce::String(whole);
+}
+
 } // namespace
 
 // ------------------------------------------------------------------------------------------------
 // DropDownButton
 // ------------------------------------------------------------------------------------------------
+
+void NumberField::focusGained(FocusChangeType cause)
+{
+    if (cause == focusChangedDirectly)
+    {
+        // Not the user's doing: the window was activated (see the class comment). Hand the focus back.
+        releaseKeyboardFocus();
+        return;
+    }
+    juce::TextEditor::focusGained(cause);
+}
 
 DropDownButton::DropDownButton(const ScoreFonts& fontsToUse)
     : juce::TextButton()
@@ -215,7 +254,9 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
           static_cast<juce::Component*>(&zoomInButton), static_cast<juce::Component*>(&setCurrentBarButton),
           static_cast<juce::Component*>(&loadNetworkButton), static_cast<juce::Component*>(&saveVersionButton), static_cast<juce::Component*>(&applyButton),
           static_cast<juce::Component*>(&expandRepeatsToggle), static_cast<juce::Component*>(&followToggle),
-          static_cast<juce::Component*>(&embedToggle),
+          static_cast<juce::Component*>(&embedToggle), static_cast<juce::Component*>(&offsetLabel),
+          static_cast<juce::Component*>(&offsetUnitLabel), static_cast<juce::Component*>(&offsetMinusButton),
+          static_cast<juce::Component*>(&offsetPlusButton),
           static_cast<juce::Component*>(&barNumberLabel), static_cast<juce::Component*>(&feedbackLabel),
           static_cast<juce::Component*>(&viewLabel), static_cast<juce::Component*>(&pageViewButton),
           static_cast<juce::Component*>(&rowViewButton), static_cast<juce::Component*>(&pinHeaderToggle),
@@ -241,6 +282,18 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     barNumberLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
     barNumberLabel.setInterceptsMouseClicks(false, false);
     barNumberLabel.setMinimumHorizontalScale(1.0f);
+
+    for (auto* label : {&offsetLabel, &offsetUnitLabel})
+    {
+        label->setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
+        label->setInterceptsMouseClicks(false, false);
+        label->setMinimumHorizontalScale(1.0f);
+    }
+    // Little room: a thin border leaves the texts their width (the default border would cut them to "Off...").
+    offsetLabel.setBorderSize(juce::BorderSize<int>(1, 2, 1, 2));
+    offsetUnitLabel.setBorderSize(juce::BorderSize<int>(1, 1, 1, 1));
+    offsetLabel.setText("Offset", juce::dontSendNotification);
+    offsetUnitLabel.setText("ms", juce::dontSendNotification);
 
     viewLabel.setText("View", juce::dontSendNotification);
     viewLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
@@ -306,19 +359,72 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     backToCursorButton.setVisible(false);
     backToCursorButton.setTooltip("Scroll back to the cursor and follow it again");
 
-    feedbackLabel.setInterceptsMouseClicks(false, false);
+    // The slot of the message is small: the tooltip shows all of it. The label takes the mouse for that, and the panel
+    // listens to its clicks to release the keyboard focus like it does for the blank part of the panel.
+    feedbackLabel.setInterceptsMouseClicks(true, false);
+    feedbackLabel.addMouseListener(this, false);
     feedbackLabel.setColour(juce::Label::textColourId, toneColour(Tone::Neutral));
 
     // The one component that needs the keyboard: it takes focus when clicked and releases it again.
     barNumberField.setWantsKeyboardFocus(true);
     barNumberField.setMouseClickGrabsKeyboardFocus(true);
     barNumberField.setMultiLine(false);
+    setUpNumberField(barNumberField);
     barNumberField.setInputRestrictions(kMaxBarDigits, "-0123456789");
     barNumberField.setSelectAllWhenFocused(true);
     barNumberField.setText("1", false);
     barNumberField.onReturnKey = [this] { applyBarNumber(); };
     barNumberField.onEscapeKey = [this] { barNumberField.giveAwayKeyboardFocus(); };
     addAndMakeVisible(barNumberField);
+
+    // The display offset field: like the other number fields it takes the keyboard focus while the user types, and
+    // commits on Return or when it loses the focus. A text that is not a whole number goes back to the current value.
+    offsetField.setWantsKeyboardFocus(true);
+    offsetField.setMouseClickGrabsKeyboardFocus(true);
+    offsetField.setMultiLine(false);
+    offsetField.setInputRestrictions(kMaxOffsetChars, "+-0123456789");
+    offsetField.setSelectAllWhenFocused(true);
+    setUpNumberField(offsetField);
+    offsetField.setTooltip("Display offset in milliseconds, -2000 to +2000. Positive moves the cursor ahead of the "
+                           "host position (to make up for a late display), negative moves it behind");
+    offsetField.onReturnKey = [this]
+    {
+        commitOffsetField();
+        releaseKeyboardFocus();
+    };
+    offsetField.onEscapeKey = [this]
+    {
+        offsetEditing = false;
+        setOffsetFieldText(formatOffsetText(displayOffsetMs));
+        releaseKeyboardFocus();
+    };
+    offsetField.onTextChange = [this] { offsetEditing = true; }; // not sent for setText(..., false)
+    // TextEditor reports the loss of the focus late (as a queued message): by then the user may have clicked into the
+    // field again, which must not commit what is being typed.
+    offsetField.onFocusLost = [this]
+    {
+        if (!offsetField.hasKeyboardFocus(false))
+            commitOffsetField();
+    };
+    addAndMakeVisible(offsetField);
+    offsetMinusButton.setConnectedEdges(juce::Button::ConnectedOnRight);
+    offsetPlusButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
+    offsetMinusButton.setTooltip("Offset -5 ms (Shift: -1 ms)");
+    offsetPlusButton.setTooltip("Offset +5 ms (Shift: +1 ms)");
+    // The typed text is committed here, before the step: the field reports the loss of the focus only later.
+    offsetMinusButton.onClick = [this]
+    {
+        commitOffsetField();
+        releaseKeyboardFocus();
+        stepDisplayOffset(-1);
+    };
+    offsetPlusButton.onClick = [this]
+    {
+        commitOffsetField();
+        releaseKeyboardFocus();
+        stepDisplayOffset(1);
+    };
+    setOffsetFieldText(formatOffsetText(displayOffsetMs));
 
     embedToggle.setTooltip("Save a copy of the score in the DAW project, so that it opens even when the file is gone or "
                            "moved. Turning this on copies the score shown now into the project; saving the project "
@@ -357,6 +463,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     bpmField.setWantsKeyboardFocus(true);
     bpmField.setMouseClickGrabsKeyboardFocus(true);
     bpmField.setMultiLine(false);
+    setUpNumberField(bpmField);
     bpmField.setInputRestrictions(kMaxTempoChars, "0123456789.");
     bpmField.setSelectAllWhenFocused(true);
     bpmField.setTooltip("Manual tempo in quarter notes per minute (20-400)");
@@ -376,6 +483,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
     rateField.setWantsKeyboardFocus(true);
     rateField.setMouseClickGrabsKeyboardFocus(true);
     rateField.setMultiLine(false);
+    setUpNumberField(rateField);
     rateField.setInputRestrictions(kMaxTempoChars, "0123456789.%");
     rateField.setSelectAllWhenFocused(true);
     rateField.setTooltip("Playback speed in percent (10-200)");
@@ -546,6 +654,12 @@ void ControlPanel::updateRowVisibility()
     loadNetworkButton.setVisible(networkLoadVisible && !standaloneMode);
     saveVersionButton.setVisible(saveVersionVisible && !standaloneMode);
     embedToggle.setVisible(!standaloneMode); // the standalone app never embeds the score
+    // The display offset makes up for the latency of the host; the standalone app has none.
+    for (juce::Component* component :
+         {static_cast<juce::Component*>(&offsetLabel), static_cast<juce::Component*>(&offsetField),
+          static_cast<juce::Component*>(&offsetUnitLabel), static_cast<juce::Component*>(&offsetMinusButton),
+          static_cast<juce::Component*>(&offsetPlusButton)})
+        component->setVisible(!standaloneMode);
 
     for (juce::Component* component :
          {static_cast<juce::Component*>(&startButton), static_cast<juce::Component*>(&playPauseButton),
@@ -635,6 +749,72 @@ void ControlPanel::commitRateField()
         if (onRateApplied)
             onRateApplied(rate);
     }
+}
+
+void ControlPanel::setOffsetFieldText(const juce::String& text)
+{
+    offsetField.setText(text, false);
+    offsetShownText = offsetField.getText(); // what the field really holds (input restrictions may change the text)
+}
+
+void ControlPanel::commitOffsetField()
+{
+    const bool wasEditing = offsetEditing;
+    offsetEditing = false;
+    const auto text = offsetField.getText().trim();
+    // Only a text that the user changed is committed: clicking into the field and out again keeps a restored value
+    // that is not a whole number as it is. The field then shows the current value again (it may have been set from
+    // outside while the user had it).
+    if (offsetField.getText() == offsetShownText)
+    {
+        if (wasEditing || !offsetField.hasKeyboardFocus(false))
+            setOffsetFieldText(formatOffsetText(displayOffsetMs));
+        return;
+    }
+
+    const auto value = core::parseDecimalInteger(std::string_view(text.toRawUTF8(), text.getNumBytesAsUTF8()), 16);
+    if (!value)
+    {
+        setFeedback("Enter whole ms, e.g. -40.", true);
+        setOffsetFieldText(formatOffsetText(displayOffsetMs));
+        return;
+    }
+
+    const double wanted = static_cast<double>(*value); // saturated to +-INT64_MAX: far beyond the limit, so it clamps
+    const double offset = wholeOffsetMs(wanted);
+    if (offset != wanted)
+        setFeedback("Limited to +-2000 ms.", false);
+    applyDisplayOffset(offset);
+}
+
+void ControlPanel::applyDisplayOffset(double milliseconds)
+{
+    const double offset = wholeOffsetMs(milliseconds);
+    setOffsetFieldText(formatOffsetText(offset));
+    offsetMinusButton.setEnabled(offset > -kMaxOffsetMs);
+    offsetPlusButton.setEnabled(offset < kMaxOffsetMs);
+    if (offset == displayOffsetMs)
+        return;
+    displayOffsetMs = offset;
+    if (onDisplayOffsetChanged)
+        onDisplayOffsetChanged(offset);
+}
+
+void ControlPanel::stepDisplayOffset(int direction)
+{
+    const int step = juce::ModifierKeys::getCurrentModifiers().isShiftDown() ? kOffsetFineStepMs : kOffsetStepMs;
+    // From the whole number that the field shows (a restored offset may be a fraction of a millisecond).
+    applyDisplayOffset(wholeOffsetMs(displayOffsetMs) + direction * step);
+}
+
+void ControlPanel::setDisplayOffset(double milliseconds)
+{
+    displayOffsetMs = std::isfinite(milliseconds) ? std::clamp(milliseconds, -kMaxOffsetMs, kMaxOffsetMs) : 0.0;
+    const double whole = wholeOffsetMs(displayOffsetMs);
+    offsetMinusButton.setEnabled(whole > -kMaxOffsetMs);
+    offsetPlusButton.setEnabled(whole < kMaxOffsetMs);
+    if (!offsetEditing && !offsetField.hasKeyboardFocus(false))
+        setOffsetFieldText(formatOffsetText(displayOffsetMs));
 }
 
 void ControlPanel::showRateMenu()
@@ -894,6 +1074,7 @@ void ControlPanel::setBarNumberText(const juce::String& text)
 void ControlPanel::setFeedback(const juce::String& text, bool isError)
 {
     feedbackLabel.setText(text, juce::dontSendNotification);
+    feedbackLabel.setTooltip(text);
     feedbackLabel.setColour(juce::Label::textColourId, toneColour(isError ? Tone::Error : Tone::Neutral));
 }
 
@@ -969,6 +1150,12 @@ void ControlPanel::resized()
     barNumberField.setBounds(row2.removeFromLeft(CP::kBarFieldWidth));
     row2.removeFromLeft(kGap);
     applyButton.setBounds(row2.removeFromLeft(CP::kApplyWidth));
+    row2.removeFromLeft(kGap);
+    offsetLabel.setBounds(row2.removeFromLeft(CP::kOffsetLabelWidth));
+    offsetField.setBounds(row2.removeFromLeft(CP::kOffsetFieldWidth));
+    offsetUnitLabel.setBounds(row2.removeFromLeft(CP::kOffsetUnitWidth));
+    offsetMinusButton.setBounds(row2.removeFromLeft(CP::kOffsetStepWidth));
+    offsetPlusButton.setBounds(row2.removeFromLeft(CP::kOffsetStepWidth));
     row2.removeFromLeft(kGap);
     if (loadNetworkButton.isVisible())
     {

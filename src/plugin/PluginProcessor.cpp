@@ -570,7 +570,7 @@ void PluginProcessor::adoptLoadedScore()
     }
 
     // The user's file is copied into the payload (security: see core/state/EmbedPolicy.h; for a restored file the
-    // user is offered "Save this version in the project" instead, an explicit action).
+    // user is offered "Save in project" instead, an explicit action).
     const auto previousSha = currentState.embeddedSha256;
     adoptPayloadLocked(*score);
     // The saved state now holds another file (or other content under the same path) than the host has stored.

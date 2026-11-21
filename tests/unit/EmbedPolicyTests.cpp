@@ -31,7 +31,7 @@ TEST_CASE("Embed policy: switching embedding on adopts a loaded file with bytes"
     CHECK_FALSE(shouldAdoptOnEmbedToggledOn(false, false));
 }
 
-TEST_CASE("Embed policy: when to offer Save this version in the project", "[state][embed][policy]")
+TEST_CASE("Embed policy: when to offer Save in project", "[state][embed][policy]")
 {
     // User open: never offered (it is adopted).
     CHECK(decideSaveOffer(kUser, true, true, true, kA, juce::String()) == SaveOffer::None);

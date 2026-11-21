@@ -155,6 +155,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneTransport.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneTransport.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/TimeSigMismatch.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/TimeSigMismatch.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/TransportSnapshot.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/TransportState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/text/DisplayText.cpp

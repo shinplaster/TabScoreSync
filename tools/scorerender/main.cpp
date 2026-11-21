@@ -5,7 +5,7 @@
 // a PNG with the same ScoreRenderer as the plugin. Developer tool for looking at what the layout and
 // the renderer produce without a DAW.
 //
-//   scorerender --toolbar <out.png> [width [network]]   (draws the toolbar, to check its layout)
+//   scorerender --toolbar <out.png> [width [network|save]]   (draws the toolbar, to check its layout)
 //   scorerender --toolbar-standalone <out.png> [width]   (the same for the row 2 of the standalone app)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
@@ -213,7 +213,11 @@ int main(int argc, char** argv)
         panel.setScrollMode(tss::core::AutoScrollMode::Smooth);
         panel.setLayoutMode(tss::core::LayoutMode::Horizontal); // shows the pin toggle
         panel.setBackToCursorVisible(true);
-        panel.setNetworkLoadVisible(argc > 4);
+        // A fourth argument shows the network button, or the "Save in project" button when it is "save".
+        const bool saveShown = argc > 4 && std::string(argv[4]) == "save";
+        panel.setNetworkLoadVisible(argc > 4 && !saveShown);
+        panel.setSaveVersionVisible(saveShown);
+        panel.setDisplayOffset(-40.0);
         panel.setFeedback("Score bar 1 = DAW bar 5", false);
         juce::Image image = panel.createComponentSnapshot(panel.getLocalBounds(), false, 1.0f);
         juce::Image background(juce::Image::RGB, image.getWidth(), image.getHeight(), true);

@@ -12,6 +12,7 @@
 #include "core/sync/StandaloneSettings.h"
 #include "core/sync/SyncMapper.h"
 #include "core/sync/SyncSettings.h"
+#include "core/sync/TimeSigMismatch.h"
 #include "core/sync/TransportState.h"
 #include "core/timeline/TempoMap.h"
 #include "ui/ControlPanel.h"
@@ -144,6 +145,13 @@ private:
     core::ForcedHeights forcedHeights; // every height given to the editor other than by the user since it last saved one
     int previousWidth = 0;              // the width at the end of the last resized(), to write the width only when it changes
 
+    /**
+     * Feeds the time signature mismatch detector (FR-SYNC-7) with what this frame shows: only while a score is
+     * followed from a live, fresh host transport with a valid time signature, and the position is inside the score.
+     */
+    void updateTimeSigMismatch(bool hasHostPosition, const std::optional<core::ScorePosition>& position,
+                               std::int64_t nowNs);
+
     PositionModel buildPositionModel(const std::optional<core::ScorePosition>& position) const;
     InfoModel buildInfoModel(const std::optional<core::ScorePosition>& position, std::int64_t nowNs);
 
@@ -231,6 +239,9 @@ private:
     bool haveLivePpq = false;
     double displayPpq = 0.0; // position the readout shows; frozen while Follow is off
     bool haveDisplayPpq = false;
+    // The time signature warning of the status bar, after its debounce (empty: nothing to warn about).
+    core::TimeSigMismatchDetector timeSigDetector;
+    std::optional<core::TimeSigObservation> timeSigMismatch;
 
     // Standalone transport state (message thread).
     core::StandaloneSettings standaloneSettings;

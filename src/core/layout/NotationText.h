@@ -20,12 +20,13 @@ namespace FretStyle
 inline constexpr std::uint8_t kTieDestination = 1; // "(7)"
 inline constexpr std::uint8_t kDead = 2;           // "x"
 inline constexpr std::uint8_t kNaturalHarmonic = 4; // "<12>"
+inline constexpr std::uint8_t kGhost = 8;           // "(7)" (the same parentheses as a tie destination; one pair for both)
 } // namespace FretStyle
 
 /**
  * The text drawn for a fret: the number clamped to 0..999, or "x" for a dead note, inside angle
- * brackets for a natural harmonic ("<12>") and inside parentheses for the destination of a tie ("(7)";
- * outermost, so a tied natural harmonic is "(<12>)").
+ * brackets for a natural harmonic ("<12>") and inside parentheses for the destination of a tie or a ghost note ("(7)";
+ * outermost, so a tied natural harmonic is "(<12>)"; a ghost note that is also a tie destination gets one pair only).
  */
 std::string fretText(int fret, std::uint8_t style);
 

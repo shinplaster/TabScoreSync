@@ -234,6 +234,7 @@ struct BeatDef
     GraceType grace = GraceType::None;
     Dynamic dynamic = Dynamic::F;
     std::string text; // already cut to GpifParser::kMaxFreeTextBytes
+    BeatEffects effects; // everything but the text (which is `text`)
 };
 
 struct VoiceDef
@@ -809,6 +810,37 @@ private:
         return out;
     }
 
+    /**
+     * GPIF Note/Accent: bit flags. 1 staccato, 4 heavy accent, 8 accent, 16 tenuto (verified in a Guitar Pro 8 file).
+     * Bit 2 is not verified and ignored without a message; other bits are ignored with a diagnostic.
+     */
+    void readAccent(const std::string& value, NoteEffects& effects)
+    {
+        const auto flags = parseInteger(value);
+        if (!flags)
+        {
+            if (!value.empty())
+                diag.unknown("accent value", value);
+            return;
+        }
+        if (*flags < 0 || *flags > 1023) // (a saturated or absurd value is not a set of flags)
+        {
+            diag.unknown("accent value", value);
+            return;
+        }
+        constexpr std::int64_t kStaccato = 1;
+        constexpr std::int64_t kIgnoredBit = 2;
+        constexpr std::int64_t kHeavy = 4;
+        constexpr std::int64_t kAccent = 8;
+        constexpr std::int64_t kTenuto = 16;
+        effects.staccato = (*flags & kStaccato) != 0;
+        effects.heavyAccent = (*flags & kHeavy) != 0;
+        effects.accent = (*flags & kAccent) != 0;
+        effects.tenuto = (*flags & kTenuto) != 0;
+        if ((*flags & ~(kStaccato | kIgnoredBit | kHeavy | kAccent | kTenuto)) != 0)
+            diag.unknown("accent bits in value", value);
+    }
+
     void readNoteProperties(const juce::XmlElement& props, NoteDef& def)
     {
         double bendOriginValue = 0.0;
@@ -890,7 +922,11 @@ private:
             }
             else if (name == "TransposedPitch")
                 def.written = readWrittenPitch(valueElement, def.id);
-            else if (name == "ConcertPitch" || name == "Tapped" || name == "LeftHandTapped")
+            else if (name == "Tapped")
+                def.effects.tapped = enabled;
+            else if (name == "LeftHandTapped")
+                def.effects.leftHandTapped = enabled;
+            else if (name == "ConcertPitch")
             {
                 // Known, not needed (ConcertPitch is the sounding pitch, which the Midi property carries).
             }
@@ -960,11 +996,18 @@ private:
                         diag.unknown("vibrato type", v);
                 }
                 else if (tag == "Accent")
-                    def.effects.accentRaw = parseInt(textOf(child)).value_or(0);
+                    readAccent(textOf(child), def.effects);
+                else if (tag == "AntiAccent")
+                {
+                    const std::string v = textOf(child);
+                    if (v == "Normal")
+                        def.effects.ghost = true;
+                    else
+                        diag.unknown("anti accent", v);
+                }
                 else if (tag == "InstrumentArticulation")
                     def.articulation = std::max(0, parseInt(textOf(child)).value_or(0));
-                else if (tag == "AntiAccent" || tag == "Trill" || tag == "Ornament" || tag == "LeftFingering" ||
-                         tag == "RightFingering")
+                else if (tag == "Trill" || tag == "Ornament" || tag == "LeftFingering" || tag == "RightFingering")
                 {
                     // Known, not needed.
                 }
@@ -973,6 +1016,16 @@ private:
             }
             insertUnique(notes, *id, std::move(def), "note");
         }
+    }
+
+    StrokeDirection readDirection(const std::string& value, const char* what)
+    {
+        if (value == "Up")
+            return StrokeDirection::Up;
+        if (value == "Down")
+            return StrokeDirection::Down;
+        diag.unknown(what, value);
+        return StrokeDirection::None;
     }
 
     void readBeats(const juce::XmlElement& root)
@@ -1034,12 +1087,36 @@ private:
                     for (const auto* p : child->getChildWithTagNameIterator("Property"))
                     {
                         const std::string name = p->getStringAttribute("name").toStdString();
-                        if (name != "PrimaryPickupVolume" && name != "PrimaryPickupTone")
+                        const bool enabled = p->getChildByName("Enable") != nullptr;
+                        if (name == "Brush")
+                            def.effects.brush = readDirection(childText(*p, "Direction"), "brush direction");
+                        else if (name == "PickStroke")
+                            def.effects.pickStroke = readDirection(childText(*p, "Direction"), "pick stroke direction");
+                        else if (name == "Slapped")
+                            def.effects.slapped = enabled;
+                        else if (name == "Popped")
+                            def.effects.popped = enabled;
+                        else if (name != "PrimaryPickupVolume" && name != "PrimaryPickupTone")
                             diag.unknown("beat property", name);
                     }
                 }
+                else if (tag == "Arpeggio")
+                    def.effects.arpeggio = readDirection(textOf(child), "arpeggio direction");
+                else if (tag == "Tremolo")
+                {
+                    // 1/2 = eighth notes (one slash), 1/4 = sixteenths (two), 1/8 = thirty-seconds (three).
+                    const std::string v = textOf(child);
+                    if (v == "1/2")
+                        def.effects.tremoloSlashes = 1;
+                    else if (v == "1/4")
+                        def.effects.tremoloSlashes = 2;
+                    else if (v == "1/8")
+                        def.effects.tremoloSlashes = 3;
+                    else
+                        diag.unknown("tremolo picking", v);
+                }
                 else if (tag == "TransposedPitchStemOrientation" || tag == "ConcertPitchStemOrientation" ||
-                         tag == "XProperties" || tag == "Legato" || tag == "Variation" || tag == "Arpeggio")
+                         tag == "XProperties" || tag == "Legato" || tag == "Variation")
                 {
                     // Known, not needed.
                 }
@@ -1437,6 +1514,43 @@ private:
         return true;
     }
 
+    /** MasterBar/Fermatas: Type (Short, Medium, Long) and Offset ("a/b" quarter notes from the start of the bar). */
+    void readFermatas(const juce::XmlElement& e, const std::string& where, MasterBar& mb)
+    {
+        for (const auto* f : e.getChildWithTagNameIterator("Fermata"))
+        {
+            if (static_cast<int>(mb.fermatas.size()) >= GpifParser::kMaxFermatasPerBar)
+            {
+                diag.warn([&] { return where + ": too many fermatas; the rest are ignored"; });
+                return;
+            }
+            Fermata fermata;
+            const std::string type = childText(*f, "Type");
+            if (type == "Short")
+                fermata.type = FermataType::Short;
+            else if (type == "Medium")
+                fermata.type = FermataType::Medium;
+            else if (type == "Long")
+                fermata.type = FermataType::Long;
+            else
+            {
+                diag.unknown("fermata type", type);
+                continue;
+            }
+            const std::string offset = childText(*f, "Offset");
+            const auto slash = offset.find('/');
+            const auto num = slash == std::string::npos ? parseInt(offset) : parseInt(offset.substr(0, slash));
+            const auto den = slash == std::string::npos ? std::optional<int>(1) : parseInt(offset.substr(slash + 1));
+            if (!num || !den || *num < 0 || *den < 1 || *num > 1'000'000 || *den > 1'000'000)
+            {
+                diag.warn([&] { return where + ": invalid fermata offset '" + previewForMessage(offset, 16) + "'; ignored"; });
+                continue;
+            }
+            fermata.offsetQuarters = Rational(*num, *den);
+            mb.fermatas.push_back(fermata);
+        }
+    }
+
     void readMasterBar(const juce::XmlElement& e, int index, MasterBar& mb, std::vector<int>& ids)
     {
         const std::string where = "Master bar " + std::to_string(index + 1);
@@ -1569,7 +1683,9 @@ private:
                         groupSizes[*id - kXPropBeamGroupFirst] = std::clamp(*value, 0, 255);
                 }
             }
-            else if (tag == "DoubleBar" || tag == "FreeTime" || tag == "Fermatas" || tag == "Anacrusis")
+            else if (tag == "Fermatas")
+                readFermatas(*child, where, mb);
+            else if (tag == "DoubleBar" || tag == "FreeTime" || tag == "Anacrusis")
             {
                 // Known, not needed.
             }
@@ -1725,6 +1841,7 @@ private:
             beat.tupletDenominator = rd.tupletDen;
             beat.grace = bd->grace;
             beat.dynamic = bd->dynamic;
+            beat.effects = bd->effects;
             beat.effects.text = bd->text;
 
             beat.notes.reserve(bd->notes.size());

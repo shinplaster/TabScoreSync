@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Shin-plaster
 
+#include "core/layout/MarkShapes.h"
 #include "core/layout/SmuflMetrics.h"
 #include "core/layout/StandardStaff.h"
 #include "core/layout/StandardStaffInternal.h"
@@ -259,7 +260,7 @@ void emitChord(const Pen& pen, const StdBeat& beat, double ox, double endSteps, 
         std::set<int> places;
         for (const StdNote& n : beat.notes)
             places.insert(n.position % 2 == 0 ? n.position + 1 : n.position);
-        const double x0 = ox + right + kDotGapSp * kSp * scale;
+        const double x0 = ox + right + kDotGapSp * kSp * scale + (beat.ghost ? kGhostReach : 0.0);
         for (const int place : places)
             for (int d = 0; d < beat.dots; ++d)
                 pen.glyph(smufl::kAugmentationDot, x0 + static_cast<double>(d) * kDotStepSp * kSp * scale, pen.y(place), em);
@@ -282,6 +283,66 @@ void emitChord(const Pen& pen, const StdBeat& beat, double ox, double endSteps, 
         const double sx = ox + beat.stemX;
         pen.line(sx - 0.6 * kSp, yEnd + 1.7 * kSp * scale, sx + 0.9 * kSp, yEnd + 0.4 * kSp * scale, 0.1 * kSp);
     }
+}
+
+/**
+ * The marks of a beat that are not part of the chord itself: the parentheses of a ghost note, the articulations, the arrow of a
+ * brush stroke or an arpeggio. `ox` = x of the onset (u).
+ */
+void emitBeatMarks(const Pen& pen, const StdTarget& target, const StdBeat& beat, double ox)
+{
+    if (beat.notes.empty())
+        return;
+    GhostRun runs[kMaxGhostRuns];
+    const std::size_t runCount = ghostRuns(beat, runs);
+    for (std::size_t r = 0; r < runCount; ++r)
+    {
+        const double yTop = pen.y(static_cast<double>(runs[r].high)) - (0.5 + kGhostPadSp) * kSp;
+        const double yBottom = pen.y(static_cast<double>(runs[r].low)) + (0.5 + kGhostPadSp) * kSp;
+        appendParentheses(*target.out, target.unit, ox + runs[r].left - kGhostGapSp * kSp, ox + runs[r].right + kGhostGapSp * kSp,
+                          yTop, yBottom, kGhostBulgeSp * kSp, kGhostThickSp * kSp);
+    }
+
+    ArticSymbol symbols[4];
+    const std::size_t symbolCount = articulationSymbols(beat, symbols);
+    for (std::size_t k = 0; k < symbolCount; ++k)
+        pen.glyph(symbols[k].codepoint, ox + symbols[k].x, pen.y(2.0 * symbols[k].yBaseline), 4.0 * kSp);
+
+    const bool arpeggio = beat.arpeggio != StrokeDirection::None;
+    if (arpeggio || beat.brush != StrokeDirection::None)
+    {
+        double yTop = 0.0;
+        double yBottom = 0.0;
+        strokeSpan(beat, yTop, yBottom);
+        StrokeStyle style;
+        style.thickness = 0.12 * kSp;
+        style.headLength = 0.9 * kSp;
+        style.headHalfWidth = 0.4 * kSp;
+        style.amplitude = 0.17 * kSp;
+        style.halfPeriod = 0.45 * kSp;
+        const StrokeDirection direction = arpeggio ? beat.arpeggio : beat.brush;
+        // (page y grows downwards: the top of the span is the smaller y)
+        appendStrokeMark(*target.out, target.unit, arpeggio ? StrokeKind::Arpeggio : StrokeKind::Brush, ox + beat.strokeX,
+                         pen.y(2.0 * yTop), pen.y(2.0 * yBottom), direction == StrokeDirection::Up, style);
+    }
+}
+
+/** The slashes of a tremolo picking across the stem of a beat; `yEnd` = page y (u) of the end of the stem. */
+void emitTremolo(const StdTarget& target, const StdBeat& beat, double ox, double yEnd)
+{
+    if (beat.tremolo <= 0 || !beat.hasStem || beat.grace != GraceType::None)
+        return;
+    const double pitch = kTremoloPitchSp * kSp;
+    const double thick = kTremoloThickSp * kSp;
+    const double halfHeight = 0.5 * (static_cast<double>(beat.tremolo - 1) * pitch + thick);
+    double offset = 1.0 * kSp + halfHeight; // from the end of the stem towards the heads
+    if (beat.beamed)
+        offset += static_cast<double>(beat.level) * kBeamPitch;
+    else if (beat.level >= 1)
+        offset += 1.0 * kSp; // the flag
+    const double toward = beat.stem == StemDirection::Up ? 1.0 : -1.0; // page y grows downwards
+    appendTremoloSlashes(*target.out, target.unit, beat.tremolo, ox + beat.stemX, yEnd + toward * offset,
+                         kTremoloWidthSp * kSp, kTremoloRiseSp * kSp, thick, pitch);
 }
 
 } // namespace
@@ -423,6 +484,8 @@ void emitStdBar(const StdTarget& target, const StdBar& bar, const StdBarGeometry
             continue;
         }
         emitChord(pen, beat, ox, ends[i], !beat.beamed);
+        emitBeatMarks(pen, target, beat, ox);
+        emitTremolo(target, beat, ox, pen.y(ends[i]));
     }
 
     // Grace notes: columns left of the main notes, the last grace note nearest.

@@ -52,6 +52,7 @@ public:
     static constexpr int kMaxVoicesPerBar = 16;
     static constexpr int kMaxBeatsPerVoice = 4096;
     static constexpr int kMaxNotesPerBeat = 64;
+    static constexpr int kMaxFermatasPerBar = 16;
     /** Text taken from the file is cut to these many bytes (on a UTF-8 boundary). */
     static constexpr std::size_t kMaxFreeTextBytes = 256;  // beat text
     static constexpr std::size_t kMaxNameBytes = 256;      // track names, section text

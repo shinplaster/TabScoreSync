@@ -24,6 +24,8 @@ enum class AboveBand : std::size_t
     PalmMute,  // "P.M." and its dashed line
     Harmonic,  // harmonic labels (A.H., P.H., ...)
     Vibrato,   // vibrato wiggles
+    StdMarks,  // marks above the five-line staff: pick stroke, tap, slap, pop, fermatas (Phase 4d-1)
+    TabMarks,  // marks above the tab staff: the same, and in the tab alone the articulations
     Overlay,   // right above the staff: bar numbers, bend arrows, hammer-on / pull-off arcs
     Count
 };

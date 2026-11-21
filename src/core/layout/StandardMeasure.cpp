@@ -118,6 +118,128 @@ int restBaseline(const StdBar& bar, const StdBeat& beat) noexcept
     return restBaselinePosition(beat.restKind, voiceStemDirection(beat.voice), bar.multiVoice);
 }
 
+std::size_t ghostRuns(const StdBeat& beat, GhostRun (&out)[kMaxGhostRuns])
+{
+    if (!beat.ghost || beat.notes.empty())
+        return 0;
+    const bool all = std::all_of(beat.notes.begin(), beat.notes.end(), [](const StdNote& n) { return n.ghost; });
+    if (all)
+    {
+        GhostRun run;
+        run.low = beat.ghostLow;
+        run.high = beat.ghostHigh;
+        run.left = 1.0e9;
+        run.right = -1.0e9;
+        for (const StdNote& n : beat.notes)
+        {
+            run.left = std::min(run.left, n.headLeft);
+            run.right = std::max(run.right, n.headLeft + n.headWidth);
+        }
+        if (beat.hasStem)
+        {
+            run.left = std::min(run.left, beat.stemX - kStemThick * 0.5);
+            run.right = std::max(run.right, beat.stemX + kStemThick * 0.5);
+        }
+        out[0] = run;
+        return 1;
+    }
+    std::vector<const StdNote*> order;
+    order.reserve(beat.notes.size());
+    for (const StdNote& n : beat.notes)
+        order.push_back(&n);
+    std::stable_sort(order.begin(), order.end(), [](const StdNote* a, const StdNote* b) { return a->position > b->position; });
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < order.size() && count < kMaxGhostRuns; ++i)
+    {
+        if (!order[i]->ghost)
+            continue;
+        GhostRun run;
+        run.high = run.low = order[i]->position;
+        run.left = order[i]->headLeft;
+        run.right = order[i]->headLeft + order[i]->headWidth;
+        for (; i + 1 < order.size() && order[i + 1]->ghost; ++i)
+        {
+            run.low = order[i + 1]->position;
+            run.left = std::min(run.left, order[i + 1]->headLeft);
+            run.right = std::max(run.right, order[i + 1]->headLeft + order[i + 1]->headWidth);
+        }
+        out[count++] = run;
+    }
+    return count;
+}
+
+std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4]) noexcept
+{
+    if (beat.articulations == 0 || beat.rest || beat.notes.empty() || beat.grace != GraceType::None)
+        return 0;
+    const bool above = beat.stem == StemDirection::Down; // opposite the stem
+    const StdNote* outer = &beat.notes.front();
+    for (const StdNote& n : beat.notes)
+        if (above ? n.position > outer->position : n.position < outer->position)
+            outer = &n;
+    const double centre = outer->headLeft + 0.5 * outer->headWidth;
+    double edge = spOf(outer->position) + (above ? 0.5 + kArticGapSp : -0.5 - kArticGapSp); // staff spaces above the bottom line
+
+    struct Entry
+    {
+        std::uint8_t bit;
+        bool outside; // accents lie outside the staff
+        std::uint32_t codeAbove;
+        std::uint32_t codeBelow;
+        const smufl::GlyphBox* boxAbove;
+        const smufl::GlyphBox* boxBelow;
+    };
+    static const Entry kEntries[4] = {
+        {StdArtic::kStaccato, false, smufl::kArticStaccatoAbove, smufl::kArticStaccatoBelow, &smufl::kArticStaccatoAboveBox,
+         &smufl::kArticStaccatoBelowBox},
+        {StdArtic::kTenuto, false, smufl::kArticTenutoAbove, smufl::kArticTenutoBelow, &smufl::kArticTenutoAboveBox,
+         &smufl::kArticTenutoBelowBox},
+        {StdArtic::kAccent, true, smufl::kArticAccentAbove, smufl::kArticAccentBelow, &smufl::kArticAccentAboveBox,
+         &smufl::kArticAccentBelowBox},
+        {StdArtic::kHeavyAccent, true, smufl::kArticMarcatoAbove, smufl::kArticMarcatoBelow, &smufl::kArticMarcatoAboveBox,
+         &smufl::kArticMarcatoBelowBox}};
+    std::size_t count = 0;
+    for (const Entry& e : kEntries)
+    {
+        if ((beat.articulations & e.bit) == 0)
+            continue;
+        ArticSymbol& symbol = out[count++];
+        const smufl::GlyphBox& box = above ? *e.boxAbove : *e.boxBelow;
+        symbol.codepoint = above ? e.codeAbove : e.codeBelow;
+        symbol.x = centre - 0.5 * static_cast<double>(box.advance) * kSp;
+        if (above)
+        {
+            const double base = e.outside ? std::max(edge + 0.1, kArticOutsideSp + 4.0) : edge; // 4.0: the top line
+            symbol.yBaseline = base;
+            symbol.bottom = base + static_cast<double>(box.swY);
+            symbol.top = base + static_cast<double>(box.neY);
+            edge = symbol.top + kArticStepSp;
+        }
+        else
+        {
+            const double base = e.outside ? std::min(edge - 0.1, -kArticOutsideSp) : edge; // 0.0: the bottom line
+            symbol.yBaseline = base;
+            symbol.top = base + static_cast<double>(box.neY);
+            symbol.bottom = base + static_cast<double>(box.swY);
+            edge = symbol.bottom - kArticStepSp;
+        }
+    }
+    return count;
+}
+
+void strokeSpan(const StdBeat& beat, double& yTop, double& yBottom) noexcept
+{
+    yTop = spOf(beat.highest) + 0.5 + 0.3;
+    yBottom = spOf(beat.lowest) - 0.5 - 0.3;
+    const double minimum = 2.4; // room for the arrow head and a piece of the line
+    if (yTop - yBottom < minimum)
+    {
+        const double middle = 0.5 * (yTop + yBottom);
+        yTop = middle + 0.5 * minimum;
+        yBottom = middle - 0.5 * minimum;
+    }
+}
+
 int restDotPosition(const StdBar& bar, const StdBeat& beat) noexcept
 {
     const int base = restBaseline(bar, beat);
@@ -330,9 +452,33 @@ StdBar measureStdBar(const StdMeasureInput& in)
                     n.side = sb.notes[i].side;
                     n.style = noteheadStyleOf(note.effects);
                     n.tieDestination = isTieDestination(note.tie);
+                    n.ghost = note.effects.ghost;
                     n.noteIndex = static_cast<std::uint16_t>(i);
                     sbeat.notes.push_back(n);
+
+                    if (note.effects.staccato)
+                        sbeat.articulations |= StdArtic::kStaccato;
+                    if (note.effects.tenuto)
+                        sbeat.articulations |= StdArtic::kTenuto;
+                    if (note.effects.accent)
+                        sbeat.articulations |= StdArtic::kAccent;
+                    if (note.effects.heavyAccent)
+                        sbeat.articulations |= StdArtic::kHeavyAccent;
+                    if (n.ghost)
+                    {
+                        sbeat.ghostLow = sbeat.ghost ? std::min(sbeat.ghostLow, n.position) : n.position;
+                        sbeat.ghostHigh = sbeat.ghost ? std::max(sbeat.ghostHigh, n.position) : n.position;
+                        sbeat.ghost = true;
+                    }
                 }
+                if (beat.grace == GraceType::None)
+                {
+                    sbeat.tremolo = std::clamp(beat.effects.tremoloSlashes, 0, 3);
+                    sbeat.arpeggio = beat.effects.arpeggio;
+                    sbeat.brush = in.brushOnStaff ? beat.effects.brush : StrokeDirection::None;
+                }
+                else
+                    sbeat.articulations = 0; // (grace notes carry no marks)
             }
             if (beat.grace == GraceType::None)
                 voiceMembers[v].push_back(out.beats.size());
@@ -601,7 +747,8 @@ StdBar measureStdBar(const StdMeasureInput& in)
                 // The ledger lines of the chord reach 0.4 staff spaces beyond its heads: the signs keep clear of them.
                 const double reach = n.headLeft - ((out.beats[i].ledger.above > 0 || out.beats[i].ledger.below > 0)
                                                        ? static_cast<double>(smufl::kLegerLineExtension) * kSp
-                                                       : 0.0);
+                                                       : 0.0) -
+                                     (out.beats[i].ghost ? kGhostReach : 0.0); // (the parenthesis is between the head and the sign)
                 ref = any ? std::min(ref, reach) : reach;
                 any = true;
                 if (n.accidental != AccidentalKind::None)
@@ -703,9 +850,20 @@ StdBar measureStdBar(const StdMeasureInput& in)
                 const auto& flags = beat.stem == StemDirection::Up ? smufl::kFlagUpBoxes : smufl::kFlagBoxes;
                 r = std::max(r, beat.stemX + kStemThick * 0.5 + static_cast<double>(flags[flagIndex(beat.level)].neX) * kSp);
             }
-            for (const StdNote& n : beat.notes)
+            if (beat.ghost)
+            {
+                l += kGhostReach;
+                r += kGhostReach;
+            }
+            for (const StdNote& n : beat.notes) // (the signs were placed left of the parenthesis already: see `reach`)
                 if (n.accidental != AccidentalKind::None && !n.shared)
                     l = std::max(l, -n.accX);
+            if (beat.brush != StrokeDirection::None || beat.arpeggio != StrokeDirection::None)
+            {
+                // The arrow of a brush stroke or an arpeggio is left of everything else of the chord.
+                out.beats[i].strokeX = -(l + kStrokeGap + 0.5 * kStrokeWidth);
+                l += kStrokeGap + kStrokeWidth;
+            }
             left = std::max(left, l);
             right = std::max(right, r);
         }
@@ -882,6 +1040,26 @@ StdBar measureStdBar(const StdMeasureInput& in)
         }
         if (beat.hasStem)
             touch(spOf(beat.stemEnd));
+        ArticSymbol symbols[4];
+        const std::size_t symbolCount = articulationSymbols(beat, symbols);
+        for (std::size_t k = 0; k < symbolCount; ++k)
+        {
+            touch(symbols[k].top);
+            touch(symbols[k].bottom);
+        }
+        if (beat.ghost)
+        {
+            touch(spOf(beat.ghostHigh) + 0.5 + kGhostPadSp);
+            touch(spOf(beat.ghostLow) - 0.5 - kGhostPadSp);
+        }
+        if (beat.brush != StrokeDirection::None || beat.arpeggio != StrokeDirection::None)
+        {
+            double yTop = 0.0;
+            double yBottom = 0.0;
+            strokeSpan(beat, yTop, yBottom);
+            touch(yTop);
+            touch(yBottom);
+        }
     }
     // A clef change and a key change before the bar (the signs of the key reach up to a space above the staff).
     if (out.clefChanged)
@@ -930,6 +1108,19 @@ StdBar measureStdBar(const StdMeasureInput& in)
             }
             if (beat.hasStem)
                 raise(beat.onset, spOf(beat.stemEnd));
+            ArticSymbol symbols[4];
+            const std::size_t symbolCount = articulationSymbols(beat, symbols);
+            for (std::size_t k = 0; k < symbolCount; ++k)
+                raise(beat.onset, symbols[k].top);
+            if (beat.ghost)
+                raise(beat.onset, spOf(beat.ghostHigh) + 0.5 + kGhostPadSp);
+            if (beat.brush != StrokeDirection::None || beat.arpeggio != StrokeDirection::None)
+            {
+                double yTop = 0.0;
+                double yBottom = 0.0;
+                strokeSpan(beat, yTop, yBottom);
+                raise(beat.onset, yTop);
+            }
         }
         for (const StdSpan& span : out.spans)
         {
@@ -990,6 +1181,12 @@ StdBar measureStdBar(const StdMeasureInput& in)
         estimate += (beat.hasStem && beat.level >= 1 && !beat.beamed) ? 1 : 0;
         estimate += beat.grace != GraceType::None ? 1 : 0;
         estimate += beat.notes.size() * (2 + static_cast<std::size_t>(beat.dots));
+        ArticSymbol symbols[4];
+        estimate += articulationSymbols(beat, symbols);
+        GhostRun runs[kMaxGhostRuns];
+        estimate += 2 * ghostRuns(beat, runs);
+        estimate += beat.hasStem ? static_cast<std::size_t>(beat.tremolo) : 0;
+        estimate += (beat.brush != StrokeDirection::None || beat.arpeggio != StrokeDirection::None) ? 2 : 0;
     }
     for (const StdBeamGroup& group : out.beams)
         estimate += static_cast<std::size_t>(group.levels) * group.members.size();

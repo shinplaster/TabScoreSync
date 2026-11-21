@@ -91,6 +91,30 @@ const char* name(InstrumentKind k)
     return "?";
 }
 
+const char* name(Dynamic d)
+{
+    switch (d)
+    {
+    case Dynamic::PPP:
+        return "ppp";
+    case Dynamic::PP:
+        return "pp";
+    case Dynamic::P:
+        return "p";
+    case Dynamic::MP:
+        return "mp";
+    case Dynamic::MF:
+        return "mf";
+    case Dynamic::F:
+        return "f";
+    case Dynamic::FF:
+        return "ff";
+    case Dynamic::FFF:
+        return "fff";
+    }
+    return "?";
+}
+
 const char* name(Clef c)
 {
     switch (c)
@@ -281,8 +305,20 @@ std::string effectsText(const Note& n)
         add("vibrato-wide");
     if (e.harmonic != HarmonicType::None)
         add(std::string("harmonic:") + name(e.harmonic) + "@" + fmtDouble(e.harmonicFret, 1));
-    if (e.accentRaw != 0)
-        add("accent:" + std::to_string(e.accentRaw));
+    if (e.staccato)
+        add("staccato");
+    if (e.accent)
+        add("accent");
+    if (e.heavyAccent)
+        add("heavy-accent");
+    if (e.tenuto)
+        add("tenuto");
+    if (e.ghost)
+        add("ghost");
+    if (e.tapped)
+        add("tapped");
+    if (e.leftHandTapped)
+        add("left-hand-tapped");
     return out;
 }
 
@@ -316,6 +352,9 @@ void dumpMasterBar(std::ostream& out, int index, const MasterBar& mb)
             out << (i ? "+" : "") << mb.beamGroups[i];
         out << " /" << mb.beamGroupUnit;
     }
+    for (const auto& f : mb.fermatas)
+        out << " | fermata " << (f.type == FermataType::Short ? "short" : (f.type == FermataType::Medium ? "medium" : "long"))
+            << " @" << fmt(f.offsetQuarters) << " quarters";
     out << "\n";
 }
 
@@ -337,6 +376,19 @@ void dumpBar(std::ostream& out, const Track& track, const Bar& bar)
                 out << " grace(on)";
             if (!beat.effects.text.empty())
                 out << " text=\"" << esc(beat.effects.text) << "\"";
+            out << " dyn=" << name(beat.dynamic);
+            if (beat.effects.tremoloSlashes > 0)
+                out << " tremolo=" << beat.effects.tremoloSlashes;
+            if (beat.effects.brush != StrokeDirection::None)
+                out << " brush=" << (beat.effects.brush == StrokeDirection::Up ? "up" : "down");
+            if (beat.effects.arpeggio != StrokeDirection::None)
+                out << " arpeggio=" << (beat.effects.arpeggio == StrokeDirection::Up ? "up" : "down");
+            if (beat.effects.pickStroke != StrokeDirection::None)
+                out << " pick=" << (beat.effects.pickStroke == StrokeDirection::Up ? "up" : "down");
+            if (beat.effects.slapped)
+                out << " slap";
+            if (beat.effects.popped)
+                out << " pop";
             if (beat.isRest)
                 out << "  rest";
             for (const auto& note : beat.notes)

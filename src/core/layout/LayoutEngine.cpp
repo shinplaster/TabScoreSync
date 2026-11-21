@@ -6,6 +6,8 @@
 #include "core/layout/BandAllocation.h"
 #include "core/layout/BeamGrouping.h"
 #include "core/layout/CircleGroups.h"
+#include "core/layout/DynamicMarks.h"
+#include "core/layout/MarkShapes.h"
 #include "core/layout/NotationText.h"
 #include "core/layout/PrimitiveBounds.h"
 #include "core/layout/SmuflMetrics.h"
@@ -51,6 +53,9 @@ constexpr double kRowText = 1.3;
 constexpr double kRowRun = 1.3;
 constexpr double kRowHarmonic = 1.2;
 constexpr double kRowVibrato = 1.1;
+constexpr double kRowMarks = 1.7;    // pick stroke, tap, slap, pop, fermatas (and in the tab alone the articulations)
+constexpr double kMarkStackRise = 1.5; // a fermata above the marks of its onset stands this much higher (row grows by it;
+                                       // clears the tallest mark, the up bow: 1.98 staff spaces at kMarkEm)
 constexpr double kOverlayBase = 1.5; // bar numbers; arcs and bends may need more
 // The number of a bar of the standard staff is raised above the ink under it (see stdBarNumberRise).
 constexpr double kIncomingLeadHalf = 1.2; // half width of the first onset of a bar that spans arrive in (u)
@@ -81,6 +86,7 @@ constexpr bool isBetweenStaves(AboveBand band) noexcept
     switch (band)
     {
     case AboveBand::Harmonic:
+    case AboveBand::TabMarks:
         return true;
     case AboveBand::Section:
     case AboveBand::Tempo:
@@ -89,12 +95,31 @@ constexpr bool isBetweenStaves(AboveBand band) noexcept
     case AboveBand::LetRing:
     case AboveBand::PalmMute:
     case AboveBand::Vibrato:
+    case AboveBand::StdMarks:
     case AboveBand::Overlay:
     case AboveBand::Count:
         break;
     }
     return false;
 }
+
+// ---- Marks of Phase 4d-1 ----
+constexpr double kMarkEm = 2.8;            // em size of the glyphs of the marks rows (0.7 u per staff space)
+constexpr double kMarkGap = 0.3;           // between two marks of one onset
+constexpr double kMarkBaselineGap = 0.25;  // the marks stand this far above the bottom of their row
+constexpr double kMarkCircleHalf = 0.55;   // half width and half height of the circle of a left-hand tap
+constexpr double kTabStrokeGap = 0.25;     // brush stroke / arpeggio: between the arrow and the ink of the chord
+constexpr double kTabStrokeWidth = 0.9;    // ... and its width
+constexpr double kTabStrokeOverhang = 0.45; // ... how far it reaches above the top note and below the bottom one
+constexpr double kTabTremoloWidth = 1.3;   // slashes of a tremolo picking in the tab
+constexpr double kTabTremoloThick = 0.28;
+constexpr double kTabTremoloRise = 0.4;
+constexpr double kTabTremoloPitch = 0.5;
+constexpr double kTabTremoloGap = 0.35;    // from the fret number to the top of the slashes
+constexpr double kDynamicEm = 4.0 * kStdSpace;       // em size of the dynamics (the size of the five-line staff)
+constexpr double kRowDynamics = 2.3;                 // the dynamics row below a staff: air, the letters and their descenders
+constexpr double kDynamicAir = 0.3;
+constexpr double kFermataEm = 4.0 * kStdSpace;
 
 // ---- Rhythm band below the staff ----
 constexpr double kBelowBase = 1.0;     // a system without stems
@@ -332,8 +357,37 @@ struct BarRun
     RunPiece piece;
 };
 
+/** What the beats of one onset carry that is drawn as a mark (Phase 4d-1). Collected from all voices; the lowest voice wins. */
+struct OnsetSymbols
+{
+    std::uint8_t articulations = 0; // StdArtic bits, the union over the notes
+    std::uint8_t pickStroke = 0;    // StrokeDirection
+    std::uint8_t brush = 0;         // StrokeDirection
+    std::uint8_t arpeggio = 0;      // StrokeDirection
+    std::uint8_t tremolo = 0;       // slashes, 0..3 (the largest of the voices)
+    std::uint8_t stemTremolo = 0;   // the slashes of the first voice, whose beat the stem of the tab belongs to
+    std::uint8_t dynamic = 0;       // 0 = none, else the Dynamic + 1 that this onset shows
+    bool slap = false;
+    bool pop = false;
+    bool tap = false;
+    bool leftTap = false;
+
+    bool anyStroke() const noexcept
+    {
+        return brush != 0 || arpeggio != 0;
+    }
+};
+
+struct FermataMark
+{
+    double ppq = 0.0; // from the start of the bar, quarter notes
+    FermataType type = FermataType::Medium;
+    bool stacked = false; // on the beat of an onset with marks in the same row: drawn above them
+};
+
 struct Onset
 {
+    OnsetSymbols sym;
     Rational start;
     double offsetPpq = 0.0;
     double halfLeft = kMinElementWidth * 0.5;  // room left of the centre (u)
@@ -398,6 +452,8 @@ struct BarMeasure
     std::vector<NoteSpan> spans;
     std::vector<TempoMark> tempos;
     std::vector<BarRun> runs;
+    std::vector<FermataMark> fermatas; // inside the bar
+    bool hasDynamics = false;          // an onset shows a dynamic: the system gets a dynamics row
     std::string sectionLetter;
     std::string sectionText;
     std::uint32_t endingMask = 0;
@@ -473,6 +529,11 @@ struct SysCtx
     std::vector<std::array<double, kAboveBandCount>> laneBase;
     std::vector<std::array<double, kAboveBandCount>> laneHeight;
     std::vector<BarGeom> geoms;
+    // The dynamics row (below the lowest staff of the system): its height (0 = none), the distance from the bottom line of the
+    // staff that it hangs under (the five-line staff in Both) to the top of the row, and the right end of the last dynamic.
+    double dynamicsRow = 0.0;
+    double dynamicsDepth = 0.0;
+    double dynamicsRight = -1.0e9;
     std::vector<std::size_t> decorUsed; // per bar of the system
     std::vector<StdBarGeometry> stdGeoms; // standard notation: the same, for StandardStaff
 };
@@ -707,6 +768,8 @@ private:
         return both && isBetweenStaves(band);
     }
     void collectTempos(std::size_t barIndex, BarMeasure& out) const;
+    /** The marks of the beats of the bar's onsets, its dynamics and its fermatas (all modes). */
+    void collectOnsetSymbols(std::size_t barIndex, BarMeasure& out);
     /**
      * The capo label of a system: written once, in the system that starts with bar 0 (the first system of a page, the row), left-
      * aligned at the left edge of the staff (ctx.staffLeft), above the clefs and the tuning names, below the tempo marks (its row
@@ -731,6 +794,12 @@ private:
     void emitStandardSystem(SysCtx& ctx);
     void emitSymbolRows(SysCtx& ctx);
     void emitTechniqueRows(SysCtx& ctx);
+    /** Fermatas and the marks rows (pick stroke, tap, slap, pop, the articulations of the tab alone). */
+    void emitMarkRows(SysCtx& ctx);
+    /** The brush strokes and arpeggios of the tab staff and the tremolo slashes under its numbers. */
+    void emitOnsetMarks(SysCtx& ctx, std::size_t i);
+    /** The dynamics of the bar, under the lowest staff of the system. */
+    void emitDynamics(SysCtx& ctx, std::size_t i);
     /**
      * Horizontal rows: stacks the rows above the staff bar by bar (skyline); gives the height needed above the staff (u)
      * and the number of bars that the linking of spans walked (a diagnostic: it is linear in the bars). False: cancelled.
@@ -831,6 +900,7 @@ private:
     int strings = 0;
     double staffHeight = 0.0; // (strings - 1)
     std::vector<BarMeasure> bars;
+    std::vector<BarDynamicMarks> dynamicMarks; // which beats show their dynamic (the first staff of the track)
     std::vector<Item> itemBuffer;
     std::vector<Item> graceBuffer;
     std::vector<double> stemEnds; // scratch of emitRhythm
@@ -1155,6 +1225,7 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
                     item.assigned = false; // the onset was cut by the cap
             }
 
+    collectOnsetSymbols(barIndex, out);
     if (standard)
         measureStandard(barIndex, out);
     else
@@ -1164,6 +1235,75 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
             measureStandard(barIndex, out); // after the tab staff: it adds the five-line staff to what the tab measured
     }
     return true;
+}
+
+void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
+{
+    const MasterBar& master = score.masterBars[barIndex];
+    for (const Fermata& fermata : master.fermatas)
+    {
+        const double ppq = fermata.offsetQuarters.toDouble();
+        if (!(ppq >= 0.0) || !(ppq < out.lengthPpq))
+            continue; // outside the bar
+        out.fermatas.push_back({ppq, fermata.type});
+    }
+    out.decorCandidates += out.fermatas.size();
+
+    const BarDynamicMarks* dynamics = barIndex < dynamicMarks.size() ? &dynamicMarks[barIndex] : nullptr;
+    const auto asByte = [](StrokeDirection d) { return static_cast<std::uint8_t>(d); };
+    for (const Item& item : itemBuffer)
+    {
+        if (!item.assigned || item.beat->notes.empty())
+            continue; // (a rest carries no marks)
+        const Beat& beat = *item.beat;
+        OnsetSymbols& sym = out.onsets[item.onsetIndex].sym;
+        if (sym.dynamic == 0 && dynamics != nullptr &&
+            dynamics->isShown(static_cast<std::size_t>(item.voice), item.beatIndex))
+        {
+            sym.dynamic = static_cast<std::uint8_t>(static_cast<int>(beat.dynamic) + 1);
+            out.hasDynamics = true;
+        }
+        for (const Note& note : beat.notes)
+        {
+            if (note.effects.staccato)
+                sym.articulations |= StdArtic::kStaccato;
+            if (note.effects.tenuto)
+                sym.articulations |= StdArtic::kTenuto;
+            if (note.effects.accent)
+                sym.articulations |= StdArtic::kAccent;
+            if (note.effects.heavyAccent)
+                sym.articulations |= StdArtic::kHeavyAccent;
+            sym.tap = sym.tap || note.effects.tapped;
+            sym.leftTap = sym.leftTap || note.effects.leftHandTapped;
+        }
+        const BeatEffects& fx = beat.effects;
+        if (sym.pickStroke == 0)
+            sym.pickStroke = asByte(fx.pickStroke);
+        if (sym.brush == 0)
+            sym.brush = asByte(fx.brush);
+        if (sym.arpeggio == 0)
+            sym.arpeggio = asByte(fx.arpeggio);
+        sym.slap = sym.slap || fx.slapped;
+        sym.pop = sym.pop || fx.popped;
+        const auto slashes = static_cast<std::uint8_t>(std::clamp(fx.tremoloSlashes, 0, 3));
+        sym.tremolo = std::max(sym.tremolo, slashes);
+        if (item.voice == 0)
+            sym.stemTremolo = slashes;
+    }
+
+    // What the marks may take from the decoration budget of the bar, at most (whatever the notation shows of them).
+    for (const Onset& onset : out.onsets)
+    {
+        const OnsetSymbols& sym = onset.sym;
+        std::size_t cost = sym.dynamic != 0 ? 1 : 0;
+        for (std::uint8_t bits = sym.articulations; bits != 0; bits = static_cast<std::uint8_t>(bits & (bits - 1)))
+            ++cost;
+        cost += (sym.pickStroke != 0 ? 1 : 0) + (sym.slap ? 1 : 0) + (sym.pop ? 1 : 0) + (sym.tap ? 1 : 0) + (sym.leftTap ? 2 : 0);
+        cost += (sym.anyStroke() ? 2 : 0) + sym.tremolo;
+        if (both) // (a tap is on both staves of Both: twice)
+            cost += (sym.tap ? 1 : 0) + (sym.leftTap ? 2 : 0);
+        out.decorCandidates += cost;
+    }
 }
 
 void Engine::collectTempos(std::size_t barIndex, BarMeasure& out) const
@@ -1227,6 +1367,8 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             mark.fret = std::clamp(note.fret, 0, kMaxFretDisplay);
             if (note.tie == TieState::Destination || note.tie == TieState::Both)
                 mark.style |= FretStyle::kTieDestination;
+            if (note.effects.ghost)
+                mark.style |= FretStyle::kGhost;
             if (note.effects.deadNote)
                 mark.style |= FretStyle::kDead;
             if (note.effects.harmonic == HarmonicType::Natural)
@@ -1243,7 +1385,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             mark.textWidth = static_cast<float>(fretTextWidth(fretText(mark.fret, mark.style)));
             // Half notes and longer get a circle (judged by this beat's own base note value; grace beats never
             // get here). It always takes its room; when the budget of the bar is gone it is left out.
-            mark.circled = isFretCircled(beat.noteValue) && !isTieDestination(note.tie); // "(5)" is never circled
+            mark.circled = isFretCircled(beat.noteValue) && !isTieDestination(note.tie) && !note.effects.ghost; // "(5)" is never circled
             mark.voice = static_cast<std::uint16_t>(std::min(item.voice, 65535));
             mark.inkHalf = static_cast<float>(
                 mark.circled ? circleHalfWidth(static_cast<double>(mark.textWidth)) + 0.5 * kCircleThickness
@@ -1533,6 +1675,8 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             right = std::max(right, half + room.second);
         }
         onset.numberHalf = numberHalf;
+        if (onset.sym.anyStroke() && !onset.notes.empty())
+            left = std::max(left, numberHalf + kTabStrokeGap + kTabStrokeWidth); // the arrow of a brush stroke / an arpeggio
         if (onset.notes.empty() && onset.restKind >= 0)
         {
             const smufl::GlyphBox& restBox = smufl::kRestBoxes[static_cast<std::size_t>(onset.restKind)];
@@ -1614,6 +1758,51 @@ void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
         needs[static_cast<std::size_t>(AboveBand::Harmonic)] = kRowHarmonic;
     if ((allFlags & (kFlagVibratoSlight | kFlagVibratoWide)) != 0)
         needs[static_cast<std::size_t>(AboveBand::Vibrato)] = kRowVibrato;
+    {
+        // The marks: every symbol has a staff it is written on in Both (the tab staff: pick stroke, slap, pop; both: tap);
+        // a single staff shows all of them, and the articulations of the tab staff alone are in its marks row.
+        // The fermatas share the marks row of the topmost visible staff (the five-line staff, else the tab staff). A fermata
+        // on the beat of an onset that draws marks in that row stands above them (FermataMark::stacked).
+        bool stdMarks = false;
+        bool tabMarks = false;
+        bool stacked = false;
+        for (const Onset& onset : onsets)
+        {
+            const OnsetSymbols& sym = onset.sym;
+            const bool taps = sym.tap || sym.leftTap;
+            const bool others = sym.pickStroke != 0 || sym.slap || sym.pop;
+            bool inTopRow = false; // the onset draws marks in the row of the fermatas
+            if (standard)
+            {
+                inTopRow = taps || others;
+                stdMarks = stdMarks || inTopRow;
+            }
+            else if (both)
+            {
+                inTopRow = taps;
+                stdMarks = stdMarks || taps;
+                tabMarks = tabMarks || taps || others;
+            }
+            else
+            {
+                inTopRow = taps || others || sym.articulations != 0;
+                tabMarks = tabMarks || inTopRow;
+            }
+            if (inTopRow)
+                for (FermataMark& fermata : out.fermatas)
+                    if (std::abs(fermata.ppq - onset.offsetPpq) < 1e-6)
+                    {
+                        fermata.stacked = true;
+                        stacked = true;
+                    }
+        }
+        const bool anyFermata = !out.fermatas.empty();
+        const double marksRow = stacked ? kRowMarks + kMarkStackRise : kRowMarks;
+        if (stdMarks || (anyFermata && (standard || both)))
+            needs[static_cast<std::size_t>(AboveBand::StdMarks)] = marksRow;
+        if (tabMarks || (anyFermata && !standard && !both))
+            needs[static_cast<std::size_t>(AboveBand::TabMarks)] = marksRow;
+    }
     needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max(kOverlayBase, overlayNeed);
 
     // Both notations: the rows of the tab staff go between the staves, and its own room above it is separate from the Overlay row.
@@ -1693,6 +1882,7 @@ void Engine::measureStandard(std::size_t barIndex, BarMeasure& out)
     input.onsetStarts = starts;
     input.onsetPpq = ppq;
     input.decorationsSoFar = out.decorCandidates;
+    input.brushOnStaff = !both; // (next to the tab staff only the tab staff shows the arrow of a brush stroke)
     out.notation = measureStdBar(input);
     const StdBar& notation = *out.notation;
     onsetsTruncated = onsetsTruncated || notation.truncated;
@@ -1759,6 +1949,19 @@ void Engine::finishMeasure(std::size_t barIndex)
         {
             minSpace = onset.halfRight + onsets[i + 1].halfLeft + kOnsetPad + onsets[i + 1].graceWidth;
             duration = onsets[i + 1].offsetPpq - onset.offsetPpq;
+            // Two dynamics in a row (ppp pp p) must not run into each other. A dynamic alone takes no room: it hangs under
+            // its staff in a row of its own.
+            const std::uint8_t here = onset.sym.dynamic;
+            const std::uint8_t there = onsets[i + 1].sym.dynamic;
+            if (here != 0 && there != 0 && here <= smufl::kDynamicBoxes.size() && there <= smufl::kDynamicBoxes.size())
+            {
+                const double scale = kDynamicEm / 4.0;
+                const double needed = 0.5 * static_cast<double>(smufl::kDynamicBoxes[static_cast<std::size_t>(here - 1)].width() +
+                                                                smufl::kDynamicBoxes[static_cast<std::size_t>(there - 1)].width()) *
+                                          scale +
+                                      kMarkGap;
+                minSpace = std::max(minSpace, needed);
+            }
         }
         else
         {
@@ -2006,6 +2209,7 @@ std::optional<LayoutResult> Engine::run()
         return result;
     }
     result.stringCount = strings;
+    dynamicMarks = findShownDynamics(*track);
     staffHeight = standard ? kStdStaffHeight : static_cast<double>(strings - 1);
 
     // Clef and tuning names (prefix of a system). The standard staff has neither names nor a fixed clef region: the
@@ -2221,6 +2425,16 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         if (bars[i].stemExtent > 0.0)
             below = std::max(below, stemGap + bars[i].stemExtent);
     }
+    // The dynamics row hangs under the lowest ink of the staff it belongs to (the five-line staff when there is one, else the only
+    // staff): the stems of the tab, the ink of the five-line staff. It adds to that ink, which is also what the staves keep apart in Both.
+    for (std::size_t i = first; i < first + count; ++i)
+        if (bars[i].hasDynamics)
+            ctx.dynamicsRow = kRowDynamics;
+    ctx.dynamicsDepth = both ? std::max(stdBelow, 0.0) : below;
+    if (both)
+        stdBelow = std::max(stdBelow, 0.0) + ctx.dynamicsRow;
+    else
+        below += ctx.dynamicsRow;
     ctx.bands = stackBands(needs);
     ctx.bandsLower = stackBands(needsLower);
     const double overlayHeight = ctx.bands.height[static_cast<std::size_t>(AboveBand::Overlay)];
@@ -2460,7 +2674,9 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             if (!both)
                 emitRhythm(ctx, k); // (Both: the rhythm is on the five-line staff only)
             emitNoteMarks(ctx, k);
+            emitOnsetMarks(ctx, k);
         }
+        emitDynamics(ctx, k);
     }
     if (standard || both)
         emitStandardSystem(ctx);
@@ -3023,6 +3239,9 @@ void Engine::emitRhythm(SysCtx& ctx, std::size_t k)
         const double end = stemTop + stemLengthOf(beat);
         stemEnds[r] = end;
         addLine(sys, x, stemTop, x, end, stemThickness);
+        if (const int slashes = bar.onsets[beat.onset].sym.stemTremolo; slashes > 0 && takeDecoration(ctx, k, static_cast<std::size_t>(slashes)))
+            appendTremoloSlashes(sys.primitives, unit, slashes, x, stemTop + 0.55 * (end - stemTop), kTabTremoloWidth, kTabTremoloRise,
+                                 kTabTremoloThick, kTabTremoloPitch);
         for (int d = 0; d < beat.dots; ++d)
             addGlyph(sys, smufl::kAugmentationDot, x + 0.55 + 0.5 * d - 0.2, end + 0.45, 4.0 * kDotScale);
         if (!beat.beamed && beat.stem == StemKind::Full && beat.level >= 1)
@@ -3904,6 +4123,7 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
     SystemLayout& sys = *ctx.sys;
     const auto band = [&](AboveBand b) { return static_cast<std::size_t>(b); };
     const auto rowBottom = [&](AboveBand b, std::size_t bar) { return rowBottomY(ctx, b, bar); };
+    emitMarkRows(ctx);
 
     // ---- Harmonic labels ----
     if (bandHeightOf(ctx, AboveBand::Harmonic) > 0.0)
@@ -3977,6 +4197,256 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
                          xs - static_cast<double>(box.swX), rowBottom(AboveBand::Vibrato, k) - 0.2, 4.0, repeat, step);
             }
         }
+    }
+}
+
+void Engine::emitMarkRows(SysCtx& ctx)
+{
+    SystemLayout& sys = *ctx.sys;
+    const auto rowBottom = [&](AboveBand b, std::size_t bar) { return rowBottomY(ctx, b, bar); };
+
+    // ---- Fermatas: in the marks row of the topmost visible staff, at the position of the beat they are on ----
+    const AboveBand fermataBand = (standard || both) ? AboveBand::StdMarks : AboveBand::TabMarks;
+    if (bandHeightOf(ctx, fermataBand) > 0.0)
+    {
+        for (std::size_t k = 0; k < ctx.count; ++k)
+        {
+            const BarMeasure& bar = bars[ctx.first + k];
+            for (const FermataMark& fermata : bar.fermatas)
+            {
+                if (!takeDecoration(ctx, k, 1))
+                    continue;
+                std::uint32_t codepoint = smufl::kFermataAbove;
+                const smufl::GlyphBox* box = &smufl::kFermataAboveBox;
+                if (fermata.type == FermataType::Short)
+                {
+                    codepoint = smufl::kFermataShortAbove;
+                    box = &smufl::kFermataShortAboveBox;
+                }
+                else if (fermata.type == FermataType::Long)
+                {
+                    codepoint = smufl::kFermataLongAbove;
+                    box = &smufl::kFermataLongAboveBox;
+                }
+                const double x = xAtPpq(bar, ctx.geoms[k], fermata.ppq);
+                const double scale = kFermataEm / 4.0;
+                const double baseline = rowBottom(fermataBand, k) - kMarkBaselineGap - (fermata.stacked ? kMarkStackRise : 0.0);
+                addGlyph(sys, codepoint, x - static_cast<double>(box->centreX()) * scale, baseline, kFermataEm);
+            }
+        }
+    }
+
+    // ---- The marks rows: pick stroke, tap, left-hand tap, slap, pop (and the articulations of the tab alone) ----
+    struct Mark
+    {
+        enum class Kind
+        {
+            Glyph,
+            Letter,
+            CircledLetter
+        };
+        Kind kind = Kind::Glyph;
+        std::uint32_t codepoint = 0;
+        const smufl::GlyphBox* box = nullptr;
+        const char* letter = "";
+        bool centred = false; // glyph centred in the height of the row (small signs) instead of standing on its bottom
+    };
+    std::vector<Mark> marks;
+    const auto addGlyphMark = [&](std::uint32_t codepoint, const smufl::GlyphBox& box, bool centred)
+    {
+        Mark m;
+        m.codepoint = codepoint;
+        m.box = &box;
+        m.centred = centred;
+        marks.push_back(m);
+    };
+    const auto addLetterMark = [&](const char* letter, bool circled)
+    {
+        Mark m;
+        m.kind = circled ? Mark::Kind::CircledLetter : Mark::Kind::Letter;
+        m.letter = letter;
+        marks.push_back(m);
+    };
+    const auto markWidth = [&](const Mark& m)
+    {
+        if (m.kind == Mark::Kind::Glyph)
+            return static_cast<double>(m.box->advance) * kMarkEm / 4.0;
+        const double w = textWidth(m.letter, kLabelFontSize);
+        return m.kind == Mark::Kind::CircledLetter ? std::max(w, 2.0 * kMarkCircleHalf) : w;
+    };
+    // Draws the marks of one onset side by side, centred on its x, standing on the bottom of the row.
+    const auto drawMarks = [&](AboveBand band, std::size_t k, double centreX)
+    {
+        double total = -kMarkGap;
+        for (const Mark& m : marks)
+            total += markWidth(m) + kMarkGap;
+        double x = centreX - 0.5 * total;
+        const double baseline = rowBottom(band, k) - kMarkBaselineGap;
+        for (const Mark& m : marks)
+        {
+            const double w = markWidth(m);
+            if (m.kind == Mark::Kind::Glyph)
+            {
+                if (takeDecoration(ctx, k, 1))
+                {
+                    const double scale = kMarkEm / 4.0;
+                    double y = baseline;
+                    if (m.centred)
+                        y = baseline - 0.45 + 0.5 * static_cast<double>(m.box->height()) * scale; // (the centre of the ink, 0.45 up)
+                    addGlyph(sys, m.codepoint, x - static_cast<double>(m.box->swX) * scale, y, kMarkEm);
+                }
+            }
+            else if (takeDecoration(ctx, k, m.kind == Mark::Kind::CircledLetter ? 2 : 1))
+            {
+                addText(sys, m.letter, x + 0.5 * w, baseline, kLabelFontSize, TextRole::TechniqueLabel, TextAlign::Centre);
+                if (m.kind == Mark::Kind::CircledLetter)
+                    addEllipse(sys, x + 0.5 * w, baseline - 0.5 * fm.digitHeight * kLabelFontSize, kMarkCircleHalf, kMarkCircleHalf);
+            }
+            x += w + kMarkGap;
+        }
+    };
+    const auto addArticulations = [&](std::uint8_t bits)
+    {
+        if ((bits & StdArtic::kStaccato) != 0)
+            addGlyphMark(smufl::kArticStaccatoAbove, smufl::kArticStaccatoAboveBox, true);
+        if ((bits & StdArtic::kTenuto) != 0)
+            addGlyphMark(smufl::kArticTenutoAbove, smufl::kArticTenutoAboveBox, true);
+        if ((bits & StdArtic::kAccent) != 0)
+            addGlyphMark(smufl::kArticAccentAbove, smufl::kArticAccentAboveBox, true);
+        if ((bits & StdArtic::kHeavyAccent) != 0)
+            addGlyphMark(smufl::kArticMarcatoAbove, smufl::kArticMarcatoAboveBox, true);
+    };
+    const auto addPlucking = [&](const OnsetSymbols& sym)
+    {
+        if (sym.pickStroke == static_cast<std::uint8_t>(StrokeDirection::Up))
+            addGlyphMark(smufl::kStringsUpBow, smufl::kStringsUpBowBox, false);
+        else if (sym.pickStroke == static_cast<std::uint8_t>(StrokeDirection::Down))
+            addGlyphMark(smufl::kStringsDownBow, smufl::kStringsDownBowBox, false);
+        if (sym.slap)
+            addLetterMark("S", false);
+        if (sym.pop)
+            addLetterMark("P", false);
+    };
+    const auto addTaps = [&](const OnsetSymbols& sym)
+    {
+        if (sym.tap)
+            addLetterMark("T", false);
+        if (sym.leftTap)
+            addLetterMark("T", true);
+    };
+
+    const bool stdRow = bandHeightOf(ctx, AboveBand::StdMarks) > 0.0;
+    const bool tabRow = bandHeightOf(ctx, AboveBand::TabMarks) > 0.0;
+    if (!stdRow && !tabRow)
+        return;
+    for (std::size_t k = 0; k < ctx.count; ++k)
+    {
+        const BarMeasure& bar = bars[ctx.first + k];
+        for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+        {
+            const OnsetSymbols& sym = bar.onsets[o].sym;
+            const double x = ctx.geoms[k].onsetX[o];
+            if (stdRow && (standard || both))
+            {
+                marks.clear();
+                if (standard)
+                    addPlucking(sym);
+                addTaps(sym);
+                if (!marks.empty())
+                    drawMarks(AboveBand::StdMarks, k, x);
+            }
+            if (tabRow && !standard)
+            {
+                marks.clear();
+                if (!both)
+                    addArticulations(sym.articulations);
+                addPlucking(sym);
+                addTaps(sym);
+                if (!marks.empty())
+                    drawMarks(AboveBand::TabMarks, k, x);
+            }
+        }
+    }
+}
+
+void Engine::emitOnsetMarks(SysCtx& ctx, std::size_t k)
+{
+    SystemLayout& sys = *ctx.sys;
+    const BarMeasure& bar = bars[ctx.first + k];
+    const BarGeom& g = ctx.geoms[k];
+    for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+    {
+        const Onset& onset = bar.onsets[o];
+        const OnsetSymbols& sym = onset.sym;
+        if (onset.notes.empty() || (!sym.anyStroke() && sym.tremolo == 0))
+            continue;
+        const double ox = g.onsetX[o];
+        const int topString = onset.notes.front().string;
+        const int bottomString = onset.notes.back().string;
+
+        // Brush stroke or arpeggio: an arrow left of the numbers, over the strings of the chord. GPIF "Up" points down.
+        if (sym.anyStroke() && takeDecoration(ctx, k, 2))
+        {
+            const bool arpeggio = sym.arpeggio != 0;
+            StrokeStyle style;
+            style.thickness = kLineThickness;
+            style.headLength = 0.75;
+            style.headHalfWidth = 0.33;
+            style.amplitude = 0.17;
+            style.halfPeriod = 0.4;
+            const bool up = (arpeggio ? sym.arpeggio : sym.brush) == static_cast<std::uint8_t>(StrokeDirection::Up);
+            appendStrokeMark(sys.primitives, unit, arpeggio ? StrokeKind::Arpeggio : StrokeKind::Brush,
+                             ox - onset.numberHalf - kTabStrokeGap - 0.5 * kTabStrokeWidth,
+                             ctx.staffTop + static_cast<double>(topString - 1) - kTabStrokeOverhang,
+                             ctx.staffTop + static_cast<double>(bottomString - 1) + kTabStrokeOverhang, up, style);
+        }
+
+        // Tremolo picking: slashes under the lowest number (the tab alone draws them across the stem of a beat that has one).
+        if (sym.tremolo > 0)
+        {
+            bool onStem = false;
+            if (!both && onset.rhythm >= 0)
+            {
+                const RhythmBeat& r = bar.rhythm[static_cast<std::size_t>(onset.rhythm)];
+                onStem = !r.rest && r.stem != StemKind::None;
+            }
+            // (On a stem only the first voice's slashes go across it; the tremolo of another voice stays under the number.)
+            const int count = onStem ? (sym.stemTremolo == 0 ? sym.tremolo : 0) : sym.tremolo;
+            if (count > 0 && takeDecoration(ctx, k, static_cast<std::size_t>(count)))
+            {
+                const double halfHeight = 0.5 * (static_cast<double>(count - 1) * kTabTremoloPitch + kTabTremoloThick);
+                const double cy = ctx.staffTop + static_cast<double>(bottomString - 1) + 0.5 * fm.digitHeight * kFretFontSize +
+                                  kTabTremoloGap + halfHeight;
+                appendTremoloSlashes(sys.primitives, unit, count, ox, cy, kTabTremoloWidth, kTabTremoloRise, kTabTremoloThick,
+                                     kTabTremoloPitch);
+            }
+        }
+    }
+}
+
+void Engine::emitDynamics(SysCtx& ctx, std::size_t k)
+{
+    if (ctx.dynamicsRow <= 0.0)
+        return;
+    SystemLayout& sys = *ctx.sys;
+    const BarMeasure& bar = bars[ctx.first + k];
+    const double bottomLine = both ? ctx.stdBottom : ctx.staffBottom;
+    const double baseline = bottomLine + ctx.dynamicsDepth + kDynamicAir + static_cast<double>(smufl::kDynamicTop) * kStdSpace;
+    const double scale = kDynamicEm / 4.0;
+    for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+    {
+        const std::uint8_t value = bar.onsets[o].sym.dynamic;
+        if (value == 0 || value > smufl::kDynamicCodepoints.size())
+            continue;
+        const auto index = static_cast<std::size_t>(value - 1);
+        const smufl::GlyphBox& box = smufl::kDynamicBoxes[index];
+        const double centre = ctx.geoms[k].onsetX[o];
+        const double left = centre - 0.5 * static_cast<double>(box.width()) * scale;
+        // A marking that would run into the one before it is left out (the first one of a crowd wins).
+        if (left < ctx.dynamicsRight + 0.1 || !takeDecoration(ctx, k, 1))
+            continue;
+        ctx.dynamicsRight = left + static_cast<double>(box.width()) * scale;
+        addGlyph(sys, smufl::kDynamicCodepoints[index], centre - static_cast<double>(box.centreX()) * scale, baseline, kDynamicEm);
     }
 }
 

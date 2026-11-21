@@ -62,6 +62,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/BeamGrouping.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/CursorMapping.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/CursorMapping.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/DynamicMarks.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/DynamicMarks.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/EditorSize.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/EditorSize.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/FontMetrics.cpp
@@ -77,6 +79,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LabelCharsetTable.inc
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LabelCombiningTable.inc
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/LayoutSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/MarkShapes.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/MarkShapes.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationDefaults.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationDefaults.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/NotationText.cpp

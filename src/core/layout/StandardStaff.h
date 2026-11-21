@@ -44,8 +44,18 @@ inline constexpr double kStdStaffHeight = 4.0 * kStdSpace;
 inline constexpr std::size_t kMaxStdBeatsPerBar = 512;
 inline constexpr std::size_t kMaxStdNotesPerBar = 1024;
 inline constexpr int kMaxStdDots = 3;
-/** Worst case of what the notation of one bar draws: 512 beats of (24 ledger lines + 17) and 1024 notes of 5 more. */
-inline constexpr std::size_t kMaxStdBarNotationPrimitives = kMaxStdBeatsPerBar * (2 * kMaxLedgerLines + 17) + 5 * kMaxStdNotesPerBar;
+/** A partly ghost chord gets parentheses around at most this many runs of ghost heads (a whole ghost chord has one pair). */
+inline constexpr std::size_t kMaxGhostRuns = 2;
+/**
+ * What the marks of one beat add at most (Phase 4d-1): the parentheses of a ghost note (2), the articulations (4), the slashes of a
+ * tremolo picking (3), and the arrow of a brush stroke or an arpeggio (2).
+ */
+inline constexpr std::size_t kMaxStdBeatMarkPrimitives = 2 * kMaxGhostRuns + 4 + 3 + 2;
+/**
+ * Worst case of what the notation of one bar draws: 512 beats of (24 ledger lines + 17 + the marks) and 1024 notes of 5 more.
+ */
+inline constexpr std::size_t kMaxStdBarNotationPrimitives =
+    kMaxStdBeatsPerBar * (2 * kMaxLedgerLines + 17 + kMaxStdBeatMarkPrimitives) + 5 * kMaxStdNotesPerBar;
 /** Signs of a clef change and a key change with the cancellation naturals. */
 inline constexpr std::size_t kMaxStdChangePrimitives = 1 + 14;
 inline constexpr std::size_t kMaxStdBarPrimitives =
@@ -102,6 +112,7 @@ struct StdNote
     NoteheadStyle style = NoteheadStyle::Normal;
     bool shared = false; // not drawn: the notehead of another voice (a unison) is used
     bool tieDestination = false;
+    bool ghost = false;          // drawn inside parentheses (see StdBeat::ghost)
     std::uint16_t noteIndex = 0; // index into the model beat's notes
     /** x of the left edge of the head and its width (u): relative to the onset (grace notes: to their own column). */
     double headLeft = 0.0;
@@ -140,7 +151,34 @@ struct StdBeat
     /** Grace notes: width of the column of the accidentals and of the heads with the flag (u). */
     double graceAccWidth = 0.0;
     double graceColumnWidth = 0.0;
+
+    // ---- Marks of Phase 4d-1 ----
+    /** Union of the articulations of the notes (StdArtic bits). Drawn on the side of the heads that is opposite the stem. */
+    std::uint8_t articulations = 0;
+    /**
+     * The chord is drawn in parentheses from the highest to the lowest ghost note (positions `ghostLow`..`ghostHigh`; all the
+     * notes of a chord of ghost notes).
+     */
+    bool ghost = false;
+    int ghostLow = 0;
+    int ghostHigh = 0;
+    /** Slashes of a tremolo picking across the stem (0..3). Not drawn without a stem. */
+    int tremolo = 0;
+    /** Brush stroke / arpeggio arrow to the left of the chord (None = no arrow). A brush is only set when the staff draws it. */
+    StrokeDirection brush = StrokeDirection::None;
+    StrokeDirection arpeggio = StrokeDirection::None;
+    /** u: x of the centre of the arrow relative to the onset (negative: left of it); valid when brush or arpeggio is set. */
+    double strokeX = 0.0;
 };
+
+/** Bits of StdBeat::articulations. */
+namespace StdArtic
+{
+inline constexpr std::uint8_t kStaccato = 1;
+inline constexpr std::uint8_t kTenuto = 2;
+inline constexpr std::uint8_t kAccent = 4;
+inline constexpr std::uint8_t kHeavyAccent = 8;
+} // namespace StdArtic
 
 struct StdBeamGroup
 {
@@ -212,6 +250,11 @@ struct StdMeasureInput
     std::span<const double> onsetPpq;
     /** The decoration budget already used by the bar (texts, tempo, ...) when the spans are collected. */
     std::size_t decorationsSoFar = 0;
+    /**
+     * The staff draws the arrow of a brush stroke (the five-line staff alone does; next to the tab staff only the tab staff
+     * does, as Guitar Pro 8 shows it).
+     */
+    bool brushOnStaff = true;
 };
 
 /** Measures one bar. Total: bounded by the limits above, no throw (but may run out of memory like everything). */

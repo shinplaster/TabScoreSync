@@ -79,7 +79,7 @@ std::string fretText(int fret, std::uint8_t style)
     std::string text = (style & FretStyle::kDead) != 0 ? std::string("x") : std::to_string(std::clamp(fret, 0, kMaxFretText));
     if ((style & FretStyle::kNaturalHarmonic) != 0 && (style & FretStyle::kDead) == 0)
         text = "<" + text + ">";
-    if ((style & FretStyle::kTieDestination) != 0)
+    if ((style & (FretStyle::kTieDestination | FretStyle::kGhost)) != 0)
         text = "(" + text + ")";
     return text;
 }

@@ -443,12 +443,12 @@ StdBar measureStdBar(const StdMeasureInput& in)
                         clean = false; // outside the bar, or its onset was cut off / a grace note without a beat to belong to
                         continue;
                     }
-                    if (beatCount >= kMaxStdBeatsPerBar)
+                    if (beatCount >= in.beatBudget)
                     {
                         out.truncated = true;
                         return false;
                     }
-                    const std::size_t room = kMaxStdNotesPerBar - noteCount;
+                    const std::size_t room = in.noteBudget > noteCount ? in.noteBudget - noteCount : 0;
                     const std::size_t keep = std::min(beat.notes.size(), room);
                     if (keep < beat.notes.size())
                     {
@@ -493,8 +493,8 @@ StdBar measureStdBar(const StdMeasureInput& in)
         for (const Voice& voice : used->voices)
             for (const Beat& beat : voice.beats)
                 noteCount += beat.notes.size();
-        staffOptions.extraNoteBudget = noteCount < kMaxStdNotesPerBar ? kMaxStdNotesPerBar - noteCount : 0;
-        staffOptions.curveBudget = kMaxStdCurvesPerBar;
+        staffOptions.extraNoteBudget = noteCount < in.noteBudget ? in.noteBudget - noteCount : 0;
+        staffOptions.curveBudget = in.curveBudget;
     }
     const StaffBar analysis = analyzeStaffBar(track, *used, key, previous, staffOptions);
     out.clef = analysis.clef;

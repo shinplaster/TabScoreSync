@@ -262,6 +262,8 @@ struct TrackDef
     std::string name;
     std::string shortName;
     InstrumentKind kind = InstrumentKind::Other;
+    std::string instrumentType; // InstrumentSet/Type as written
+    bool tabCapable = true;     // see classifyInstrument
     std::vector<int> articulationMidi;
     std::vector<StaffDef> staves;
     int transposeChromatic = 0;
@@ -416,16 +418,72 @@ std::optional<DirectionJump> jumpFromName(const std::string& name)
     return std::nullopt;
 }
 
-InstrumentKind classifyInstrument(const std::string& setType)
+/** What the instrument type of a track says: its kind and whether tablature makes sense for it. */
+struct InstrumentClass
 {
+    InstrumentKind kind = InstrumentKind::Other;
+    /** False for an instrument that is known not to be fretted: its tuning, string and fret (if any) are placeholders. */
+    bool tabCapable = true;
+};
+
+/**
+ * Classifies the InstrumentSet/Type of a track by Guitar Pro 8's own taxonomy (the types of its instrument library), by exact
+ * name. The fretted ("stringed") types may show a tablature; every other known type is a pitched instrument that does not: Guitar
+ * Pro and alphaTab write a dummy guitar tuning and string / fret numbers on the staves of a piano, so a tuning alone does not
+ * make a track a tab track. A type that is not in the list (an older or odd file) keeps the previous behaviour: a name that
+ * mentions drums or percussion is a drum kit, the tuning of the track decides about the tablature.
+ */
+InstrumentClass classifyInstrument(const std::string& setType)
+{
+    static constexpr const char* kBassTypes[] = {"acousticbass", "electricbass", "fretlessbass", "synthbass", "uprightbass"};
+    static constexpr const char* kFrettedTypes[] = {"banjo",       "electricguitar",  "electricsitar", "mandolin",
+                                                    "nylonguitar", "resonatorguitar", "steelguitar",   "ukulele"};
+    static constexpr const char* kUnfrettedTypes[] = {
+        "accordion",       "bandoneon",        "bagpipe",         "frenchhorn",
+        "flugelhorn",     "trombone",        "trumpet",          "tuba",             "bassoon",         "bottlebow",
+        "clarinet",       "contrabassoon",   "electricorgan",    "harmonica",        "englishhorn",     "oboe",
+        "pipeorgan",      "saxophone",       "vocal",            "voice",            "choir",           "flute",
+        "recorder",       "piccolo",         "acousticpiano",    "electricpiano",    "harp",            "harpsichord",
+        "basssynthesizer", "brasssynthesizer",
+        "keysynthesizer", "leadsynthesizer", "padsynthesizer",   "seqsynthesizer",   "mellotronbrass",  "mellotroncello",
+        "mellotronchoir", "mellotronflute",  "mellotronstrings", "mellotronviolas",  "celesta",         "vibraphone",
+        "xylophone",      "timpani"};
+    // Unpitched percussion (Guitar Pro 8's idiophone and membranophone groups, and single kit pieces): drawn like a drum kit.
+    static constexpr const char* kPercussionTypes[] = {
+        "unpitched", "drumkit",    "agogo",      "belltree",      "bongo",      "cabasa",    "castanets", "claves",
+        "cowbell",   "guiro",      "piatti",     "handclap",      "jinglebell", "maraca",    "reversecymbal",
+        "shaker",    "tinkelbell", "triangle",   "vibraslap",     "whistle",    "woodblock", "cymbal",    "china",
+        "crash",     "hihat",      "ride",       "splash",        "conga",      "cuica",     "grancassa", "melodictom",
+        "surdo",     "synthdrum",  "taikodrum",  "tambourine",    "timbale",    "drum",      "kickdrum",  "snare"};
     const std::string t = lowerAscii(setType);
+    const auto isOneOf = [&](const auto& names)
+    {
+        for (const char* name : names)
+            if (t == name)
+                return true;
+        return false;
+    };
+    if (isOneOf(kBassTypes))
+        return {InstrumentKind::Bass, true};
+    if (isOneOf(kFrettedTypes))
+        return {t.find("guitar") != std::string::npos ? InstrumentKind::Guitar : InstrumentKind::Other, true};
+    if (isOneOf(kUnfrettedTypes))
+        return {InstrumentKind::Other, false};
+    // Bowed strings have a real tuning (Guitar Pro can show a tablature for them), and "pitched" is a generic category name: the
+    // tuning decides about the tablature, but the name must not make them a bass ("contrabass").
+    static constexpr const char* kTuningDecidesTypes[] = {"pitched", "cello", "contrabass", "viola", "violin"};
+    if (isOneOf(kTuningDecidesTypes))
+        return {InstrumentKind::Other, true};
+    if (isOneOf(kPercussionTypes))
+        return {InstrumentKind::Drums, true};
+    // Not a known type: the name decides the kind as before, and the tuning decides about the tablature.
     if (t.find("drum") != std::string::npos || t.find("percussion") != std::string::npos)
-        return InstrumentKind::Drums;
+        return {InstrumentKind::Drums, true};
     if (t.find("bass") != std::string::npos)
-        return InstrumentKind::Bass;
+        return {InstrumentKind::Bass, true};
     if (t.find("guitar") != std::string::npos)
-        return InstrumentKind::Guitar;
-    return InstrumentKind::Other;
+        return {InstrumentKind::Guitar, true};
+    return {InstrumentKind::Other, true};
 }
 
 /**
@@ -1000,7 +1058,7 @@ private:
                 else if (tag == "AntiAccent")
                 {
                     const std::string v = textOf(child);
-                    if (v == "Normal")
+                    if (lowerAscii(v) == "normal") // (Guitar Pro writes "Normal", alphaTab "normal")
                         def.effects.ghost = true;
                     else
                         diag.unknown("anti accent", v);
@@ -1420,7 +1478,10 @@ private:
 
         if (const auto* set = e.getChildByName("InstrumentSet"))
         {
-            def.kind = classifyInstrument(childText(*set, "Type"));
+            def.instrumentType = limitedChildText(*set, "Type", GpifParser::kMaxNameBytes);
+            const InstrumentClass klass = classifyInstrument(def.instrumentType);
+            def.kind = klass.kind;
+            def.tabCapable = klass.tabCapable;
             if (const auto* elements = set->getChildByName("Elements"))
             {
                 for (const auto* element : elements->getChildWithTagNameIterator("Element"))
@@ -1820,11 +1881,14 @@ private:
             track.name = def.name;
             track.shortName = def.shortName;
             track.instrument = def.kind;
+            track.instrumentType = def.instrumentType;
+            track.tabCapable = def.tabCapable;
             track.articulationMidi = def.articulationMidi;
             track.transposeChromatic = def.transposeChromatic;
             track.transposeOctave = def.transposeOctave;
             track.staves.resize(def.staves.size());
-            if (def.kind != InstrumentKind::Drums)
+            // (A piano and the like: the tuning that the file carries is a placeholder, the track has no strings.)
+            if (def.kind != InstrumentKind::Drums && def.tabCapable)
             {
                 for (const auto& staff : def.staves)
                 {
@@ -2018,7 +2082,9 @@ private:
 
         out.writtenPitch = def.written;
         const bool hasMidi = def.midi && *def.midi >= 0 && *def.midi <= 127;
-        const int stringCount = static_cast<int>(staff.tuningLowestFirst.size());
+        // A track whose instrument is not fretted has no strings, whatever tuning, string and fret the file holds on it.
+        const int tuningSize = static_cast<int>(staff.tuningLowestFirst.size());
+        const int stringCount = track.tabCapable ? tuningSize : 0;
         if (def.gpifString && def.fret && stringCount > 0)
         {
             const int fret = *def.fret;
@@ -2053,8 +2119,18 @@ private:
             return true;
         }
 
-        // No usable string/fret (a staff without a tuning, or a standard-notation-only note): the
-        // note is a plain pitch, string and fret stay 0.
+        // No usable string/fret (a staff without a tuning, an instrument that is not fretted, or a standard-notation-only
+        // note): the note is a plain pitch, string and fret stay 0.
+        if (!hasMidi && !track.tabCapable && def.gpifString && def.fret && tuningSize > 0 && *def.gpifString >= 0 &&
+            *def.gpifString < tuningSize && *def.fret >= 0 && *def.fret <= kMaxFret)
+        {
+            // (No Midi on a note of such a track: the placeholder string and fret still give a pitch.)
+            out.string = 0;
+            out.fret = 0;
+            out.midiPitch = std::clamp(
+                staff.tuningLowestFirst[static_cast<std::size_t>(*def.gpifString)] + staff.capo + *def.fret, 0, 127);
+            return true;
+        }
         if (!hasMidi)
         {
             diag.warn([&]

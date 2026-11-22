@@ -23,6 +23,19 @@ PathSegment segment(PathSegmentKind kind, double unit, double x1, double y1, dou
     return s;
 }
 
+PathSegment cubic(double unit, double x1, double y1, double x2, double y2, double x3, double y3)
+{
+    PathSegment s;
+    s.kind = PathSegmentKind::CubicTo;
+    s.x1 = static_cast<float>(x1 * unit);
+    s.y1 = static_cast<float>(y1 * unit);
+    s.x2 = static_cast<float>(x2 * unit);
+    s.y2 = static_cast<float>(y2 * unit);
+    s.x3 = static_cast<float>(x3 * unit);
+    s.y3 = static_cast<float>(y3 * unit);
+    return s;
+}
+
 } // namespace
 
 void appendStrokeMark(std::vector<Primitive>& out, double unit, StrokeKind kind, double x, double yTop, double yBottom,
@@ -104,6 +117,40 @@ void appendParentheses(std::vector<Primitive>& out, double unit, double xLeft, d
         arc.segments.push_back(segment(PathSegmentKind::QuadTo, unit, x + side * 2.0 * bulge, mid, x, yBottom));
         out.emplace_back(std::move(arc));
     }
+}
+
+void appendBrace(std::vector<Primitive>& out, double unit, double xRight, double yTop, double yBottom, double width,
+                 double thickness)
+{
+    if (!std::isfinite(unit) || !std::isfinite(xRight) || !std::isfinite(yTop) || !std::isfinite(yBottom) ||
+        !std::isfinite(width) || !std::isfinite(thickness) || !(yBottom > yTop))
+        return;
+    const double xl = xRight - width;
+    const double mid = 0.5 * (yTop + yBottom);
+    const double half = 0.5 * (yBottom - yTop);
+    // A point of the left edge of the brace: `d` is its distance from the middle in halves of the height (positive: up, towards
+    // the top end), `x` its distance from the cusp in widths. The right edge is the left one pushed right by `shift` thicknesses.
+    const auto px = [&](double x, double shift) { return xl + x * width + shift * thickness; };
+    const auto py = [&](double d) { return mid - d * half; };
+
+    Path brace;
+    brace.fill = true;
+    brace.thickness = 0.0f;
+    auto& s = brace.segments;
+    // The left edge from the top end down to the bottom end: a sweep to the stem, the stem, the hook into the cusp, and the same
+    // mirrored below.
+    s.push_back(segment(PathSegmentKind::MoveTo, unit, xRight, py(1.0)));
+    s.push_back(cubic(unit, px(0.45, 0.0), py(0.98), px(0.5, 0.0), py(0.75), px(0.5, 0.0), py(0.5)));
+    s.push_back(cubic(unit, px(0.5, 0.0), py(0.2), px(0.15, 0.0), py(0.1), xl, py(0.0)));
+    s.push_back(cubic(unit, px(0.15, 0.0), py(-0.1), px(0.5, 0.0), py(-0.2), px(0.5, 0.0), py(-0.5)));
+    s.push_back(cubic(unit, px(0.5, 0.0), py(-0.75), px(0.45, 0.0), py(-0.98), xRight, py(-1.0)));
+    // The right edge back up, thicker over the stem and meeting the left edge at both ends and at the cusp.
+    s.push_back(cubic(unit, px(0.45, 0.5), py(-0.98), px(0.5, 1.0), py(-0.75), px(0.5, 1.0), py(-0.5)));
+    s.push_back(cubic(unit, px(0.5, 1.0), py(-0.2), px(0.15, 0.3), py(-0.1), xl, py(0.0)));
+    s.push_back(cubic(unit, px(0.15, 0.3), py(0.1), px(0.5, 1.0), py(0.2), px(0.5, 1.0), py(0.5)));
+    s.push_back(cubic(unit, px(0.5, 1.0), py(0.75), px(0.45, 0.5), py(0.98), xRight, py(1.0)));
+    s.push_back(segment(PathSegmentKind::Close, unit, 0.0, 0.0));
+    out.emplace_back(std::move(brace));
 }
 
 void appendZigzag(std::vector<Primitive>& out, double unit, double x0, double y0, double x1, double y1, double amplitude,

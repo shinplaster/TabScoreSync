@@ -8,12 +8,12 @@
 namespace tss::core
 {
 
-std::vector<BarDynamicMarks> findShownDynamics(const Track& track)
+std::vector<BarDynamicMarks> findShownDynamics(const Track& track, std::size_t staffIndex)
 {
     std::vector<BarDynamicMarks> out;
-    if (track.staves.empty())
+    if (staffIndex >= track.staves.size())
         return out;
-    const auto& bars = track.staves.front().bars;
+    const auto& bars = track.staves[staffIndex].bars;
     out.resize(bars.size());
     std::vector<std::optional<Dynamic>> last; // per voice slot: the dynamic of the previous beat that counts
     for (std::size_t b = 0; b < bars.size(); ++b)

@@ -68,6 +68,21 @@ inline constexpr std::size_t kMaxSystemFixedPrimitives = 48;
 static_assert(kMaxLayoutBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutSystemPrimitives,
               "a single bar must always fit into one system");
 
+/** Staves of a track the layout draws at most (a grand staff of more is cut off). The GPIF parser keeps at most as many. */
+inline constexpr int kMaxLayoutStaves = 8;
+/**
+ * Upper bound of the primitives that the staves of a system take besides its bars (staff lines, start line, clef, brace or
+ * bracket, tuning names): kMaxSystemFixedPrimitives for the arrangements of one or two staves, and 14 per staff plus 4 beyond
+ * that (a five-line staff: 5 lines, the start line, the clef and the accidentals of the key; the brace or bracket).
+ */
+constexpr std::size_t systemPrimitiveOverhead(std::size_t staffCount) noexcept
+{
+    return staffCount * 14 + 4 > kMaxSystemFixedPrimitives ? staffCount * 14 + 4 : kMaxSystemFixedPrimitives;
+}
+static_assert(kMaxLayoutBarPrimitives + systemPrimitiveOverhead(static_cast<std::size_t>(kMaxLayoutStaves)) <=
+                  kMaxLayoutSystemPrimitives,
+              "a single bar must always fit into one system, whatever the number of staves");
+
 /**
  * Lays out one track of a score as a tablature page.
  *
@@ -101,8 +116,9 @@ struct LayoutEngine
 };
 
 /**
- * The track to show by default: the first track that has a tuning and is not a drum kit, or 0 when
- * there is none (the layout then reports UnsupportedTrack). Never throws.
+ * The track to show by default: the first track that has strings (isTabTrack), else the first track that can be drawn at all
+ * (isDrawableTrack: not a drum kit, has a staff; a piano, say), or 0 when there is none (the layout then reports
+ * UnsupportedTrack). Never throws.
  */
 int firstTabTrackIndex(const ScoreModel& score) noexcept;
 

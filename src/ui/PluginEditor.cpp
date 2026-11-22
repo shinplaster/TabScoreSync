@@ -7,6 +7,7 @@
 #include "core/layout/CursorMapping.h"
 #include "core/layout/LayoutEngine.h"
 #include "core/layout/NotationDefaults.h"
+#include "core/layout/StaffSlots.h"
 #include "core/layout/TrackSelection.h"
 #include "core/layout/ViewZoom.h"
 #include "core/state/NotationOverrides.h"
@@ -557,7 +558,7 @@ void PluginEditor::applyViewToControls()
     scoreView.setHeaderPinned(view.pinHeader);
     resolvedTrack = score != nullptr ? core::resolveTrackIndex(score->model, view.trackIndex, view.trackName) : -1;
     controlPanel.setTracks(trackChoices, resolvedTrack, score != nullptr);
-    controlPanel.setNotation(currentNotation(), score != nullptr && core::isTabTrackIndex(score->model, resolvedTrack));
+    controlPanel.setNotation(currentNotation(), score != nullptr && core::canShowTabIndex(score->model, resolvedTrack));
 }
 
 core::NotationMode PluginEditor::currentNotation() const
@@ -569,7 +570,7 @@ core::NotationMode PluginEditor::currentNotation() const
 
 void PluginEditor::chooseNotation(core::NotationMode mode)
 {
-    if (score == nullptr || !core::isTabTrackIndex(score->model, resolvedTrack))
+    if (score == nullptr || !core::canShowTabIndex(score->model, resolvedTrack))
         return;
 
     auto next = view;
@@ -593,7 +594,7 @@ std::vector<TrackChoice> PluginEditor::buildTrackChoices() const
         auto name = core::safeExternalText(juce::String::fromUTF8(tracks[i].name.c_str()), kMaxTrackNameCodePoints);
         if (name.trim().isEmpty())
             name = "(unnamed)";
-        choices.push_back({juce::String(static_cast<int>(i) + 1) + ". " + name, core::isTabTrack(tracks[i])});
+        choices.push_back({juce::String(static_cast<int>(i) + 1) + ". " + name, core::isDrawableTrack(tracks[i])});
     }
     return choices;
 }
@@ -617,7 +618,7 @@ void PluginEditor::changeView(const core::ViewState& requested, bool debounceLay
 
 void PluginEditor::chooseTrack(int index)
 {
-    if (score == nullptr || !core::isTabTrackIndex(score->model, index))
+    if (score == nullptr || !core::isDrawableTrackIndex(score->model, index))
         return;
 
     auto next = view;
@@ -777,8 +778,8 @@ void PluginEditor::updatePlaceholder()
     switch (*layoutStatus)
     {
     case core::LayoutStatus::UnsupportedTrack:
-        scoreView.setPlaceholder("No tablature to show",
-                                 "No track in this score can be shown as tablature (drum tracks are not supported).",
+        scoreView.setPlaceholder("No notation to show",
+                                 "No track in this score can be shown as a staff (drum tracks are not supported).",
                                  Tone::Warning);
         break;
     case core::LayoutStatus::InvalidTrack:

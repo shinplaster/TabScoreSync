@@ -750,9 +750,15 @@ TEST_CASE("Layout: unusable input gives a status instead of a crash", "[layout][
         CHECK(layout.systems.empty());
         CHECK(layout.totalHeight == 0.0f);
 
+        // A pitched track without a tuning has no tab: it is drawn as standard notation (Phase 6a).
         score.tracks[0].instrument = InstrumentKind::Other;
         score.tracks[0].tuningMidi.clear();
-        CHECK(mustLayout(score, settingsFor(800.0)).status == LayoutStatus::UnsupportedTrack);
+        layout = mustLayout(score, settingsFor(800.0));
+        CHECK(layout.status == LayoutStatus::Ok);
+        CHECK(layout.stringCount == 0);
+        REQUIRE_FALSE(layout.systems.empty());
+        REQUIRE(layout.systems.front().staves.size() == 1);
+        CHECK(layout.systems.front().staves.front().kind == StaffKind::Standard);
         CHECK(firstTabTrackIndex(score) == 0);
     }
     SECTION("a staff with fewer bars than master bars and a track without staves")
@@ -762,8 +768,11 @@ TEST_CASE("Layout: unusable input gives a status instead of a crash", "[layout][
         const auto layout = mustLayout(score, settingsFor(800.0));
         checkInvariants(score, layout);
 
+        // A track without staves has nothing to draw: it is reported, not drawn.
         score.tracks[0].staves.clear();
-        checkInvariants(score, mustLayout(score, settingsFor(800.0)));
+        const auto empty = mustLayout(score, settingsFor(800.0));
+        CHECK(empty.status == LayoutStatus::UnsupportedTrack);
+        CHECK(empty.systems.empty());
     }
 }
 

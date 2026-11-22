@@ -57,6 +57,15 @@ void appendTremoloSlashes(std::vector<Primitive>& out, double unit, int count, d
 void appendParentheses(std::vector<Primitive>& out, double unit, double xLeft, double xRight, double yTop, double yBottom,
                        double bulge, double thickness);
 
+/**
+ * The brace of a grand staff: one filled Path from `yTop` to `yBottom` (page y grows downwards), `width` wide, its right edge at
+ * `xRight` (the thin ends touch it) and its cusp, pointing left, at `xRight - width` half way down. `thickness` is how thick the
+ * stroke of the brace is at its fullest. Appends 1 primitive. (Drawn as a shape, not as the font's brace glyph: a glyph would have
+ * to be stretched to the height of the staves and would get wider with it.)
+ */
+void appendBrace(std::vector<Primitive>& out, double unit, double xRight, double yTop, double yBottom, double width,
+                 double thickness);
+
 /** The upper bound of the teeth of a zigzag line, two segments each (the teeth get longer, not denser, beyond it). */
 inline constexpr int kMaxZigzagTeeth = 64;
 

@@ -4,6 +4,7 @@
 #include "core/layout/TrackSelection.h"
 
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/StaffSlots.h"
 
 namespace tss::core
 {
@@ -21,7 +22,7 @@ juce::String nameOf(const Track& track)
 
 bool isTabTrack(const Track& track) noexcept
 {
-    return track.instrument != InstrumentKind::Drums && !track.tuningMidi.empty();
+    return track.instrument != InstrumentKind::Drums && track.tabCapable && !track.tuningMidi.empty();
 }
 
 bool isTabTrackIndex(const ScoreModel& score, int index) noexcept
@@ -48,13 +49,13 @@ int resolveTrackIndex(const ScoreModel& score, int savedIndex, const juce::Strin
 {
     try
     {
-        if (isTabTrackIndex(score, savedIndex) &&
+        if (isDrawableTrackIndex(score, savedIndex) &&
             (savedName.isEmpty() || nameOf(score.tracks[static_cast<std::size_t>(savedIndex)]) == savedName))
             return savedIndex;
 
         if (savedName.isNotEmpty())
             for (std::size_t i = 0; i < score.tracks.size(); ++i)
-                if (isTabTrack(score.tracks[i]) && nameOf(score.tracks[i]) == savedName)
+                if (isDrawableTrack(score.tracks[i]) && nameOf(score.tracks[i]) == savedName)
                     return static_cast<int>(i);
     }
     catch (...)

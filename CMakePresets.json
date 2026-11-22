@@ -31,6 +31,9 @@
             "displayName": "macOS (Ninja Multi-Config)",
             "generator": "Ninja Multi-Config",
             "binaryDir": "${sourceDir}/build/macos",
+            "cacheVariables": {
+                "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64"
+            },
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
         }
     ],

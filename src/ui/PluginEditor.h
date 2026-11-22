@@ -8,6 +8,7 @@
 #include "core/score/LoadedScore.h"
 #include "core/state/PluginState.h"
 #include "core/sync/CursorEstimator.h"
+#include "core/sync/HostSilenceHint.h"
 #include "core/sync/StandalonePosition.h"
 #include "core/sync/StandaloneSettings.h"
 #include "core/sync/SyncMapper.h"
@@ -242,6 +243,9 @@ private:
     // The time signature warning of the status bar, after its debounce (empty: nothing to warn about).
     core::TimeSigMismatchDetector timeSigDetector;
     std::optional<core::TimeSigObservation> timeSigMismatch;
+    // "The host does not process this track" hint (plugin build only): see core::HostSilenceHint.
+    core::HostSilenceHint silenceHint; // starts at the opening time (initialised from lastBlockChangeNs)
+    bool showSilenceHint = false;
 
     // Standalone transport state (message thread).
     core::StandaloneSettings standaloneSettings;

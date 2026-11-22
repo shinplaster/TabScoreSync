@@ -10,6 +10,7 @@ add_executable(scorerender
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreCanvas.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreFonts.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreRenderer.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/StatusBar.cpp
 )
 
 target_include_directories(scorerender PRIVATE ${PROJECT_SOURCE_DIR}/src)

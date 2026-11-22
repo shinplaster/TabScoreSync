@@ -64,6 +64,7 @@ add_executable(ScoreSyncTests
     SyncMapperTests.cpp
     TechniqueSpansTests.cpp
     TempoMapTests.cpp
+    HostSilenceHintTests.cpp
     TimeSigMismatchTests.cpp
     PartConfigurationTests.cpp
     TrackSelectionTests.cpp

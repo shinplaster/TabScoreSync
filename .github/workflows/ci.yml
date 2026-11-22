@@ -26,6 +26,8 @@ env:
   PLUGINVAL_VERSION: v1.0.4
   # SHA-256 of pluginval_Windows.zip from the v1.0.4 release.
   PLUGINVAL_WINDOWS_SHA256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+  # SHA-256 of pluginval_macOS.zip from the v1.0.4 release.
+  PLUGINVAL_MACOS_SHA256: 3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f
   SCCACHE_VERSION: v0.18.0
   # SHA-256 of sccache-v0.18.0-x86_64-pc-windows-msvc.zip (matches the published .sha256 file).
   SCCACHE_WINDOWS_SHA256: 8965c74d5e8a225244f741e18ad2f3f504f48228dc1bac948fc22761a348363d
@@ -218,7 +220,7 @@ jobs:
           if-no-files-found: ignore
 
   macos:
-    name: macOS (build, test)
+    name: macOS (build, test, architectures, pluginval)
     # macOS minutes are billed at 10x on private repositories, so run it only on demand: trigger
     # this workflow manually on the branch before merging.
     if: github.event_name == 'workflow_dispatch'
@@ -249,3 +251,56 @@ jobs:
 
       - name: Test (Release)
         run: ctest --preset macos-release
+
+      - name: Check architectures (Universal)
+        # The macos preset builds arm64 and x86_64. Every product must contain both: a missing slice
+        # would make the plugin invisible to hosts of that architecture (Intel Macs, Rosetta hosts).
+        run: |
+          fail=0
+          for bundle in \
+            build/macos/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3 \
+            build/macos/src/plugin/TabScoreSync_artefacts/Release/AU/TabScoreSync.component \
+            build/macos/src/plugin/TabScoreSync_artefacts/Release/Standalone/TabScoreSync.app; do
+            binary="$bundle/Contents/MacOS/TabScoreSync"
+            if [ ! -f "$binary" ]; then echo "::error::missing $binary"; fail=1; continue; fi
+            archs=$(lipo -archs "$binary")
+            echo "$bundle: $archs"
+            case " $archs " in *" arm64 "*) ;; *) echo "::error::$bundle has no arm64 slice"; fail=1 ;; esac
+            case " $archs " in *" x86_64 "*) ;; *) echo "::error::$bundle has no x86_64 slice"; fail=1 ;; esac
+          done
+          exit "$fail"
+
+      - name: Download pluginval
+        run: |
+          zip="$RUNNER_TEMP/pluginval_macOS.zip"
+          url="https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL_VERSION/pluginval_macOS.zip"
+          curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors -o "$zip" "$url"
+          actual=$(shasum -a 256 "$zip" | cut -d ' ' -f 1)
+          if [ "$actual" != "$PLUGINVAL_MACOS_SHA256" ]; then
+            echo "::error::pluginval checksum mismatch: $actual"
+            exit 1
+          fi
+          rm -rf "$RUNNER_TEMP/pluginval"
+          mkdir -p "$RUNNER_TEMP/pluginval"
+          unzip -q "$zip" -d "$RUNNER_TEMP/pluginval"
+
+      - name: Validate VST3 with pluginval
+        # VST3 only, and nothing is installed under ~/Library/Audio/Plug-Ins: on the self-hosted Mac
+        # that folder holds the AU that the developer tests in GarageBand. The AU (auval, pluginval) is
+        # validated manually on a Mac in a GUI login session before a merge: AU registration did not
+        # work from a background launchd session (an ssh login), where auval reported that it did not
+        # find the component (it passed in a GUI login session). Not verified for the CI runner itself.
+        run: |
+          log_dir="$RUNNER_TEMP/pluginval-logs"
+          mkdir -p "$log_dir"
+          "$RUNNER_TEMP/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 5 --skip-gui-tests \
+            --timeout-ms 120000 --output-dir "$log_dir" \
+            --validate "$PWD/build/macos/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3"
+
+      - name: Upload pluginval logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pluginval-logs-macos
+          path: ${{ runner.temp }}/pluginval-logs
+          if-no-files-found: ignore

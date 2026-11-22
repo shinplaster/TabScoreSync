@@ -9,12 +9,18 @@
 namespace tss::ui
 {
 
+/** Shown in the status bar when the host has never processed this plugin (core::HostSilenceHint). Names no host on purpose. */
+inline constexpr const char* kHostSilenceHintText = "No audio from the host: add a clip or turn on input monitoring";
+inline constexpr const char* kHostSilenceHintTooltip =
+    "The host has not processed audio on this track yet, so the score cannot follow the transport. "
+    "Add a clip (region) to the track, or turn on input monitoring for it.";
+
 /**
  * One line at the bottom of the editor: bar, beat, pass and entry on the left (and, in the standalone app, the
  * current tempo), the follow status in the middle, the score name or the last error on the right, and a thin progress line through the
  * current bar along the top edge. Display only.
  */
-class StatusBar final : public juce::Component
+class StatusBar final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     static constexpr int kHeight = 28;

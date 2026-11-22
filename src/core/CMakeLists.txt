@@ -148,6 +148,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncAnchor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncMapper.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncMapper.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/HostSilenceHint.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/HostSilenceHint.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandalonePosition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandalonePosition.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneSettings.cpp

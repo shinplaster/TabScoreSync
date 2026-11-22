@@ -218,6 +218,9 @@ struct StaffExtent
     StaffKind kind = StaffKind::Tab;
     float top = 0.0f;
     float bottom = 0.0f;
+    /** The staff of the score that this one draws: `Track::staves[staffIndex]` of track `trackIndex` (see StaffSlot). */
+    int trackIndex = 0;
+    int staffIndex = 0;
 
     bool operator==(const StaffExtent& other) const noexcept = default;
 };

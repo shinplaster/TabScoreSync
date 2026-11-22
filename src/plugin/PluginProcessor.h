@@ -27,7 +27,7 @@ namespace tss::plugin
 
     The plugin never touches the audio: buffers are passed through unchanged. processBlock only
     publishes the host transport to a TransportSnapshot; the editor reads it and follows the
-    transport.
+    transport. The standalone app has no input bus (it never opens an audio input) and outputs silence.
 
     Standalone. In the standalone app (wrapperType_Standalone) there is no host transport: processBlock moves the
     internal StandaloneTransport along instead and publishes that. It advances "score seconds" only and never
@@ -199,6 +199,9 @@ private:
     // score (up to core::kMaxStateBlockBytes) makes StateHandoff::offer allocate once (the documented exception).
     static constexpr std::size_t kStateHandoffCapacity = 64 * 1024;
     static constexpr int kStatePickupHz = 10;
+
+    /** The buses for the wrapper that is creating the processor (callable before the base class exists). */
+    static BusesProperties makeBusesProperties();
 
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
     void timerCallback() override;

@@ -53,6 +53,7 @@ add_executable(ScoreSyncTests
     ScoreFileLoaderTests.cpp
     Sha256Tests.cpp
     RepeatExpanderTests.cpp
+    StandaloneDeviceSetupTests.cpp
     StandalonePositionTests.cpp
     StandaloneSettingsTests.cpp
     StaffBarAnalysisTests.cpp

@@ -40,10 +40,26 @@ constexpr const char* kTooLargeToEmbedNotice = "The score file is larger than 64
 
 } // namespace
 
+/**
+ * The buses of the processor. The plugin formats get a stereo input and a stereo output (audio passes through). The
+ * standalone app gets no input bus at all: it must never open an audio input (opening one makes macOS ask for the
+ * microphone), and a processor without an input bus is what makes the JUCE standalone wrapper request no input channels
+ * and hide the input selector.
+ *
+ * This runs before the AudioProcessor base is constructed, so wrapperType is not available yet. JUCE sets
+ * PluginHostType::getPluginLoadedAs() in createPluginFilterOfType(), which every wrapper (VST3, AU, Standalone) calls
+ * right before createPluginFilter(). In any other context (it is Undefined) the plugin layout is used.
+ */
+PluginProcessor::BusesProperties PluginProcessor::makeBusesProperties()
+{
+    BusesProperties buses;
+    if (juce::PluginHostType::getPluginLoadedAs() != wrapperType_Standalone)
+        buses = buses.withInput("Input", juce::AudioChannelSet::stereo(), true);
+    return buses.withOutput("Output", juce::AudioChannelSet::stereo(), true);
+}
+
 PluginProcessor::PluginProcessor()
-    : AudioProcessor(BusesProperties()
-                         .withInput("Input", juce::AudioChannelSet::stereo(), true)
-                         .withOutput("Output", juce::AudioChannelSet::stereo(), true))
+    : AudioProcessor(makeBusesProperties())
     , isStandaloneWrapper(wrapperType == wrapperType_Standalone)
 {
     loadService.addChangeListener(this);
@@ -71,6 +87,10 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
     {
         return false;
     }
+
+    // The standalone app has no input bus (see makeBusesProperties()): the input must stay absent.
+    if (isStandaloneWrapper)
+        return layouts.getMainInputChannelSet().isDisabled();
 
     // Pure pass-through: the input layout must match the output layout.
     return mainOutput == layouts.getMainInputChannelSet();
@@ -140,7 +160,8 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     publishTransport(buffer.getNumSamples());
 
     // The host hands us one buffer that holds the input and is used as the output (in-place), so
-    // pass-through needs no work. Only channels that have no matching input must be silenced.
+    // pass-through needs no work. Only channels that have no matching input must be silenced (in the standalone
+    // app there is no input at all, so every output channel is cleared).
     const auto numInputChannels = getTotalNumInputChannels();
     const auto numOutputChannels = getTotalNumOutputChannels();
     for (int channel = numInputChannels; channel < numOutputChannels; ++channel)

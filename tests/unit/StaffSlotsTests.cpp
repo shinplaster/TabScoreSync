@@ -3,12 +3,16 @@
 
 // Phase 6a: the staves of a layout (StaffSlot) and how the layout reports them (SystemLayout::staves).
 
+#include "TestSupport.h"
+
 #include "core/layout/FontMetrics.h"
 #include "core/layout/LayoutEngine.h"
 #include "core/layout/StaffSlots.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <initializer_list>
+#include <type_traits>
 #include <vector>
 
 using namespace tss::core;
@@ -226,4 +230,204 @@ TEST_CASE("The layout reports UnsupportedTrack for a drum kit and a track withou
         REQUIRE(layout.has_value());
         CHECK(layout->status == LayoutStatus::Ok);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phase 6b: a list of tracks
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+
+LayoutSettings listSettings(std::initializer_list<TrackView> views)
+{
+    LayoutSettings settings;
+    for (const TrackView& view : views)
+        settings.tracks.push(view);
+    return settings;
+}
+
+using Views = std::vector<TrackView>;
+
+} // namespace
+
+TEST_CASE("normalizedTrackViews: the legacy form is a list of one", "[slots][tracks]")
+{
+    const auto score = makeScore();
+    TrackDropReport report;
+    CHECK(normalizedTrackViews(score, settingsFor(1, NotationMode::Both), &report) == Views{{1, NotationMode::Both}});
+    CHECK(report == TrackDropReport{});
+    // A track that cannot show tablature is Standard, whatever was asked (so that equal requests compare equal).
+    CHECK(normalizedTrackViews(score, settingsFor(2, NotationMode::Tab)) == Views{{2, NotationMode::Standard}});
+    CHECK(normalizedTrackViews(score, settingsFor(4, NotationMode::Both)) == Views{{4, NotationMode::Standard}});
+
+    report = {};
+    CHECK(normalizedTrackViews(score, settingsFor(0, NotationMode::Tab), &report).empty()); // a drum kit
+    CHECK(report == TrackDropReport{0, 1});
+    report = {};
+    CHECK(normalizedTrackViews(score, settingsFor(5, NotationMode::Tab), &report).empty()); // no staves
+    CHECK(report == TrackDropReport{0, 1});
+    for (const int index : {-1, 8, 1 << 30})
+    {
+        report = {};
+        CHECK(normalizedTrackViews(score, settingsFor(index, NotationMode::Tab), &report).empty());
+        CHECK(report == TrackDropReport{1, 0});
+    }
+}
+
+TEST_CASE("normalizedTrackViews: out of range, undrawable, duplicate, order and notation", "[slots][tracks]")
+{
+    const auto score = makeScore();
+    TrackDropReport report;
+    const auto views = normalizedTrackViews(
+        score,
+        listSettings({{3, NotationMode::Tab}, {99, NotationMode::Tab}, {0, NotationMode::Tab}, {1, NotationMode::Both},
+                      {1, NotationMode::Tab}, {2, NotationMode::Both}, {5, NotationMode::Tab}, {-4, NotationMode::Both}}),
+        &report);
+    // Score order; the first entry of a track wins (Both, not Tab); tracks without tablature are Standard.
+    CHECK(views == Views{{1, NotationMode::Both}, {2, NotationMode::Standard}, {3, NotationMode::Standard}});
+    CHECK(report.invalid == 2);     // 99, -4
+    CHECK(report.unsupported == 2); // the drum kit and the track without staves
+}
+
+TEST_CASE("normalizedTrackViews: a report is optional and a list of nothing usable is empty", "[slots][tracks]")
+{
+    const auto score = makeScore();
+    CHECK(normalizedTrackViews(score, listSettings({{0, NotationMode::Tab}, {5, NotationMode::Tab}})).empty());
+    TrackDropReport report;
+    CHECK(normalizedTrackViews(score, listSettings({{0, NotationMode::Tab}, {99, NotationMode::Tab}}), &report).empty());
+    CHECK(report == TrackDropReport{1, 1});
+    // The entries of the legacy fields are ignored once there is a list.
+    auto settings = listSettings({{3, NotationMode::Tab}, {1, NotationMode::Standard}});
+    settings.trackIndex = 99;
+    CHECK(normalizedTrackViews(score, settings) == Views{{1, NotationMode::Standard}, {3, NotationMode::Standard}});
+}
+
+TEST_CASE("TrackViewList: fixed capacity of kMaxShownTracks", "[slots][tracks]")
+{
+    static_assert(kMaxShownTracks == 8);
+    static_assert(std::is_trivially_copyable_v<LayoutSettings>);
+
+    TrackViewList list;
+    CHECK(list.empty());
+    for (int i = 0; i < 12; ++i)
+        list.push({11 - i, NotationMode::Standard});
+    CHECK(list.size() == kMaxShownTracks); // the surplus is ignored
+    CHECK(list.begin()->trackIndex == 11);
+    CHECK((list.end() - 1)->trackIndex == 4);
+
+    // Tracks 4..11 of a larger score, pushed in reverse: all of them are drawn, in score order.
+    ScoreModel score;
+    for (int i = 0; i < 12; ++i)
+        score.tracks.push_back(makeTrack(InstrumentKind::Guitar, true, 1));
+    score.masterBars.emplace_back();
+    LayoutSettings settings;
+    settings.tracks = list;
+    const auto views = normalizedTrackViews(score, settings);
+    REQUIRE(views.size() == kMaxShownTracks);
+    for (std::size_t i = 0; i < views.size(); ++i)
+        CHECK(views[i].trackIndex == static_cast<int>(i) + 4);
+
+    // The unused entries stay at their default: two lists with the same content compare equal.
+    TrackViewList a;
+    TrackViewList b;
+    a.push({2, NotationMode::Both});
+    b.push({2, NotationMode::Both});
+    CHECK(a == b);
+    b.push({3, NotationMode::Tab});
+    CHECK_FALSE(a == b);
+}
+
+TEST_CASE("LayoutSettings::normalized folds a list of one into the legacy form", "[slots][tracks]")
+{
+    LayoutSettings listed = listSettings({{2, NotationMode::Both}});
+    LayoutSettings legacy = settingsFor(2, NotationMode::Both);
+    CHECK_FALSE(listed == legacy);
+    const LayoutSettings folded = listed.normalized();
+    CHECK(folded.tracks.empty());
+    CHECK(folded.trackIndex == 2);
+    CHECK(folded.notation == NotationMode::Both);
+    CHECK(folded == legacy.normalized());
+
+    // Two or more stay as they are; an empty list stays empty.
+    const LayoutSettings two = listSettings({{1, NotationMode::Tab}, {3, NotationMode::Standard}});
+    CHECK(two.normalized().tracks.size() == 2);
+    CHECK(legacy.normalized() == legacy);
+    // (the horizontal normalization still happens)
+    listed.mode = LayoutMode::Horizontal;
+    listed.availableWidth = 1234.0;
+    CHECK(listed.normalized().availableWidth == LayoutSettings::kMinWidth);
+}
+
+TEST_CASE("staffSlotsForTrack and staffSlotsFor over a list of tracks", "[slots][tracks]")
+{
+    const auto score = makeScore();
+    CHECK(staffSlotsForTrack(score, {1, NotationMode::Both}) == Slots{{1, 0, StaffKind::Standard}, {1, 0, StaffKind::Tab}});
+    CHECK(staffSlotsForTrack(score, {2, NotationMode::Tab}) == Slots{{2, 0, StaffKind::Standard}, {2, 1, StaffKind::Standard}});
+    CHECK(staffSlotsForTrack(score, {0, NotationMode::Tab}).empty());
+    CHECK(staffSlotsForTrack(score, {-1, NotationMode::Tab}).empty());
+
+    // The tracks one after the other, in score order, each as it is drawn alone.
+    const auto settings = listSettings({{3, NotationMode::Tab}, {1, NotationMode::Both}, {0, NotationMode::Tab}, {2, NotationMode::Tab}});
+    CHECK(staffSlotsFor(score, settings) == Slots{{1, 0, StaffKind::Standard},
+                                                  {1, 0, StaffKind::Tab},
+                                                  {2, 0, StaffKind::Standard},
+                                                  {2, 1, StaffKind::Standard},
+                                                  {3, 0, StaffKind::Standard}});
+    CHECK(staffSlotsFor(score, listSettings({{0, NotationMode::Tab}})).empty());
+}
+
+TEST_CASE("staffSlotsFor: the guitar, the bass and the piano of band.gp", "[slots][tracks][fixture]")
+{
+    auto loaded = tss::test::loadFixture("band");
+    REQUIRE(loaded.ok());
+    const ScoreModel& score = *loaded.score;
+    REQUIRE(score.tracks.size() >= 4);
+
+    // Track 0 guitar, 1 bass (both one staff with strings), 2 drums, 3 piano (two staves, no strings).
+    const auto slots = staffSlotsFor(score, listSettings({{0, NotationMode::Both}, {1, NotationMode::Tab}, {3, NotationMode::Tab}}));
+    CHECK(slots == Slots{{0, 0, StaffKind::Standard},
+                         {0, 0, StaffKind::Tab},
+                         {1, 0, StaffKind::Tab},
+                         {3, 0, StaffKind::Standard},
+                         {3, 1, StaffKind::Standard}});
+
+    TrackDropReport report;
+    const auto views = normalizedTrackViews(score, listSettings({{3, NotationMode::Tab}, {2, NotationMode::Tab}, {1, NotationMode::Standard}}), &report);
+    CHECK(views == Views{{1, NotationMode::Standard}, {3, NotationMode::Standard}});
+    CHECK(report == TrackDropReport{0, 1}); // the drum kit
+}
+
+TEST_CASE("LayoutSettings::normalized: several tracks are in score order, once each, and the legacy fields are reset", "[slots][tracks]")
+{
+    // The same tracks asked in another order, with a duplicate, and with other legacy fields: one request.
+    LayoutSettings a = listSettings({{3, NotationMode::Standard}, {1, NotationMode::Both}, {0, NotationMode::Tab}});
+    a.trackIndex = 5;
+    a.notation = NotationMode::Both;
+    LayoutSettings b = listSettings({{0, NotationMode::Tab}, {3, NotationMode::Standard}, {1, NotationMode::Both}, {3, NotationMode::Tab}});
+    CHECK_FALSE(a == b);
+    const LayoutSettings na = a.normalized();
+    CHECK(na == b.normalized());
+    REQUIRE(na.tracks.size() == 3);
+    CHECK(na.tracks.items[0] == TrackView{0, NotationMode::Tab});
+    CHECK(na.tracks.items[1] == TrackView{1, NotationMode::Both});
+    CHECK(na.tracks.items[2] == TrackView{3, NotationMode::Standard}); // (the first entry of track 3 wins)
+    CHECK(na.trackIndex == LayoutSettings{}.trackIndex);
+    CHECK(na.notation == LayoutSettings{}.notation);
+    CHECK(na.normalized() == na); // idempotent
+
+    // Entries for one track only are the legacy form of that track.
+    const LayoutSettings same = listSettings({{2, NotationMode::Both}, {2, NotationMode::Tab}}).normalized();
+    CHECK(same.tracks.empty());
+    CHECK(same.trackIndex == 2);
+    CHECK(same.notation == NotationMode::Both);
+
+    // Eight tracks pushed in reverse come out in order.
+    LayoutSettings many;
+    for (int t = 7; t >= 0; --t)
+        many.tracks.push({t, NotationMode::Standard});
+    const LayoutSettings sorted = many.normalized();
+    REQUIRE(sorted.tracks.size() == 8);
+    for (int t = 0; t < 8; ++t)
+        CHECK(sorted.tracks.items[static_cast<std::size_t>(t)].trackIndex == t);
 }

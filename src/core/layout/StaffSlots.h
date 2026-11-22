@@ -7,6 +7,7 @@
 #include "core/layout/LayoutSettings.h"
 #include "core/model/ScoreModel.h"
 
+#include <cstddef>
 #include <vector>
 
 namespace tss::core
@@ -26,8 +27,33 @@ struct StaffSlot
     bool operator==(const StaffSlot& other) const noexcept = default;
 };
 
+/** What normalizedTrackViews() left out of a request, by reason. */
+struct TrackDropReport
+{
+    /** Entries that name no track (an index outside ScoreModel::tracks). */
+    int invalid = 0;
+    /** Entries that name a track the layout cannot draw (a drum kit, a track without staves; see isDrawableTrack). */
+    int unsupported = 0;
+
+    bool operator==(const TrackDropReport& other) const noexcept = default;
+};
+
 /**
- * The staves a layout of `settings` draws, top to bottom. Pure; never throws (an allocation failure aside).
+ * The tracks a layout of `settings` draws, top to bottom: the list of `settings.tracks`, or the one track `trackIndex` in `notation`
+ * when that is empty. Entries that name no track or a track that cannot be drawn are dropped (counted in `report`, when given); the
+ * notation is normalized (a track that cannot show tablature is Standard, so that equal requests compare equal); of two entries
+ * for one track the first wins; the rest are put in score order and cut at kMaxShownTracks. Pure; never throws (an allocation
+ * failure aside).
+ */
+std::vector<TrackView> normalizedTrackViews(const ScoreModel& score, const LayoutSettings& settings,
+                                            TrackDropReport* report = nullptr);
+
+/** The staves of one track of a layout, top to bottom (see staffSlotsFor for the rules); empty for a track that is not drawable. */
+std::vector<StaffSlot> staffSlotsForTrack(const ScoreModel& score, const TrackView& view);
+
+/**
+ * The staves a layout of `settings` draws, top to bottom: those of each track of normalizedTrackViews(), one after the other
+ * (staffSlotsForTrack). Pure; never throws (an allocation failure aside). For one track:
  *  - A track that can show tablature (canShowTab: a fretted instrument with a tuning and one staff): Tab -> [Tab];
  *    Standard -> [Standard]; Both -> [Standard, Tab] (the notation mode of the settings decides).
  *  - Any other track (an instrument without strings such as a piano, or more than one staff, even with strings): one

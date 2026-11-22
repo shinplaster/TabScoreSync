@@ -1174,7 +1174,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
             {
                 const int destFret = destNote >= 0 ? dest.beat->notes[static_cast<std::size_t>(destNote)].fret : note.fret;
                 const std::size_t cost = stdSpanCost(kind, kind == StdSpanKind::HammerPull && kStdSlurLetters && destFret != note.fret);
-                if (decorations + cost > kMaxBarDecorationPrimitives)
+                if (decorations + cost > in.decorationBudget)
                 {
                     out.decorationsDropped = true;
                     return false;

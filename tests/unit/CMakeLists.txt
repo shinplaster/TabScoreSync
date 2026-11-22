@@ -69,7 +69,10 @@ add_executable(ScoreSyncTests
     TimeSigMismatchTests.cpp
     PartConfigurationTests.cpp
     GrandStaffLayoutTests.cpp
+    MultiTrackLayoutTests.cpp
+    SharedColumnsTests.cpp
     StaffSlotsTests.cpp
+    TrackEngineTests.cpp
     TrackSelectionTests.cpp
     TransportSnapshotTests.cpp
     TupletGroupingTests.cpp

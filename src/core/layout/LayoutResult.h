@@ -96,7 +96,8 @@ enum class TextRole : std::uint8_t
     TempoValue,    // "= 120" (after a quarter note glyph)
     EndingLabel,   // "1.", "1., 2." of an alternate ending bracket
     Capo,          // "Capo 2" (regular weight), once at the start of the first system and in the pinned header of a row
-    TechniqueItalic // "rasg.", "sl." and "let ring" (the regular face, slanted; the advance widths are those of the regular face)
+    TechniqueItalic, // "rasg.", "sl." and "let ring" (the regular face, slanted; the advance widths are those of the regular face)
+    TrackName       // the name of a track at the start of a system (the regular face, horizontal)
 };
 
 enum class TextAlign : std::uint8_t
@@ -225,6 +226,16 @@ struct StaffExtent
     bool operator==(const StaffExtent& other) const noexcept = default;
 };
 
+/** The block of one track in a system: from the top of its rows above the staff to the bottom of its rows below it. */
+struct TrackExtent
+{
+    int trackIndex = 0;
+    float top = 0.0f;
+    float bottom = 0.0f;
+
+    bool operator==(const TrackExtent& other) const noexcept = default;
+};
+
 struct SystemLayout
 {
     /**
@@ -245,6 +256,11 @@ struct SystemLayout
     float staffBottom = 0.0f;
     /** The staves of the system from top to bottom (one in the notation modes of Phase 4b; 4c puts two on top of each other). */
     std::vector<StaffExtent> staves;
+    /**
+     * The tracks of the system from top to bottom (the blocks do not overlap; the staves of a track are the entries of `staves`
+     * with its `trackIndex`). One entry for a layout of one track, which spans the whole band of the system.
+     */
+    std::vector<TrackExtent> tracks;
     std::vector<BarLayout> bars;
     std::vector<Primitive> primitives;
     /**
@@ -291,6 +307,11 @@ struct LayoutResult
     std::optional<SystemLayout> pinnedHeader;
     /** The width of the pinned header strip (page units; 0 when there is no strip, i.e. for a page). */
     float pinnedHeaderWidth = 0.0f;
+    /**
+     * The tracks that were drawn, top to bottom (indices into ScoreModel::tracks). `trackIndex` is always the first one and
+     * `stringCount` is the value of that track.
+     */
+    std::vector<int> shownTracks;
     int stringCount = 0;
     /** Height of the whole page. 0 unless status == Ok. */
     float totalHeight = 0.0f;

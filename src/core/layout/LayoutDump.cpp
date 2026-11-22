@@ -73,6 +73,8 @@ const char* roleName(TextRole role)
         return "capo";
     case TextRole::TechniqueItalic:
         return "italic";
+    case TextRole::TrackName:
+        return "trackname";
     }
     return "?";
 }
@@ -109,7 +111,21 @@ std::string dumpLayout(const LayoutResult& layout)
            " truncated=" + (layout.truncated ? "1" : "0") + " systems=" + std::to_string(layout.systems.size());
     // Only the other arrangements say so: the dump of a tab layout stays what it was. Both has the five-line staff on top of
     // the tab staff; any other arrangement lists its staves.
-    if (!layout.systems.empty() && !layout.systems.front().staves.empty())
+    // Several tracks: the tracks, and every staff of the first system in order.
+    if (layout.shownTracks.size() >= 2)
+    {
+        out += " tracks=";
+        for (std::size_t i = 0; i < layout.shownTracks.size(); ++i)
+            out += (i > 0 ? "," : "") + std::to_string(layout.shownTracks[i]);
+        if (!layout.systems.empty())
+        {
+            out += " staves=";
+            const auto& staves = layout.systems.front().staves;
+            for (std::size_t i = 0; i < staves.size(); ++i)
+                out += (i > 0 ? "," : "") + std::string(staves[i].kind == StaffKind::Standard ? "standard" : "tab");
+        }
+    }
+    else if (!layout.systems.empty() && !layout.systems.front().staves.empty())
     {
         const auto& staves = layout.systems.front().staves;
         const bool firstIsStandard = staves.front().kind == StaffKind::Standard;

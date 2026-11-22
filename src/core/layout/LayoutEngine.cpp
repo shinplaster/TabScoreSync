@@ -11,10 +11,13 @@
 #include "core/layout/MarkShapes.h"
 #include "core/layout/NotationText.h"
 #include "core/layout/PrimitiveBounds.h"
+#include "core/layout/SharedColumns.h"
 #include "core/layout/SmuflMetrics.h"
 #include "core/layout/StaffSlots.h"
 #include "core/layout/StandardStaff.h"
+#include "core/layout/TrackBudget.h"
 #include "core/layout/TrackSelection.h"
+#include "core/text/ExternalText.h"
 #include "core/layout/TechniqueSpans.h"
 #include "core/layout/TupletGrouping.h"
 
@@ -24,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <new>
 #include <optional>
 #include <string>
@@ -269,17 +273,25 @@ constexpr std::uint32_t kFlagVibratoSlight = 4;
 constexpr std::uint32_t kFlagVibratoWide = 8;
 constexpr int kRunKindCount = 4; // bit k of the flags
 
-/** log2 without libm: exact at powers of two, linear in between (monotonic and deterministic). */
-double approxLog2(double x) noexcept
-{
-    int exponent = 0;
-    const double mantissa = std::frexp(x, &exponent); // x = mantissa * 2^exponent, mantissa in [0.5, 1)
-    return static_cast<double>(exponent - 1) + (mantissa * 2.0 - 1.0);
-}
-
 double clampd(double v, double lo, double hi) noexcept
 {
     return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/**
+ * How far apart the centres of two dynamics in a row (ppp pp p) must be so that they do not run into each other (u); 0 when one
+ * of the two is no dynamic. A dynamic alone takes no room: it hangs under its staff in a row of its own. (`a` and `b` are the
+ * value of the dynamic + 1 as in OnsetSymbols::dynamic.)
+ */
+double dynamicPairDistance(std::uint8_t a, std::uint8_t b) noexcept
+{
+    if (a == 0 || b == 0 || a > smufl::kDynamicBoxes.size() || b > smufl::kDynamicBoxes.size())
+        return 0.0;
+    const double scale = kDynamicEm / 4.0;
+    return 0.5 * static_cast<double>(smufl::kDynamicBoxes[static_cast<std::size_t>(a - 1)].width() +
+                                     smufl::kDynamicBoxes[static_cast<std::size_t>(b - 1)].width()) *
+               scale +
+           kMarkGap;
 }
 
 struct NoteMark
@@ -697,6 +709,23 @@ struct SysCtx
     std::vector<double> extraDynamicsRight;
     std::vector<std::size_t> decorUsed; // per bar of the system
     std::vector<StdBarGeometry> stdGeoms; // standard notation: the same, for StandardStaff
+    // What layoutBlock works out and placeTrackStaves and emitBlock use.
+    double below = kBelowBase; // from the bottom line of the staves to the bottom of the system: the rows below (u)
+    double stdBelow = 0.0;     // Both, a grand staff: the ink of the (top) five-line staff below its bottom line
+    // A grand staff: the ink of each staff under the top one above its top line and below its bottom line, over the bars of the
+    // system (index k = staff k + 1). The staves keep this much apart.
+    std::vector<double> extraAbove;
+    std::vector<double> extraBelow;
+    // And, per gap between two staves, how far the lower staff's ink reaches above its top line in the columns where the staff above
+    // has a dynamic or a hairpin: those two must not meet (index k = the gap above staff k + 1).
+    std::vector<double> clash;
+    /** x (u) of the left edge of the system's content: the brackets are drawn from here (the page margin, and the column of the track names). */
+    double leftEdge = kPageMargin;
+    /** Horizontal rows: the strip of the pinned header is at least this wide (u); the tracks of a layout share one width. */
+    double pinnedRightMin = 0.0;
+    double overlayHeight = 0.0; // the height of the overlay row as first stacked (the cursor rectangle starts there)
+    double staffSpan = 0.0;     // from the top of the topmost staff to the bottom of the lowest
+    double systemHeight = 0.0;
 };
 
 /** The "Capo N" label at the start of the first system: its text and where it starts and how wide it is (u). */
@@ -944,10 +973,137 @@ private:
     std::vector<std::uint32_t> graces;
 };
 
-class Engine
+/** A system of bars chosen by TrackEngine::planSystems: the bars [first, first + count) and the upper bound of its primitives. */
+struct SystemPlan
 {
+    std::size_t first = 0;
+    std::size_t count = 0;
+    std::size_t estimate = 0; // upper bound of the primitives (starts at systemPrimitiveOverhead)
+};
+
+/**
+ * Phase 2: breaks the bars into systems: one row for a horizontal layout (every bar at its natural width, until a limit is reached;
+ * the bars that do not fit are dropped), else as many bars as fit the page, and never more primitives than
+ * kMaxLayoutSystemPrimitives. `width(index, firstInSystem)` = the width of a bar (u), `estimateOf(index)` = the upper bound of its
+ * primitives, `laterStart(index)` = where the notes of a later system that starts with the bar start. False: cancelled.
+ */
+template<typename WidthFn, typename EstimateFn, typename LaterStartFn, typename CancelFn>
+bool planBarSystems(std::vector<SystemPlan>& plans, std::size_t barCount, bool horizontal, double unit, double firstStart,
+                    double rightEdge, std::size_t systemOverhead, bool& truncated, const WidthFn& barWidth,
+                    const EstimateFn& estimateOf, const LaterStartFn& laterStart, const CancelFn& isCancelled)
+{
+    plans.clear();
+    if (horizontal)
+    {
+        // One row: every bar at its natural width, until a limit is reached. The bars that do not fit are dropped.
+        SystemPlan plan;
+        plan.estimate = systemOverhead;
+        double x = firstStart;
+        const std::size_t estimateLimit = kMaxLayoutPrimitives - kMaxLayoutSystemPrimitives; // room for the duplicates
+        while (plan.count < barCount)
+        {
+            if (plan.count % kPollInterval == 0 && isCancelled())
+                return false;
+            const double width = barWidth(plan.count, plan.count == 0);
+            if (plan.count > 0 && ((x + width + kPageMargin) * unit > kMaxLayoutRowWidth ||
+                                   plan.estimate + estimateOf(plan.count) > estimateLimit))
+            {
+                truncated = true;
+                break;
+            }
+            x += width;
+            plan.estimate += estimateOf(plan.count);
+            ++plan.count;
+        }
+        plans.push_back(plan);
+    }
+    else
+    {
+        std::size_t index = 0;
+        while (index < barCount)
+        {
+            if (isCancelled())
+                return false;
+            const double avail = std::max(1.0, rightEdge - (plans.empty() ? firstStart : laterStart(index)));
+            SystemPlan plan;
+            plan.first = index;
+            plan.estimate = systemOverhead;
+            double used = 0.0;
+            while (index < barCount)
+            {
+                const double width = barWidth(index, plan.count == 0);
+                if (plan.count > 0 && used + width > avail + 1.0e-6)
+                    break;
+                // A system never gets more than kMaxLayoutSystemPrimitives: the bar starts the next one.
+                if (plan.count > 0 && plan.estimate + estimateOf(index) > kMaxLayoutSystemPrimitives)
+                    break;
+                used += width;
+                plan.estimate += estimateOf(index);
+                ++plan.count;
+                ++index;
+            }
+            plans.push_back(plan);
+            if (plans.size() >= kMaxLayoutSystems && index < barCount)
+            {
+                truncated = true;
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+/**
+ * What one track of a layout is responsible for. A layout of one track is the whole page: `top` and `drawsBarLayouts` are true and
+ * `multiTrack` is false, which is what the default value says. With several tracks the first one is `top` (it alone has the bar
+ * numbers and the rows of the tempo, the sections and the endings above it) and the layout as a whole, not each track, records the
+ * bars (`drawsBarLayouts`).
+ */
+struct TrackRole
+{
+    bool top = true;
+    bool drawsBarLayouts = true;
+    bool multiTrack = false;
+};
+
+/** No line is thinner than one (logical) pixel, whatever the zoom: it would not be drawn at all. */
+void enforceMinimumThickness(std::vector<Primitive>& list)
+{
+    for (Primitive& primitive : list)
+    {
+        if (auto* line = std::get_if<Line>(&primitive))
+            line->thickness = std::max(line->thickness, 1.0f);
+        else if (auto* rect = std::get_if<Rect>(&primitive))
+        {
+            if (rect->role == RectRole::Fill) // beams: no thinner than one pixel either
+            {
+                rect->rect.h = std::max(rect->rect.h, 1.0f);
+                rect->rect.w = std::max(rect->rect.w, 1.0f);
+            }
+        }
+        else if (auto* path = std::get_if<Path>(&primitive))
+        {
+            if (!path->fill)
+                path->thickness = std::max(path->thickness, 1.0f);
+        }
+        else if (auto* ellipse = std::get_if<Ellipse>(&primitive))
+            ellipse->thickness = std::max(ellipse->thickness, 1.0f);
+    }
+}
+
+class MultiTrackLayout;
+
+/**
+ * The layout of ONE track: its measuring, its division into systems and the placement of its staves and content. A single track
+ * is laid out by run(); the stages that run() chains (prepare, measureAll, planSystems, and layoutBlock + emitBlock per system) are
+ * public so that a layout of several tracks can drive them.
+ */
+class TrackEngine
+{
+    friend class MultiTrackLayout;
+
 public:
-    Engine(const ScoreModel& scoreRef, const LayoutSettings& requested, const FontMetrics& metrics,
+    TrackEngine(const ScoreModel& scoreRef, const LayoutSettings& requested, const FontMetrics& metrics,
            const CancellationToken* token)
         : score(scoreRef)
         , fm(metrics.sanitized())
@@ -964,7 +1120,47 @@ public:
         horizontal = settings.mode == LayoutMode::Horizontal;
     }
 
+    /** The whole layout of the track as a page or a row (a track alone: role and budget are the defaults). */
     std::optional<LayoutResult> run();
+
+    // ---- The stages of run() ----
+    /**
+     * Resolves the track and its staves and what is derived from them (strings, clef, tuning names). Ok, or the status that says why
+     * the track cannot be laid out (EmptyScore, InvalidTrack, UnsupportedTrack); nothing else may be called then.
+     */
+    LayoutStatus prepare(const TrackView& view, const TrackRole& roleToUse, const TrackBudget& budgetToUse);
+    /** Phase 1: measures every bar (at most `barLimit`; `truncated` is set when that cut it). False: cancelled. */
+    bool measureAll(bool& truncated, std::size_t barLimit = kMaxLayoutBars);
+    /** Where the notes of the first system start, from the left edge of the page (u). */
+    double firstStartX() const noexcept
+    {
+        return kPageMargin + namesWidth + headerWidthFor(0);
+    }
+    /** Where the notes of a later system that starts with bar `index` start (u). */
+    double laterStartX(std::size_t index) const noexcept
+    {
+        return kPageMargin + headerWidthFor(index);
+    }
+    /** Phase 2: breaks the bars into systems (one row for a horizontal layout). False: cancelled. */
+    bool planSystems(std::vector<SystemPlan>& plans, double firstStart, double rightEdge, bool& truncated);
+    /**
+     * Phase 3, one system: layoutBlock (the vertical structure and the columns), then emitBlock (the primitives); `sys` is the
+     * system that `ctx` points to. `staffLeft` = where the staff lines start (u).
+     */
+    bool layoutBlock(LayoutResult& result, SysCtx& ctx, bool isLast, double yTop, double staffLeft, double startX, double rightEdge);
+    bool emitBlock(LayoutResult& result, SysCtx& ctx, bool isFirst);
+    /** Horizontal rows: the right end (u) of the strip of the pinned header of this track (clefs of the first bar, a capo label). */
+    double pinnedHeaderRight(const SysCtx& ctx) const;
+    /**
+     * Places the staves of the block from the height of the rows above the top staff and, in Both, of the rows between the staves
+     * (they are stacked again for a row, once the rows are stacked bar by bar). Sets the staff rows of `ctx` and its aliases, the
+     * height of the block and the staff extents of the system.
+     */
+    void placeTrackStaves(SysCtx& ctx, double heightAbove, double heightBetween);
+    const TrackBudget& trackBudget() const noexcept
+    {
+        return limits;
+    }
 
 private:
     bool cancelled() const noexcept
@@ -1007,9 +1203,12 @@ private:
     /** The rows above the staff that the bar uses; `overlayNeed` = how far its ink reaches above the staff (u). */
     void fillBandNeeds(BarMeasure& out, double overlayNeed) const;
     void finishMeasure(std::size_t barIndex);
+    /** The room above a standard bar for its number (the top track's): from the minimum spaces of its onsets as they are now. */
+    void applyBarNumberRise(std::size_t barIndex);
     void assignRuns();
 
     // Placement.
+    /** The whole of one system of a track alone: layoutBlock, emitBlock and the bookkeeping of the page. */
     bool emitSystem(LayoutResult& result, std::size_t first, std::size_t count, bool isFirst, bool isLast,
                     double yTop, double startX, double rightEdge, std::size_t estimate);
     /** Horizontal layouts: cuts the one row that emitSystem made into segments (see LayoutResult). */
@@ -1168,6 +1367,9 @@ private:
     /** Staves of the track whose beats the layout reads: 1, or the number of staves of a grand staff. */
     std::size_t drawnStaves = 1;
 
+    TrackRole trackRole;
+    TrackBudget limits = budgetFor(1);
+    std::size_t barCount = 0; // the bars that are laid out (measureAll)
     const Track* track = nullptr;
     int strings = 0;
     double staffHeight = 0.0; // (strings - 1)
@@ -1194,7 +1396,7 @@ private:
 // Primitive helpers
 // ---------------------------------------------------------------------------------------------
 
-void Engine::addText(SystemLayout& sys, std::string text, double x, double y, double size, TextRole role,
+void TrackEngine::addText(SystemLayout& sys, std::string text, double x, double y, double size, TextRole role,
                      TextAlign align) const
 {
     Text t;
@@ -1207,25 +1409,25 @@ void Engine::addText(SystemLayout& sys, std::string text, double x, double y, do
     sys.primitives.emplace_back(std::move(t));
 }
 
-void Engine::addLine(SystemLayout& sys, double x1, double y1, double x2, double y2, double thickness) const
+void TrackEngine::addLine(SystemLayout& sys, double x1, double y1, double x2, double y2, double thickness) const
 {
     thickness = std::max(thickness, 1.0 / std::max(unit, 1.0)); // never thinner than one pixel
     sys.primitives.emplace_back(Line{px(x1), px(y1), px(x2), px(y2), px(thickness)});
 }
 
-void Engine::addRect(SystemLayout& sys, RectRole role, double x, double y, double w, double h) const
+void TrackEngine::addRect(SystemLayout& sys, RectRole role, double x, double y, double w, double h) const
 {
     sys.primitives.emplace_back(Rect{role, {px(x), px(y), px(w), px(h)}});
 }
 
-void Engine::addEllipse(SystemLayout& sys, double cx, double cy, double halfWidth, double halfHeight) const
+void TrackEngine::addEllipse(SystemLayout& sys, double cx, double cy, double halfWidth, double halfHeight) const
 {
     const double thickness = std::max(kCircleThickness, 1.0 / std::max(unit, 1.0)); // never thinner than one pixel
     sys.primitives.emplace_back(
         Ellipse{{px(cx - halfWidth), px(cy - halfHeight), px(2.0 * halfWidth), px(2.0 * halfHeight)}, px(thickness)});
 }
 
-void Engine::addGlyph(SystemLayout& sys, std::uint32_t codepoint, double x, double y, double em, std::uint16_t repeat,
+void TrackEngine::addGlyph(SystemLayout& sys, std::uint32_t codepoint, double x, double y, double em, std::uint16_t repeat,
                       double step) const
 {
     Glyph glyph;
@@ -1238,7 +1440,7 @@ void Engine::addGlyph(SystemLayout& sys, std::uint32_t codepoint, double x, doub
     sys.primitives.emplace_back(glyph);
 }
 
-Path Engine::makePath(double thickness, bool fill, double dashOn, double dashOff) const
+Path TrackEngine::makePath(double thickness, bool fill, double dashOn, double dashOff) const
 {
     Path p;
     if (!fill)
@@ -1250,7 +1452,7 @@ Path Engine::makePath(double thickness, bool fill, double dashOn, double dashOff
     return p;
 }
 
-void Engine::moveTo(Path& p, double x, double y) const
+void TrackEngine::moveTo(Path& p, double x, double y) const
 {
     PathSegment s;
     s.kind = PathSegmentKind::MoveTo;
@@ -1259,7 +1461,7 @@ void Engine::moveTo(Path& p, double x, double y) const
     p.segments.push_back(s);
 }
 
-void Engine::lineTo(Path& p, double x, double y) const
+void TrackEngine::lineTo(Path& p, double x, double y) const
 {
     PathSegment s;
     s.kind = PathSegmentKind::LineTo;
@@ -1268,7 +1470,7 @@ void Engine::lineTo(Path& p, double x, double y) const
     p.segments.push_back(s);
 }
 
-void Engine::quadTo(Path& p, double cx, double cy, double x, double y) const
+void TrackEngine::quadTo(Path& p, double cx, double cy, double x, double y) const
 {
     PathSegment s;
     s.kind = PathSegmentKind::QuadTo;
@@ -1279,14 +1481,14 @@ void Engine::quadTo(Path& p, double cx, double cy, double x, double y) const
     p.segments.push_back(s);
 }
 
-void Engine::closePath(Path& p) const
+void TrackEngine::closePath(Path& p) const
 {
     PathSegment s;
     s.kind = PathSegmentKind::Close;
     p.segments.push_back(s);
 }
 
-void Engine::addArrowHead(SystemLayout& sys, double tipX, double tipY, bool pointsUp) const
+void TrackEngine::addArrowHead(SystemLayout& sys, double tipX, double tipY, bool pointsUp) const
 {
     const double dir = pointsUp ? 1.0 : -1.0;
     Path head = makePath(0.0, true);
@@ -1297,13 +1499,13 @@ void Engine::addArrowHead(SystemLayout& sys, double tipX, double tipY, bool poin
     sys.primitives.emplace_back(std::move(head));
 }
 
-void Engine::addLabelBox(SystemLayout& sys, double centreX, double baselineY, double width, double size) const
+void TrackEngine::addLabelBox(SystemLayout& sys, double centreX, double baselineY, double width, double size) const
 {
     // Hides the staff lines behind a label that sits on them.
     addRect(sys, RectRole::Knockout, centreX - width * 0.5 - 0.1, baselineY - size * 0.8, width + 0.2, size * 1.0);
 }
 
-double Engine::timeSigWidthOf(int numerator, int denominator, double rowHeight) const
+double TrackEngine::timeSigWidthOf(int numerator, int denominator, double rowHeight) const
 {
     const double scale = rowHeight / 2.0; // digits are 2 staff spaces high
     double numWidth = 0.0;
@@ -1315,7 +1517,7 @@ double Engine::timeSigWidthOf(int numerator, int denominator, double rowHeight) 
     return std::max(numWidth, denWidth) + kTimeSigPad;
 }
 
-void Engine::emitTimeSignature(SystemLayout& sys, double centre, double staffHeightU, bool fiveLine, double left, double width,
+void TrackEngine::emitTimeSignature(SystemLayout& sys, double centre, double staffHeightU, bool fiveLine, double left, double width,
                                int numerator, int denominator) const
 {
     const double sigHeight = std::max(staffHeightU, kMinSignatureStaff);
@@ -1344,7 +1546,7 @@ void Engine::emitTimeSignature(SystemLayout& sys, double centre, double staffHei
     }
 }
 
-double Engine::xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) const
+double TrackEngine::xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) const
 {
     const auto& onsets = bar.onsets;
     if (onsets.empty() || geom.onsetX.size() != onsets.size())
@@ -1368,7 +1570,7 @@ double Engine::xAtPpq(const BarMeasure& bar, const BarGeom& geom, double ppq) co
     return geom.onsetX[left] + (rightX - geom.onsetX[left]) * t;
 }
 
-std::optional<CapoLabel> Engine::capoLabel(const SysCtx& ctx) const
+std::optional<CapoLabel> TrackEngine::capoLabel(const SysCtx& ctx) const
 {
     if (ctx.first != 0 || ctx.count == 0 || bars.empty() || track == nullptr || track->capo <= 0)
         return std::nullopt;
@@ -1379,10 +1581,10 @@ std::optional<CapoLabel> Engine::capoLabel(const SysCtx& ctx) const
     return label;
 }
 
-bool Engine::takeDecoration(SysCtx& ctx, std::size_t barInSystem, std::size_t cost)
+bool TrackEngine::takeDecoration(SysCtx& ctx, std::size_t barInSystem, std::size_t cost)
 {
     std::size_t& used = ctx.decorUsed[barInSystem];
-    if (used + cost > kMaxBarDecorationPrimitives)
+    if (used + cost > limits.decorations)
     {
         decorationsDropped = true;
         return false;
@@ -1395,7 +1597,7 @@ bool Engine::takeDecoration(SysCtx& ctx, std::size_t barInSystem, std::size_t co
 // Measuring
 // ---------------------------------------------------------------------------------------------
 
-bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
+bool TrackEngine::measureBar(std::size_t barIndex, BarMeasure& out)
 {
     const MasterBar& master = score.masterBars[barIndex];
     out.masterBarIndex = static_cast<int>(barIndex);
@@ -1411,8 +1613,9 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
     out.repeatEndCount = master.repeatEndCount > 0 ? master.repeatEndCount : 0;
     out.timeNum = std::clamp(master.timeSig.numerator, 1, kMaxTimeSigDisplay);
     out.timeDen = std::clamp(master.timeSig.denominator, 1, kMaxTimeSigDisplay);
-    out.endingMask = master.alternateEndingsMask;
-    if (master.section)
+    // The sections, the tempo marks and the alternate endings are written above the top track only.
+    out.endingMask = trackRole.top ? master.alternateEndingsMask : 0;
+    if (trackRole.top && master.section)
     {
         out.sectionLetter = sanitizeLabel(master.section->letter);
         out.sectionText = sanitizeLabel(master.section->text);
@@ -1445,7 +1648,7 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
                 if (beat.grace != GraceType::None)
                 {
                     // (The grace notes of the tab staff: only the first staff has a tab.)
-                    if (st == 0 && graceBuffer.size() < kMaxBarGraceMarks)
+                    if (st == 0 && graceBuffer.size() < limits.graceMarks)
                         graceBuffer.push_back({&beat, static_cast<int>(v), b, &beats, 0, false, 0});
                     continue;
                 }
@@ -1467,7 +1670,7 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
     {
         if (onsets.empty() || !(onsets.back().start == item.beat->start))
         {
-            if (onsets.size() >= kMaxLayoutOnsetsPerBar)
+            if (onsets.size() >= limits.onsetsPerBar)
             {
                 onsetsTruncated = true;
                 break; // sorted by start: everything that follows is later in the bar
@@ -1491,7 +1694,7 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
         onsets.insert(onsets.begin(), std::move(first));
         shift = 1;
         // The cap is exact: the inserted onset takes the place of the last one.
-        if (onsets.size() > kMaxLayoutOnsetsPerBar)
+        if (onsets.size() > limits.onsetsPerBar)
         {
             onsets.pop_back();
             onsetsTruncated = true;
@@ -1522,7 +1725,7 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
     return true;
 }
 
-void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
+void TrackEngine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
 {
     const MasterBar& master = score.masterBars[barIndex];
     for (const Fermata& fermata : master.fermatas)
@@ -1748,8 +1951,10 @@ void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
         out.decorCandidates += 4 + run.curve.points.size();
 }
 
-void Engine::collectTempos(std::size_t barIndex, BarMeasure& out) const
+void TrackEngine::collectTempos(std::size_t barIndex, BarMeasure& out) const
 {
+    if (!trackRole.top)
+        return;
     const auto first = std::lower_bound(score.tempos.begin(), score.tempos.end(), static_cast<int>(barIndex),
                                         [](const TempoChange& t, int bar) { return t.barIndex < bar; });
     for (auto it = first; it != score.tempos.end() && it->barIndex == static_cast<int>(barIndex) &&
@@ -1764,7 +1969,7 @@ void Engine::collectTempos(std::size_t barIndex, BarMeasure& out) const
     }
 }
 
-void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
+void TrackEngine::measureNotation(std::size_t barIndex, BarMeasure& out)
 {
     const MasterBar& master = score.masterBars[barIndex];
     const Rational barDuration = master.duration();
@@ -1797,9 +2002,9 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
                                               [](const NoteMark& m, int s) { return m.string < s; });
             if (pos != onset.notes.end() && pos->string == note.string)
                 continue; // the same string at the same onset from another voice: draw once
-            if (both && ++tabNotes > kMaxStdNotesPerBar)
+            if (both && ++tabNotes > limits.stdNotes)
             {
-                onsetsTruncated = true; // (keeps the primitives of a bar of both staves within kMaxBothBarPrimitives)
+                onsetsTruncated = true; // (keeps the primitives of a bar of both staves within worstBarPrimitives)
                 continue;
             }
             anyDrawn = true;
@@ -1918,7 +2123,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
             const auto collect = [&](SpanKind kind, bool letter)
             {
                 const std::size_t cost = spanCost(kind, letter);
-                if (out.decorCandidates + cost > kMaxBarDecorationPrimitives)
+                if (out.decorCandidates + cost > limits.decorations)
                 {
                     decorationsDropped = true;
                     return false;
@@ -1997,7 +2202,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
     // ---- Grace notes ----
     for (const Item& item : graceBuffer)
     {
-        if (out.graces.size() >= kMaxBarGraceMarks)
+        if (out.graces.size() >= limits.graceMarks)
             break;
         const auto found = std::lower_bound(onsets.begin(), onsets.end(), item.beat->start,
                                             [](const Onset& o, const Rational& s) { return o.start < s; });
@@ -2014,7 +2219,7 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
         {
             if (note.string < 1 || note.string > strings || (seen & (1u << note.string)) != 0)
                 continue;
-            if (out.graces.size() >= kMaxBarGraceMarks)
+            if (out.graces.size() >= limits.graceMarks)
                 break;
             seen |= 1u << note.string;
             GraceMark mark;
@@ -2200,19 +2405,20 @@ void Engine::measureNotation(std::size_t barIndex, BarMeasure& out)
         fillBandNeeds(out, std::max(overlayNeed, restOverflow));
 }
 
-void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
+void TrackEngine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
 {
     const auto& onsets = out.onsets;
     BandHeights& needs = out.needs;
     needs.fill(0.0);
-    if (!out.sectionLetter.empty() || !out.sectionText.empty())
+    // Only the top track has the rows of the sections, the tempo and the endings above it.
+    if (trackRole.top && (!out.sectionLetter.empty() || !out.sectionText.empty()))
     {
         needs[static_cast<std::size_t>(AboveBand::Section)] = kRowSection;
         out.decorCandidates += 3;
     }
-    if (!out.tempos.empty())
+    if (trackRole.top && !out.tempos.empty())
         needs[static_cast<std::size_t>(AboveBand::Tempo)] = kRowTempo;
-    if (out.endingMask != 0)
+    if (trackRole.top && out.endingMask != 0)
     {
         needs[static_cast<std::size_t>(AboveBand::Ending)] = kRowEnding;
         out.decorCandidates += 2;
@@ -2314,7 +2520,8 @@ void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
         if (tabMarks || (anyFermata && !hasStandard))
             needs[static_cast<std::size_t>(AboveBand::TabMarks)] = std::max(marksRow, whammyRow);
     }
-    needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max(kOverlayBase, overlayNeed);
+    // (The room for the bar numbers is the top track's: under it a track has what its own ink needs above the staff.)
+    needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max(trackRole.top ? kOverlayBase : 0.0, overlayNeed);
 
     // Both notations: the rows of the tab staff go between the staves, and its own room above it is separate from the Overlay row.
     out.needsLower.fill(0.0);
@@ -2330,7 +2537,7 @@ void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
     }
 }
 
-void Engine::measureStandard(std::size_t barIndex, BarMeasure& out, std::size_t ordinal)
+void TrackEngine::measureStandard(std::size_t barIndex, BarMeasure& out, std::size_t ordinal)
 {
     // Both: the tab staff was measured first; its texts, tempo marks and run flags are in `out` already. So they are when the
     // staff is not the top staff of a grand staff: `ordinal` is the number of the staff (0 for the top one).
@@ -2395,6 +2602,10 @@ void Engine::measureStandard(std::size_t barIndex, BarMeasure& out, std::size_t 
     input.onsetPpq = ppq;
     input.decorationsSoFar = out.decorCandidates;
     input.brushOnStaff = !both; // (next to the tab staff only the tab staff shows the arrow of a brush stroke)
+    input.decorationBudget = limits.decorations;
+    input.beatBudget = limits.stdBeats;
+    input.noteBudget = limits.stdNotes;
+    input.curveBudget = limits.stdCurves;
     if (ordinal > 0)
     {
         // The staves of a bar share the limits of one bar: this one gets what the staves above it left.
@@ -2414,9 +2625,9 @@ void Engine::measureStandard(std::size_t barIndex, BarMeasure& out, std::size_t 
             curvesUsed += out.extraStaves[k].curves.size();
             countNotes(out.extraStaves[k]);
         }
-        input.beatBudget = kMaxStdBeatsPerBar - std::min(beatsUsed, kMaxStdBeatsPerBar);
-        input.noteBudget = kMaxStdNotesPerBar - std::min(notesUsed, kMaxStdNotesPerBar);
-        input.curveBudget = kMaxStdCurvesPerBar - std::min(curvesUsed, kMaxStdCurvesPerBar);
+        input.beatBudget = limits.stdBeats - std::min(beatsUsed, limits.stdBeats);
+        input.noteBudget = limits.stdNotes - std::min(notesUsed, limits.stdNotes);
+        input.curveBudget = limits.stdCurves - std::min(curvesUsed, limits.stdCurves);
     }
     StdBar& notation = ordinal == 0 ? out.notation.emplace(measureStdBar(input))
                                     : (out.extraStaves[ordinal - 1] = measureStdBar(input));
@@ -2457,7 +2668,7 @@ void Engine::measureStandard(std::size_t barIndex, BarMeasure& out, std::size_t 
     fillBandNeeds(out, notation.inkAbove);
 }
 
-void Engine::assignRuns()
+void TrackEngine::assignRuns()
 {
     OnsetFlagGrid grid;
     grid.barStart.reserve(bars.size() + 1);
@@ -2480,7 +2691,7 @@ void Engine::assignRuns()
     }
 }
 
-void Engine::finishMeasure(std::size_t barIndex)
+void TrackEngine::finishMeasure(std::size_t barIndex)
 {
     BarMeasure& bar = bars[barIndex];
     auto& onsets = bar.onsets;
@@ -2498,34 +2709,13 @@ void Engine::finishMeasure(std::size_t barIndex)
             duration = onsets[i + 1].offsetPpq - onset.offsetPpq;
             // Two dynamics in a row (ppp pp p) must not run into each other. A dynamic alone takes no room: it hangs under
             // its staff in a row of its own.
-            const std::uint8_t here = onset.sym.dynamic;
-            const std::uint8_t there = onsets[i + 1].sym.dynamic;
-            if (here != 0 && there != 0 && here <= smufl::kDynamicBoxes.size() && there <= smufl::kDynamicBoxes.size())
-            {
-                const double scale = kDynamicEm / 4.0;
-                const double needed = 0.5 * static_cast<double>(smufl::kDynamicBoxes[static_cast<std::size_t>(here - 1)].width() +
-                                                                smufl::kDynamicBoxes[static_cast<std::size_t>(there - 1)].width()) *
-                                          scale +
-                                      kMarkGap;
-                minSpace = std::max(minSpace, needed);
-            }
+            minSpace = std::max(minSpace, dynamicPairDistance(onset.sym.dynamic, onsets[i + 1].sym.dynamic));
             // The same for the dynamics of each staff under the top one (a grand staff).
             for (const StaffDynamics& own : bar.extraDynamics)
             {
                 if (i + 1 >= own.values.size())
                     continue;
-                const std::uint8_t first = own.values[i];
-                const std::uint8_t second = own.values[i + 1];
-                if (first != 0 && second != 0 && first <= smufl::kDynamicBoxes.size() && second <= smufl::kDynamicBoxes.size())
-                {
-                    const double scale = kDynamicEm / 4.0;
-                    const double needed =
-                        0.5 * static_cast<double>(smufl::kDynamicBoxes[static_cast<std::size_t>(first - 1)].width() +
-                                                  smufl::kDynamicBoxes[static_cast<std::size_t>(second - 1)].width()) *
-                            scale +
-                        kMarkGap;
-                    minSpace = std::max(minSpace, needed);
-                }
+                minSpace = std::max(minSpace, dynamicPairDistance(own.values[i], own.values[i + 1]));
             }
         }
         else
@@ -2708,7 +2898,7 @@ void Engine::finishMeasure(std::size_t barIndex)
         estimate += 2 * bar.graces.size();
     }
     const std::size_t decorations = bar.decorCandidates + 3 * bar.runs.size() + incoming;
-    estimate += std::min(decorations, kMaxBarDecorationPrimitives);
+    estimate += std::min(decorations, limits.decorations);
     bar.primEstimate = estimate;
     bar.decorCandidates = decorations;
 
@@ -2743,13 +2933,20 @@ void Engine::finishMeasure(std::size_t barIndex)
     bar.fixedWidth = bar.leftWidth + bar.timeSigWidth + kLeadPad + onsets.front().graceWidth + onsets.front().halfLeft +
                      bar.rightWidth;
 
-    if (bar.notation)
+    applyBarNumberRise(barIndex);
+}
+
+void TrackEngine::applyBarNumberRise(std::size_t barIndex)
+{
+    BarMeasure& bar = bars[barIndex];
+    const auto& onsets = bar.onsets;
+    if (bar.notation && trackRole.top) // (the bar number is the top track's)
     {
         // The number of the bar sits above the ink under it. Before the justification the onsets are at least as far left as
         // here (every space is at least its minimum) and the number at most changeWidth further right: what is under the
         // number then is a subset of what is found here.
         std::vector<double> xs;
-        xs.reserve(count);
+        xs.reserve(onsets.size());
         double x = bar.leftWidth + bar.timeSigWidth + kLeadPad + onsets.front().graceWidth + onsets.front().halfLeft;
         for (const Onset& onset : onsets)
         {
@@ -2762,38 +2959,25 @@ void Engine::finishMeasure(std::size_t barIndex)
     }
 }
 
-std::optional<LayoutResult> Engine::run()
+LayoutStatus TrackEngine::prepare(const TrackView& view, const TrackRole& roleToUse, const TrackBudget& budgetToUse)
 {
-    LayoutResult result;
-    result.trackIndex = settings.trackIndex;
-    result.zoom = settings.zoom;
-    result.mode = settings.mode;
-    result.pageWidth = settings.availableWidth;
-    result.totalWidth = settings.availableWidth;
-
+    trackRole = roleToUse;
+    limits = budgetToUse;
     if (score.masterBars.empty() || score.tracks.empty())
-    {
-        result.status = LayoutStatus::EmptyScore;
-        return result;
-    }
-    if (settings.trackIndex < 0 || static_cast<std::size_t>(settings.trackIndex) >= score.tracks.size())
-    {
-        result.status = LayoutStatus::InvalidTrack;
-        return result;
-    }
+        return LayoutStatus::EmptyScore;
+    if (view.trackIndex < 0 || static_cast<std::size_t>(view.trackIndex) >= score.tracks.size())
+        return LayoutStatus::InvalidTrack;
 
-    track = &score.tracks[static_cast<std::size_t>(settings.trackIndex)];
+    track = &score.tracks[static_cast<std::size_t>(view.trackIndex)];
     // The staves to draw (nothing for a drum kit and a track without staves).
-    slots = staffSlotsFor(score, settings);
+    slots = staffSlotsForTrack(score, view);
     if (slots.empty())
     {
-        result.status = LayoutStatus::UnsupportedTrack;
-        return result;
+        return LayoutStatus::UnsupportedTrack;
     }
     // The strings count only where there is a tab staff to draw them on: a track that cannot show tablature (a piano, or a grand
     // staff) has none, whatever tuning it holds.
     strings = canShowTab(*track) ? std::min(track->stringCount(), kMaxLayoutStrings) : 0;
-    result.stringCount = strings;
     drawnStaves = static_cast<std::size_t>(slots.back().staffIndex) + 1;
     bool hasTab = false;
     hasStandard = false;
@@ -2830,13 +3014,16 @@ std::optional<LayoutResult> Engine::run()
         }
         namesWidth += kNamesPad;
     }
+    return LayoutStatus::Ok;
+}
 
+bool TrackEngine::measureAll(bool& truncated, std::size_t barLimit)
+{
     // ---- Phase 1: measure every bar ----
-    bool truncated = false;
-    std::size_t barCount = score.masterBars.size();
-    if (barCount > kMaxLayoutBars)
+    barCount = score.masterBars.size();
+    if (barCount > barLimit)
     {
-        barCount = kMaxLayoutBars;
+        barCount = barLimit;
         truncated = true;
     }
     bars.clear();
@@ -2844,7 +3031,7 @@ std::optional<LayoutResult> Engine::run()
     for (std::size_t b = 0; b < barCount; ++b)
     {
         if (b % kPollInterval == 0 && cancelled())
-            return std::nullopt;
+            return false;
 
         BarMeasure& bar = bars[b];
         measureBar(b, bar);
@@ -2876,82 +3063,51 @@ std::optional<LayoutResult> Engine::run()
     for (std::size_t b = 0; b < barCount; ++b)
     {
         if (b % kPollInterval == 0 && cancelled())
-            return std::nullopt;
+            return false;
         finishMeasure(b);
     }
+    return true;
+}
+
+bool TrackEngine::planSystems(std::vector<SystemPlan>& plans, double firstStart, double rightEdge, bool& truncated)
+{
+    // ---- Phase 2: break into systems ----
+    return planBarSystems(
+        plans, barCount, horizontal, unit, firstStart, rightEdge, systemPrimitiveOverhead(slots.size()), truncated,
+        [this](std::size_t index, bool firstInSystem) { return barWidth(index, firstInSystem); },
+        [this](std::size_t index) { return bars[index].primEstimate; },
+        [this](std::size_t index) { return laterStartX(index); }, [this] { return cancelled(); });
+}
+
+std::optional<LayoutResult> TrackEngine::run()
+{
+    LayoutResult result;
+    result.trackIndex = settings.trackIndex;
+    result.zoom = settings.zoom;
+    result.mode = settings.mode;
+    result.pageWidth = settings.availableWidth;
+    result.totalWidth = settings.availableWidth;
+
+    const LayoutStatus status = prepare({settings.trackIndex, settings.notation}, TrackRole{}, budgetFor(1));
+    if (status != LayoutStatus::Ok)
+    {
+        result.status = status;
+        return result;
+    }
+    result.stringCount = strings;
+    result.shownTracks = {settings.trackIndex};
+
+    bool truncated = false;
+    if (!measureAll(truncated))
+        return std::nullopt;
 
     // ---- Phase 2: break into systems ----
     const double pageU = settings.availableWidth / unit;
     const double rightEdge = pageU - kPageMargin;
-    const double firstStart = kPageMargin + namesWidth + headerWidthFor(0);
-    const auto laterStartOf = [&](std::size_t index) { return kPageMargin + headerWidthFor(index); };
-
-    struct Plan
-    {
-        std::size_t first = 0;
-        std::size_t count = 0;
-        std::size_t estimate = 0; // upper bound of the primitives (starts at systemPrimitiveOverhead)
-    };
-    const std::size_t systemOverhead = systemPrimitiveOverhead(slots.size());
-    std::vector<Plan> plans;
-    if (horizontal)
-    {
-        // One row: every bar at its natural width, until a limit is reached. The bars that do not fit are dropped.
-        Plan plan;
-        plan.estimate = systemOverhead;
-        double x = firstStart;
-        const std::size_t estimateLimit = kMaxLayoutPrimitives - kMaxLayoutSystemPrimitives; // room for the duplicates
-        while (plan.count < barCount)
-        {
-            if (plan.count % kPollInterval == 0 && cancelled())
-                return std::nullopt;
-            const BarMeasure& bar = bars[plan.count];
-            const double width = barWidth(plan.count, plan.count == 0);
-            if (plan.count > 0 && ((x + width + kPageMargin) * unit > kMaxLayoutRowWidth ||
-                                   plan.estimate + bar.primEstimate > estimateLimit))
-            {
-                truncated = true;
-                break;
-            }
-            x += width;
-            plan.estimate += bar.primEstimate;
-            ++plan.count;
-        }
-        plans.push_back(plan);
-    }
-    else
-    {
-        std::size_t index = 0;
-        while (index < barCount)
-        {
-            if (cancelled())
-                return std::nullopt;
-            const double avail = std::max(1.0, rightEdge - (plans.empty() ? firstStart : laterStartOf(index)));
-            Plan plan;
-            plan.first = index;
-            plan.estimate = systemOverhead;
-            double used = 0.0;
-            while (index < barCount)
-            {
-                const double width = barWidth(index, plan.count == 0);
-                if (plan.count > 0 && used + width > avail + 1.0e-6)
-                    break;
-                // A system never gets more than kMaxLayoutSystemPrimitives: the bar starts the next one.
-                if (plan.count > 0 && plan.estimate + bars[index].primEstimate > kMaxLayoutSystemPrimitives)
-                    break;
-                used += width;
-                plan.estimate += bars[index].primEstimate;
-                ++plan.count;
-                ++index;
-            }
-            plans.push_back(plan);
-            if (plans.size() >= kMaxLayoutSystems && index < barCount)
-            {
-                truncated = true;
-                break;
-            }
-        }
-    }
+    const double firstStart = firstStartX();
+    std::vector<SystemPlan> plans;
+    if (!planSystems(plans, firstStart, rightEdge, truncated))
+        return std::nullopt;
 
     // ---- Phase 3: place ----
     result.systems.reserve(plans.size());
@@ -2985,7 +3141,7 @@ std::optional<LayoutResult> Engine::run()
         const bool isFirst = s == 0;
         const bool isLast = s + 1 == plans.size() && !truncated;
         if (!emitSystem(result, plans[s].first, plans[s].count, isFirst, isLast, y,
-                        isFirst ? firstStart : laterStartOf(plans[s].first), rightEdge, plans[s].estimate))
+                        isFirst ? firstStart : laterStartX(plans[s].first), rightEdge, plans[s].estimate))
             return std::nullopt;
         y += lastSystemHeight + kSystemGap;
     }
@@ -2996,31 +3152,97 @@ std::optional<LayoutResult> Engine::run()
     return result;
 }
 
-bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t count, bool isFirst, bool isLast,
-                        double yTop, double startX, double rightEdge, std::size_t estimate)
+// The vertical placement of the staves (see the declaration). The layout of the staves of a block:
+//
+// Both: [rows above] / five-line staff / [stdBelow, kBothStaffGap, rows between, room above the tab staff] / tab staff /
+// [below]. The tab drawing uses ctx.staffTop and so on; the five-line staff is ctx.stdTop. ctx.staves holds all of them.
+// A grand staff: [rows above] / staff / [stdBelow, the dynamics row, kGrandStaffGap, the ink of the next staff above it] /
+// staff / ... / [below].
+void TrackEngine::placeTrackStaves(SysCtx& ctx, double heightAbove, double heightBetween)
 {
-    SystemLayout sys;
-    sys.primitiveEstimate = estimate;
-    SysCtx ctx;
-    ctx.sys = &sys;
-    ctx.first = first;
-    ctx.count = count;
+    ctx.staves.clear();
+    for (std::size_t s = 0; s < slots.size(); ++s)
+    {
+        const StaffSlot& slot = slots[s];
+        StaffRow row;
+        row.kind = slot.kind;
+        row.trackIndex = slot.trackIndex;
+        row.staffIndex = slot.staffIndex;
+        row.isFiveLine = slot.kind == StaffKind::Standard;
+        row.height = row.isFiveLine ? kStdStaffHeight : staffHeight;
+        if (s == 0)
+            row.top = ctx.yTop + heightAbove;
+        else if (ctx.staves.back().isFiveLine && !row.isFiveLine)
+            row.top = ctx.staves.back().bottom + std::max(kBothStaffGap, std::max(ctx.stdBelow, 0.0) + kBothInkGap + heightBetween);
+        else if (ctx.staves.back().isFiveLine && row.isFiveLine && s - 1 < ctx.extraAbove.size())
+        {
+            // The next staff of a grand staff: clear of the ink of the staff above (for the first, with the dynamics row
+            // that hangs between them) and of its own ink above.
+            // (The ink of the staff above, and its dynamics against the ink of the lower staff in the same columns.)
+            const double inkOfUpper = s == 1 ? std::max(ctx.stdBelow, 0.0) : ctx.extraBelow[s - 2];
+            const double dynBottom = kDynamicAir + static_cast<double>(smufl::kDynamicTop - smufl::kDynamicBottom) * kStdSpace; // (below the depth: the lowest ink of the glyphs)
+            const double dynReach = s == 1 ? (ctx.dynamicsRow > 0.0 ? ctx.dynamicsDepth + dynBottom : 0.0)
+                                           : (ctx.extraDynamicsRow[s - 2] > 0.0 ? ctx.extraDynamicsDepth[s - 2] + dynBottom : 0.0);
+            row.top = ctx.staves.back().bottom +
+                      std::max({kGrandStaffGap, inkOfUpper - kGrandInkOverlap + ctx.extraAbove[s - 1],
+                                dynReach - kGrandInkOverlap + ctx.clash[s - 1]});
+        }
+        else
+            row.top = ctx.staves.back().bottom + kBothStaffGap; // (no other arrangement is laid out yet)
+        row.bottom = row.top + row.height;
+        row.centre = row.top + row.height * 0.5;
+        ctx.staves.push_back(row);
+    }
+    const StaffRow& topRow = ctx.staves.front();
+    const StaffRow& bottomRow = ctx.staves.back();
+    // (One staff: its height as it is; the difference of two sums could differ from it in the last bit.)
+    ctx.staffSpan = multiStaff ? bottomRow.bottom - topRow.top : staffHeight;
+    // The aliases: the tab staff (else the only staff), and the topmost five-line staff.
+    const StaffRow* tab = &topRow;
+    const StaffRow* five = nullptr;
+    for (const StaffRow& row : ctx.staves)
+    {
+        if (row.kind == StaffKind::Tab)
+            tab = &row;
+        else if (five == nullptr)
+            five = &row;
+    }
+    ctx.stdTop = five != nullptr ? five->top : topRow.top;
+    ctx.stdBottom = five != nullptr ? five->bottom : topRow.top + kStdStaffHeight;
+    ctx.staffTop = tab->top;
+    ctx.staffBottom = tab->bottom;
+    ctx.staffCentre = tab->centre;
+    ctx.upperAnchor = topRow.top;
+    ctx.lowerTop = ctx.staffTop - heightBetween;
+    ctx.systemHeight = heightAbove + ctx.staffSpan + ctx.below;
+    lastSystemHeight = ctx.systemHeight;
+    ctx.sys->staffTop = px(topRow.top);
+    ctx.sys->staffBottom = px(bottomRow.bottom);
+}
+
+bool TrackEngine::layoutBlock(LayoutResult& result, SysCtx& ctx, bool isLast, double yTop, double staffLeft, double startX,
+                              double rightEdge)
+{
+    // ---- Rows above the staff and the rhythm band below: only what the bars of this system use ----
+    SystemLayout& sys = *ctx.sys;
+    const std::size_t first = ctx.first;
+    const std::size_t count = ctx.count;
     ctx.yTop = yTop;
     ctx.startX = startX;
     ctx.rightEdge = rightEdge;
-
-    // ---- Rows above the staff and the rhythm band below: only what the bars of this system use ----
+    ctx.staffLeft = staffLeft;
     BandHeights needs{};
     BandHeights needsLower{}; // Both: the rows between the staves
-    double below = kBelowBase;
-    double stdBelow = 0.0; // Both, a grand staff: the ink of the (top) five-line staff below its bottom line
-    // A grand staff: the ink of each staff under the top one above its top line and below its bottom line, over the bars of the
-    // system (index k = staff k + 1). The staves keep this much apart.
-    std::vector<double> extraAbove(drawnStaves - 1, 0.0);
-    std::vector<double> extraBelow(drawnStaves - 1, 0.0);
-    // And, per gap between two staves, how far the lower staff's ink reaches above its top line in the columns where the staff above
-    // has a dynamic or a hairpin: those two must not meet (index k = the gap above staff k + 1).
-    std::vector<double> clash(drawnStaves - 1, 0.0);
+    ctx.below = kBelowBase;
+    ctx.stdBelow = 0.0;
+    ctx.extraAbove.assign(drawnStaves - 1, 0.0);
+    ctx.extraBelow.assign(drawnStaves - 1, 0.0);
+    ctx.clash.assign(drawnStaves - 1, 0.0);
+    double& below = ctx.below;
+    double& stdBelow = ctx.stdBelow;
+    std::vector<double>& extraAbove = ctx.extraAbove;
+    std::vector<double>& extraBelow = ctx.extraBelow;
+    std::vector<double>& clash = ctx.clash;
     double stemGap = kStemGap; // one gap for the whole system: the stems of all its bars start at the same height
     for (std::size_t i = first; i < first + count; ++i)
         stemGap = std::max(stemGap, bars[i].stemGap);
@@ -3074,7 +3296,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     {
         // A grand staff: the dynamics of each staff hang under that staff (the top staff's in the gap to the next one, the lowest
         // staff's below the system). A row only takes room where the system has a dynamic or a hairpin under that staff.
-        // (The ink of each staff stays what it is: placeStaves weighs the rows against the ink of the staff under them.)
+        // (The ink of each staff stays what it is: placeTrackStaves weighs the rows against the ink of the staff under them.)
         ctx.dynamicsDepth = std::max(stdBelow - kGrandInkOverlap, kGrandDynamicsDepth);
         ctx.extraDynamicsRow.assign(extraAbove.size(), 0.0);
         ctx.extraDynamicsDepth.assign(extraAbove.size(), 0.0);
@@ -3102,89 +3324,12 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     }
     ctx.bands = stackBands(needs);
     ctx.bandsLower = stackBands(needsLower);
-    const double overlayHeight = ctx.bands.height[static_cast<std::size_t>(AboveBand::Overlay)];
-    ctx.staffLeft = isFirst ? kPageMargin + namesWidth : kPageMargin;
-    const double staffLeft = ctx.staffLeft;
+    ctx.overlayHeight = ctx.bands.height[static_cast<std::size_t>(AboveBand::Overlay)];
 
-    // The vertical placement of the staves from the height of the rows above the top staff and, in Both, of the rows between the
-    // staves. Done again for a row, once the rows are stacked bar by bar.
-    //
-    // Both: [rows above] / five-line staff / [stdBelow, kBothStaffGap, rows between, room above the tab staff] / tab staff /
-    // [below]. The tab drawing uses ctx.staffTop and so on; the five-line staff is ctx.stdTop. ctx.staves holds all of them.
-    // A grand staff: [rows above] / staff / [stdBelow, the dynamics row, kGrandStaffGap, the ink of the next staff above it] /
-    // staff / ... / [below].
-    double staffTop = 0.0;
-    double staffBottom = 0.0;
-    double staffCentre = 0.0;
-    double staffSpan = staffHeight; // from the top of the topmost staff to the bottom of the lowest
-    double systemHeight = 0.0;
-    const auto placeStaves = [&](double heightAbove, double heightBetween)
-    {
-        ctx.staves.clear();
-        for (std::size_t s = 0; s < slots.size(); ++s)
-        {
-            const StaffSlot& slot = slots[s];
-            StaffRow row;
-            row.kind = slot.kind;
-            row.trackIndex = slot.trackIndex;
-            row.staffIndex = slot.staffIndex;
-            row.isFiveLine = slot.kind == StaffKind::Standard;
-            row.height = row.isFiveLine ? kStdStaffHeight : staffHeight;
-            if (s == 0)
-                row.top = yTop + heightAbove;
-            else if (ctx.staves.back().isFiveLine && !row.isFiveLine)
-                row.top = ctx.staves.back().bottom + std::max(kBothStaffGap, std::max(stdBelow, 0.0) + kBothInkGap + heightBetween);
-            else if (ctx.staves.back().isFiveLine && row.isFiveLine && s - 1 < extraAbove.size())
-            {
-                // The next staff of a grand staff: clear of the ink of the staff above (for the first, with the dynamics row
-                // that hangs between them) and of its own ink above.
-                // (The ink of the staff above, and its dynamics against the ink of the lower staff in the same columns.)
-                const double inkOfUpper = s == 1 ? std::max(stdBelow, 0.0) : extraBelow[s - 2];
-                const double dynBottom = kDynamicAir + static_cast<double>(smufl::kDynamicTop - smufl::kDynamicBottom) * kStdSpace; // (below the depth: the lowest ink of the glyphs)
-                const double dynReach = s == 1 ? (ctx.dynamicsRow > 0.0 ? ctx.dynamicsDepth + dynBottom : 0.0)
-                                               : (ctx.extraDynamicsRow[s - 2] > 0.0 ? ctx.extraDynamicsDepth[s - 2] + dynBottom : 0.0);
-                row.top = ctx.staves.back().bottom +
-                          std::max({kGrandStaffGap, inkOfUpper - kGrandInkOverlap + extraAbove[s - 1],
-                                    dynReach - kGrandInkOverlap + clash[s - 1]});
-            }
-            else
-                row.top = ctx.staves.back().bottom + kBothStaffGap; // (no other arrangement is laid out yet)
-            row.bottom = row.top + row.height;
-            row.centre = row.top + row.height * 0.5;
-            ctx.staves.push_back(row);
-        }
-        const StaffRow& topRow = ctx.staves.front();
-        const StaffRow& bottomRow = ctx.staves.back();
-        // (One staff: its height as it is; the difference of two sums could differ from it in the last bit.)
-        staffSpan = multiStaff ? bottomRow.bottom - topRow.top : staffHeight;
-        // The aliases: the tab staff (else the only staff), and the topmost five-line staff.
-        const StaffRow* tab = &topRow;
-        const StaffRow* five = nullptr;
-        for (const StaffRow& row : ctx.staves)
-        {
-            if (row.kind == StaffKind::Tab)
-                tab = &row;
-            else if (five == nullptr)
-                five = &row;
-        }
-        ctx.stdTop = five != nullptr ? five->top : topRow.top;
-        ctx.stdBottom = five != nullptr ? five->bottom : topRow.top + kStdStaffHeight;
-        ctx.staffTop = tab->top;
-        ctx.staffBottom = tab->bottom;
-        ctx.staffCentre = tab->centre;
-        ctx.upperAnchor = topRow.top;
-        ctx.lowerTop = ctx.staffTop - heightBetween;
-        staffTop = ctx.staffTop;
-        staffBottom = ctx.staffBottom;
-        staffCentre = ctx.staffCentre;
-        systemHeight = heightAbove + staffSpan + below;
-        lastSystemHeight = systemHeight;
-        sys.staffTop = px(topRow.top);
-        sys.staffBottom = px(bottomRow.bottom);
-    };
-    placeStaves(ctx.bands.total, ctx.bandsLower.total);
+    ctx.staffSpan = staffHeight;
+    placeTrackStaves(ctx, ctx.bands.total, ctx.bandsLower.total);
     // (A horizontal row is as wide as its content: its width is set below, once the bars are placed.)
-    sys.bounds = {0.0f, px(yTop), static_cast<float>(settings.availableWidth), px(systemHeight)};
+    sys.bounds = {0.0f, px(yTop), static_cast<float>(settings.availableWidth), px(ctx.systemHeight)};
 
     // ---- Justification ----
     double sumFixed = 0.0;
@@ -3268,8 +3413,8 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             if (!planLanes(ctx, ctx.bands.total, heightBetween, result.laneWalkSteps))
                 return false;
             ctx.bandsLower.total = heightBetween;
-            placeStaves(ctx.bands.total, heightBetween);
-            sys.bounds.h = px(systemHeight);
+            placeTrackStaves(ctx, ctx.bands.total, heightBetween);
+            sys.bounds.h = px(ctx.systemHeight);
         }
         else if (standard)
         {
@@ -3282,8 +3427,8 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             if (squeezed != ctx.bands.height)
             {
                 ctx.bands = stackBands(squeezed);
-                placeStaves(ctx.bands.total, ctx.bandsLower.total);
-                sys.bounds.h = px(systemHeight);
+                placeTrackStaves(ctx, ctx.bands.total, ctx.bandsLower.total);
+                sys.bounds.h = px(ctx.systemHeight);
             }
         }
         else if (sharedPalmMute)
@@ -3298,10 +3443,37 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             }
             ctx.bands = stackBands(needs);
             ctx.bandsLower = stackBands(needsLower);
-            placeStaves(ctx.bands.total, ctx.bandsLower.total);
-            sys.bounds.h = px(systemHeight);
+            placeTrackStaves(ctx, ctx.bands.total, ctx.bandsLower.total);
+            sys.bounds.h = px(ctx.systemHeight);
         }
     }
+    return true;
+}
+
+double TrackEngine::pinnedHeaderRight(const SysCtx& ctx) const
+{
+    double clefs = 0.0; // the widest clef of the staves
+    for (const StaffRow& row : ctx.staves)
+    {
+        const double own = row.isFiveLine ? stdHeaderWidth(stdBarOfStaff(bars[ctx.first], row.staffIndex).clef, 0) : clefRegion;
+        clefs = &row == &ctx.staves.front() ? own : std::max(clefs, own);
+    }
+    double right = ctx.staffLeft + clefs;
+    const auto capo = capoLabel(ctx);
+    if (capo)
+        right = std::max(right, capo->x + capo->width + kClefPad); // (the strip covers the label of the score completely)
+    return right;
+}
+
+bool TrackEngine::emitBlock(LayoutResult& result, SysCtx& ctx, bool isFirst)
+{
+    SystemLayout& sys = *ctx.sys;
+    const std::size_t first = ctx.first;
+    const std::size_t count = ctx.count;
+    const double staffLeft = ctx.staffLeft;
+    const double overlayHeight = ctx.overlayHeight;
+    const double staffSpan = ctx.staffSpan;
+    const double below = ctx.below;
 
     auto& prims = sys.primitives;
     prims.reserve(std::min<std::size_t>(count * 40 + 64, kMaxLayoutSystemPrimitives));
@@ -3354,7 +3526,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         {
             // The bracket that joins the staves: a thick line left of the start lines, with a hook at each end that curves
             // towards the staff.
-            const double bx = kPageMargin - kBracketOffset; // (left of the tuning names of the first system)
+            const double bx = ctx.leftEdge - kBracketOffset; // (left of the tuning names of the first system)
             const double top = ctx.staves.front().top - 0.1;
             const double bottom = ctx.staves.back().bottom + 0.1;
             out.emplace_back(Line{px(bx), px(top), px(bx), px(bottom), px(kBracketThickness)});
@@ -3381,7 +3553,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             const double fontSize = kTuningFontSize;
             const double halfDigit = fm.digitHeight * fontSize * 0.5;
             for (int k = 0; k < strings; ++k)
-                addText(target, tuningNames[static_cast<std::size_t>(k)], kPageMargin + namesWidth - 0.3, staffTop + k + halfDigit,
+                addText(target, tuningNames[static_cast<std::size_t>(k)], staffLeft - 0.3, ctx.staffTop + k + halfDigit,
                         fontSize, TextRole::TuningName, TextAlign::Right);
         }
     };
@@ -3409,7 +3581,8 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         layout.beats.reserve(bar.onsets.size());
         for (std::size_t o = 0; o < bar.onsets.size(); ++o)
             layout.beats.push_back({bar.onsets[o].offsetPpq, px(g.onsetX[o])});
-        sys.bars.push_back(std::move(layout));
+        if (trackRole.drawsBarLayouts)
+            sys.bars.push_back(std::move(layout));
 
         emitBarContent(ctx, k);
         if (!standard)
@@ -3429,30 +3602,6 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             emitSpans(ctx, k);
     emitTechniqueRows(ctx);
 
-    // No line is thinner than one (logical) pixel, whatever the zoom: it would not be drawn at all.
-    const auto enforceMinimums = [](std::vector<Primitive>& list)
-    {
-        for (Primitive& primitive : list)
-        {
-            if (auto* line = std::get_if<Line>(&primitive))
-                line->thickness = std::max(line->thickness, 1.0f);
-            else if (auto* rect = std::get_if<Rect>(&primitive))
-            {
-                if (rect->role == RectRole::Fill) // beams: no thinner than one pixel either
-                {
-                    rect->rect.h = std::max(rect->rect.h, 1.0f);
-                    rect->rect.w = std::max(rect->rect.w, 1.0f);
-                }
-            }
-            else if (auto* path = std::get_if<Path>(&primitive))
-            {
-                if (!path->fill)
-                    path->thickness = std::max(path->thickness, 1.0f);
-            }
-            else if (auto* ellipse = std::get_if<Ellipse>(&primitive))
-                ellipse->thickness = std::max(ellipse->thickness, 1.0f);
-        }
-    };
     // ---- The pinned header of a row ----
     // A row scrolls under its header: one strip (the same at every scroll position, so its width never changes) with what the
     // start of the row is made of, less what belongs to the first bar: the clef of each staff (that of the first bar), the
@@ -3460,16 +3609,8 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     // where the score has it.
     if (horizontal && isFirst)
     {
-        double clefs = 0.0; // the widest clef of the staves
-        for (const StaffRow& row : ctx.staves)
-        {
-            const double own = row.isFiveLine ? stdHeaderWidth(stdBarOfStaff(bars[first], row.staffIndex).clef, 0) : clefRegion;
-            clefs = &row == &ctx.staves.front() ? own : std::max(clefs, own);
-        }
-        double right = staffLeft + clefs;
+        const double right = std::max(pinnedHeaderRight(ctx), ctx.pinnedRightMin);
         const auto capo = capoLabel(ctx);
-        if (capo)
-            right = std::max(right, capo->x + capo->width + kClefPad); // (the strip covers the label of the score completely)
         SystemLayout strip;
         strip.bounds = {0.0f, sys.bounds.y, px(right), sys.bounds.h};
         strip.staffTop = sys.staffTop;
@@ -3481,19 +3622,37 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             addText(strip, capo->text, capo->x, rowBottomY(ctx, AboveBand::Capo, 0) - kCapoBaselineGap, kCapoFontSize,
                     TextRole::Capo, TextAlign::Left);
         strip.primitiveEstimate = strip.primitives.size();
-        enforceMinimums(strip.primitives);
+        enforceMinimumThickness(strip.primitives);
         result.pinnedHeaderWidth = px(right);
         result.pinnedHeader = std::move(strip);
     }
 
-    enforceMinimums(sys.primitives);
+    return true;
+}
+
+bool TrackEngine::emitSystem(LayoutResult& result, std::size_t first, std::size_t count, bool isFirst, bool isLast,
+                             double yTop, double startX, double rightEdge, std::size_t estimate)
+{
+    SystemLayout sys;
+    sys.primitiveEstimate = estimate;
+    SysCtx ctx;
+    ctx.sys = &sys;
+    ctx.first = first;
+    ctx.count = count;
+    if (!layoutBlock(result, ctx, isLast, yTop, isFirst ? kPageMargin + namesWidth : kPageMargin, startX, rightEdge))
+        return false;
+    if (!emitBlock(result, ctx, isFirst))
+        return false;
+    sys.tracks.push_back({settings.trackIndex, px(yTop), px(yTop + ctx.systemHeight)});
+
+    enforceMinimumThickness(sys.primitives);
 
     primitiveCount += sys.primitives.size();
     result.systems.push_back(std::move(sys));
     return true;
 }
 
-bool Engine::splitRow(LayoutResult& result, bool& truncated)
+bool TrackEngine::splitRow(LayoutResult& result, bool& truncated)
 {
     // The row was laid out as ONE system, so every span, run, bracket and text saw the whole row and nothing is cut or
     // resumed at a segment edge. Here the row is only cut into pieces for the image cache: a primitive goes to every
@@ -3661,6 +3820,7 @@ bool Engine::splitRow(LayoutResult& result, bool& truncated)
         sys.staffTop = row.staffTop;
         sys.staffBottom = row.staffBottom;
         sys.staves = row.staves;
+        sys.tracks = row.tracks;
         sys.bars.assign(std::make_move_iterator(row.bars.begin() + static_cast<std::ptrdiff_t>(segments[k].first)),
                         std::make_move_iterator(row.bars.begin() + static_cast<std::ptrdiff_t>(segments[k].last) + 1));
         sys.primitives.reserve(segments[k].count);
@@ -3705,7 +3865,7 @@ bool Engine::splitRow(LayoutResult& result, bool& truncated)
     return true;
 }
 
-void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
+void TrackEngine::emitBarContent(SysCtx& ctx, std::size_t k)
 {
     SystemLayout& sys = *ctx.sys;
     const BarMeasure& bar = bars[ctx.first + k];
@@ -3733,9 +3893,10 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
         prims.emplace_back(Line{px(x), px(top), px(x), px(bottom), px(thickness)});
     };
 
-    // Bar number.
+    // Bar number (the top track's).
     // (The number of a standard bar stays right of the clef and the key signature that a change puts at its start, and above
     // the ink under it. In Both it is above the five-line staff.)
+    if (trackRole.top)
     {
         const double numberX = x0 + 0.25 + (fiveLine && k > 0 ? bar.changeWidth : 0.0);
         const double rise = fiveLine && bar.notation
@@ -3954,7 +4115,7 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
                 dot.y = px(box.centre + offset);
                 prims.emplace_back(dot);
             }
-            if (bar.repeatEndCount > 2 && s == 0)
+            if (bar.repeatEndCount > 2 && s == 0 && trackRole.top)
                 addText(sys, "x" + std::to_string(bar.repeatEndCount), x1 - 0.2, ctx.upperAnchor - 0.7, kRepeatCountFontSize,
                         TextRole::RepeatCount, TextAlign::Right);
             break;
@@ -3963,7 +4124,7 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
     }
 }
 
-void Engine::emitRhythm(SysCtx& ctx, std::size_t k)
+void TrackEngine::emitRhythm(SysCtx& ctx, std::size_t k)
 {
     SystemLayout& sys = *ctx.sys;
     const BarMeasure& bar = bars[ctx.first + k];
@@ -4093,7 +4254,7 @@ void Engine::emitRhythm(SysCtx& ctx, std::size_t k)
     }
 }
 
-void Engine::emitNoteMarks(SysCtx& ctx, std::size_t k)
+void TrackEngine::emitNoteMarks(SysCtx& ctx, std::size_t k)
 {
     SystemLayout& sys = *ctx.sys;
     const BarMeasure& bar = bars[ctx.first + k];
@@ -4205,7 +4366,7 @@ void Engine::emitNoteMarks(SysCtx& ctx, std::size_t k)
     }
 }
 
-void Engine::emitStandardSystem(SysCtx& ctx)
+void TrackEngine::emitStandardSystem(SysCtx& ctx)
 {
     SystemLayout& sys = *ctx.sys;
 
@@ -4255,7 +4416,7 @@ void Engine::emitStandardSystem(SysCtx& ctx)
     }
 }
 
-void Engine::emitSpans(SysCtx& ctx, std::size_t k)
+void TrackEngine::emitSpans(SysCtx& ctx, std::size_t k)
 {
     SystemLayout& sys = *ctx.sys;
     const BarMeasure& bar = bars[ctx.first + k];
@@ -4518,7 +4679,7 @@ void Engine::emitSpans(SysCtx& ctx, std::size_t k)
     }
 }
 
-double Engine::rowTopY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept
+double TrackEngine::rowTopY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept
 {
     const auto b = static_cast<std::size_t>(band);
     const double anchor = lowerBand(band) ? ctx.staffTop : ctx.upperAnchor; // the staff the row sits on
@@ -4527,7 +4688,7 @@ double Engine::rowTopY(const SysCtx& ctx, AboveBand band, std::size_t bar) const
     return lowerBand(band) ? ctx.lowerTop + ctx.bandsLower.top[b] : ctx.yTop + ctx.bands.top[b];
 }
 
-double Engine::rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept
+double TrackEngine::rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t bar) const noexcept
 {
     const auto b = static_cast<std::size_t>(band);
     if (ctx.laneOwn[b] && bar < ctx.laneBase.size())
@@ -4535,7 +4696,7 @@ double Engine::rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t bar) co
     return rowTopY(ctx, band, bar) + (lowerBand(band) ? ctx.bandsLower.height[b] : ctx.bands.height[b]);
 }
 
-bool Engine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, std::size_t& walkSteps) const
+bool TrackEngine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, std::size_t& walkSteps) const
 {
     // The rows above the staff, from the staff outward: Overlay, Vibrato, Harmonic, PalmMute, LetRing, FreeText,
     // Ending, Capo, Tempo, Section. In a page every bar of a system gets the same stack (the rows that any of them uses). In a
@@ -4754,7 +4915,7 @@ bool Engine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, 
     return true;
 }
 
-bool Engine::planRunLanes(SysCtx& ctx, BandHeights& squeezed) const
+bool TrackEngine::planRunLanes(SysCtx& ctx, BandHeights& squeezed) const
 {
     // The rows that have a lane per bar, from the staff outward: the marks row, then (after the rows the system stacked: vibrato
     // and harmonic labels) palm mute and let ring.
@@ -4895,7 +5056,7 @@ bool Engine::planRunLanes(SysCtx& ctx, BandHeights& squeezed) const
     return true;
 }
 
-bool Engine::sharePalmMuteRow(SysCtx& ctx)
+bool TrackEngine::sharePalmMuteRow(SysCtx& ctx)
 {
     struct Extent
     {
@@ -4966,7 +5127,7 @@ bool Engine::sharePalmMuteRow(SysCtx& ctx)
  * the beats. They are emitted BEFORE the decorations of the notes, so that the budget of decorations of a bar
  * (kMaxBarDecorationPrimitives) cannot be used up by arcs and bends first and leave these rows empty.
  */
-void Engine::emitSymbolRows(SysCtx& ctx)
+void TrackEngine::emitSymbolRows(SysCtx& ctx)
 {
     SystemLayout& sys = *ctx.sys;
     const auto band = [&](AboveBand b) { return static_cast<std::size_t>(b); };
@@ -5140,7 +5301,7 @@ void Engine::emitSymbolRows(SysCtx& ctx)
 }
 
 /** The rows with the techniques of the notes: harmonic labels, palm mute, let ring and vibrato. */
-void Engine::emitTechniqueRows(SysCtx& ctx)
+void TrackEngine::emitTechniqueRows(SysCtx& ctx)
 {
     SystemLayout& sys = *ctx.sys;
     const auto band = [&](AboveBand b) { return static_cast<std::size_t>(b); };
@@ -5226,7 +5387,7 @@ void Engine::emitTechniqueRows(SysCtx& ctx)
     }
 }
 
-void Engine::emitMarkRows(SysCtx& ctx)
+void TrackEngine::emitMarkRows(SysCtx& ctx)
 {
     SystemLayout& sys = *ctx.sys;
     const auto rowBottom = [&](AboveBand b, std::size_t bar) { return rowBottomY(ctx, b, bar); };
@@ -5576,7 +5737,7 @@ void Engine::emitMarkRows(SysCtx& ctx)
     }
 }
 
-void Engine::emitOnsetMarks(SysCtx& ctx, std::size_t k)
+void TrackEngine::emitOnsetMarks(SysCtx& ctx, std::size_t k)
 {
     SystemLayout& sys = *ctx.sys;
     const BarMeasure& bar = bars[ctx.first + k];
@@ -5631,7 +5792,7 @@ void Engine::emitOnsetMarks(SysCtx& ctx, std::size_t k)
     }
 }
 
-void Engine::emitDynamics(SysCtx& ctx, std::size_t k)
+void TrackEngine::emitDynamics(SysCtx& ctx, std::size_t k)
 {
     const BarMeasure& bar = bars[ctx.first + k];
     // The top staff (or the only staff): its dynamics, hairpins and thumb golpes hang under it.
@@ -5652,7 +5813,7 @@ void Engine::emitDynamics(SysCtx& ctx, std::size_t k)
 }
 
 template<typename ValueAt>
-void Engine::emitDynamicsRow(SysCtx& ctx, std::size_t k, double bottomLine, double depth, const ValueAt& valueAt,
+void TrackEngine::emitDynamicsRow(SysCtx& ctx, std::size_t k, double bottomLine, double depth, const ValueAt& valueAt,
                              const std::vector<HairpinRun>& hairpins, double& rightEnd, bool thumbs)
 {
     SystemLayout& sys = *ctx.sys;
@@ -5706,7 +5867,7 @@ void Engine::emitDynamicsRow(SysCtx& ctx, std::size_t k, double bottomLine, doub
                     TextRole::TechniqueLabel, TextAlign::Centre);
 }
 
-void Engine::emitEffectLines(SysCtx& ctx, std::size_t k)
+void TrackEngine::emitEffectLines(SysCtx& ctx, std::size_t k)
 {
     SystemLayout& sys = *ctx.sys;
     const BarMeasure& bar = bars[ctx.first + k];
@@ -5762,6 +5923,525 @@ void Engine::emitEffectLines(SysCtx& ctx, std::size_t k)
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Several tracks (Phase 6b)
+// ---------------------------------------------------------------------------------------------
+
+// The least distance (u) from the bottom line of a track to the top line of the next. Guitar Pro 8 at 100%: about 29 px with tab
+// lines 10.5 px apart, i.e. about 2.75 u, a little less than the gap between the two staves of one track (kBothStaffGap).
+constexpr double kTrackStaffGap = 2.8;
+constexpr double kTrackInkGap = 0.6;        // air between what hangs under a track and what stands above the next (u)
+constexpr double kTrackNameFontSize = 1.0;
+constexpr double kTrackNameGap = 0.35;      // between a track name and the bracket, the brace or the system line (u)
+constexpr double kMaxTrackNameWidth = 8.0;  // the widest a track name is written (u); longer ones get an ellipsis
+constexpr int kMaxLayoutTrackNameCodePoints = 24;
+
+/**
+ * The layout of several tracks: one TrackEngine per track measures and places its own staves; this class makes them agree.
+ *  - Measuring: the tracks share the columns of every bar (SharedColumns) so that a beat has one x in all of them and a bar one
+ *    width; the bars are broken into systems once, for all tracks.
+ *  - Placing: each track lays out its block (the rows above its staves, its staves, the rows below) at the top of the system, the
+ *    blocks are stacked, and the primitives of the tracks are put into one system together with the line that joins the staves, the
+ *    names of the tracks and the BarLayouts (one per bar, covering all the tracks).
+ * A track is a TrackEngine with `TrackRole{top, no bar layouts, multiTrack}`: it works on a SystemLayout of its own, which is
+ * merged here.
+ */
+class MultiTrackLayout
+{
+public:
+    MultiTrackLayout(const ScoreModel& scoreRef, const LayoutSettings& requested, const FontMetrics& metrics,
+                     const CancellationToken* token, std::vector<TrackView> viewsToDraw)
+        : score(scoreRef)
+        , requestedSettings(requested)
+        , fontMetrics(metrics)
+        , cancel(token)
+        , views(std::move(viewsToDraw))
+    {
+    }
+
+    std::optional<LayoutResult> run();
+
+private:
+    /** What one bar says about the columns of all the tracks: where each column of the union comes from. */
+    struct BarShare
+    {
+        std::vector<double> offsetPpq;            // per column
+        std::vector<std::uint32_t> sourceTrack;   // per column: the first track that has an onset there
+        std::vector<std::uint32_t> sourceOnset;   // per column: its onset
+    };
+
+    /** One track while a system is laid out. */
+    struct TrackRun
+    {
+        SysCtx ctx;
+        SystemLayout sys;
+        LayoutResult scratch;
+    };
+
+    bool cancelled() const noexcept
+    {
+        return isCancelled(cancel);
+    }
+    TrackEngine& first() const noexcept
+    {
+        return *engines.front();
+    }
+    float px(double u) const noexcept
+    {
+        return first().px(u);
+    }
+    void harmonizeBar(std::size_t b);
+    void prepareNames();
+    bool emitSystem(LayoutResult& result, const SystemPlan& plan, bool isFirst, bool isLast, double yTop, double startX,
+                    double rightEdge);
+    /** The x (u) the right end of every track name is at (the right edge of the column of the names). */
+    double nameRightEdge() const noexcept;
+    void addNames(SystemLayout& target, const std::vector<TrackRun>& runs) const;
+    void addSystemLine(SystemLayout& target, const std::vector<TrackRun>& runs, double staffLeft) const;
+
+    const ScoreModel& score;
+    LayoutSettings requestedSettings;
+    FontMetrics fontMetrics;
+    const CancellationToken* cancel;
+    std::vector<TrackView> views;
+    std::vector<std::unique_ptr<TrackEngine>> engines;
+    std::vector<BarShare> shares;
+    std::vector<std::string> names;
+    std::vector<double> nameWidths;
+    double leftEdge = kPageMargin;
+    double firstStaffLeft = kPageMargin;
+    std::size_t primitiveTotal = 0;
+    double lastSystemHeightValue = 0.0; // the height of the system that was emitted last (u)
+};
+
+void MultiTrackLayout::harmonizeBar(std::size_t b)
+{
+    const std::size_t trackCount = engines.size();
+    std::vector<TrackColumnsInput> inputs(trackCount);
+    double leftWidth = 0.0;
+    double rightWidth = 0.0;
+    double timeSigWidth = 0.0;
+    double changeWidth = 0.0;
+    double startLead = 0.0;
+    double lead = 0.0; // the room before the first onset: its grace notes and its left half
+    for (std::size_t t = 0; t < trackCount; ++t)
+    {
+        const BarMeasure& bar = engines[t]->bars[b];
+        TrackColumnsInput& input = inputs[t];
+        input.onsets.reserve(bar.onsets.size());
+        for (const Onset& onset : bar.onsets)
+            input.onsets.push_back({onset.start, onset.offsetPpq, onset.halfLeft, onset.halfRight, onset.graceWidth});
+        for (std::size_t i = 0; i + 1 < bar.onsets.size(); ++i)
+        {
+            double distance = dynamicPairDistance(bar.onsets[i].sym.dynamic, bar.onsets[i + 1].sym.dynamic);
+            for (const StaffDynamics& own : bar.extraDynamics)
+                if (i + 1 < own.values.size())
+                    distance = std::max(distance, dynamicPairDistance(own.values[i], own.values[i + 1]));
+            if (distance > 0.0)
+                input.pairs.push_back({i, i + 1, distance});
+        }
+        leftWidth = std::max(leftWidth, bar.leftWidth);
+        rightWidth = std::max(rightWidth, bar.rightWidth);
+        timeSigWidth = std::max(timeSigWidth, bar.timeSigWidth);
+        changeWidth = std::max(changeWidth, bar.changeWidth);
+        startLead = std::max(startLead, bar.startLead);
+        lead = std::max(lead, bar.onsets.front().graceWidth + bar.onsets.front().halfLeft);
+    }
+
+    SpacingParams params;
+    params.onsetPad = kOnsetPad;
+    params.endPad = kEndPad;
+    params.quarterSpace = kQuarterSpace;
+    params.spacePerOctave = kSpacePerOctave;
+    params.minRelativeSpace = kMinRelativeSpace;
+    params.minBarFlex = kMinBarFlex;
+    const SharedColumns columns = buildSharedColumns(inputs, engines.front()->bars[b].lengthPpq, params);
+    const double fixedWidth = leftWidth + timeSigWidth + kLeadPad + lead + rightWidth;
+
+    for (std::size_t t = 0; t < trackCount; ++t)
+    {
+        BarMeasure& bar = engines[t]->bars[b];
+        bar.leftWidth = leftWidth;
+        bar.rightWidth = rightWidth;
+        bar.timeSigWidth = timeSigWidth;
+        bar.changeWidth = changeWidth;
+        bar.startLead = startLead;
+        bar.fixedWidth = fixedWidth;
+        bar.natFlex = columns.natFlex;
+        bar.minFlex = columns.minFlex;
+        // The first onset of every track is where the shared first column is: its room left of the centre makes up the difference.
+        bar.onsets.front().halfLeft = lead - bar.onsets.front().graceWidth;
+        const std::vector<std::size_t>& columnOf = columns.columnOf[t];
+        for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+        {
+            const std::size_t to = o + 1 < bar.onsets.size() ? columnOf[o + 1] : columns.columns.size();
+            double minSpace = 0.0;
+            double natSpace = 0.0;
+            for (std::size_t c = columnOf[o]; c < to; ++c)
+            {
+                minSpace += columns.columns[c].minSpace;
+                natSpace += columns.columns[c].natSpace;
+            }
+            bar.onsets[o].minSpace = minSpace;
+            bar.onsets[o].natSpace = natSpace;
+        }
+    }
+    // (The number of the bar is the top track's: it needs the ink under it at the columns as they are now.)
+    engines.front()->applyBarNumberRise(b);
+
+    BarShare& share = shares[b];
+    const std::size_t columnCount = columns.columns.size();
+    share.offsetPpq.resize(columnCount);
+    share.sourceTrack.assign(columnCount, static_cast<std::uint32_t>(trackCount));
+    share.sourceOnset.assign(columnCount, 0);
+    for (std::size_t c = 0; c < columnCount; ++c)
+        share.offsetPpq[c] = columns.columns[c].offsetPpq;
+    for (std::size_t t = trackCount; t-- > 0;)
+        for (std::size_t o = 0; o < columns.columnOf[t].size(); ++o)
+        {
+            const std::size_t c = columns.columnOf[t][o];
+            share.sourceTrack[c] = static_cast<std::uint32_t>(t); // (the lowest track number wins: written last)
+            share.sourceOnset[c] = static_cast<std::uint32_t>(o);
+        }
+}
+
+void MultiTrackLayout::prepareNames()
+{
+    const std::size_t trackCount = engines.size();
+    names.assign(trackCount, std::string());
+    nameWidths.assign(trackCount, 0.0);
+    double widest = 0.0;
+    TrackEngine& e0 = first();
+    for (std::size_t t = 0; t < trackCount; ++t)
+    {
+        const Track& track = *engines[t]->track;
+        std::string text = safeExternalTextUtf8(track.shortName, kMaxLayoutTrackNameCodePoints);
+        if (text.empty())
+            text = safeExternalTextUtf8(track.name, kMaxLayoutTrackNameCodePoints);
+        names[t] = fitText(text, kMaxTrackNameWidth, kTrackNameFontSize, e0.fm);
+        nameWidths[t] = names[t].empty() ? 0.0 : e0.textWidth(names[t], kTrackNameFontSize);
+        widest = std::max(widest, nameWidths[t]);
+    }
+    // The column of the names, left of the brackets: the widest name, its gap, and the room of a bracket or a brace.
+    double column = 0.0;
+    if (widest > 0.0)
+        column = widest + kTrackNameGap + std::max(kBracketOffset + 0.5 * kBracketThickness, kBraceGap + kBraceWidth);
+    leftEdge = kPageMargin + column;
+    double tuningNames = 0.0;
+    for (const auto& engine : engines)
+        tuningNames = std::max(tuningNames, engine->namesWidth);
+    firstStaffLeft = leftEdge + tuningNames;
+}
+
+double MultiTrackLayout::nameRightEdge() const noexcept
+{
+    // The names are right-aligned at the right edge of their column, the same x for every track on every system: left of the room
+    // of a bracket or a brace (and so left of the tuning names, which are right of the column), whatever the track draws.
+    return leftEdge - std::max(kBracketOffset + 0.5 * kBracketThickness, kBraceGap + kBraceWidth) - kTrackNameGap;
+}
+
+void MultiTrackLayout::addNames(SystemLayout& target, const std::vector<TrackRun>& runs) const
+{
+    TrackEngine& e0 = first();
+    for (std::size_t t = 0; t < runs.size(); ++t)
+    {
+        if (names[t].empty() || runs[t].ctx.staves.empty())
+            continue;
+        const double top = runs[t].ctx.staves.front().top;
+        const double bottom = runs[t].ctx.staves.back().bottom;
+        const double halfDigit = e0.fm.digitHeight * kTrackNameFontSize * 0.5;
+        e0.addText(target, names[t], nameRightEdge(), 0.5 * (top + bottom) + halfDigit, kTrackNameFontSize,
+                   TextRole::TrackName, TextAlign::Right);
+    }
+}
+
+void MultiTrackLayout::addSystemLine(SystemLayout& target, const std::vector<TrackRun>& runs, double staffLeft) const
+{
+    // One thin line at the left edge of the staves, from the top of the first staff of the first track to the bottom of the last
+    // staff of the last track.
+    const double x = staffLeft + kThin * 0.5;
+    target.primitives.emplace_back(Line{px(x), px(runs.front().ctx.staves.front().top), px(x),
+                                        px(runs.back().ctx.staves.back().bottom), px(kThin)});
+}
+
+bool MultiTrackLayout::emitSystem(LayoutResult& result, const SystemPlan& plan, bool isFirst, bool isLast, double yTop,
+                                  double startX, double rightEdge)
+{
+    const std::size_t trackCount = engines.size();
+    const bool horizontal = first().horizontal;
+    const double staffLeft = isFirst ? firstStaffLeft : leftEdge;
+    std::vector<TrackRun> runs(trackCount);
+
+    // ---- Each track measures its block (at the top of the page: they are stacked below) ----
+    for (std::size_t t = 0; t < trackCount; ++t)
+    {
+        TrackRun& run = runs[t];
+        run.ctx.sys = &run.sys;
+        run.ctx.first = plan.first;
+        run.ctx.count = plan.count;
+        run.ctx.leftEdge = leftEdge;
+        run.sys.primitiveEstimate = plan.estimate;
+        if (!engines[t]->layoutBlock(run.scratch, run.ctx, isLast, 0.0, staffLeft, startX, rightEdge))
+            return false;
+        result.laneWalkSteps += run.scratch.laneWalkSteps;
+    }
+
+    // ---- Stack the blocks ----
+    // The staff of a track is a gap below the staff of the one above it: at least kTrackStaffGap, and far enough for what hangs
+    // under the one above and what stands above the one below, with a little air between.
+    double previousStaffBottom = 0.0;
+    double previousBelow = 0.0;
+    for (std::size_t t = 0; t < trackCount; ++t)
+    {
+        TrackRun& run = runs[t];
+        const double above = run.ctx.staves.front().top; // (it was laid out with yTop = 0)
+        double blockTop = yTop;
+        if (t > 0)
+        {
+            const double staffTop = previousStaffBottom + std::max(kTrackStaffGap, previousBelow + kTrackInkGap + above);
+            blockTop = staffTop - above;
+        }
+        run.ctx.yTop = blockTop;
+        engines[t]->placeTrackStaves(run.ctx, run.ctx.bands.total, run.ctx.bandsLower.total);
+        run.sys.bounds.y = px(blockTop);
+        run.sys.bounds.h = px(run.ctx.systemHeight);
+        previousStaffBottom = run.ctx.staves.back().bottom;
+        previousBelow = run.ctx.below;
+    }
+    TrackRun& lastRun = runs.back();
+    const double bottom = lastRun.ctx.yTop + lastRun.ctx.systemHeight;
+    const double totalHeight = bottom - yTop;
+    lastSystemHeightValue = totalHeight;
+
+    // ---- Each track emits its primitives ----
+    double pinnedRight = 0.0;
+    if (horizontal && isFirst)
+        for (std::size_t t = 0; t < trackCount; ++t)
+            pinnedRight = std::max(pinnedRight, engines[t]->pinnedHeaderRight(runs[t].ctx));
+    for (std::size_t t = 0; t < trackCount; ++t)
+    {
+        runs[t].ctx.pinnedRightMin = pinnedRight;
+        if (!engines[t]->emitBlock(runs[t].scratch, runs[t].ctx, isFirst))
+            return false;
+    }
+
+    // ---- One system ----
+    SystemLayout sys;
+    sys.primitiveEstimate = plan.estimate;
+    float width = static_cast<float>(first().settings.availableWidth);
+    if (horizontal)
+    {
+        width = 0.0f;
+        for (const TrackRun& run : runs)
+            width = std::max(width, run.sys.bounds.w);
+    }
+    sys.bounds = {0.0f, px(yTop), width, px(totalHeight)};
+    sys.staffTop = runs.front().sys.staffTop;
+    sys.staffBottom = lastRun.sys.staffBottom;
+    for (std::size_t t = 0; t < trackCount; ++t)
+    {
+        const TrackRun& run = runs[t];
+        sys.staves.insert(sys.staves.end(), run.sys.staves.begin(), run.sys.staves.end());
+        sys.tracks.push_back({views[t].trackIndex, px(run.ctx.yTop), px(run.ctx.yTop + run.ctx.systemHeight)});
+    }
+
+    // The bars, once for all the tracks: from the room above the first track to the bottom of the last, at the columns of the union.
+    const TrackRun& topRun = runs.front();
+    sys.bars.reserve(plan.count);
+    for (std::size_t k = 0; k < plan.count; ++k)
+    {
+        const std::size_t b = plan.first + k;
+        const BarMeasure& bar = engines.front()->bars[b];
+        const BarGeom& g = topRun.ctx.geoms[k];
+        BarLayout layout;
+        layout.masterBarIndex = bar.masterBarIndex;
+        layout.lengthPpq = bar.lengthPpq;
+        const double rectTop = topRun.ctx.upperAnchor - topRun.ctx.overlayHeight;
+        const double rectBottom = lastRun.ctx.upperAnchor + lastRun.ctx.staffSpan + lastRun.ctx.below;
+        layout.rect = {px(g.x0), px(rectTop), px(g.x1 - g.x0), px(rectBottom - rectTop)};
+        layout.endX = px(g.x1);
+        const BarShare& share = shares[b];
+        layout.beats.reserve(share.offsetPpq.size());
+        for (std::size_t c = 0; c < share.offsetPpq.size(); ++c)
+        {
+            const std::size_t t = share.sourceTrack[c];
+            layout.beats.push_back({share.offsetPpq[c], px(runs[t].ctx.geoms[k].onsetX[share.sourceOnset[c]])});
+        }
+        sys.bars.push_back(std::move(layout));
+    }
+
+    std::size_t total = 1 + trackCount; // (the line and the names, see the estimate)
+    for (const TrackRun& run : runs)
+        total += run.sys.primitives.size();
+    sys.primitives.reserve(total);
+    for (TrackRun& run : runs)
+        sys.primitives.insert(sys.primitives.end(), std::make_move_iterator(run.sys.primitives.begin()),
+                              std::make_move_iterator(run.sys.primitives.end()));
+    addSystemLine(sys, runs, staffLeft);
+    addNames(sys, runs);
+    enforceMinimumThickness(sys.primitives);
+
+    // ---- The pinned header of a row: the strips of the tracks, one line, the names ----
+    if (horizontal && isFirst)
+    {
+        SystemLayout strip;
+        strip.bounds = {0.0f, sys.bounds.y, px(pinnedRight), sys.bounds.h};
+        strip.staffTop = sys.staffTop;
+        strip.staffBottom = sys.staffBottom;
+        strip.staves = sys.staves;
+        strip.tracks = sys.tracks;
+        for (TrackRun& run : runs)
+            if (run.scratch.pinnedHeader)
+                strip.primitives.insert(strip.primitives.end(),
+                                        std::make_move_iterator(run.scratch.pinnedHeader->primitives.begin()),
+                                        std::make_move_iterator(run.scratch.pinnedHeader->primitives.end()));
+        addSystemLine(strip, runs, staffLeft);
+        addNames(strip, runs);
+        strip.primitiveEstimate = strip.primitives.size();
+        enforceMinimumThickness(strip.primitives);
+        result.pinnedHeaderWidth = px(pinnedRight);
+        result.pinnedHeader = std::move(strip);
+    }
+
+    primitiveTotal += sys.primitives.size();
+    result.systems.push_back(std::move(sys));
+    return true;
+}
+
+std::optional<LayoutResult> MultiTrackLayout::run()
+{
+    const std::size_t trackCount = views.size();
+    LayoutSettings engineSettings = requestedSettings;
+    engineSettings.tracks = TrackViewList{};
+    engineSettings.trackIndex = views.front().trackIndex;
+    engineSettings.notation = views.front().notation;
+
+    engines.reserve(trackCount);
+    for (std::size_t t = 0; t < trackCount; ++t)
+        engines.push_back(std::make_unique<TrackEngine>(score, engineSettings, fontMetrics, cancel));
+    TrackEngine& e0 = first();
+
+    LayoutResult result;
+    result.trackIndex = views.front().trackIndex;
+    result.zoom = e0.settings.zoom;
+    result.mode = e0.settings.mode;
+    result.pageWidth = e0.settings.availableWidth;
+    result.totalWidth = e0.settings.availableWidth;
+
+    const TrackBudget budget = budgetFor(trackCount);
+    for (std::size_t t = 0; t < trackCount; ++t)
+    {
+        TrackRole role;
+        role.top = t == 0;
+        role.drawsBarLayouts = false;
+        role.multiTrack = true;
+        const LayoutStatus status = engines[t]->prepare(views[t], role, budget);
+        if (status != LayoutStatus::Ok)
+        {
+            result.status = status;
+            return result;
+        }
+        result.shownTracks.push_back(views[t].trackIndex);
+    }
+    result.stringCount = e0.strings;
+
+    // ---- Phase 1: measure every bar of every track, then make the tracks agree ----
+    bool truncated = false;
+    for (std::size_t t = 0; t < trackCount; ++t)
+    {
+        bool cut = false;
+        if (!engines[t]->measureAll(cut, maxLayoutBarsFor(trackCount)))
+            return std::nullopt;
+        truncated = truncated || cut;
+    }
+    const std::size_t barCount = e0.barCount;
+    shares.assign(barCount, BarShare{});
+    for (std::size_t b = 0; b < barCount; ++b)
+    {
+        if (b % kPollInterval == 0 && cancelled())
+            return std::nullopt;
+        harmonizeBar(b);
+    }
+    prepareNames();
+
+    // ---- Phase 2: break into systems (the bars have one width in every track) ----
+    const double unit = e0.unit;
+    const bool horizontal = e0.horizontal;
+    const double pageU = e0.settings.availableWidth / unit;
+    const double rightEdge = pageU - kPageMargin;
+    const auto headerWidthOf = [&](std::size_t index)
+    {
+        double width = 0.0;
+        for (const auto& engine : engines)
+            width = std::max(width, engine->headerWidthFor(index));
+        return width;
+    };
+    const double firstStart = firstStaffLeft + headerWidthOf(0);
+    const auto laterStartOf = [&](std::size_t index) { return leftEdge + headerWidthOf(index); };
+    std::size_t systemOverhead = 1 + trackCount; // (the line that joins the staves, the names)
+    for (const auto& engine : engines)
+        systemOverhead += systemPrimitiveOverhead(engine->slots.size());
+    std::vector<SystemPlan> plans;
+    if (!planBarSystems(
+            plans, barCount, horizontal, unit, firstStart, rightEdge, systemOverhead, truncated,
+            [&](std::size_t index, bool firstInSystem) { return e0.barWidth(index, firstInSystem); },
+            [&](std::size_t index)
+            {
+                std::size_t estimate = 0;
+                for (const auto& engine : engines)
+                    estimate += engine->bars[index].primEstimate;
+                return estimate;
+            },
+            laterStartOf, [this] { return cancelled(); }))
+        return std::nullopt;
+
+    // ---- Phase 3: place ----
+    result.systems.reserve(plans.size());
+    double y = kTopMargin;
+    result.headerWidth = px(firstStart);
+    if (horizontal)
+    {
+        if (!emitSystem(result, plans[0], true, true, y, firstStart, rightEdge))
+            return std::nullopt;
+        y += lastSystemHeightValue + kSystemGap;
+        if (!e0.splitRow(result, truncated))
+            return std::nullopt;
+        plans.clear(); // nothing left to place
+    }
+    for (std::size_t s = 0; s < plans.size(); ++s)
+    {
+        if (cancelled())
+            return std::nullopt;
+        if (primitiveTotal + plans[s].estimate > kMaxLayoutPrimitives)
+        {
+            truncated = true;
+            break;
+        }
+        if (s > 0 && y * unit > kMaxLayoutPageHeight)
+        {
+            truncated = true;
+            break;
+        }
+        const bool isFirst = s == 0;
+        const bool isLast = s + 1 == plans.size() && !truncated;
+        if (!emitSystem(result, plans[s], isFirst, isLast, y, isFirst ? firstStart : laterStartOf(plans[s].first), rightEdge))
+            return std::nullopt;
+        y += lastSystemHeightValue + kSystemGap;
+    }
+
+    bool onsetsTruncated = false;
+    bool decorationsDropped = false;
+    for (const auto& engine : engines)
+    {
+        onsetsTruncated = onsetsTruncated || engine->onsetsTruncated;
+        decorationsDropped = decorationsDropped || engine->decorationsDropped;
+    }
+    result.truncated = truncated || onsetsTruncated;
+    result.decorationsDropped = decorationsDropped;
+    result.totalHeight = px(y - kSystemGap + kBottomMargin);
+    return result;
+}
+
 } // namespace
 
 int firstTabTrackIndex(const ScoreModel& score) noexcept
@@ -5780,7 +6460,32 @@ std::optional<LayoutResult> layoutScore(const ScoreModel& score, const LayoutSet
 {
     try
     {
-        Engine engine(score, settings, fontMetrics, cancel);
+        // One track: the engine of a track, with the request as it is (the legacy form `trackIndex` + `notation`, or a list of
+        // one, which is the same request).
+        LayoutSettings single = settings;
+        if (!settings.tracks.empty())
+        {
+            TrackDropReport dropped;
+            const std::vector<TrackView> views = normalizedTrackViews(score, settings, &dropped);
+            single.tracks = TrackViewList{};
+            if (views.empty())
+            {
+                // Nothing to draw: an index that is no track makes it InvalidTrack, else every entry was undrawable.
+                single.trackIndex = dropped.invalid > 0 ? -1 : settings.tracks.items[0].trackIndex;
+            }
+            else
+            {
+                single.trackIndex = views.front().trackIndex;
+                single.notation = views.front().notation;
+                if (views.size() >= 2)
+                {
+                    // Two or more tracks: one layout for all of them.
+                    MultiTrackLayout multi(score, single, fontMetrics, cancel, views);
+                    return multi.run();
+                }
+            }
+        }
+        TrackEngine engine(score, single, fontMetrics, cancel);
         return engine.run();
     }
     catch (...) // std::bad_alloc and anything else: the public API does not throw

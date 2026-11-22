@@ -44,6 +44,7 @@ void StatusBar::setModel(const PositionModel& newModel)
     if (model == newModel)
         return;
     model = newModel;
+    setTooltip(model.detailTooltip);
     repaint();
 }
 

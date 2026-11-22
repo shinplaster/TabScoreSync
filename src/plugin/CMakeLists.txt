@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Shin-plaster
 
-# Plugin formats to build. Adding AU later is a one-word change: append "AU" here
-# (JUCE only enables AU when building on macOS).
-set(tssPluginFormats VST3 Standalone)
+# Plugin formats to build. JUCE enables AU only when building on Apple platforms, so "AU" is ignored on
+# Windows.
+set(tssPluginFormats VST3 Standalone AU)
 
 # Optional post-build copy of the VST3 bundle (for local DAW testing).
 set(tssCopyArgs "")
@@ -26,6 +26,14 @@ juce_add_plugin(TabScoreSync
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     VST3_CATEGORIES Fx Tools
+    # AU: a plain audio effect (aufx), as the plugin passes audio through and has no MIDI. The type is set
+    # explicitly because it is part of the AU identity (aufx Tbss Shpl) that saved projects refer to.
+    AU_MAIN_TYPE kAudioUnitType_Effect
+    AU_EXPORT_PREFIX TabScoreSyncAU
+    # Least privilege for sandboxed hosts (GarageBand, Logic): declare "sandboxSafe" instead of the default
+    # resourceUsage entries, which ask for network access and read-write access to all files. The plugin
+    # uses neither (files come from the file chooser, drag and drop or the saved state).
+    AU_SANDBOX_SAFE TRUE
     # The Standalone app opens the audio input; without this macOS terminates it on device access.
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "TabScoreSync needs access to your audio input so the standalone app can pass audio through."

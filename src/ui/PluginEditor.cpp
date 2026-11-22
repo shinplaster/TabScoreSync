@@ -153,6 +153,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
                         juce::AudioProcessor::getWrapperTypeDescription(owner.wrapperType) + ")")
     , isStandalone(owner.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
     , lastBlockChangeNs(steadyNowNs())
+    , silenceHint(lastBlockChangeNs)
     , renderer(fonts)
     , scoreView(renderer)
     , controlPanel(fonts, isStandalone)
@@ -1200,6 +1201,8 @@ void PluginEditor::tick()
     }
 
     updateTimeSigMismatch(hasHostPosition, position, nowNs);
+    // Plugin build only: the standalone app has its own transport and no host to wait for.
+    showSilenceHint = !isStandalone && silenceHint.update(haveTransport && transport.blockCounter != 0, nowNs);
     statusBar.setModel(buildPositionModel(position));
     if (infoShown)
         infoPanel.setModel(buildInfoModel(position, nowNs));
@@ -1346,6 +1349,12 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
     {
         model.detail = loadError;
         model.detailTone = Tone::Error;
+    }
+    else if (showSilenceHint)
+    {
+        model.detail = kHostSilenceHintText;
+        model.detailTooltip = kHostSilenceHintTooltip;
+        model.detailTone = Tone::Warning;
     }
     else if (timeSigMismatch)
     {

@@ -7,6 +7,7 @@
 //
 //   scorerender --toolbar <out.png> [width [network|save]]   (draws the toolbar, to check its layout)
 //   scorerender --toolbar-standalone <out.png> [width]   (the same for the row 2 of the standalone app)
+//   scorerender --statusbar <out.png> [width]   (draws the status bar with the "host is not processing" hint)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
 //               [--horizontal [--pin-header-at X] [--view-x X] [--window-width W]]
@@ -36,6 +37,7 @@
 #include "ui/ScoreCanvas.h"
 #include "ui/ScoreFonts.h"
 #include "ui/ScoreRenderer.h"
+#include "ui/StatusBar.h"
 
 #include <algorithm>
 #include <chrono>
@@ -233,6 +235,38 @@ int main(int argc, char** argv)
         if (!stream.openedOk() || !png.writeImageToStream(background, stream))
             return 1;
         std::printf("%s: toolbar %d x %d\n", argv[2], image.getWidth(), image.getHeight());
+        return 0;
+    }
+
+    if (std::string(argv[1]) == "--statusbar")
+    {
+        // Developer check of the status bar at the given width (default: the minimum editor width) with the
+        // "host is not processing" hint shown, to see whether the text fits.
+        const int barWidth = argc > 3 ? std::atoi(argv[3]) : 1148;
+        const tss::ui::ScoreFonts barFonts;
+        tss::ui::StatusBar bar(barFonts);
+        bar.setBounds(0, 0, barWidth, tss::ui::StatusBar::kHeight);
+        tss::ui::PositionModel model;
+        model.bar = "Bar 12 / 64";
+        model.beat = "Beat 3.50";
+        model.pass = "Pass 1/2";
+        model.entry = "Entry 2";
+        model.status = "Host is not processing audio";
+        model.statusTone = tss::ui::Tone::Warning;
+        model.detail = tss::ui::kHostSilenceHintText;
+        model.detailTone = tss::ui::Tone::Warning;
+        bar.setModel(model);
+        juce::Image image = bar.createComponentSnapshot(bar.getLocalBounds(), false, 1.0f);
+        const tss::ui::ScoreFonts& f = barFonts;
+        std::printf("hint text width: %.1f px (font 12.5)\n",
+                    static_cast<double>(juce::GlyphArrangement::getStringWidth(f.regular(12.5f), model.detail)));
+        const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        juce::PNGImageFormat png;
+        if (!stream.openedOk() || !png.writeImageToStream(image, stream))
+            return 1;
+        std::printf("%s: status bar %d x %d\n", argv[2], image.getWidth(), image.getHeight());
         return 0;
     }
 

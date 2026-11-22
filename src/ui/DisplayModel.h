@@ -51,6 +51,8 @@ struct PositionModel
     /** Error or hint shown below the status; may be empty. */
     juce::String detail;
     Tone detailTone = Tone::Neutral;
+    /** Tooltip of the detail text (shown over the status bar); empty for none. */
+    juce::String detailTooltip;
     /** Progress through the current bar in 1/1000; negative hides the progress bar. */
     int progressPermille = -1;
 

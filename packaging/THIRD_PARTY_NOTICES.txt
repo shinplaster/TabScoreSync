@@ -1,0 +1,61 @@
+TabScoreSync - third-party notices
+==================================
+
+TabScoreSync is free software, licensed under the GNU Affero General Public License, version 3 or
+(at your option) any later version (AGPL-3.0-or-later). The full text is in LICENSE.txt, which is
+installed next to this file.
+
+Copyright (C) 2026 Shin-plaster
+
+Source code
+-----------
+
+The complete corresponding source code of this version of TabScoreSync, including the build
+scripts that produced this installer, is available from:
+
+    https://github.com/shinplaster/TabScoreSync
+
+Guitar Pro is a trademark of Arobas Music. VST is a trademark of Steinberg Media Technologies
+GmbH. TabScoreSync is not affiliated with or endorsed by either company.
+
+
+Software that is part of the plug-in and the standalone app
+-----------------------------------------------------------
+
+1. JUCE 9.0.5 (https://juce.com/)
+   Licensed under the GNU Affero General Public License, version 3 (the AGPLv3 option of JUCE's
+   dual licence; the text is in LICENSE.txt). Copyright (c) Raw Material Software Limited.
+
+2. Libraries that are bundled inside JUCE and compiled into TabScoreSync. The full licence texts,
+   with their copyright notices, are in Appendix C. A linker may drop parts of them that are not
+   used. The list is the same on Windows and on macOS, except where it says otherwise.
+
+     Library (version)             Licence             Used in
+     zlib 1.3.2                    zlib                all
+     libpng 1.6.58                 libpng-2.0          all
+     libjpeg (IJG) 10              IJG                 all
+     HarfBuzz 15.0.0               MIT (modern)        all
+     SheenBidi 2.9.0               Apache-2.0          all
+     LunaSVG 3.5.0                 MIT                 all
+     PlutoVG 1.3.2                 MIT                 all
+     Unicode data tables           Unicode License v3  all (generated tables in JUCE)
+     VST3 SDK 3.8.0                MIT                 VST3 plug-in only
+     PreSonus Plug-In Extensions   public domain       VST3 plug-in only (headers)
+     Apple AudioUnitSDK 1.1.0      Apache-2.0          Audio Unit only (macOS)
+
+   Not included (disabled in the build or not part of the modules that are used): the audio codecs
+   FLAC, Ogg Vorbis and Opus (libogg, opusfile, libopusenc), libwebp, LV2, AAX, ARA, ASIO and Oboe
+   audio SDKs, Chromium cubic_bezier, CHOC and QuickJS.
+
+3. Bravura music font 1.482 (https://github.com/steinbergmedia/bravura)
+   SIL Open Font License 1.1 (full text in Appendix A).
+   Copyright (c) 2015, Steinberg Media Technologies GmbH, with Reserved Font Name "Bravura".
+
+4. Noto Sans (https://github.com/notofonts/notofonts.github.io)
+   SIL Open Font License 1.1 (full text in Appendix B).
+   Copyright 2022 The Noto Project Authors.
+
+The fonts are embedded in the plug-in and the app; they are not installed as system fonts.
+
+Catch2 (BSL-1.0) is used only to run the unit tests of the source code. It is not part of the
+installed software.

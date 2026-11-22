@@ -74,12 +74,17 @@ target_sources(TabScoreSync PRIVATE
 # the INTERFACE include directory that ScoreSyncCore happens to export.
 target_include_directories(TabScoreSync PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
+# The plugin never reads or writes audio files or WebP images, so the codecs (and the third-party code
+# that JUCE bundles for them: FLAC, Ogg/Vorbis, Opus, libwebp) are not compiled in. This also keeps
+# packaging/THIRD_PARTY_JUCE_LICENSES.txt short: update it if these switches change.
 target_compile_definitions(TabScoreSync PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_USE_FLAC=0
     JUCE_USE_OGGVORBIS=0
+    JUCE_USE_OPUS=0
+    JUCE_USE_WEBP=0
     JUCE_USE_MP3AUDIOFORMAT=0
     JUCE_USE_WINDOWS_MEDIA_FORMAT=0
 )

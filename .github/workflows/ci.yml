@@ -43,7 +43,7 @@ jobs:
     # it through the developer shell set up below; the local presets hardcode the "Visual Studio
     # 17 2022" generator). windows-latest and windows-2025 ship only Visual Studio 2026, so move to
     # those only together with the generator in CMakePresets.json and the vswhere range below.
-    # On a self-hosted runner, Git for Windows, PowerShell 7 (pwsh) and the Build Tools must be
+    # On a self-hosted runner, Git for Windows, PowerShell 7 (pwsh), Inno Setup 6 and the Build Tools must be
     # installed; sccache is downloaded by the job.
     runs-on: ${{ fromJSON(vars.WINDOWS_RUNS_ON || '"windows-2022"') }}
     timeout-minutes: 60
@@ -211,6 +211,20 @@ jobs:
             --output-dir "$(cygpath -w "$log_dir")" \
             --validate "$(cygpath -w "$PWD/build/windows-ci/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3")"
 
+      - name: Build installer (unsigned)
+        # Packages the Release artefacts that were just built and validated with Inno Setup 6.
+        # build-installer.ps1 finds ISCC.exe (ISCC variable, PATH, %LOCALAPPDATA%\Programs, Program
+        # Files); the self-hosted runner has it in %LOCALAPPDATA%\Programs\Inno Setup 6, and the
+        # GitHub-hosted windows-2022 image normally has it under Program Files (x86).
+        run: ./packaging/windows/build-installer.ps1 -BuildDir build/windows-ci -Config Release
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-windows
+          path: build/installer/*.exe
+          if-no-files-found: error
+
       - name: Upload pluginval logs
         if: always()
         uses: actions/upload-artifact@v7
@@ -296,6 +310,17 @@ jobs:
           "$RUNNER_TEMP/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 5 --skip-gui-tests \
             --timeout-ms 120000 --output-dir "$log_dir" \
             --validate "$PWD/build/macos/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3"
+
+      - name: Build installer (unsigned)
+        # pkgbuild + productbuild on the Release artefacts that were just built and validated.
+        run: bash packaging/macos/build-pkg.sh build/macos Release
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-macos
+          path: build/installer/*.pkg
+          if-no-files-found: error
 
       - name: Upload pluginval logs
         if: always()

@@ -107,11 +107,23 @@ std::string dumpLayout(const LayoutResult& layout)
            " strings=" + std::to_string(layout.stringCount) + " zoom=" + num(layout.zoom) +
            " width=" + num(layout.pageWidth) + " height=" + num(layout.totalHeight) +
            " truncated=" + (layout.truncated ? "1" : "0") + " systems=" + std::to_string(layout.systems.size());
-    // Only the other notations say so: the dump of a tab layout stays what it was. Both has the five-line staff on top of
-    // the tab staff.
-    if (!layout.systems.empty() && !layout.systems.front().staves.empty() &&
-        layout.systems.front().staves.front().kind == StaffKind::Standard)
-        out += layout.systems.front().staves.size() > 1 ? " notation=both" : " notation=standard";
+    // Only the other arrangements say so: the dump of a tab layout stays what it was. Both has the five-line staff on top of
+    // the tab staff; any other arrangement lists its staves.
+    if (!layout.systems.empty() && !layout.systems.front().staves.empty())
+    {
+        const auto& staves = layout.systems.front().staves;
+        const bool firstIsStandard = staves.front().kind == StaffKind::Standard;
+        if (staves.size() == 1 && firstIsStandard)
+            out += " notation=standard";
+        else if (staves.size() == 2 && firstIsStandard && staves[1].kind == StaffKind::Tab)
+            out += " notation=both";
+        else if (!(staves.size() == 1 && staves.front().kind == StaffKind::Tab))
+        {
+            out += " staves=";
+            for (std::size_t i = 0; i < staves.size(); ++i)
+                out += (i > 0 ? "," : "") + std::string(staves[i].kind == StaffKind::Standard ? "standard" : "tab");
+        }
+    }
     out += "\n";
 
     for (std::size_t s = 0; s < layout.systems.size(); ++s)

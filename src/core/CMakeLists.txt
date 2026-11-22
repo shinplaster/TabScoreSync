@@ -95,6 +95,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/SmuflMetrics.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/StaffSlots.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/StaffSlots.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/StandardEmit.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/StandardMeasure.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/StandardStaff.h

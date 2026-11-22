@@ -354,6 +354,8 @@ struct StdMeasureInput
     std::size_t beatBudget = kMaxStdBeatsPerBar;
     std::size_t noteBudget = kMaxStdNotesPerBar;
     std::size_t curveBudget = kMaxStdCurvesPerBar;
+    /** The decorations a bar may draw in all (kMaxBarDecorationPrimitives; less when a layout shows several tracks). */
+    std::size_t decorationBudget = kMaxBarDecorationPrimitives;
 };
 
 /** Measures one bar. Total: bounded by the limits above, no throw (but may run out of memory like everything). */

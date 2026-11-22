@@ -95,6 +95,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/SmuflMetrics.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/SharedColumns.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/SharedColumns.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/StaffSlots.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/StaffSlots.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/StandardEmit.cpp
@@ -103,6 +105,7 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/StandardStaffInternal.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TechniqueSpans.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TechniqueSpans.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/TrackBudget.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TrackSelection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TrackSelection.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TupletGrouping.cpp

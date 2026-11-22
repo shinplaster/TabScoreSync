@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace tss::core
@@ -38,6 +40,54 @@ enum class NotationMode : std::uint8_t
     Both
 };
 
+/** One track of a layout that shows several: which track and in what notation (the same meaning as `trackIndex` and `notation`). */
+struct TrackView
+{
+    int trackIndex = 0;
+    NotationMode notation = NotationMode::Tab;
+
+    bool operator==(const TrackView& other) const noexcept = default;
+};
+
+/** The most tracks one layout shows at once (Phase 6b; provisional, to be fixed by measurement). */
+inline constexpr std::size_t kMaxShownTracks = 8;
+
+/**
+ * A list of at most kMaxShownTracks track views with a fixed capacity (no allocation, so that LayoutSettings stays trivially
+ * copyable and its comparison and normalization stay noexcept). The unused entries always keep their default value, so that the
+ * comparison of two lists is the comparison of their contents.
+ */
+struct TrackViewList
+{
+    std::array<TrackView, kMaxShownTracks> items{};
+    std::uint8_t count = 0;
+
+    /** Appends a view; ignored when the list is full. */
+    void push(const TrackView& view) noexcept
+    {
+        if (count < kMaxShownTracks)
+            items[count++] = view;
+    }
+    const TrackView* begin() const noexcept
+    {
+        return items.data();
+    }
+    const TrackView* end() const noexcept
+    {
+        return items.data() + count;
+    }
+    std::size_t size() const noexcept
+    {
+        return count;
+    }
+    bool empty() const noexcept
+    {
+        return count == 0;
+    }
+
+    bool operator==(const TrackViewList& other) const noexcept = default;
+};
+
 /**
  * Inputs of the layout besides the score.
  *
@@ -59,6 +109,14 @@ struct LayoutSettings
     LayoutMode mode = LayoutMode::Page;
     /** Part of the cache key like every other field (the whole struct is compared). */
     NotationMode notation = NotationMode::Tab;
+    /**
+     * The tracks to show, top to bottom (Phase 6b). EMPTY (the usual case) = the one track `trackIndex` in `notation`; the two
+     * fields above are then the whole request. A list of one is the same request, so normalized() folds it into them: one track is
+     * always spelled the same way (and compares equal). With several, `trackIndex` and `notation` are ignored; normalized() puts
+     * the list in score order without duplicates and resets them to their defaults.
+     * Use normalizedTrackViews() (StaffSlots.h) to get the list a layout actually draws.
+     */
+    TrackViewList tracks;
 
     static constexpr double kDefaultStaffSpacing = 11.0;
     static constexpr double kMinStaffSpacing = 4.0;
@@ -78,6 +136,41 @@ struct LayoutSettings
         LayoutSettings out = *this;
         if (out.mode == LayoutMode::Horizontal)
             out.availableWidth = kMinWidth;
+        if (out.tracks.size() >= 2)
+        {
+            // Several tracks: in score order, one entry per track (the first of a track wins). This does not need the score, so
+            // two requests for the same tracks compare equal; what does (the notation of a track that has no tab) stays with the
+            // layout (normalizedTrackViews): a caller that wants equal cache keys passes views that are normalized that way.
+            TrackViewList sorted;
+            for (const TrackView& view : out.tracks)
+            {
+                bool seen = false;
+                for (const TrackView& kept : sorted)
+                    seen = seen || kept.trackIndex == view.trackIndex;
+                if (seen)
+                    continue;
+                std::size_t at = sorted.count;
+                while (at > 0 && sorted.items[at - 1].trackIndex > view.trackIndex)
+                {
+                    sorted.items[at] = sorted.items[at - 1];
+                    --at;
+                }
+                sorted.items[at] = view;
+                ++sorted.count;
+            }
+            out.tracks = sorted;
+        }
+        if (out.tracks.size() == 1)
+        {
+            out.trackIndex = out.tracks.items[0].trackIndex;
+            out.notation = out.tracks.items[0].notation;
+            out.tracks = TrackViewList{};
+        }
+        else if (out.tracks.size() >= 2)
+        {
+            out.trackIndex = LayoutSettings{}.trackIndex; // (the list is the request: the legacy fields do not take part)
+            out.notation = LayoutSettings{}.notation;
+        }
         return out;
     }
 

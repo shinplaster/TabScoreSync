@@ -12,8 +12,11 @@
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
 //               [--horizontal [--pin-header-at X] [--view-x X] [--window-width W]]
 //               [--notation tab|standard|both|auto]
+//               [--tracks N,N,...|all] [--track-notation N=tab|standard|both,...]
 //
-// synth:dense32, synth:combo32, synth:combo1024 and synth:normal are generated scores for stress measurements (see
+// --tracks shows several tracks at once (Phase 6b; the first track of the list is the top one); a track without an entry of
+// --track-notation is drawn in the notation of --notation (auto: the default of the track).
+// synth:dense32, synth:combo32, synth:combo1024, synth:normal and synth:band8 are generated scores for stress measurements (see
 // buildSynthScore). W is the page width in output units (default 900), Z the zoom (default 1.0), S the number of image
 // pixels per output unit (default 1.0; 2 renders for a HiDPI display), N the track index (default:
 // the first pitched track). --cursor draws the highlight and the cursor line like the plugin. --crop saves
@@ -76,8 +79,82 @@ bool takeValue(int argc, char** argv, int& i, const char* name, std::string& out
 //               and a text on every beat
 //   combo1024   4 bars of 1024 onsets (the limit of the layout), 12 strings, techniques on all of them
 //   normal      40 bars of ordinary eighth notes, single notes and some chords (a typical page)
+//   band8       40 bars of 8 tracks to show together (--tracks all): guitars, a bass, a piano (grand staff), two tracks without
+//               strings, with different rhythms (eighths, triplets, sixteenths) so that the columns of the tracks differ
 // "KIND:N" makes N bars (e.g. synth:combo32:300).
 // Returns std::nullopt for an unknown kind.
+/** synth:band8: eight tracks that are drawn together (see buildSynthScore). */
+tss::core::ScoreModel buildBand8Score(int barCount)
+{
+    using namespace tss::core;
+    struct Part
+    {
+        const char* name;
+        const char* shortName;
+        int strings;     // 0: no strings (a piano, a voice)
+        int staves;
+        int onsets;      // per bar
+        int chordNotes;  // notes per beat at most
+        int divisor;     // beats start at i / divisor of the bar: 3 * k for triplets
+    };
+    static constexpr Part kParts[8] = {{"Rhythm Guitar", "Gtr", 6, 1, 8, 3, 8},   {"Lead Guitar", "Ld.", 6, 1, 16, 1, 16},
+                                       {"Bass", "Bs", 4, 1, 4, 1, 4},             {"Piano", "Pno", 0, 2, 8, 2, 8},
+                                       {"Vocals", "Vox", 0, 1, 6, 1, 6},          {"Acoustic Guitar", "Ac.", 6, 1, 12, 4, 12},
+                                       {"Seven String", "Gt7", 7, 1, 8, 2, 8},    {"Strings", "Str", 0, 1, 16, 3, 16}};
+    ScoreModel score;
+    score.metadata.title = "synthetic band8";
+    for (int b = 0; b < barCount; ++b)
+    {
+        MasterBar master;
+        if (b == 0)
+            master.section = Section{"A", "Intro"};
+        score.masterBars.push_back(master);
+    }
+    for (const Part& part : kParts)
+    {
+        Track track;
+        track.name = part.name;
+        track.shortName = part.shortName;
+        track.instrument = part.strings > 0 ? InstrumentKind::Guitar : InstrumentKind::Other;
+        track.tabCapable = part.strings > 0;
+        for (int s = 0; s < part.strings; ++s)
+            track.tuningMidi.push_back(part.strings == 4 ? 43 - 5 * s : 64 - 5 * s);
+        track.staves.resize(static_cast<std::size_t>(part.staves));
+        for (int st = 0; st < part.staves; ++st)
+            for (int b = 0; b < barCount; ++b)
+            {
+                Bar bar;
+                Voice voice;
+                for (int i = 0; i < part.onsets; ++i)
+                {
+                    Beat beat;
+                    beat.start = Rational(i, part.divisor);
+                    beat.duration = Rational(1, part.divisor);
+                    beat.noteValue = Rational(1, part.divisor);
+                    const int noteCount = 1 + (i + b) % part.chordNotes;
+                    for (int n = 0; n < noteCount; ++n)
+                    {
+                        Note note;
+                        if (part.strings > 0)
+                        {
+                            note.string = (n * 2 + i + b) % part.strings + 1;
+                            note.fret = (i * 5 + n * 3 + b) % 20;
+                            note.midiPitch = track.tuningMidi[static_cast<std::size_t>(note.string - 1)] + note.fret;
+                        }
+                        else
+                            note.midiPitch = (st == 0 ? 67 : 48) + (i * 2 + n * 4 + b) % 14;
+                        beat.notes.push_back(note);
+                    }
+                    voice.beats.push_back(std::move(beat));
+                }
+                bar.voices.push_back(std::move(voice));
+                track.staves[static_cast<std::size_t>(st)].bars.push_back(std::move(bar));
+            }
+        score.tracks.push_back(std::move(track));
+    }
+    return score;
+}
+
 std::optional<tss::core::ScoreModel> buildSynthScore(const std::string& spec)
 {
     using namespace tss::core;
@@ -85,6 +162,8 @@ std::optional<tss::core::ScoreModel> buildSynthScore(const std::string& spec)
     const auto colon = spec.find(':');
     const std::string kind = spec.substr(0, colon);
     const int barsOverride = colon == std::string::npos ? 0 : std::atoi(spec.c_str() + colon + 1);
+    if (kind == "band8")
+        return buildBand8Score(barsOverride > 0 ? std::min(barsOverride, 5000) : 40);
     int onsets = 0;
     int barCount = 0;
     int strings = 6;
@@ -313,6 +392,8 @@ int main(int argc, char** argv)
     tss::core::NotationMode notation = tss::core::NotationMode::Tab;
     bool autoNotation = false; // --notation auto: the default of the file for the rendered track
     bool noPin = false;
+    std::string tracksArg;          // --tracks: "N,N,..." or "all"
+    std::string trackNotationArg;   // --track-notation: "N=mode,..."
     std::string dumpPath; // --dump FILE: the text of the layout (LayoutDump), to compare two builds
     double pinHeaderAt = -1.0;
     double viewX = 0.0;
@@ -357,6 +438,10 @@ int main(int argc, char** argv)
         }
         else if (std::string(argv[i]) == "--no-pin")
             noPin = true;
+        else if (takeValue(argc, argv, i, "--tracks", value))
+            tracksArg = value;
+        else if (takeValue(argc, argv, i, "--track-notation", value))
+            trackNotationArg = value;
         else if (takeValue(argc, argv, i, "--dump", value))
             dumpPath = value;
         else if (takeValue(argc, argv, i, "--pin-header-at", value))
@@ -414,7 +499,7 @@ int main(int argc, char** argv)
         loaded.score = buildSynthScore(input.substr(6));
         if (!loaded.score)
         {
-            std::fprintf(stderr, "unknown synthetic score (dense32, combo32, combo1024, normal)\n");
+            std::fprintf(stderr, "unknown synthetic score (dense32, combo32, combo1024, normal, band8)\n");
             return 2;
         }
     }
@@ -467,6 +552,65 @@ int main(int argc, char** argv)
         static_cast<std::size_t>(settings.trackIndex) < loaded.score->tracks.size())
         settings.notation =
             tss::core::defaultNotationFor(loaded.score->tracks[static_cast<std::size_t>(settings.trackIndex)]);
+    if (!tracksArg.empty())
+    {
+        // Several tracks: the list of --tracks (or every track), each in its own notation (--track-notation) or in the common one.
+        std::vector<int> indices;
+        if (tracksArg == "all")
+            for (std::size_t t = 0; t < loaded.score->tracks.size(); ++t)
+                indices.push_back(static_cast<int>(t));
+        else
+            for (const char* cursor = tracksArg.c_str(); *cursor != 0;)
+            {
+                char* next = nullptr;
+                indices.push_back(static_cast<int>(std::strtol(cursor, &next, 10)));
+                if (next == cursor)
+                {
+                    std::fprintf(stderr, "invalid --tracks (expected N,N,... or all)\n");
+                    return 2;
+                }
+                cursor = *next == ',' ? next + 1 : next;
+            }
+        if (indices.size() > tss::core::kMaxShownTracks)
+            std::fprintf(stderr, "warning: --tracks lists %zu tracks; a layout shows at most %zu (the first ones of the list)\n",
+                         indices.size(), tss::core::kMaxShownTracks);
+        std::vector<std::pair<int, tss::core::NotationMode>> overrides;
+        for (const char* cursor = trackNotationArg.c_str(); *cursor != 0;)
+        {
+            char* next = nullptr;
+            const int index = static_cast<int>(std::strtol(cursor, &next, 10));
+            const std::string rest = next;
+            const auto comma = rest.find(',');
+            const std::string mode = rest.substr(0, comma);
+            if (next == cursor || mode.empty() || mode[0] != '=')
+            {
+                std::fprintf(stderr, "invalid --track-notation (expected N=tab|standard|both,...)\n");
+                return 2;
+            }
+            if (mode == "=tab")
+                overrides.emplace_back(index, tss::core::NotationMode::Tab);
+            else if (mode == "=standard")
+                overrides.emplace_back(index, tss::core::NotationMode::Standard);
+            else if (mode == "=both")
+                overrides.emplace_back(index, tss::core::NotationMode::Both);
+            else
+            {
+                std::fprintf(stderr, "invalid --track-notation (expected N=tab|standard|both,...)\n");
+                return 2;
+            }
+            cursor = comma == std::string::npos ? next + rest.size() : next + comma + 1;
+        }
+        for (const int index : indices)
+        {
+            tss::core::NotationMode mode = notation;
+            if (autoNotation && index >= 0 && static_cast<std::size_t>(index) < loaded.score->tracks.size())
+                mode = tss::core::defaultNotationFor(loaded.score->tracks[static_cast<std::size_t>(index)]);
+            for (const auto& [overridden, overrideMode] : overrides)
+                if (overridden == index)
+                    mode = overrideMode;
+            settings.tracks.push({index, mode});
+        }
+    }
     settings = settings.normalized();
     stageStart = Clock::now();
     const auto layout = tss::core::layoutScore(*loaded.score, settings, fonts.metrics());
@@ -639,6 +783,17 @@ int main(int argc, char** argv)
             std::printf(" [%.1f, %.1f]", static_cast<double>(segment.bounds.x), static_cast<double>(segment.bounds.right()));
         std::printf("\n");
     }
+    std::size_t maxPrimitives = 0;
+    std::size_t totalPrimitives = 0;
+    for (const auto& system : layout->systems)
+    {
+        maxPrimitives = std::max(maxPrimitives, system.primitives.size());
+        totalPrimitives += system.primitives.size();
+    }
+    std::printf("tracks:");
+    for (const int shown : layout->shownTracks)
+        std::printf(" %d", shown);
+    std::printf(" | primitives: max %zu per system, total %zu\n", maxPrimitives, totalPrimitives);
     std::printf("%s: %zu systems, %d x %d px, strings=%d%s | load %.1f ms, layout %.1f ms, render %.1f ms, slowest system %.1f ms (#%zu)\n",
                 argv[2], layout->systems.size(), imageWidth, imageHeight, layout->stringCount,
                 layout->truncated ? ", TRUNCATED" : "", loadMs, layoutMs, renderMs, slowestMs, slowestIndex);

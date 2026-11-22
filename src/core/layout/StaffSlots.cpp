@@ -51,16 +51,65 @@ bool canShowTabIndex(const ScoreModel& score, int index) noexcept
            canShowTab(score.tracks[static_cast<std::size_t>(index)]);
 }
 
+std::vector<TrackView> normalizedTrackViews(const ScoreModel& score, const LayoutSettings& settings, TrackDropReport* report)
+{
+    std::vector<TrackView> views;
+    const auto consider = [&](const TrackView& requested)
+    {
+        const int index = requested.trackIndex;
+        if (index < 0 || static_cast<std::size_t>(index) >= score.tracks.size())
+        {
+            if (report != nullptr)
+                ++report->invalid;
+            return;
+        }
+        const Track& track = score.tracks[static_cast<std::size_t>(index)];
+        if (!isDrawableTrack(track))
+        {
+            if (report != nullptr)
+                ++report->unsupported;
+            return;
+        }
+        for (const TrackView& kept : views)
+            if (kept.trackIndex == index)
+                return; // the first entry for a track wins
+        views.push_back({index, canShowTab(track) ? requested.notation : NotationMode::Standard});
+    };
+
+    if (settings.tracks.empty())
+        consider({settings.trackIndex, settings.notation});
+    else
+        for (const TrackView& requested : settings.tracks)
+            consider(requested);
+
+    std::stable_sort(views.begin(), views.end(),
+                     [](const TrackView& a, const TrackView& b) { return a.trackIndex < b.trackIndex; });
+    if (views.size() > kMaxShownTracks)
+        views.resize(kMaxShownTracks);
+    return views;
+}
+
 std::vector<StaffSlot> staffSlotsFor(const ScoreModel& score, const LayoutSettings& settings)
 {
-    const int index = settings.trackIndex;
+    std::vector<StaffSlot> slots;
+    for (const TrackView& view : normalizedTrackViews(score, settings))
+    {
+        std::vector<StaffSlot> own = staffSlotsForTrack(score, view);
+        slots.insert(slots.end(), own.begin(), own.end());
+    }
+    return slots;
+}
+
+std::vector<StaffSlot> staffSlotsForTrack(const ScoreModel& score, const TrackView& view)
+{
+    const int index = view.trackIndex;
     if (index < 0 || static_cast<std::size_t>(index) >= score.tracks.size())
         return {};
     const Track& track = score.tracks[static_cast<std::size_t>(index)];
     if (!isDrawableTrack(track))
         return {};
     if (canShowTab(track))
-        return tabTrackSlots(index, settings.notation);
+        return tabTrackSlots(index, view.notation);
 
     // No tab staff: the staves of the track as five-line staves, top to bottom (a grand staff when there are several).
     const std::size_t staffCount = std::min(track.staves.size(), static_cast<std::size_t>(kMaxLayoutStaves));

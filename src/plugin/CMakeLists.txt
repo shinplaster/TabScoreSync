@@ -34,9 +34,13 @@ juce_add_plugin(TabScoreSync
     # resourceUsage entries, which ask for network access and read-write access to all files. The plugin
     # uses neither (files come from the file chooser, drag and drop or the saved state).
     AU_SANDBOX_SAFE TRUE
-    # The Standalone app opens the audio input; without this macOS terminates it on device access.
+    # The Standalone app never asks for an audio input (the processor has no input bus there and StandaloneApp.cpp
+    # cleans the saved device setup). The usage description is a safety net all the same: JUCE's CoreAudio always
+    # builds an aggregate device that contains the whole output device and never switches its input streams off, so
+    # an output device that also has inputs (a USB interface, AirPods) can still make macOS check the microphone
+    # permission. Without a description macOS would terminate the app instead of showing the dialog.
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "TabScoreSync needs access to your audio input so the standalone app can pass audio through."
+    MICROPHONE_PERMISSION_TEXT "TabScoreSync does not record audio. macOS may ask because the selected audio device also has inputs."
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE
     ${tssCopyArgs}
@@ -69,6 +73,15 @@ target_sources(TabScoreSync PRIVATE
     ${PROJECT_SOURCE_DIR}/src/ui/StatusBar.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/StatusBar.h
 )
+
+# The Standalone app: our own application class instead of JUCE's StandaloneFilterApp (it keeps an audio input
+# from ever being opened). The define and the source belong to the Standalone target only; the wrapper source that
+# JUCE compiles into it (juce_audio_plugin_client_Standalone.cpp) then declares juce_CreateApplication() and still
+# defines main(). The VST3 and AU targets are not touched.
+if(TARGET TabScoreSync_Standalone)
+    target_compile_definitions(TabScoreSync_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+    target_sources(TabScoreSync_Standalone PRIVATE StandaloneApp.cpp)
+endif()
 
 # Resolve "plugin/..." and "ui/..." includes from our own sources directly instead of relying on
 # the INTERFACE include directory that ScoreSyncCore happens to export.

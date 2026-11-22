@@ -140,6 +140,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/state/RestoreDecision.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/RestorePathPolicy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/RestorePathPolicy.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/StandaloneDeviceSetup.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/StandaloneDeviceSetup.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/CursorEstimator.cpp

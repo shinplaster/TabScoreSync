@@ -8,9 +8,15 @@ The plugin makes no sound: audio is passed through untouched.
 
 ## Status
 
-Early development (Phase 0). Only the project scaffold and CI exist so far: an empty plugin that loads
-in a host and shows its name, version, plugin format and host. There is no score loading, no rendering
-and no transport following yet.
+Pre-release (version 0.1.0), under active development. TabScoreSync builds as a VST3 plug-in and a
+standalone app on Windows and macOS, and as an Audio Unit on macOS (Universal: Apple silicon and
+Intel). It opens `.gp` files and shows them as tablature, standard notation or both, with playing
+techniques, and a cursor that follows the bar and beat of the host's transport (including repeats
+and tempo changes). The score can be saved inside the plug-in state, so a project opens without the
+original file. The standalone app has a built-in transport for trying scores out.
+
+Installers for Windows and macOS exist but are not code-signed or notarized yet, so Windows
+SmartScreen and macOS Gatekeeper warn about them. There are no public releases yet.
 
 ## Building (Windows)
 
@@ -41,14 +47,39 @@ Useful CMake options:
 
 ## Building (macOS)
 
-A `macos` preset exists (Ninja Multi-Config) and is built by CI, but macOS is not yet a supported or
-tested target.
+The `macos` preset (Ninja Multi-Config) builds a Universal binary (arm64 and x86_64) of the VST3 plug-in,
+the Audio Unit and the standalone app; it is built and tested by CI on request.
 
 ```sh
 cmake --preset macos
 cmake --build --preset macos-release
 ctest --preset macos-release
 ```
+
+## Installers
+
+Unsigned installers can be built from the artefacts of a Release build. The version is taken from
+`project(TabScoreSync VERSION ...)` in the top-level `CMakeLists.txt`, and the installers are written to
+`build/installer/`. They install for all users (administrator rights are required); VST3, Audio Unit
+(macOS) and Standalone can be selected individually.
+
+Windows (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php), e.g. `winget install JRSoftware.InnoSetup`):
+
+```powershell
+./packaging/windows/build-installer.ps1 -Build   # -Build runs cmake --build first
+# -> build/installer/TabScoreSync-<version>-Windows-x64-Setup.exe
+```
+
+macOS (needs the Xcode Command Line Tools):
+
+```sh
+cmake --build --preset macos-release
+packaging/macos/build-pkg.sh
+# -> build/installer/TabScoreSync-<version>-macOS.pkg
+```
+
+The macOS package has no uninstaller; the installed `README.txt` lists the files to remove. CI builds
+both installers and keeps them as workflow artifacts. Code signing and notarization are not set up yet.
 
 ## License
 

@@ -209,6 +209,7 @@ TEST_CASE("notation overrides are found by index and name", "[partconfig][state]
         Track track;
         track.name = name;
         track.tuningMidi = {64, 59, 55, 50, 45, 40};
+        track.staves.resize(1); // (a track with a staff: one that the layout can draw)
         score.tracks.push_back(track);
     }
     const NotationMode fileDefault = NotationMode::Both;
@@ -265,6 +266,7 @@ TEST_CASE("the oldest notation override is dropped at the cap", "[partconfig][st
     Track track;
     track.name = "T";
     track.tuningMidi = {64, 59, 55, 50, 45, 40};
+    track.staves.resize(1);
     score.tracks = {track, track, track};
     std::vector<NotationOverride> many;
     for (std::size_t i = 0; i < kMaxNotationOverrides; ++i)
@@ -289,6 +291,7 @@ TEST_CASE("every duplicate override of a track goes when the choice changes", "[
         Track track;
         track.name = name;
         track.tuningMidi = {64, 59, 55, 50, 45, 40};
+        track.staves.resize(1); // (a track with a staff: one that the layout can draw)
         score.tracks.push_back(track);
     }
     const NotationMode fileDefault = NotationMode::Both;

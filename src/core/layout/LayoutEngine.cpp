@@ -77,6 +77,25 @@ constexpr double kBracketOffset = 0.7;  // from the left end of the staves to th
 constexpr double kBracketHookReach = 0.65; // how far the hooks reach right of the line
 constexpr double kBracketHookRise = 0.55;
 
+// ---- A grand staff (Phase 6a): several five-line staves of one track, one under the other (a piano) ----
+// The distance (u) from the bottom line of a staff to the top line of the next is at least kGrandStaffGap (Guitar Pro 8: about 5.4
+// staff spaces, the same in every system), and at least the lowest ink of the staff above (ledger lines, stems, the dynamics row
+// that hangs under the staff) plus the highest ink of the staff below, less kGrandInkOverlap. So the gap only grows where ink would
+// really collide. Per system (a row: for the whole row), from the ink the system really has.
+constexpr double kGrandStaffGap = 4.3;
+// Guitar Pro 8 lets the ink of the two staves overlap vertically by about this much (the stems that point at each other stand at
+// different columns): the ink of the staves is added up less this.
+constexpr double kGrandInkOverlap = 1.0;
+/** The dynamics of a staff of a grand staff hang at least this far (u) below its bottom line (Guitar Pro 8: about 1.5 spaces to the glyph). */
+constexpr double kGrandDynamicsDepth = 0.5;
+/** One bar line through all the staves of a grand staff, not one per staff. Guitar Pro 8 draws one per staff: false. */
+constexpr bool kGrandStaffConnectBarLines = false;
+// The brace at the start of every system of a grand staff: a filled shape in the left margin, its right edge a little left of the
+// start lines.
+constexpr double kBraceWidth = 0.9;
+constexpr double kBraceThickness = 0.32;
+constexpr double kBraceGap = 0.25;
+
 /**
  * Both notations: the rows above the staff that are placed between the staves (right above the tab staff) instead of above
  * the five-line staff at the top of the system. The rest (section, tempo, endings, text, vibrato and the bar numbers) stay
@@ -237,15 +256,6 @@ constexpr double kDashOff = 0.3;
 constexpr std::size_t kMaxBeatsPerBar = 16384;
 constexpr std::size_t kMaxTextsPerBar = 64;
 constexpr std::size_t kMaxTempoMarksPerBar = 8;
-/**
- * Upper bound of the primitives that the staves of a system take besides its bars (staff lines, start line, clef, brace or
- * bracket, tuning names): kMaxSystemFixedPrimitives for the arrangements that exist (one staff, or a five-line staff above a tab
- * staff), and 14 per staff plus 4 beyond that.
- */
-constexpr std::size_t systemPrimitiveOverhead(std::size_t staffCount) noexcept
-{
-    return std::max<std::size_t>(kMaxSystemFixedPrimitives, 14 * staffCount + 4);
-}
 constexpr int kMaxTimeSigDisplay = 99;
 constexpr double kMinSignatureStaff = 2.0; // a 1-string staff is 0 high: size the signature as if it were 2 u
 constexpr int kMaxFretDisplay = 999;
@@ -524,6 +534,14 @@ enum class RightStyle
     Final
 };
 
+/** The dynamics of one staff of a grand staff under the top one: per onset (0 = none, else the dynamic + 1) and its hairpins. */
+struct StaffDynamics
+{
+    std::vector<std::uint8_t> values;
+    std::vector<HairpinRun> hairpins;
+    bool any = false; // the staff has a dynamic or a hairpin in this bar: its system gets a dynamics row under that staff
+};
+
 struct BarMeasure
 {
     int masterBarIndex = 0;
@@ -589,8 +607,12 @@ struct BarMeasure
     /** Upper bound of the primitives the bar produces. */
     std::size_t primEstimate = 0;
 
-    /** Standard notation: what the notation of the bar needs (see StandardStaff.h). */
+    /** Standard notation: what the notation of the bar needs (see StandardStaff.h). The top staff. */
     std::optional<StdBar> notation;
+    /** A grand staff: the staves after the top one, in order (staff k + 1 is extraStaves[k]). Empty for a single staff. */
+    std::vector<StdBar> extraStaves;
+    /** A grand staff: the dynamics and hairpins of each staff after the top one (the top staff's are in the onsets and `hairpins`). */
+    std::vector<StaffDynamics> extraDynamics;
 };
 
 struct Item
@@ -601,7 +623,7 @@ struct Item
     const std::vector<Beat>* voiceBeats = nullptr;
     std::size_t onsetIndex = 0; // valid when assigned
     bool assigned = false;
-    int staff = 0; // index of the staff of the track the beat is on (the first staff only, for now)
+    int staff = 0; // index of the staff of the track the beat is on (0 for everything but a grand staff)
 };
 
 /** Where the notes of one bar of a system sit. */
@@ -669,6 +691,10 @@ struct SysCtx
     double dynamicsRow = 0.0;
     double dynamicsDepth = 0.0;
     double dynamicsRight = -1.0e9;
+    // A grand staff: the same for each staff under the top one (index k = staff k + 1): the row hangs under that staff.
+    std::vector<double> extraDynamicsRow;
+    std::vector<double> extraDynamicsDepth;
+    std::vector<double> extraDynamicsRight;
     std::vector<std::size_t> decorUsed; // per bar of the system
     std::vector<StdBarGeometry> stdGeoms; // standard notation: the same, for StandardStaff
 };
@@ -954,8 +980,15 @@ private:
     // Measuring.
     bool measureBar(std::size_t barIndex, BarMeasure& out);
     void measureNotation(std::size_t barIndex, BarMeasure& out);
+    /** The notation of staff `staffIndex` of a bar of the standard staff: the top staff, or one of the staves of a grand staff. */
+    static const StdBar& stdBarOfStaff(const BarMeasure& bar, int staffIndex) noexcept
+    {
+        if (staffIndex > 0 && static_cast<std::size_t>(staffIndex) <= bar.extraStaves.size())
+            return bar.extraStaves[static_cast<std::size_t>(staffIndex) - 1];
+        return *bar.notation; // (a bar of the standard staff always has it)
+    }
     /** Standard notation: the same for the five-line staff (the notes themselves are measured by StandardStaff). */
-    void measureStandard(std::size_t barIndex, BarMeasure& out);
+    void measureStandard(std::size_t barIndex, BarMeasure& out, std::size_t ordinal);
     /** True when the band is drawn between the staves (Both only). */
     bool lowerBand(AboveBand band) const noexcept
     {
@@ -994,6 +1027,10 @@ private:
     void emitOnsetMarks(SysCtx& ctx, std::size_t i);
     /** The dynamics of the bar, under the lowest staff of the system, and its hairpins and thumb golpes (Phase 4d-2). */
     void emitDynamics(SysCtx& ctx, std::size_t i);
+    /** One row of dynamics and hairpins under a staff whose bottom line is at `bottomLine`; `rightEnd` is where the last one ended. */
+    template<typename ValueAt>
+    void emitDynamicsRow(SysCtx& ctx, std::size_t i, double bottomLine, double depth, const ValueAt& valueAt,
+                         const std::vector<HairpinRun>& hairpins, double& rightEnd, bool thumbs);
     /** The X of a dead slap on each staff that is shown, and the pick scrapes of the five-line staff (Phase 4d-2). */
     void emitEffectLines(SysCtx& ctx, std::size_t i);
     /**
@@ -1128,12 +1165,15 @@ private:
     bool standard = false;    // no tab staff: the five-line staff replaces it (Standard)
     bool both = false;        // a five-line staff above the tab staff (Both): rhythm only on the five-line staff, time signature too
     bool multiStaff = false;  // more than one staff: the vertical structure (gaps, brackets, bar lines through every staff)
+    /** Staves of the track whose beats the layout reads: 1, or the number of staves of a grand staff. */
+    std::size_t drawnStaves = 1;
 
     const Track* track = nullptr;
     int strings = 0;
     double staffHeight = 0.0; // (strings - 1)
     std::vector<BarMeasure> bars;
     std::vector<BarDynamicMarks> dynamicMarks; // which beats show their dynamic (the first staff of the track)
+    std::vector<std::vector<BarDynamicMarks>> extraDynamicMarks; // the same for the staves of a grand staff under the first
     std::vector<Item> itemBuffer;
     std::vector<Item> graceBuffer;
     std::vector<double> stemEnds; // scratch of emitRhythm
@@ -1378,14 +1418,17 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
         out.sectionText = sanitizeLabel(master.section->text);
     }
 
-    // Collect the beats of all voices of the (first) staff.
+    // Collect the beats of all voices of the staves that are drawn (the first staff, or every staff of a grand staff: the
+    // staves share the onsets, so an onset that only the lower staff has is a column of the page like any other).
     itemBuffer.clear();
     graceBuffer.clear();
-    const Bar* bar = nullptr;
-    if (!track->staves.empty() && barIndex < track->staves.front().bars.size())
-        bar = &track->staves.front().bars[barIndex];
-    if (bar != nullptr)
+    bool anyBar = false;
+    for (std::size_t st = 0; st < drawnStaves && st < track->staves.size(); ++st)
     {
+        if (barIndex >= track->staves[st].bars.size())
+            continue;
+        const Bar* bar = &track->staves[st].bars[barIndex];
+        anyBar = true;
         for (std::size_t v = 0; v < bar->voices.size(); ++v)
         {
             const auto& beats = bar->voices[v].beats;
@@ -1401,13 +1444,18 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
                     continue;
                 if (beat.grace != GraceType::None)
                 {
-                    if (graceBuffer.size() < kMaxBarGraceMarks)
-                        graceBuffer.push_back({&beat, static_cast<int>(v), b, &beats, 0, false});
+                    // (The grace notes of the tab staff: only the first staff has a tab.)
+                    if (st == 0 && graceBuffer.size() < kMaxBarGraceMarks)
+                        graceBuffer.push_back({&beat, static_cast<int>(v), b, &beats, 0, false, 0});
                     continue;
                 }
-                itemBuffer.push_back({&beat, static_cast<int>(v), b, &beats, 0, false});
+                itemBuffer.push_back({&beat, static_cast<int>(v), b, &beats, 0, false, static_cast<int>(st)});
             }
         }
+    }
+    if (anyBar)
+    {
+        // (Stable: with one staff the order is the one of the voices; with several, the beats of the upper staff come first.)
         std::stable_sort(itemBuffer.begin(), itemBuffer.end(),
                          [](const Item& a, const Item& b) { return a.beat->start < b.beat->start; });
     }
@@ -1460,12 +1508,16 @@ bool Engine::measureBar(std::size_t barIndex, BarMeasure& out)
 
     collectOnsetSymbols(barIndex, out);
     if (standard)
-        measureStandard(barIndex, out);
+    {
+        out.extraStaves.assign(drawnStaves - 1, StdBar{});
+        for (std::size_t ordinal = 0; ordinal < drawnStaves; ++ordinal)
+            measureStandard(barIndex, out, ordinal);
+    }
     else
     {
         measureNotation(barIndex, out);
         if (both)
-            measureStandard(barIndex, out); // after the tab staff: it adds the five-line staff to what the tab measured
+            measureStandard(barIndex, out, 0); // after the tab staff: it adds the five-line staff to what the tab measured
     }
     return true;
 }
@@ -1486,7 +1538,9 @@ void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
     const auto asByte = [](auto value) { return static_cast<std::uint8_t>(value); };
     for (const Item& item : itemBuffer)
     {
-        if (!item.assigned)
+        // The marks, the dynamics and the hairpins of a grand staff are those of its top staff (the dynamics are indexed by the
+        // voice of the first staff: a voice of another staff would pick up the wrong one).
+        if (!item.assigned || item.staff != 0)
             continue;
         const Beat& beat = *item.beat;
         OnsetSymbols& sym = out.onsets[item.onsetIndex].sym;
@@ -1581,7 +1635,7 @@ void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
         std::vector<Open> open;
         for (const Item& item : itemBuffer)
         {
-            if (!item.assigned)
+            if (!item.assigned || item.staff != 0)
                 continue;
             const auto voice = static_cast<std::size_t>(std::max(item.voice, 0));
             if (voice >= open.size())
@@ -1612,6 +1666,63 @@ void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
             out.hasDynamics = true;
     }
 
+    // A grand staff: each staff under the top one has dynamics and hairpins of its own (found in that staff's own voices and beats:
+    // the tables of the top staff are not used for them).
+    out.extraDynamics.assign(drawnStaves - 1, StaffDynamics{});
+    for (std::size_t s = 1; s < drawnStaves; ++s)
+    {
+        StaffDynamics& own = out.extraDynamics[s - 1];
+        own.values.assign(out.onsets.size(), 0);
+        const BarDynamicMarks* marks =
+            s - 1 < extraDynamicMarks.size() && barIndex < extraDynamicMarks[s - 1].size() ? &extraDynamicMarks[s - 1][barIndex] : nullptr;
+        struct OpenRun
+        {
+            HairpinKind kind = HairpinKind::None;
+            std::size_t first = 0;
+        };
+        std::vector<OpenRun> open;
+        for (const Item& item : itemBuffer)
+        {
+            if (!item.assigned || item.staff != static_cast<int>(s))
+                continue;
+            if (!item.beat->notes.empty() && own.values[item.onsetIndex] == 0 && marks != nullptr &&
+                marks->isShown(static_cast<std::size_t>(item.voice), item.beatIndex))
+            {
+                own.values[item.onsetIndex] = static_cast<std::uint8_t>(static_cast<int>(item.beat->dynamic) + 1);
+                own.any = true;
+            }
+            const auto voice = static_cast<std::size_t>(std::max(item.voice, 0));
+            if (voice >= open.size())
+                open.resize(voice + 1);
+            OpenRun& state = open[voice];
+            const HairpinKind kind = item.beat->effects.hairpin;
+            if (state.kind != HairpinKind::None && kind == state.kind)
+                continue;
+            if (state.kind != HairpinKind::None)
+                own.hairpins.push_back({state.first, item.onsetIndex, state.kind});
+            state = {kind, item.onsetIndex};
+        }
+        for (const OpenRun& state : open)
+            if (state.kind != HairpinKind::None)
+                own.hairpins.push_back({state.first, HairpinRun::kBarEnd, state.kind});
+        std::sort(own.hairpins.begin(), own.hairpins.end(),
+                  [](const HairpinRun& a, const HairpinRun& b)
+                  {
+                      if (a.first != b.first)
+                          return a.first < b.first;
+                      if (a.end != b.end)
+                          return a.end < b.end;
+                      return static_cast<int>(a.kind) < static_cast<int>(b.kind);
+                  });
+        own.hairpins.erase(std::unique(own.hairpins.begin(), own.hairpins.end()), own.hairpins.end());
+        if (!own.hairpins.empty())
+            own.any = true;
+        // What the markings may take from the decoration budget of the bar, at most: one each, and two for a hairpin.
+        for (const std::uint8_t value : own.values)
+            out.decorCandidates += value != 0 ? 1 : 0;
+        out.decorCandidates += 2 * own.hairpins.size();
+    }
+
     // What the marks may take from the decoration budget of the bar, at most (whatever the notation shows of them).
     for (const Onset& onset : out.onsets)
     {
@@ -1627,7 +1738,7 @@ void Engine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
         // zigzag on each staff). The "(7)" of a trilled number (a knockout and a text) is counted with the notes.
         cost += (sym.ornament != 0 ? 1 : 0) + (sym.wah != 0 ? 1 : 0) + (sym.rasgueado ? 1 : 0) + (sym.golpe != 0 ? 1 : 0) +
                 (sym.fade != 0 ? 1 : 0);
-        cost += sym.deadSlap ? 4 : 0;
+        cost += sym.deadSlap ? 4 : 0; // (the X is drawn on each staff of Both; on the top staff of a grand staff only)
         cost += sym.scrape != 0 ? 1 : 0; // (the tab staff counts a zigzag for each note that has one, with the notes)
         out.decorCandidates += cost;
     }
@@ -2219,20 +2330,21 @@ void Engine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
     }
 }
 
-void Engine::measureStandard(std::size_t barIndex, BarMeasure& out)
+void Engine::measureStandard(std::size_t barIndex, BarMeasure& out, std::size_t ordinal)
 {
-    // Both: the tab staff was measured first; its texts, tempo marks and run flags are in `out` already.
-    const bool afterTab = both;
+    // Both: the tab staff was measured first; its texts, tempo marks and run flags are in `out` already. So they are when the
+    // staff is not the top staff of a grand staff: `ordinal` is the number of the staff (0 for the top one).
+    const bool afterTab = both || ordinal > 0;
     const MasterBar& master = score.masterBars[barIndex];
     auto& onsets = out.onsets;
-    const Staff* staff = track->staves.empty() ? nullptr : &track->staves.front();
+    const Staff* staff = ordinal < track->staves.size() ? &track->staves[ordinal] : nullptr;
     const auto barAt = [&](std::size_t index) -> const Bar*
     { return staff != nullptr && index < staff->bars.size() ? &staff->bars[index] : nullptr; };
 
     // What does not depend on the notation: the flags of the runs (palm mute, let ring, vibrato) and the text of the beats.
     for (const Item& item : itemBuffer)
     {
-        if (!item.assigned || afterTab)
+        if (!item.assigned || afterTab || item.staff != 0)
             continue;
         const Beat& beat = *item.beat;
         Onset& onset = onsets[item.onsetIndex];
@@ -2283,8 +2395,31 @@ void Engine::measureStandard(std::size_t barIndex, BarMeasure& out)
     input.onsetPpq = ppq;
     input.decorationsSoFar = out.decorCandidates;
     input.brushOnStaff = !both; // (next to the tab staff only the tab staff shows the arrow of a brush stroke)
-    out.notation = measureStdBar(input);
-    const StdBar& notation = *out.notation;
+    if (ordinal > 0)
+    {
+        // The staves of a bar share the limits of one bar: this one gets what the staves above it left.
+        std::size_t beatsUsed = out.notation ? out.notation->beats.size() : 0;
+        std::size_t notesUsed = 0;
+        std::size_t curvesUsed = out.notation ? out.notation->curves.size() : 0;
+        const auto countNotes = [&](const StdBar& done)
+        {
+            for (const StdBeat& beat : done.beats)
+                notesUsed += beat.notes.size();
+        };
+        if (out.notation)
+            countNotes(*out.notation);
+        for (std::size_t k = 0; k + 1 < ordinal && k < out.extraStaves.size(); ++k)
+        {
+            beatsUsed += out.extraStaves[k].beats.size();
+            curvesUsed += out.extraStaves[k].curves.size();
+            countNotes(out.extraStaves[k]);
+        }
+        input.beatBudget = kMaxStdBeatsPerBar - std::min(beatsUsed, kMaxStdBeatsPerBar);
+        input.noteBudget = kMaxStdNotesPerBar - std::min(notesUsed, kMaxStdNotesPerBar);
+        input.curveBudget = kMaxStdCurvesPerBar - std::min(curvesUsed, kMaxStdCurvesPerBar);
+    }
+    StdBar& notation = ordinal == 0 ? out.notation.emplace(measureStdBar(input))
+                                    : (out.extraStaves[ordinal - 1] = measureStdBar(input));
     onsetsTruncated = onsetsTruncated || notation.truncated;
     decorationsDropped = decorationsDropped || notation.decorationsDropped;
     out.decorCandidates += notation.spanDecorations;
@@ -2296,11 +2431,23 @@ void Engine::measureStandard(std::size_t barIndex, BarMeasure& out)
         onsets[o].halfRight = std::max(afterTab ? onsets[o].halfRight : kMinElementWidth * 0.5, notation.onsets[o].rightInk);
         onsets[o].graceWidth = std::max(afterTab ? onsets[o].graceWidth : 0.0, notation.onsets[o].graceWidth);
     }
-    out.changeWidth = notation.clefChangeWidth + notation.keyChangeWidth;
-    out.headerWidth = stdHeaderWidth(notation.clef, notation.keyCount);
-    if (afterTab)
+    // (A grand staff: a change on any staff makes room on all of them, and the header is as wide as the widest.)
+    const double changeWidth = notation.clefChangeWidth + notation.keyChangeWidth;
+    const double headerWidth = stdHeaderWidth(notation.clef, notation.keyCount);
+    out.changeWidth = ordinal == 0 ? changeWidth : std::max(out.changeWidth, changeWidth);
+    out.headerWidth = ordinal == 0 ? headerWidth : std::max(out.headerWidth, headerWidth);
+    const bool lastStaff = ordinal + 1 >= drawnStaves;
+    if (ordinal > 0)
     {
-        out.stdBelow = notation.inkBelow; // (rhythmDepth stays what is below the tab staff)
+        // A staff under the top one: its ink above it is part of the gap between the staves (BarMeasure::extraStaves); what is
+        // below the lowest staff is what the system needs under its staves.
+        if (lastStaff)
+            out.rhythmDepth = std::max(kBelowBase, notation.inkBelow);
+        return;
+    }
+    if (both || multiStaff)
+    {
+        out.stdBelow = notation.inkBelow; // (rhythmDepth stays what is below the tab staff, or below the lowest staff)
     }
     else
     {
@@ -2361,6 +2508,24 @@ void Engine::finishMeasure(std::size_t barIndex)
                                           scale +
                                       kMarkGap;
                 minSpace = std::max(minSpace, needed);
+            }
+            // The same for the dynamics of each staff under the top one (a grand staff).
+            for (const StaffDynamics& own : bar.extraDynamics)
+            {
+                if (i + 1 >= own.values.size())
+                    continue;
+                const std::uint8_t first = own.values[i];
+                const std::uint8_t second = own.values[i + 1];
+                if (first != 0 && second != 0 && first <= smufl::kDynamicBoxes.size() && second <= smufl::kDynamicBoxes.size())
+                {
+                    const double scale = kDynamicEm / 4.0;
+                    const double needed =
+                        0.5 * static_cast<double>(smufl::kDynamicBoxes[static_cast<std::size_t>(first - 1)].width() +
+                                                  smufl::kDynamicBoxes[static_cast<std::size_t>(second - 1)].width()) *
+                            scale +
+                        kMarkGap;
+                    minSpace = std::max(minSpace, needed);
+                }
             }
         }
         else
@@ -2505,6 +2670,17 @@ void Engine::finishMeasure(std::size_t barIndex)
                 bar.stdBelow = std::max(bar.stdBelow, bar.notation->inkBelow);
             else
                 bar.rhythmDepth = std::max(bar.rhythmDepth, bar.notation->inkBelow);
+            // The staves of a grand staff under the top one: the same for each (the room goes to the gap above it, or, for the
+            // lowest staff, to what is below the system).
+            for (std::size_t k = 0; k < bar.extraStaves.size() && k < bars[barIndex - 1].extraStaves.size(); ++k)
+            {
+                for (const StdSpan& span : bars[barIndex - 1].extraStaves[k].spans)
+                    if (span.destNextBar)
+                        incoming += stdIncomingSpanCost(span.kind);
+                stdAddIncomingInk(bar.extraStaves[k], bars[barIndex - 1].extraStaves[k]);
+                if (k + 1 == bar.extraStaves.size())
+                    bar.rhythmDepth = std::max(bar.rhythmDepth, bar.extraStaves[k].inkBelow);
+            }
         }
     }
     // (The arcs of the tab staff reach above the tab staff: in Both that is the room between the staves.)
@@ -2518,6 +2694,9 @@ void Engine::finishMeasure(std::size_t barIndex)
     {
         estimate += kMaxStdChangePrimitives + bar.notation->primitiveEstimate;
     }
+    // A grand staff: the notation of the staves under the top one, and the signs of their clef and key changes.
+    for (const StdBar& extra : bar.extraStaves)
+        estimate += kMaxStdChangePrimitives + extra.primitiveEstimate;
     // The bar lines and the time signature of each staff after the first.
     estimate += (slots.size() - 1) * kMaxBarFixedPrimitives;
     if (!standard)
@@ -2604,22 +2783,18 @@ std::optional<LayoutResult> Engine::run()
     }
 
     track = &score.tracks[static_cast<std::size_t>(settings.trackIndex)];
-    strings = std::min(track->stringCount(), kMaxLayoutStrings);
-    if (track->instrument == InstrumentKind::Drums || strings < 1)
-    {
-        result.status = LayoutStatus::UnsupportedTrack;
-        return result;
-    }
-    result.stringCount = strings;
-    // The staves to draw. This engine draws the first staff of a stringed track only (a stringed track with another number of
-    // staves is drawn as before: its first staff in the notation mode of the settings), so those take the single-staff slots.
-    slots = isTabTrack(*track) && track->staves.size() != 1 ? singleStaffSlots(settings.trackIndex, settings.notation)
-                                                            : staffSlotsFor(score, settings);
+    // The staves to draw (nothing for a drum kit and a track without staves).
+    slots = staffSlotsFor(score, settings);
     if (slots.empty())
     {
         result.status = LayoutStatus::UnsupportedTrack;
         return result;
     }
+    // The strings count only where there is a tab staff to draw them on: a track that cannot show tablature (a piano, or a grand
+    // staff) has none, whatever tuning it holds.
+    strings = canShowTab(*track) ? std::min(track->stringCount(), kMaxLayoutStrings) : 0;
+    result.stringCount = strings;
+    drawnStaves = static_cast<std::size_t>(slots.back().staffIndex) + 1;
     bool hasTab = false;
     hasStandard = false;
     for (const StaffSlot& slot : slots)
@@ -2631,6 +2806,9 @@ std::optional<LayoutResult> Engine::run()
     both = hasStandard && hasTab;
     multiStaff = slots.size() > 1;
     dynamicMarks = findShownDynamics(*track);
+    extraDynamicMarks.clear();
+    for (std::size_t s = 1; s < drawnStaves; ++s)
+        extraDynamicMarks.push_back(findShownDynamics(*track, s));
     staffHeight = standard ? kStdStaffHeight : static_cast<double>(strings - 1);
 
     // Clef and tuning names (prefix of a system). The standard staff has neither names nor a fixed clef region: the
@@ -2835,7 +3013,14 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     BandHeights needs{};
     BandHeights needsLower{}; // Both: the rows between the staves
     double below = kBelowBase;
-    double stdBelow = 0.0; // Both: the ink of the five-line staff below its bottom line
+    double stdBelow = 0.0; // Both, a grand staff: the ink of the (top) five-line staff below its bottom line
+    // A grand staff: the ink of each staff under the top one above its top line and below its bottom line, over the bars of the
+    // system (index k = staff k + 1). The staves keep this much apart.
+    std::vector<double> extraAbove(drawnStaves - 1, 0.0);
+    std::vector<double> extraBelow(drawnStaves - 1, 0.0);
+    // And, per gap between two staves, how far the lower staff's ink reaches above its top line in the columns where the staff above
+    // has a dynamic or a hairpin: those two must not meet (index k = the gap above staff k + 1).
+    std::vector<double> clash(drawnStaves - 1, 0.0);
     double stemGap = kStemGap; // one gap for the whole system: the stems of all its bars start at the same height
     for (std::size_t i = first; i < first + count; ++i)
         stemGap = std::max(stemGap, bars[i].stemGap);
@@ -2846,6 +3031,37 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         mergeBandHeights(needsLower, bars[i].needsLower);
         below = std::max(below, bars[i].rhythmDepth);
         stdBelow = std::max(stdBelow, bars[i].stdBelow);
+        for (std::size_t k = 0; k < extraAbove.size() && k < bars[i].extraStaves.size(); ++k)
+        {
+            extraAbove[k] = std::max(extraAbove[k], bars[i].extraStaves[k].inkAbove);
+            extraBelow[k] = std::max(extraBelow[k], bars[i].extraStaves[k].inkBelow);
+            const BarMeasure& bar = bars[i];
+            const StdBar& lower = bar.extraStaves[k];
+            const std::size_t n = std::min(bar.onsets.size(), lower.onsets.size());
+            std::vector<char> covered(n, 0);
+            const auto cover = [&](const std::vector<HairpinRun>& hairpins)
+            {
+                for (const HairpinRun& h : hairpins)
+                    for (std::size_t o = h.first; o < (h.end == HairpinRun::kBarEnd ? n : std::min(h.end, n)); ++o)
+                        covered[o] = 1;
+            };
+            if (k == 0)
+            {
+                for (std::size_t o = 0; o < n; ++o)
+                    covered[o] = bar.onsets[o].sym.dynamic != 0 ? 1 : 0;
+                cover(bar.hairpins);
+            }
+            else if (k - 1 < bar.extraDynamics.size())
+            {
+                const StaffDynamics& above = bar.extraDynamics[k - 1];
+                for (std::size_t o = 0; o < n && o < above.values.size(); ++o)
+                    covered[o] = above.values[o] != 0 ? 1 : 0;
+                cover(above.hairpins);
+            }
+            for (std::size_t o = 0; o < n; ++o)
+                if (covered[o] != 0)
+                    clash[k] = std::max(clash[k], lower.onsets[o].topInk);
+        }
         if (bars[i].stemExtent > 0.0)
             below = std::max(below, stemGap + bars[i].stemExtent);
     }
@@ -2854,11 +3070,36 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     for (std::size_t i = first; i < first + count; ++i)
         if (bars[i].hasDynamics)
             ctx.dynamicsRow = kRowDynamics;
-    ctx.dynamicsDepth = multiStaff ? std::max(stdBelow, 0.0) : below;
-    if (multiStaff)
-        stdBelow = std::max(stdBelow, 0.0) + ctx.dynamicsRow;
+    if (multiStaff && !both)
+    {
+        // A grand staff: the dynamics of each staff hang under that staff (the top staff's in the gap to the next one, the lowest
+        // staff's below the system). A row only takes room where the system has a dynamic or a hairpin under that staff.
+        // (The ink of each staff stays what it is: placeStaves weighs the rows against the ink of the staff under them.)
+        ctx.dynamicsDepth = std::max(stdBelow - kGrandInkOverlap, kGrandDynamicsDepth);
+        ctx.extraDynamicsRow.assign(extraAbove.size(), 0.0);
+        ctx.extraDynamicsDepth.assign(extraAbove.size(), 0.0);
+        ctx.extraDynamicsRight.assign(extraAbove.size(), -1.0e9);
+        for (std::size_t s = 0; s < extraAbove.size(); ++s)
+        {
+            bool any = false;
+            for (std::size_t i = first; i < first + count; ++i)
+                any = any || (s < bars[i].extraDynamics.size() && bars[i].extraDynamics[s].any);
+            if (!any)
+                continue;
+            ctx.extraDynamicsRow[s] = kRowDynamics;
+            ctx.extraDynamicsDepth[s] = std::max(extraBelow[s] - kGrandInkOverlap, kGrandDynamicsDepth);
+            if (s + 1 == extraAbove.size())
+                below = std::max(below, ctx.extraDynamicsDepth[s] + kRowDynamics); // (the lowest staff: the system gets taller)
+        }
+    }
     else
-        below += ctx.dynamicsRow;
+    {
+        ctx.dynamicsDepth = multiStaff ? std::max(stdBelow, 0.0) : below;
+        if (multiStaff)
+            stdBelow = std::max(stdBelow, 0.0) + ctx.dynamicsRow;
+        else
+            below += ctx.dynamicsRow;
+    }
     ctx.bands = stackBands(needs);
     ctx.bandsLower = stackBands(needsLower);
     const double overlayHeight = ctx.bands.height[static_cast<std::size_t>(AboveBand::Overlay)];
@@ -2870,6 +3111,8 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     //
     // Both: [rows above] / five-line staff / [stdBelow, kBothStaffGap, rows between, room above the tab staff] / tab staff /
     // [below]. The tab drawing uses ctx.staffTop and so on; the five-line staff is ctx.stdTop. ctx.staves holds all of them.
+    // A grand staff: [rows above] / staff / [stdBelow, the dynamics row, kGrandStaffGap, the ink of the next staff above it] /
+    // staff / ... / [below].
     double staffTop = 0.0;
     double staffBottom = 0.0;
     double staffCentre = 0.0;
@@ -2891,6 +3134,19 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
                 row.top = yTop + heightAbove;
             else if (ctx.staves.back().isFiveLine && !row.isFiveLine)
                 row.top = ctx.staves.back().bottom + std::max(kBothStaffGap, std::max(stdBelow, 0.0) + kBothInkGap + heightBetween);
+            else if (ctx.staves.back().isFiveLine && row.isFiveLine && s - 1 < extraAbove.size())
+            {
+                // The next staff of a grand staff: clear of the ink of the staff above (for the first, with the dynamics row
+                // that hangs between them) and of its own ink above.
+                // (The ink of the staff above, and its dynamics against the ink of the lower staff in the same columns.)
+                const double inkOfUpper = s == 1 ? std::max(stdBelow, 0.0) : extraBelow[s - 2];
+                const double dynBottom = kDynamicAir + static_cast<double>(smufl::kDynamicTop - smufl::kDynamicBottom) * kStdSpace; // (below the depth: the lowest ink of the glyphs)
+                const double dynReach = s == 1 ? (ctx.dynamicsRow > 0.0 ? ctx.dynamicsDepth + dynBottom : 0.0)
+                                               : (ctx.extraDynamicsRow[s - 2] > 0.0 ? ctx.extraDynamicsDepth[s - 2] + dynBottom : 0.0);
+                row.top = ctx.staves.back().bottom +
+                          std::max({kGrandStaffGap, inkOfUpper - kGrandInkOverlap + extraAbove[s - 1],
+                                    dynReach - kGrandInkOverlap + clash[s - 1]});
+            }
             else
                 row.top = ctx.staves.back().bottom + kBothStaffGap; // (no other arrangement is laid out yet)
             row.bottom = row.top + row.height;
@@ -3058,14 +3314,16 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     // What the start of a system is made of (also what the pinned header of a row draws, with `keyCount` = 0): the staff lines up
     // to `right` (u), the line at the start, the clef of the five-line staff and the number of accidentals of its key signature
     // (`keyCount`), the TAB clef, the bracket of Both and the tuning names.
-    const auto emitHeaderPrims = [&](SystemLayout& target, double right, Clef stdClef, int keyCount)
+    // (Each five-line staff has the clef and the key of its own first bar: the staves of a grand staff may differ. `pinned`: no key.)
+    const auto emitHeaderPrims = [&](SystemLayout& target, double right, bool pinned)
     {
         auto& out = target.primitives;
         for (const StaffRow& row : ctx.staves)
         {
             if (row.isFiveLine)
             {
-                emitStdStaff(StdTarget{&out, unit, row.top}, staffLeft, right, stdClef, keyCount);
+                const StdBar& own = stdBarOfStaff(bars[first], row.staffIndex);
+                emitStdStaff(StdTarget{&out, unit, row.top}, staffLeft, right, own.clef, pinned ? 0 : own.keyCount);
                 continue;
             }
             for (int k = 0; k < strings; ++k)
@@ -3083,7 +3341,16 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
             clef.y = px(row.centre + static_cast<double>(clefBox->centreY()) * clefScale);
             out.emplace_back(clef);
         }
-        if (multiStaff)
+        if (multiStaff && !both)
+        {
+            // The brace that joins the staves of a grand staff, left of the start lines.
+            appendBrace(out, unit, staffLeft - kBraceGap, ctx.staves.front().top, ctx.staves.back().bottom, kBraceWidth,
+                        kBraceThickness);
+            // And one line at the left edge of the staves, from the top line of the top staff to the bottom line of the lowest.
+            out.emplace_back(Line{px(staffLeft + kThin * 0.5), px(ctx.staves.front().top), px(staffLeft + kThin * 0.5),
+                                  px(ctx.staves.back().bottom), px(kThin)});
+        }
+        else if (multiStaff)
         {
             // The bracket that joins the staves: a thick line left of the start lines, with a hook at each end that curves
             // towards the staff.
@@ -3118,11 +3385,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
                         fontSize, TextRole::TuningName, TextAlign::Right);
         }
     };
-    {
-        const Clef firstClef = hasStandard ? bars[first].notation->clef : Clef::G2;
-        const int firstKey = hasStandard ? bars[first].notation->keyCount : 0;
-        emitHeaderPrims(sys, ctx.systemEnd, firstClef, firstKey);
-    }
+    emitHeaderPrims(sys, ctx.systemEnd, false);
 
     // ---- Rows above the staff with the symbols (first: see emitSymbolRows) ----
     emitSymbolRows(ctx);
@@ -3197,11 +3460,10 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
     // where the score has it.
     if (horizontal && isFirst)
     {
-        const Clef clef = hasStandard ? bars[first].notation->clef : Clef::G2;
         double clefs = 0.0; // the widest clef of the staves
         for (const StaffRow& row : ctx.staves)
         {
-            const double own = row.isFiveLine ? stdHeaderWidth(clef, 0) : clefRegion;
+            const double own = row.isFiveLine ? stdHeaderWidth(stdBarOfStaff(bars[first], row.staffIndex).clef, 0) : clefRegion;
             clefs = &row == &ctx.staves.front() ? own : std::max(clefs, own);
         }
         double right = staffLeft + clefs;
@@ -3213,7 +3475,7 @@ bool Engine::emitSystem(LayoutResult& result, std::size_t first, std::size_t cou
         strip.staffTop = sys.staffTop;
         strip.staffBottom = sys.staffBottom;
         strip.staves = sys.staves;
-        emitHeaderPrims(strip, right, clef, 0);
+        emitHeaderPrims(strip, right, true);
         if (capo)
             // Exactly where and as big as the label of the score, so that nothing moves when the header takes over.
             addText(strip, capo->text, capo->x, rowBottomY(ctx, AboveBand::Capo, 0) - kCapoBaselineGap, kCapoFontSize,
@@ -3460,6 +3722,16 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
 
     // The staves the bar lines, the repeat signs and the time signature are drawn on: all of them, top to bottom.
     const std::vector<StaffRow>& boxes = ctx.staves;
+    // The bar lines of a grand staff are one line through all of its staves (Both: one per staff, as Guitar Pro draws them).
+    const bool connect = kGrandStaffConnectBarLines && multiStaff && !both;
+    const auto barLine = [&](const StaffRow& box, std::size_t s, double x, double thickness)
+    {
+        if (connect && s != 0)
+            return; // (drawn once, from the top line of the top staff to the bottom line of the lowest)
+        const double top = connect ? boxes.front().top : box.top;
+        const double bottom = connect ? boxes.back().bottom : box.bottom;
+        prims.emplace_back(Line{px(x), px(top), px(x), px(bottom), px(thickness)});
+    };
 
     // Bar number.
     // (The number of a standard bar stays right of the clef and the key signature that a change puts at its start, and above
@@ -3481,9 +3753,9 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
         // Left decoration: repeat start (thick, thin, dots).
         if (bar.repeatStart)
         {
-            prims.emplace_back(Line{px(x0 + kThick * 0.5), px(box.top), px(x0 + kThick * 0.5), px(box.bottom), px(kThick)});
+            barLine(box, s, x0 + kThick * 0.5, kThick);
             const double thinX = x0 + kThick + kSeparation + kThin * 0.5;
-            prims.emplace_back(Line{px(thinX), px(box.top), px(thinX), px(box.bottom), px(kThin)});
+            barLine(box, s, thinX, kThin);
             for (const double offset : {-1.0, 1.0})
             {
                 Glyph dot;
@@ -3500,7 +3772,7 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
         {
             // (Both: only the five-line staff shows the changes; the tab staff leaves the room empty.)
             if (box.isFiveLine)
-                emitStdChanges(StdTarget{&prims, unit, box.top}, cursorX, *bar.notation);
+                emitStdChanges(StdTarget{&prims, unit, box.top}, cursorX, stdBarOfStaff(bar, box.staffIndex));
             cursorX += bar.changeWidth;
         }
 
@@ -3658,23 +3930,21 @@ void Engine::emitBarContent(SysCtx& ctx, std::size_t k)
         switch (bar.right)
         {
         case RightStyle::Normal:
-            prims.emplace_back(Line{px(thinInside), px(box.top), px(thinInside), px(box.bottom), px(kThin)});
+            barLine(box, s, thinInside, kThin);
             break;
         case RightStyle::Double:
-            prims.emplace_back(Line{px(thinInside), px(box.top), px(thinInside), px(box.bottom), px(kThin)});
-            prims.emplace_back(Line{px(thinInside - kSeparation - kThin), px(box.top), px(thinInside - kSeparation - kThin),
-                                    px(box.bottom), px(kThin)});
+            barLine(box, s, thinInside, kThin);
+            barLine(box, s, thinInside - kSeparation - kThin, kThin);
             break;
         case RightStyle::Final:
-            prims.emplace_back(Line{px(x1 - kThick * 0.5), px(box.top), px(x1 - kThick * 0.5), px(box.bottom), px(kThick)});
-            prims.emplace_back(Line{px(x1 - kThick - kSeparation - kThin * 0.5), px(box.top),
-                                    px(x1 - kThick - kSeparation - kThin * 0.5), px(box.bottom), px(kThin)});
+            barLine(box, s, x1 - kThick * 0.5, kThick);
+            barLine(box, s, x1 - kThick - kSeparation - kThin * 0.5, kThin);
             break;
         case RightStyle::RepeatEnd:
         {
-            prims.emplace_back(Line{px(x1 - kThick * 0.5), px(box.top), px(x1 - kThick * 0.5), px(box.bottom), px(kThick)});
+            barLine(box, s, x1 - kThick * 0.5, kThick);
             const double thinX = x1 - kThick - kSeparation - kThin * 0.5;
-            prims.emplace_back(Line{px(thinX), px(box.top), px(thinX), px(box.bottom), px(kThin)});
+            barLine(box, s, thinX, kThin);
             for (const double offset : {-1.0, 1.0})
             {
                 Glyph dot;
@@ -3938,12 +4208,8 @@ void Engine::emitNoteMarks(SysCtx& ctx, std::size_t k)
 void Engine::emitStandardSystem(SysCtx& ctx)
 {
     SystemLayout& sys = *ctx.sys;
-    const StdTarget target{&sys.primitives, unit, ctx.stdTop};
 
     ctx.stdGeoms.assign(ctx.count, StdBarGeometry{});
-    StdSystemView view;
-    view.systemEnd = ctx.systemEnd;
-    view.previousBar = ctx.first > 0 && bars[ctx.first - 1].notation ? &*bars[ctx.first - 1].notation : nullptr;
     for (std::size_t k = 0; k < ctx.count; ++k)
     {
         const BarMeasure& bar = bars[ctx.first + k];
@@ -3956,24 +4222,37 @@ void Engine::emitStandardSystem(SysCtx& ctx)
         sg.onsetX = g.onsetX;
     }
     for (std::size_t k = 0; k < ctx.count; ++k)
-    {
         if (!bars[ctx.first + k].notation)
             return; // (never: every bar is measured in standard mode)
-        view.bars.push_back(&*bars[ctx.first + k].notation);
-        view.geoms.push_back(&ctx.stdGeoms[k]);
-    }
 
-    for (std::size_t k = 0; k < ctx.count; ++k)
-    {
-        if ((ctx.first + k) % kPollInterval == 0 && cancelled())
-            return;
-        emitStdBar(target, *view.bars[k], ctx.stdGeoms[k]);
-    }
+    // Each five-line staff of the system from the top (the staves of a grand staff share the columns, so the same geometry, and the
+    // decoration budget of a bar: the spans of the upper staves take theirs first).
     const StdBudget budget = [&](std::size_t k, std::size_t cost) { return takeDecoration(ctx, k, cost); };
-    if (view.previousBar != nullptr)
-        emitStdIncomingSpans(target, view, budget);
-    for (std::size_t k = 0; k < ctx.count; ++k)
-        emitStdSpans(target, view, k, budget);
+    for (const StaffRow& row : ctx.staves)
+    {
+        if (!row.isFiveLine)
+            continue;
+        const StdTarget target{&sys.primitives, unit, row.top};
+        StdSystemView view;
+        view.systemEnd = ctx.systemEnd;
+        view.previousBar = ctx.first > 0 && bars[ctx.first - 1].notation ? &stdBarOfStaff(bars[ctx.first - 1], row.staffIndex) : nullptr;
+        for (std::size_t k = 0; k < ctx.count; ++k)
+        {
+            view.bars.push_back(&stdBarOfStaff(bars[ctx.first + k], row.staffIndex));
+            view.geoms.push_back(&ctx.stdGeoms[k]);
+        }
+
+        for (std::size_t k = 0; k < ctx.count; ++k)
+        {
+            if ((ctx.first + k) % kPollInterval == 0 && cancelled())
+                return;
+            emitStdBar(target, *view.bars[k], ctx.stdGeoms[k]);
+        }
+        if (view.previousBar != nullptr)
+            emitStdIncomingSpans(target, view, budget);
+        for (std::size_t k = 0; k < ctx.count; ++k)
+            emitStdSpans(target, view, k, budget);
+    }
 }
 
 void Engine::emitSpans(SysCtx& ctx, std::size_t k)
@@ -5354,16 +5633,35 @@ void Engine::emitOnsetMarks(SysCtx& ctx, std::size_t k)
 
 void Engine::emitDynamics(SysCtx& ctx, std::size_t k)
 {
-    if (ctx.dynamicsRow <= 0.0)
-        return;
+    const BarMeasure& bar = bars[ctx.first + k];
+    // The top staff (or the only staff): its dynamics, hairpins and thumb golpes hang under it.
+    if (ctx.dynamicsRow > 0.0)
+        emitDynamicsRow(
+            ctx, k, ctx.staves.front().bottom, ctx.dynamicsDepth, [&](std::size_t o) { return bar.onsets[o].sym.dynamic; },
+            bar.hairpins, ctx.dynamicsRight, true);
+    // A grand staff: each staff under the top one has its own, under that staff.
+    for (std::size_t s = 0; s < ctx.extraDynamicsRow.size() && s + 1 < ctx.staves.size(); ++s)
+        if (ctx.extraDynamicsRow[s] > 0.0 && s < bar.extraDynamics.size())
+        {
+            const StaffDynamics& own = bar.extraDynamics[s];
+            emitDynamicsRow(
+                ctx, k, ctx.staves[s + 1].bottom, ctx.extraDynamicsDepth[s],
+                [&](std::size_t o) { return o < own.values.size() ? own.values[o] : std::uint8_t{0}; }, own.hairpins,
+                ctx.extraDynamicsRight[s], false);
+        }
+}
+
+template<typename ValueAt>
+void Engine::emitDynamicsRow(SysCtx& ctx, std::size_t k, double bottomLine, double depth, const ValueAt& valueAt,
+                             const std::vector<HairpinRun>& hairpins, double& rightEnd, bool thumbs)
+{
     SystemLayout& sys = *ctx.sys;
     const BarMeasure& bar = bars[ctx.first + k];
-    const double bottomLine = ctx.staves.front().bottom; // (the dynamics hang under the top staff)
-    const double baseline = bottomLine + ctx.dynamicsDepth + kDynamicAir + static_cast<double>(smufl::kDynamicTop) * kStdSpace;
+    const double baseline = bottomLine + depth + kDynamicAir + static_cast<double>(smufl::kDynamicTop) * kStdSpace;
     const double scale = kDynamicEm / 4.0;
     for (std::size_t o = 0; o < bar.onsets.size(); ++o)
     {
-        const std::uint8_t value = bar.onsets[o].sym.dynamic;
+        const std::uint8_t value = valueAt(o);
         if (value == 0 || value > smufl::kDynamicCodepoints.size())
             continue;
         const auto index = static_cast<std::size_t>(value - 1);
@@ -5371,16 +5669,16 @@ void Engine::emitDynamics(SysCtx& ctx, std::size_t k)
         const double centre = ctx.geoms[k].onsetX[o];
         const double left = centre - 0.5 * static_cast<double>(box.width()) * scale;
         // A marking that would run into the one before it is left out (the first one of a crowd wins).
-        if (left < ctx.dynamicsRight + 0.1 || !takeDecoration(ctx, k, 1))
+        if (left < rightEnd + 0.1 || !takeDecoration(ctx, k, 1))
             continue;
-        ctx.dynamicsRight = left + static_cast<double>(box.width()) * scale;
+        rightEnd = left + static_cast<double>(box.width()) * scale;
         addGlyph(sys, smufl::kDynamicCodepoints[index], centre - static_cast<double>(box.centreX()) * scale, baseline, kDynamicEm);
     }
 
     // Hairpins (from the first beat to the beat after the run) and the "*" of a thumb golpe, in the same row.
     const BarGeom& g = ctx.geoms[k];
-    const double rowTop = bottomLine + ctx.dynamicsDepth;
-    for (const HairpinRun& hairpin : bar.hairpins)
+    const double rowTop = bottomLine + depth;
+    for (const HairpinRun& hairpin : hairpins)
     {
         if (hairpin.first >= g.onsetX.size())
             continue;
@@ -5402,7 +5700,7 @@ void Engine::emitDynamics(SysCtx& ctx, std::size_t k)
             addLine(sys, xa, bottom, xb, middle, kLineThickness);
         }
     }
-    for (std::size_t o = 0; o < bar.onsets.size(); ++o)
+    for (std::size_t o = 0; o < (thumbs ? bar.onsets.size() : 0); ++o)
         if (bar.onsets[o].sym.golpe == static_cast<std::uint8_t>(GolpeKind::Thumb) && takeDecoration(ctx, k, 1))
             addText(sys, "*", g.onsetX[o], rowTop + kHairpinTop + 0.5 * kHairpinHeight + kStarRaise, kStarFontSize,
                     TextRole::TechniqueLabel, TextAlign::Centre);
@@ -5428,8 +5726,13 @@ void Engine::emitEffectLines(SysCtx& ctx, std::size_t k)
                 addLine(sys, x - kDeadSlapHalfWidth, top, x + kDeadSlapHalfWidth, bottom, kDeadSlapThickness);
                 addLine(sys, x - kDeadSlapHalfWidth, bottom, x + kDeadSlapHalfWidth, top, kDeadSlapThickness);
             };
+            // (Both: on each staff. A grand staff: on the top staff, whose beat the X belongs to.)
             for (const StaffRow& row : ctx.staves)
+            {
                 drawX(row.top, row.bottom);
+                if (!both)
+                    break;
+            }
         }
 
         // The pick scrape on the five-line staff: a zigzag from the head to the next onset (the tab staff draws its own).
@@ -5465,6 +5768,9 @@ int firstTabTrackIndex(const ScoreModel& score) noexcept
 {
     for (std::size_t i = 0; i < score.tracks.size(); ++i)
         if (isTabTrack(score.tracks[i]))
+            return static_cast<int>(i);
+    for (std::size_t i = 0; i < score.tracks.size(); ++i)
+        if (isDrawableTrack(score.tracks[i]))
             return static_cast<int>(i);
     return 0;
 }

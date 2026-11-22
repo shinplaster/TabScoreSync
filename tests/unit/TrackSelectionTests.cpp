@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Shin-plaster
 
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/StaffSlots.h"
 #include "core/layout/TrackSelection.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,7 +18,10 @@ Track makeTrack(const char* name, InstrumentKind kind, bool tuned)
     track.name = name;
     track.instrument = kind;
     if (tuned)
+    {
         track.tuningMidi = {64, 59, 55, 50, 45, 40};
+        track.staves.resize(1); // (the tracks that can be drawn have a staff; "Vocals" and the drum kits here have none)
+    }
     return track;
 }
 
@@ -47,6 +51,11 @@ TEST_CASE("isTabTrack follows the layout's criterion", "[track]")
     Track drumsWithTuning = makeTrack("Kit", InstrumentKind::Drums, true);
     CHECK_FALSE(isTabTrack(drumsWithTuning));
 
+    // So is a piano: the tuning that a file holds on it is a placeholder.
+    Track pianoWithTuning = makeTrack("Piano", InstrumentKind::Other, true);
+    pianoWithTuning.tabCapable = false;
+    CHECK_FALSE(isTabTrack(pianoWithTuning));
+
     CHECK_FALSE(isTabTrackIndex(score, -1));
     CHECK_FALSE(isTabTrackIndex(score, 0));
     CHECK(isTabTrackIndex(score, 2));
@@ -54,7 +63,7 @@ TEST_CASE("isTabTrack follows the layout's criterion", "[track]")
     CHECK_FALSE(isTabTrackIndex(score, 1 << 30));
 }
 
-TEST_CASE("isTabTrack agrees with the layout engine's UnsupportedTrack", "[track][layout]")
+TEST_CASE("isDrawableTrack agrees with the layout engine's UnsupportedTrack", "[track][layout]")
 {
     auto score = makeScoreWithTracks();
     MasterBar master;
@@ -72,14 +81,29 @@ TEST_CASE("isTabTrack agrees with the layout engine's UnsupportedTrack", "[track
         const auto layout = layoutScore(score, settings, FontMetrics::nominal());
         REQUIRE(layout.has_value());
         CAPTURE(i);
-        CHECK((layout->status != LayoutStatus::UnsupportedTrack) == isTabTrackIndex(score, i));
+        CHECK((layout->status != LayoutStatus::UnsupportedTrack) == isDrawableTrackIndex(score, i));
     }
 }
 
-TEST_CASE("firstTabTrackIndex skips drums and tracks without strings", "[track]")
+TEST_CASE("firstTabTrackIndex prefers a track with strings, then any drawable track", "[track]")
 {
     auto score = makeScoreWithTracks();
     CHECK(firstTabTrackIndex(score) == 2);
+
+    // Only a drum kit and a piano (staves, no strings): the piano is the default.
+    ScoreModel pianoScore;
+    pianoScore.tracks.push_back(makeTrack("Drums", InstrumentKind::Drums, false));
+    pianoScore.tracks.push_back(makeTrack("Piano", InstrumentKind::Other, false));
+    pianoScore.tracks[0].staves.resize(1);
+    pianoScore.tracks[1].staves.resize(2);
+    CHECK(firstTabTrackIndex(pianoScore) == 1);
+    CHECK(resolveTrackIndex(pianoScore, -1, "") == 1);
+    CHECK(resolveTrackIndex(pianoScore, 1, "Piano") == 1);
+    CHECK(resolveTrackIndex(pianoScore, 0, "Drums") == 1); // a drum kit is never chosen
+    // A guitar that comes after the piano is still the default.
+    pianoScore.tracks.push_back(makeTrack("Guitar", InstrumentKind::Guitar, true));
+    CHECK(firstTabTrackIndex(pianoScore) == 2);
+    CHECK(resolveTrackIndex(pianoScore, 1, "Piano") == 1); // but a saved choice of the piano is kept
 
     ScoreModel noTab;
     noTab.tracks.push_back(makeTrack("Drums", InstrumentKind::Drums, false));
@@ -118,10 +142,10 @@ TEST_CASE("resolveTrackIndex restores a saved choice", "[track]")
         CHECK(resolveTrackIndex(score, 1, "Bass") == 3);
         CHECK(resolveTrackIndex(score, 2, "Bass") == 3);
     }
-    SECTION("a track that is not a tab track is never chosen")
+    SECTION("a track that cannot be drawn is never chosen")
     {
         CHECK(resolveTrackIndex(score, 0, "") == 2);       // drums
-        CHECK(resolveTrackIndex(score, 1, "") == 2);       // no strings
+        CHECK(resolveTrackIndex(score, 1, "") == 2);       // no staff
         CHECK(resolveTrackIndex(score, 0, "Drums") == 2);  // a drum kit by its name
         CHECK(resolveTrackIndex(score, 1, "Vocals") == 2);
     }

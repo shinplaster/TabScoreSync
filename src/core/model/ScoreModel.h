@@ -479,6 +479,15 @@ struct Track
     std::string name;
     std::string shortName;
     InstrumentKind instrument = InstrumentKind::Other;
+    /** GPIF InstrumentSet/Type as written (e.g. "electricGuitar", "acousticPiano"); empty when the file has none. */
+    std::string instrumentType;
+    /**
+     * False when the instrument type is known not to be fretted (a piano, a violin, a flute...): the track has no strings, so
+     * tuningMidi is empty and the notes carry no string or fret, only their pitch (a file may hold a placeholder guitar tuning
+     * and string / fret numbers on such a track; the parser leaves them out). True for the fretted instruments and for a type
+     * that is missing or unknown (the tuning then decides whether the track can be shown as tablature).
+     */
+    bool tabCapable = true;
     /** String 1 (highest) first. Empty for drums. Taken from the first staff that has a tuning. */
     std::vector<int> tuningMidi;
     int capo = 0;

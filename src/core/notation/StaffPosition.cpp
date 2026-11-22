@@ -172,7 +172,8 @@ SpelledPitch spellMidi(int midi, int keyAccidentalCount, KeySpelling preference)
 
 int frettedMidi(const Track& track, const Note& note) noexcept
 {
-    if (note.string >= 1 && note.string <= track.stringCount() && note.fret >= 0)
+    // (An instrument that is not fretted has no strings: the pitch of a note is its Midi pitch, whatever string it names.)
+    if (track.tabCapable && note.string >= 1 && note.string <= track.stringCount() && note.fret >= 0)
     {
         const int pitch = track.tuningMidi[static_cast<std::size_t>(note.string - 1)] + track.capo + note.fret;
         return std::clamp(pitch, 0, 127);

@@ -1035,8 +1035,6 @@ void ControlPanel::setNotation(core::NotationMode mode, bool available)
 {
     tabNotationButton.setEnabled(available);
     staffNotationButton.setEnabled(available);
-    if (!available)
-        mode = core::NotationMode::Tab;
     tabNotationButton.setToggleState(core::tabToggleOn(mode), juce::dontSendNotification);
     staffNotationButton.setToggleState(core::standardToggleOn(mode), juce::dontSendNotification);
 }

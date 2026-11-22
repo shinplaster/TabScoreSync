@@ -119,6 +119,14 @@ TEST_CASE("Ghost notes and tapping", "[gpif][effects]")
         CHECK(theNote(r).effects.ghost);
         CHECK_FALSE(anyWarningContains(r, "anti accent"));
     }
+    for (const char* spelling : {"normal", "NORMAL"}) // (alphaTab writes it in lower case)
+    {
+        const auto r = loadBeat(noteWith(std::string("<AntiAccent>") + spelling + "</AntiAccent>"));
+        REQUIRE(r.ok());
+        CAPTURE(spelling);
+        CHECK(theNote(r).effects.ghost);
+        CHECK_FALSE(anyWarningContains(r, "anti accent"));
+    }
     {
         const auto r = loadBeat(noteWith("<AntiAccent>Strange</AntiAccent>"));
         REQUIRE(r.ok());

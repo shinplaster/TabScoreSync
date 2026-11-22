@@ -3,12 +3,31 @@
 
 #include "core/layout/StaffSlots.h"
 
+#include "core/layout/LayoutEngine.h"
 #include "core/layout/TrackSelection.h"
 
+#include <algorithm>
 #include <cstddef>
 
 namespace tss::core
 {
+
+namespace
+{
+
+/** The slots of a track that can show tablature (the notation mode decides): [Tab], [Standard] or [Standard, Tab]. */
+std::vector<StaffSlot> tabTrackSlots(int trackIndex, NotationMode notation)
+{
+    std::vector<StaffSlot> slots;
+    slots.reserve(2);
+    if (notation != NotationMode::Tab)
+        slots.push_back({trackIndex, 0, StaffKind::Standard});
+    if (notation != NotationMode::Standard)
+        slots.push_back({trackIndex, 0, StaffKind::Tab});
+    return slots;
+}
+
+} // namespace
 
 bool isDrawableTrack(const Track& track) noexcept
 {
@@ -20,15 +39,16 @@ bool canShowTab(const Track& track) noexcept
     return isTabTrack(track) && track.staves.size() == 1;
 }
 
-std::vector<StaffSlot> singleStaffSlots(int trackIndex, NotationMode notation)
+bool isDrawableTrackIndex(const ScoreModel& score, int index) noexcept
 {
-    std::vector<StaffSlot> slots;
-    slots.reserve(2);
-    if (notation != NotationMode::Tab)
-        slots.push_back({trackIndex, 0, StaffKind::Standard});
-    if (notation != NotationMode::Standard)
-        slots.push_back({trackIndex, 0, StaffKind::Tab});
-    return slots;
+    return index >= 0 && static_cast<std::size_t>(index) < score.tracks.size() &&
+           isDrawableTrack(score.tracks[static_cast<std::size_t>(index)]);
+}
+
+bool canShowTabIndex(const ScoreModel& score, int index) noexcept
+{
+    return index >= 0 && static_cast<std::size_t>(index) < score.tracks.size() &&
+           canShowTab(score.tracks[static_cast<std::size_t>(index)]);
 }
 
 std::vector<StaffSlot> staffSlotsFor(const ScoreModel& score, const LayoutSettings& settings)
@@ -40,12 +60,13 @@ std::vector<StaffSlot> staffSlotsFor(const ScoreModel& score, const LayoutSettin
     if (!isDrawableTrack(track))
         return {};
     if (canShowTab(track))
-        return singleStaffSlots(index, settings.notation);
+        return tabTrackSlots(index, settings.notation);
 
-    // No tab staff: the staves of the track as five-line staves, top to bottom.
+    // No tab staff: the staves of the track as five-line staves, top to bottom (a grand staff when there are several).
+    const std::size_t staffCount = std::min(track.staves.size(), static_cast<std::size_t>(kMaxLayoutStaves));
     std::vector<StaffSlot> slots;
-    slots.reserve(track.staves.size());
-    for (std::size_t s = 0; s < track.staves.size(); ++s)
+    slots.reserve(staffCount);
+    for (std::size_t s = 0; s < staffCount; ++s)
         slots.push_back({index, static_cast<int>(s), StaffKind::Standard});
     return slots;
 }

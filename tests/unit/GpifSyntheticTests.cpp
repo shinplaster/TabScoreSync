@@ -208,6 +208,102 @@ TEST_CASE("instrument kinds are derived from the instrument set type", "[gpif][s
     }
 }
 
+TEST_CASE("instrument types are matched exactly and decide whether a track has strings", "[gpif][synthetic]")
+{
+    struct Case
+    {
+        const char* type;
+        InstrumentKind kind;
+        bool tabCapable;
+    };
+    const Case cases[] = {
+        // Fretted instruments (Guitar Pro 8's "stringed" group).
+        {"electricBass", InstrumentKind::Bass, true},
+        {"uprightBass", InstrumentKind::Bass, true},
+        {"fretlessBass", InstrumentKind::Bass, true},
+        {"synthBass", InstrumentKind::Bass, true},
+        {"steelGuitar", InstrumentKind::Guitar, true},
+        {"resonatorGuitar", InstrumentKind::Guitar, true},
+        {"banjo", InstrumentKind::Other, true},
+        {"ukulele", InstrumentKind::Other, true},
+        // Names that contain "bass" but are not bass guitars.
+        {"contrabass", InstrumentKind::Other, true},
+        {"contrabassoon", InstrumentKind::Other, false},
+        {"bassoon", InstrumentKind::Other, false},
+        {"bassSynthesizer", InstrumentKind::Other, false},
+        // Instruments without frets (bowed strings and the generic "pitched" keep the tuning as the criterion).
+        {"acousticPiano", InstrumentKind::Other, false},
+        {"electricPiano", InstrumentKind::Other, false},
+        {"violin", InstrumentKind::Other, true},
+        {"voice", InstrumentKind::Other, false},
+        {"pitched", InstrumentKind::Other, true},
+        // Drums are matched by name as before; unknown and missing types keep the tuning as the criterion.
+        {"drumKit", InstrumentKind::Drums, true},
+        {"percussion", InstrumentKind::Drums, true},
+        // Unpitched percussion of Guitar Pro 8's idiophone / membranophone groups is a drum kit too.
+        {"unpitched", InstrumentKind::Drums, true},
+        {"cowbell", InstrumentKind::Drums, true},
+        {"hiHat", InstrumentKind::Drums, true},
+        {"tambourine", InstrumentKind::Drums, true},
+        {"conga", InstrumentKind::Drums, true},
+        {"melodicTom", InstrumentKind::Drums, true},
+        {"timpani", InstrumentKind::Other, false},
+        {"somethingNew", InstrumentKind::Other, true},
+        {"newGuitar", InstrumentKind::Guitar, true},
+        {"", InstrumentKind::Other, true},
+    };
+    GpifBuilder g;
+    g.tracks.clear();
+    int id = 0;
+    for (const auto& c : cases)
+        g.tracks += track(id++, c.type);
+    g.masterBars = masterBar(repeated("-1 ", std::size(cases)));
+    const auto r = loadFromZip(g.str());
+    REQUIRE(r.ok());
+    REQUIRE(r.score->tracks.size() == std::size(cases));
+    for (std::size_t i = 0; i < std::size(cases); ++i)
+    {
+        CAPTURE(cases[i].type);
+        CHECK(r.score->tracks[i].instrument == cases[i].kind);
+        CHECK(r.score->tracks[i].tabCapable == cases[i].tabCapable);
+        CHECK(r.score->tracks[i].instrumentType == cases[i].type);
+    }
+}
+
+TEST_CASE("a piano with a placeholder guitar tuning has no strings and takes its pitch from Midi", "[gpif][synthetic]")
+{
+    const std::string tuning = "<Property name=\"Tuning\"><Pitches>40 45 50 55 59 64</Pitches></Property>";
+    // Note 0 has Midi 72 and a (meaningless) string / fret that would sound otherwise; note 1 has no Midi at all.
+    const std::string noteXml = "<Note id=\"0\"><Properties><Property name=\"String\"><String>3</String></Property>"
+                                "<Property name=\"Fret\"><Fret>2</Fret></Property>"
+                                "<Property name=\"Midi\"><Number>72</Number></Property></Properties></Note>"
+                                "<Note id=\"1\"><Properties><Property name=\"String\"><String>3</String></Property>"
+                                "<Property name=\"Fret\"><Fret>2</Fret></Property></Properties></Note>";
+    GpifBuilder g;
+    g.tracks = track(0, "acousticPiano", tuning);
+    g.notes = noteXml;
+    g.beats = "<Beat id=\"0\"><Rhythm ref=\"0\"/><Notes>0</Notes></Beat>"
+              "<Beat id=\"1\"><Rhythm ref=\"0\"/><Notes>1</Notes></Beat>"
+              "<Beat id=\"2\"><Rhythm ref=\"0\"/></Beat><Beat id=\"3\"><Rhythm ref=\"0\"/></Beat>";
+    const auto r = loadFromZip(g.str());
+    REQUIRE(r.ok());
+    const auto& piano = r.score->tracks[0];
+    CHECK_FALSE(piano.tabCapable);
+    CHECK(piano.tuningMidi.empty());
+    CHECK(piano.stringCount() == 0);
+    const auto& first = beatOf(*r.score, 0, 0, 0).notes.at(0);
+    CHECK(first.string == 0);
+    CHECK(first.fret == 0);
+    CHECK(first.midiPitch == 72);
+    // Without a Midi pitch the placeholder string and fret still give one: GPIF string 3 (counted from the lowest) is the open
+    // G3 (55), plus fret 2.
+    const auto& second = beatOf(*r.score, 0, 0, 1).notes.at(0);
+    CHECK(second.string == 0);
+    CHECK(second.fret == 0);
+    CHECK(second.midiPitch == 57);
+    CHECK_FALSE(anyWarningContains(r, "skipped"));
+}
+
 TEST_CASE("repeat end counts", "[gpif][synthetic]")
 {
     GpifBuilder g;

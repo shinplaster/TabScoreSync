@@ -4,6 +4,7 @@
 #include "core/state/NotationOverrides.h"
 
 #include "core/layout/NotationDefaults.h"
+#include "core/layout/StaffSlots.h"
 #include "core/layout/TrackSelection.h"
 #include "core/state/StateLimits.h"
 
@@ -100,10 +101,12 @@ std::vector<NotationOverride> withNotationOverride(const ScoreModel& score, std:
 NotationMode effectiveNotation(const ScoreModel& score, const std::vector<NotationOverride>& overrides,
                                int trackIndex)
 {
-    // A track that is not drawn as a staff (drums, no strings) is only ever drawn as before.
-    if (trackIndex < 0 || trackIndex >= static_cast<int>(score.tracks.size()) ||
-        !isTabTrack(score.tracks[static_cast<std::size_t>(trackIndex)]))
+    // A track that is not drawn as a staff (a drum kit) is only ever drawn as before.
+    if (!isDrawableTrackIndex(score, trackIndex))
         return NotationMode::Tab;
+    // A track without strings (a piano) or with several staves (a grand staff) is standard notation only: no override applies.
+    if (!canShowTabIndex(score, trackIndex))
+        return NotationMode::Standard;
     if (const auto chosen = findNotationOverride(score, overrides, trackIndex))
         return *chosen;
     return defaultNotationFor(score.tracks[static_cast<std::size_t>(trackIndex)]);

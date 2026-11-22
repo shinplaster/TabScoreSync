@@ -85,6 +85,17 @@ inline constexpr std::size_t kMaxBothBarPrimitives = kMaxStdBarPrimitives + kMax
                                                      2 * kMaxStdNotesPerBar + 2 * kMaxBarGraceMarks;
 static_assert(kMaxBothBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutSystemPrimitives,
               "a single bar of both staves must always fit into one system");
+/**
+ * A grand staff (Phase 6a): a bar has up to kMaxLayoutStaves five-line staves. The beats, notes and pitch curves of all of them
+ * share the limits of ONE bar above (each staff is measured with what the staves before it left: StdMeasureInput::beatBudget and
+ * so on), so the notation of the bar draws no more than kMaxStdBarNotationPrimitives whatever the number of staves. Each staff
+ * after the first adds the bar lines and the time signature (the fixed part) and the signs of a clef or key change.
+ */
+inline constexpr std::size_t kMaxGrandBarPrimitives =
+    kMaxStdBarPrimitives + static_cast<std::size_t>(kMaxLayoutStaves - 1) * (kMaxBarFixedPrimitives + kMaxStdChangePrimitives);
+static_assert(kMaxGrandBarPrimitives + systemPrimitiveOverhead(static_cast<std::size_t>(kMaxLayoutStaves)) <=
+                  kMaxLayoutSystemPrimitives,
+              "a single bar of a grand staff must always fit into one system");
 
 /** Half the width and the thickness of the X of a dead slap (u): drawn over the whole height of a staff, in place of a rest. */
 inline constexpr double kDeadSlapHalfWidth = 1.1;
@@ -336,6 +347,13 @@ struct StdMeasureInput
      * does, as Guitar Pro 8 shows it).
      */
     bool brushOnStaff = true;
+    /**
+     * What the bar may use of the limits of a bar (kMaxStdBeatsPerBar and so on): all of it for a single staff, what the staves
+     * before it left for a staff of a grand staff. Whatever does not fit is cut off (the bar is then marked truncated).
+     */
+    std::size_t beatBudget = kMaxStdBeatsPerBar;
+    std::size_t noteBudget = kMaxStdNotesPerBar;
+    std::size_t curveBudget = kMaxStdCurvesPerBar;
 };
 
 /** Measures one bar. Total: bounded by the limits above, no throw (but may run out of memory like everything). */

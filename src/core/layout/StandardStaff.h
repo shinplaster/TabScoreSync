@@ -374,6 +374,8 @@ struct StdMeasureInput
      * does, as Guitar Pro 8 shows it).
      */
     bool brushOnStaff = true;
+    /** The staff draws the octave lines of its notes and moves the notes under them (the top staff of a track; Phase 7a). */
+    bool octaveLines = true;
     /**
      * What the bar may use of the limits of a bar (kMaxStdBeatsPerBar and so on): all of it for a single staff, what the staves
      * before it left for a staff of a grand staff. Whatever does not fit is cut off (the bar is then marked truncated).

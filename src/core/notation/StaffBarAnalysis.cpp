@@ -81,8 +81,14 @@ StaffBar analyzeStaffBar(const Track& track, const Bar& bar, const KeySignature&
         StaffBeat& result = out.voices[ref.voice][ref.beat];
         const std::size_t count = beat.notes.size();
         result.notes.resize(count);
+        // Under an octave line (Phase 7a) the notes are drawn one or two octaves away from their written pitch (Guitar Pro 8
+        // writes the pitch without the shift).
+        const int octaveShift = options.octaveLines ? ottavaDrawShift(beat.effects.ottava) : 0;
         for (std::size_t i = 0; i < count; ++i)
+        {
             result.notes[i].pitch = writtenPitchOf(track, beat.notes[i], writtenKey);
+            result.notes[i].pitch.octave = std::clamp(result.notes[i].pitch.octave + octaveShift, -2, 12);
+        }
 
         // The techniques of Phase 4d-3: the pitch curves of the notes, the diamonds of the harmonics.
         std::vector<PitchCurve> curves;

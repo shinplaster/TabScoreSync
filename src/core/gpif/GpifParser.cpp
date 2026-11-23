@@ -248,6 +248,7 @@ struct BarDef
 {
     int id = 0;
     Clef clef = Clef::G2;
+    SimileMark simile = SimileMark::None;
     std::vector<const VoiceDef*> voices; // nullptr: unused slot
 };
 
@@ -1325,6 +1326,20 @@ private:
                     else
                         diag.unknown("fade", v);
                 }
+                else if (tag == "Ottavia")
+                {
+                    const std::string v = textOf(child);
+                    if (v == "8va")
+                        def.effects.ottava = Ottava::Alta8;
+                    else if (v == "8vb")
+                        def.effects.ottava = Ottava::Bassa8;
+                    else if (v == "15ma")
+                        def.effects.ottava = Ottava::Alta15;
+                    else if (v == "15mb")
+                        def.effects.ottava = Ottava::Bassa15;
+                    else
+                        diag.unknown("ottava", v);
+                }
                 else if (tag == "TransposedPitchStemOrientation")
                 {
                     const std::string v = textOf(child);
@@ -1450,6 +1465,16 @@ private:
                 else
                     diag.unknown("clef", clef);
             }
+
+            const std::string simile = childText(*e, "SimileMark");
+            if (simile == "Simple")
+                def.simile = SimileMark::Simple;
+            else if (simile == "FirstOfDouble")
+                def.simile = SimileMark::FirstOfDouble;
+            else if (simile == "SecondOfDouble")
+                def.simile = SimileMark::SecondOfDouble;
+            else if (!simile.empty() && simile != "None")
+                diag.unknown("simile mark", simile);
 
             const auto ids = intList(e->getChildByName("Voices"), GpifParser::kMaxVoicesPerBar, true, nullptr);
             for (const int voiceId : ids)
@@ -2107,6 +2132,7 @@ private:
         }
         const BarDef& def = it->second;
         bar.clef = def.clef;
+        bar.simile = def.simile;
 
         // Empty voice slots in the middle are kept, so they are part of the model size.
         if (!charge(def.voices.size(), def.voices.size() * sizeof(Voice)))

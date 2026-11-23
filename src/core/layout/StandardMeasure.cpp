@@ -692,6 +692,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         staffOptions.extraNoteBudget = noteCount < in.noteBudget ? in.noteBudget - noteCount : 0;
         staffOptions.curveBudget = in.curveBudget;
     }
+    staffOptions.octaveLines = in.octaveLines;
     const StaffBar analysis = in.percussion ? analyzePercussionBar(track, *used)
                                             : analyzeStaffBar(track, *used, key, previous, staffOptions);
     out.percussion = in.percussion;

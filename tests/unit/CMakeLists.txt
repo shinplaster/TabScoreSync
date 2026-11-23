@@ -33,6 +33,7 @@ add_executable(ScoreSyncTests
     StdTechniquesTests.cpp
     RunMarksTests.cpp
     SignpostLayoutTests.cpp
+    SimileOttavaTests.cpp
     StdVoicesSpansTests.cpp
     EffectsParseTests.cpp
     ExternalTextTests.cpp

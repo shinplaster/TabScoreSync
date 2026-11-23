@@ -102,6 +102,23 @@ std::string hex(std::uint32_t codepoint)
 
 } // namespace
 
+namespace
+{
+std::string staffKindName(StaffKind kind)
+{
+    switch (kind)
+    {
+        case StaffKind::Standard:
+            return "standard";
+        case StaffKind::Percussion:
+            return "percussion";
+        case StaffKind::Tab:
+            break;
+    }
+    return "tab";
+}
+} // namespace
+
 std::string dumpLayout(const LayoutResult& layout)
 {
     std::string out;
@@ -122,14 +139,16 @@ std::string dumpLayout(const LayoutResult& layout)
             out += " staves=";
             const auto& staves = layout.systems.front().staves;
             for (std::size_t i = 0; i < staves.size(); ++i)
-                out += (i > 0 ? "," : "") + std::string(staves[i].kind == StaffKind::Standard ? "standard" : "tab");
+                out += (i > 0 ? "," : "") + staffKindName(staves[i].kind);
         }
     }
     else if (!layout.systems.empty() && !layout.systems.front().staves.empty())
     {
         const auto& staves = layout.systems.front().staves;
         const bool firstIsStandard = staves.front().kind == StaffKind::Standard;
-        if (staves.size() == 1 && firstIsStandard)
+        if (staves.size() == 1 && staves.front().kind == StaffKind::Percussion)
+            out += " notation=percussion";
+        else if (staves.size() == 1 && firstIsStandard)
             out += " notation=standard";
         else if (staves.size() == 2 && firstIsStandard && staves[1].kind == StaffKind::Tab)
             out += " notation=both";
@@ -137,7 +156,7 @@ std::string dumpLayout(const LayoutResult& layout)
         {
             out += " staves=";
             for (std::size_t i = 0; i < staves.size(); ++i)
-                out += (i > 0 ? "," : "") + std::string(staves[i].kind == StaffKind::Standard ? "standard" : "tab");
+                out += (i > 0 ? "," : "") + staffKindName(staves[i].kind);
         }
     }
     out += "\n";

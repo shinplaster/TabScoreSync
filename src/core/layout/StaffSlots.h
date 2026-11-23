@@ -32,7 +32,7 @@ struct TrackDropReport
 {
     /** Entries that name no track (an index outside ScoreModel::tracks). */
     int invalid = 0;
-    /** Entries that name a track the layout cannot draw (a drum kit, a track without staves; see isDrawableTrack). */
+    /** Entries that name a track the layout cannot draw (a track without staves; see isDrawableTrack). */
     int unsupported = 0;
 
     bool operator==(const TrackDropReport& other) const noexcept = default;
@@ -56,13 +56,14 @@ std::vector<StaffSlot> staffSlotsForTrack(const ScoreModel& score, const TrackVi
  * (staffSlotsForTrack). Pure; never throws (an allocation failure aside). For one track:
  *  - A track that can show tablature (canShowTab: a fretted instrument with a tuning and one staff): Tab -> [Tab];
  *    Standard -> [Standard]; Both -> [Standard, Tab] (the notation mode of the settings decides).
+ *  - A drum kit: one Percussion slot (its first staff), whatever the notation mode.
  *  - Any other track (an instrument without strings such as a piano, or more than one staff, even with strings): one
  *    Standard slot per staff, whatever the notation mode, at most kMaxLayoutStaves of them. Several staves are a grand staff.
- *  - Empty for a drum kit, a track without staves and an index that is not a track.
+ *  - Empty for a track without staves and an index that is not a track.
  */
 std::vector<StaffSlot> staffSlotsFor(const ScoreModel& score, const LayoutSettings& settings);
 
-/** True when the layout can draw the track in some notation: it is not a drum kit and has at least one staff. */
+/** True when the layout can draw the track in some notation: it has at least one staff (a drum kit is drawn on a percussion staff). */
 bool isDrawableTrack(const Track& track) noexcept;
 
 /** isDrawableTrack() of track `index`; false for an index that is not a track. */

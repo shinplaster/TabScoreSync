@@ -837,7 +837,7 @@ void PluginEditor::updatePlaceholder()
     {
     case core::LayoutStatus::UnsupportedTrack:
         scoreView.setPlaceholder("No notation to show",
-                                 "No track in this score can be shown as a staff (drum tracks are not supported).",
+                                 "No track in this score has a staff to show (tracks without a staff are not supported).",
                                  Tone::Warning);
         break;
     case core::LayoutStatus::InvalidTrack:

@@ -210,7 +210,9 @@ struct BarLayout
 enum class StaffKind : std::uint8_t
 {
     Tab,
-    Standard
+    Standard,
+    /** The five-line staff of a drum kit (Phase 6c): the percussion clef, the heads of the articulations of the kit. */
+    Percussion
 };
 
 /** One staff of a system: its lines run from `top` (the highest line) to `bottom` (the lowest), in page units. */

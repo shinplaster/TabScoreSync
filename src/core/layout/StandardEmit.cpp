@@ -264,7 +264,7 @@ void emitChord(const Pen& pen, const StdBeat& beat, double ox, double endSteps, 
     if (beat.hasStem)
     {
         const StdNote& base = stemBaseNote(beat, up);
-        const smufl::NoteheadMetrics& m = noteheadMetrics(beat.head, base.style);
+        const smufl::NoteheadMetrics& m = noteheadMetricsOf(beat.head, base);
         const double anchor = up ? static_cast<double>(m.stemUpY) : static_cast<double>(m.stemDownY);
         pen.line(ox + beat.stemX, pen.y(base.position) - anchor * kSp * scale, ox + beat.stemX, yEnd, thick);
     }
@@ -272,9 +272,9 @@ void emitChord(const Pen& pen, const StdBeat& beat, double ox, double endSteps, 
     // Heads and accidentals.
     for (const StdNote& n : beat.notes)
     {
-        if (n.shared)
+        if (n.shared || noteheadIsBlank(n))
             continue;
-        pen.glyph(noteheadMetrics(beat.head, n.style).codepoint, ox + n.headLeft, pen.y(n.position), em);
+        pen.glyph(noteheadMetricsOf(beat.head, n).codepoint, ox + n.headLeft, pen.y(n.position), em);
     }
     for (const StdNote& n : beat.notes)
     {
@@ -319,7 +319,7 @@ void emitChord(const Pen& pen, const StdBeat& beat, double ox, double endSteps, 
  * The marks of a beat that are not part of the chord itself: the parentheses of a ghost note, the articulations, the arrow of a
  * brush stroke or an arpeggio. `ox` = x of the onset (u).
  */
-void emitBeatMarks(const Pen& pen, const StdTarget& target, const StdBeat& beat, double ox)
+void emitBeatMarks(const Pen& pen, const StdTarget& target, const StdBeat& beat, double ox, bool percussion, double stemEnd)
 {
     if (beat.notes.empty())
         return;
@@ -334,7 +334,7 @@ void emitBeatMarks(const Pen& pen, const StdTarget& target, const StdBeat& beat,
     }
 
     ArticSymbol symbols[4];
-    const std::size_t symbolCount = articulationSymbols(beat, symbols);
+    const std::size_t symbolCount = articulationSymbols(beat, symbols, percussion, stemEnd);
     for (std::size_t k = 0; k < symbolCount; ++k)
         pen.glyph(symbols[k].codepoint, ox + symbols[k].x, pen.y(2.0 * symbols[k].yBaseline), 4.0 * kSp);
 
@@ -528,8 +528,10 @@ void emitCurves(const Pen& pen, const StdTarget& target, const StdBar& bar, cons
 // Header
 // ---------------------------------------------------------------------------------------------
 
-double stdHeaderWidth(Clef clef, int keyCount)
+double stdHeaderWidth(Clef clef, int keyCount, bool percussion)
 {
+    if (percussion) // (the percussion clef, no key signature)
+        return kClefPad + static_cast<double>(smufl::kUnpitchedPercussionClef1Box.advance) * kSp + kClefPad;
     double width = kClefPad + static_cast<double>(clefBoxOf(clef).advance) * kSp + kClefPad;
     if (keyCount != 0)
         width += keyWidth(keyCount) + kKeyEndPad - kClefPad * 0.5;
@@ -550,7 +552,7 @@ double stdKeyChangeWidth(int previousCount, int newCount)
     return static_cast<double>(naturals) * signAdvance(AccidentalKind::Natural) + keyWidth(newCount) + 2.0 * kChangePad;
 }
 
-void emitStdStaff(const StdTarget& target, double staffLeft, double staffRight, Clef clef, int keyCount)
+void emitStdStaff(const StdTarget& target, double staffLeft, double staffRight, Clef clef, int keyCount, bool percussion)
 {
     const Pen pen{target};
     const double thickness = static_cast<double>(smufl::kStaffLineThickness) * kSp;
@@ -561,6 +563,15 @@ void emitStdStaff(const StdTarget& target, double staffLeft, double staffRight, 
     }
     const double thin = smufl::kThinBarlineThickness;
     pen.line(staffLeft + thin * 0.5, target.staffTop, staffLeft + thin * 0.5, target.staffTop + kStdStaffHeight, thin);
+
+    if (percussion)
+    {
+        // The percussion clef is centred on the middle line; a drum staff has no key signature.
+        const smufl::GlyphBox& clefBox = smufl::kUnpitchedPercussionClef1Box;
+        pen.glyph(smufl::kUnpitchedPercussionClef1, staffLeft + kClefPad - static_cast<double>(clefBox.swX) * kSp,
+                  pen.y(static_cast<double>(kMiddleLinePosition)), 4.0 * kSp);
+        return;
+    }
 
     // The clef.
     const smufl::GlyphBox& box = clefBoxOf(clef);
@@ -631,7 +642,7 @@ void emitStdBar(const StdTarget& target, const StdBar& bar, const StdBarGeometry
                 lows.push_back(bar.beats[m].lowest);
                 highs.push_back(bar.beats[m].highest);
             }
-            const auto e = beamStemEnds(group.dir, group.levels, xs, lows, highs);
+            const auto e = beamStemEnds(group.dir, group.levels, xs, lows, highs, bar.percussion);
             for (std::size_t k = 0; k < group.members.size(); ++k)
                 ends[group.members[k]] = e[k];
         }
@@ -661,7 +672,7 @@ void emitStdBar(const StdTarget& target, const StdBar& bar, const StdBarGeometry
             continue;
         }
         emitChord(pen, beat, ox, ends[i], !beat.beamed);
-        emitBeatMarks(pen, target, beat, ox);
+        emitBeatMarks(pen, target, beat, ox, bar.percussion, ends[i]);
         emitTremolo(target, beat, ox, pen.y(ends[i]));
         emitNoteSlides(pen, beat, ox, beat.onset < bar.onsets.size() ? bar.onsets[beat.onset].noteLeft : 0.0);
     }

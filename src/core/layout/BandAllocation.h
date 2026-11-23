@@ -26,6 +26,7 @@ enum class AboveBand : std::size_t
     Vibrato,   // vibrato wiggles
     StdMarks,  // marks above the five-line staff: pick stroke, tap, slap, pop, fermatas (Phase 4d-1)
     TabMarks,  // marks above the tab staff: the same, and in the tab alone the articulations
+    Dynamics,  // a drum staff (Phase 6c): the dynamics of its first voice, above the ink of the staff (the others hang below it)
     Overlay,   // right above the staff: bar numbers, bend arrows, hammer-on / pull-off arcs
     Count
 };

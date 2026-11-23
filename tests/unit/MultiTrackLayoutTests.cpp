@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Shin-plaster
 
 // Phase 6b: several tracks in one layout (stacked tracks that share the columns of the bars).
-// band.gp: 0 guitar (6 strings), 1 bass (4 strings), 2 drum kit (not drawn yet), 3 piano (a grand staff).
+// band.gp: 0 guitar (6 strings), 1 bass (4 strings), 2 drum kit (a percussion staff), 3 piano (a grand staff).
 
 #include "TestSupport.h"
 
@@ -115,15 +115,19 @@ std::vector<int> beatsOffsets(const BarLayout& bar)
 TEST_CASE("Several tracks: the status and what is dropped", "[multitrack]")
 {
     const auto score = loadBand();
-    CHECK(mustLayout(score, settingsFor({{2, NotationMode::Tab}})).status == LayoutStatus::UnsupportedTrack);
-    CHECK(mustLayout(score, settingsFor({{2, NotationMode::Tab}, {2, NotationMode::Standard}})).status ==
+    // The drum kit is a percussion staff; a track without a staff is what cannot be drawn.
+    CHECK(mustLayout(score, settingsFor({{2, NotationMode::Tab}})).status == LayoutStatus::Ok);
+    ScoreModel noStaff = score;
+    noStaff.tracks[2].staves.clear();
+    CHECK(mustLayout(noStaff, settingsFor({{2, NotationMode::Tab}})).status == LayoutStatus::UnsupportedTrack);
+    CHECK(mustLayout(noStaff, settingsFor({{2, NotationMode::Tab}, {2, NotationMode::Standard}})).status ==
           LayoutStatus::UnsupportedTrack);
     CHECK(mustLayout(score, settingsFor({{99, NotationMode::Tab}, {98, NotationMode::Tab}})).status == LayoutStatus::InvalidTrack);
-    CHECK(mustLayout(score, settingsFor({{2, NotationMode::Tab}, {99, NotationMode::Tab}})).status == LayoutStatus::InvalidTrack);
+    CHECK(mustLayout(noStaff, settingsFor({{2, NotationMode::Tab}, {99, NotationMode::Tab}})).status == LayoutStatus::InvalidTrack);
 
-    // The drum kit and the bad index are left out; the rest is drawn.
-    const auto layout = mustLayout(score, settingsFor({{0, NotationMode::Tab}, {2, NotationMode::Tab}, {99, NotationMode::Tab},
-                                                         {3, NotationMode::Tab}}));
+    // The track without a staff and the bad index are left out; the rest is drawn.
+    const auto layout = mustLayout(noStaff, settingsFor({{0, NotationMode::Tab}, {2, NotationMode::Tab}, {99, NotationMode::Tab},
+                                                           {3, NotationMode::Tab}}));
     REQUIRE(layout.ok());
     CHECK(layout.shownTracks == std::vector<int>{0, 3});
     CHECK(layout.trackIndex == 0);

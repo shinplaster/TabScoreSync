@@ -97,12 +97,23 @@ TEST_CASE("staffSlotsFor: a grand staff is cut off at kMaxLayoutStaves", "[slots
     CHECK(slots.back() == StaffSlot{7, 7, StaffKind::Standard});
 }
 
+TEST_CASE("staffSlotsFor: a drum kit is one percussion staff, whatever the notation", "[slots]")
+{
+    const auto score = makeScore();
+    for (const NotationMode mode : {NotationMode::Tab, NotationMode::Standard, NotationMode::Both})
+        CHECK(staffSlotsFor(score, settingsFor(0, mode)) == std::vector<StaffSlot>{{0, 0, StaffKind::Percussion}});
+    // Even one with a tuning (and several staves: the first one is drawn).
+    CHECK(staffSlotsForTrack(score, {0, NotationMode::Both}) == std::vector<StaffSlot>{{0, 0, StaffKind::Percussion}});
+    ScoreModel more;
+    more.tracks.push_back(makeTrack(InstrumentKind::Drums, true, 3));
+    CHECK(staffSlotsFor(more, settingsFor(0, NotationMode::Tab)) == std::vector<StaffSlot>{{0, 0, StaffKind::Percussion}});
+}
+
 TEST_CASE("staffSlotsFor: nothing for what cannot be drawn", "[slots]")
 {
     const auto score = makeScore();
     for (const NotationMode mode : {NotationMode::Tab, NotationMode::Standard, NotationMode::Both})
     {
-        CHECK(staffSlotsFor(score, settingsFor(0, mode)).empty()); // a drum kit
         CHECK(staffSlotsFor(score, settingsFor(5, mode)).empty()); // no staves
         CHECK(staffSlotsFor(score, settingsFor(-1, mode)).empty());
         CHECK(staffSlotsFor(score, settingsFor(8, mode)).empty());
@@ -114,7 +125,7 @@ TEST_CASE("staffSlotsFor: nothing for what cannot be drawn", "[slots]")
 TEST_CASE("isDrawableTrack and canShowTab", "[slots]")
 {
     const auto score = makeScore();
-    CHECK_FALSE(isDrawableTrack(score.tracks[0]));
+    CHECK(isDrawableTrack(score.tracks[0])); // a drum kit has a percussion staff
     CHECK(isDrawableTrack(score.tracks[1]));
     CHECK(isDrawableTrack(score.tracks[2]));
     CHECK(isDrawableTrack(score.tracks[3]));
@@ -131,16 +142,18 @@ TEST_CASE("isDrawableTrack and canShowTab", "[slots]")
     CHECK_FALSE(canShowTab(score.tracks[6])); // a piano with a placeholder tuning
 
     CHECK(isDrawableTrackIndex(score, 2));
-    CHECK_FALSE(isDrawableTrackIndex(score, 0));
+    CHECK(isDrawableTrackIndex(score, 0));
+    CHECK_FALSE(isDrawableTrackIndex(score, 5)); // no staves
     CHECK_FALSE(isDrawableTrackIndex(score, -1));
     CHECK_FALSE(isDrawableTrackIndex(score, 8 + 1));
     CHECK(canShowTabIndex(score, 1));
     CHECK_FALSE(canShowTabIndex(score, 2));
     CHECK_FALSE(canShowTabIndex(score, 1 << 30));
 
-    // A drum kit with a tuning is still a drum kit.
+    // A drum kit with a tuning is still a drum kit: no tablature, a percussion staff.
     CHECK_FALSE(canShowTab(makeTrack(InstrumentKind::Drums, true, 1)));
-    CHECK_FALSE(isDrawableTrack(makeTrack(InstrumentKind::Drums, true, 1)));
+    CHECK(isDrawableTrack(makeTrack(InstrumentKind::Drums, true, 1)));
+    CHECK_FALSE(isDrawableTrack(makeTrack(InstrumentKind::Drums, true, 0))); // (but not one without a staff)
 }
 
 TEST_CASE("SystemLayout::staves carries the track and staff of each staff", "[slots][layout]")
@@ -212,18 +225,18 @@ TEST_CASE("A stringed track with two staves is a grand staff of five-line staves
     }
 }
 
-TEST_CASE("The layout reports UnsupportedTrack for a drum kit and a track without staves only", "[slots][layout]")
+TEST_CASE("The layout reports UnsupportedTrack for a track without staves only", "[slots][layout]")
 {
     const auto score = makeScore();
     const FontMetrics metrics = FontMetrics::nominal();
-    for (const int track : {0, 5})
+    for (const int track : {5})
     {
         CAPTURE(track);
         const auto layout = layoutScore(score, settingsFor(track, NotationMode::Both), metrics);
         REQUIRE(layout.has_value());
         CHECK(layout->status == LayoutStatus::UnsupportedTrack);
     }
-    for (const int track : {2, 3, 6})
+    for (const int track : {0, 2, 3, 6})
     {
         CAPTURE(track);
         const auto layout = layoutScore(score, settingsFor(track, NotationMode::Both), metrics);
@@ -262,8 +275,10 @@ TEST_CASE("normalizedTrackViews: the legacy form is a list of one", "[slots][tra
     CHECK(normalizedTrackViews(score, settingsFor(4, NotationMode::Both)) == Views{{4, NotationMode::Standard}});
 
     report = {};
-    CHECK(normalizedTrackViews(score, settingsFor(0, NotationMode::Tab), &report).empty()); // a drum kit
-    CHECK(report == TrackDropReport{0, 1});
+    // A drum kit is drawn (in Standard: it has no tablature).
+    CHECK(normalizedTrackViews(score, settingsFor(0, NotationMode::Tab), &report) == Views{{0, NotationMode::Standard}});
+    CHECK(report == TrackDropReport{});
+    report = {};
     report = {};
     CHECK(normalizedTrackViews(score, settingsFor(5, NotationMode::Tab), &report).empty()); // no staves
     CHECK(report == TrackDropReport{0, 1});
@@ -285,17 +300,17 @@ TEST_CASE("normalizedTrackViews: out of range, undrawable, duplicate, order and 
                       {1, NotationMode::Tab}, {2, NotationMode::Both}, {5, NotationMode::Tab}, {-4, NotationMode::Both}}),
         &report);
     // Score order; the first entry of a track wins (Both, not Tab); tracks without tablature are Standard.
-    CHECK(views == Views{{1, NotationMode::Both}, {2, NotationMode::Standard}, {3, NotationMode::Standard}});
+    CHECK(views == Views{{0, NotationMode::Standard}, {1, NotationMode::Both}, {2, NotationMode::Standard}, {3, NotationMode::Standard}});
     CHECK(report.invalid == 2);     // 99, -4
-    CHECK(report.unsupported == 2); // the drum kit and the track without staves
+    CHECK(report.unsupported == 1); // the track without staves
 }
 
 TEST_CASE("normalizedTrackViews: a report is optional and a list of nothing usable is empty", "[slots][tracks]")
 {
     const auto score = makeScore();
-    CHECK(normalizedTrackViews(score, listSettings({{0, NotationMode::Tab}, {5, NotationMode::Tab}})).empty());
+    CHECK(normalizedTrackViews(score, listSettings({{5, NotationMode::Tab}, {5, NotationMode::Both}})).empty());
     TrackDropReport report;
-    CHECK(normalizedTrackViews(score, listSettings({{0, NotationMode::Tab}, {99, NotationMode::Tab}}), &report).empty());
+    CHECK(normalizedTrackViews(score, listSettings({{5, NotationMode::Tab}, {99, NotationMode::Tab}}), &report).empty());
     CHECK(report == TrackDropReport{1, 1});
     // The entries of the legacy fields are ignored once there is a list.
     auto settings = listSettings({{3, NotationMode::Tab}, {1, NotationMode::Standard}});
@@ -364,17 +379,19 @@ TEST_CASE("staffSlotsForTrack and staffSlotsFor over a list of tracks", "[slots]
     const auto score = makeScore();
     CHECK(staffSlotsForTrack(score, {1, NotationMode::Both}) == Slots{{1, 0, StaffKind::Standard}, {1, 0, StaffKind::Tab}});
     CHECK(staffSlotsForTrack(score, {2, NotationMode::Tab}) == Slots{{2, 0, StaffKind::Standard}, {2, 1, StaffKind::Standard}});
-    CHECK(staffSlotsForTrack(score, {0, NotationMode::Tab}).empty());
+    CHECK(staffSlotsForTrack(score, {0, NotationMode::Tab}) == Slots{{0, 0, StaffKind::Percussion}});
+    CHECK(staffSlotsForTrack(score, {5, NotationMode::Tab}).empty());
     CHECK(staffSlotsForTrack(score, {-1, NotationMode::Tab}).empty());
 
     // The tracks one after the other, in score order, each as it is drawn alone.
     const auto settings = listSettings({{3, NotationMode::Tab}, {1, NotationMode::Both}, {0, NotationMode::Tab}, {2, NotationMode::Tab}});
-    CHECK(staffSlotsFor(score, settings) == Slots{{1, 0, StaffKind::Standard},
+    CHECK(staffSlotsFor(score, settings) == Slots{{0, 0, StaffKind::Percussion},
+                                                  {1, 0, StaffKind::Standard},
                                                   {1, 0, StaffKind::Tab},
                                                   {2, 0, StaffKind::Standard},
                                                   {2, 1, StaffKind::Standard},
                                                   {3, 0, StaffKind::Standard}});
-    CHECK(staffSlotsFor(score, listSettings({{0, NotationMode::Tab}})).empty());
+    CHECK(staffSlotsFor(score, listSettings({{5, NotationMode::Tab}})).empty());
 }
 
 TEST_CASE("staffSlotsFor: the guitar, the bass and the piano of band.gp", "[slots][tracks][fixture]")
@@ -394,8 +411,8 @@ TEST_CASE("staffSlotsFor: the guitar, the bass and the piano of band.gp", "[slot
 
     TrackDropReport report;
     const auto views = normalizedTrackViews(score, listSettings({{3, NotationMode::Tab}, {2, NotationMode::Tab}, {1, NotationMode::Standard}}), &report);
-    CHECK(views == Views{{1, NotationMode::Standard}, {3, NotationMode::Standard}});
-    CHECK(report == TrackDropReport{0, 1}); // the drum kit
+    CHECK(views == Views{{1, NotationMode::Standard}, {2, NotationMode::Standard}, {3, NotationMode::Standard}}); // (2: the drum kit)
+    CHECK(report == TrackDropReport{});
 }
 
 TEST_CASE("LayoutSettings::normalized: several tracks are in score order, once each, and the legacy fields are reset", "[slots][tracks]")

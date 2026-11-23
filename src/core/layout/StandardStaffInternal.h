@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -45,6 +46,8 @@ inline constexpr double kLabelStepSp = 1.3;
 inline constexpr double kMarginSp = 0.5;
 
 // ---- Marks of Phase 4d-1 (staff spaces unless a name says u) ----
+/** A drum staff: the accent and the marcato stand this far beyond the end of the stem (staff spaces). */
+inline constexpr double kStemAccentGapSp = 0.65;
 /** Space between a notehead and the first articulation, and between two articulations. */
 inline constexpr double kArticGapSp = 0.15;
 inline constexpr double kArticStepSp = 0.2;
@@ -126,8 +129,17 @@ struct ArticSymbol
     double bottom = 0.0;
 };
 
-/** The symbols of the articulations of a beat from the notehead outward (at most 4); 0 for a rest, a grace note or none. */
-std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4]) noexcept;
+/**
+ * The symbols of the articulations of a beat from the notehead outward (at most 4); 0 for a rest, a grace note or none.
+ * `percussion` (a drum staff): the accent and the marcato go on the STEM side, as Guitar Pro 8 draws them: beyond the end of the
+ * stem (the beam of a beamed group; every member of a group has the same stem end on a drum staff) by kStemAccentGapSp, above an
+ * up stem and below a down stem. A beat without a stem keeps them on the side of the heads like every other staff.
+ * `stemEnd` (steps) is the end of the stem as it is DRAWN: the emission passes the value it draws the stem and the beam with, so
+ * that the accent follows them whatever the beams do. The measure leaves it out and the end that it stored in the beat is used
+ * (StdBeat::stemEnd; on a drum staff the beams are level, so that is the end that is drawn: a test checks it).
+ */
+std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4], bool percussion = false,
+                                double stemEnd = std::numeric_limits<double>::quiet_NaN()) noexcept;
 
 /** One pair of parentheses of a ghost chord: the positions it spans and the x range (u, relative to the onset) it encloses. */
 struct GhostRun
@@ -172,10 +184,11 @@ inline bool hasFlagsOrBeams(const StdBeat& beat) noexcept
  * The ends of the stems of a beamed group (steps): the beam is one straight line over the group, its slope limited,
  * high enough that no stem is shorter than the standard length, and the stems reach at least the middle line.
  * `t` are the abscissae of the members (any unit; only their proportions matter), `lows` / `highs` the lowest and
- * the highest note position of every member.
+ * the highest note position of every member. `flat` (a drum staff: Guitar Pro 8 draws all of its beams level) gives a horizontal beam
+ * at the height that the highest (or lowest) stem needs.
  */
 std::vector<double> beamStemEnds(StemDirection dir, int levels, std::span<const double> t, std::span<const int> lows,
-                                 std::span<const int> highs);
+                                 std::span<const int> highs, bool flat = false);
 
 /** The side of the stems on which a tuplet bracket or number goes: that of its first member with a stem, else up. */
 StemDirection tupletSide(const StdBar& bar, const StdTuplet& tuplet) noexcept;
@@ -197,6 +210,23 @@ const StdBeat* findStdBeat(const StdBar& bar, int voice, const Rational& start) 
 inline bool restHidden(const StdBar& bar, const StdBeat& beat) noexcept
 {
     return beat.rest && ((bar.multiVoice && beat.voice >= 1) || beat.deadSlap);
+}
+
+/**
+ * The metrics of the notehead of a note: a drum note's own head (from its articulation), else the head of the note value of its beat
+ * (`kind`) in the style of the note. Every place that measures or draws a head asks here.
+ */
+inline const smufl::NoteheadMetrics& noteheadMetricsOf(NoteheadKind kind, const StdNote& note) noexcept
+{
+    if (note.drumHead != DrumNotehead::Unset)
+        return smufl::kDrumNoteheads[static_cast<std::size_t>(note.drumHead)];
+    return noteheadMetrics(kind, note.style);
+}
+
+/** A notehead that has no ink (GPIF noteheadNull: the golpe of a drum kit): its place and width count, nothing is drawn. */
+inline bool noteheadIsBlank(const StdNote& note) noexcept
+{
+    return note.drumHead == DrumNotehead::Null;
 }
 
 /** Flag glyph index (0 = 8th ...) of a level. */

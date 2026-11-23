@@ -235,6 +235,7 @@ struct BeatDef
     Dynamic dynamic = Dynamic::F;
     std::string text; // already cut to GpifParser::kMaxFreeTextBytes
     BeatEffects effects; // everything but the text (which is `text`)
+    StemHint stem = StemHint::None;
 };
 
 struct VoiceDef
@@ -265,6 +266,7 @@ struct TrackDef
     std::string instrumentType; // InstrumentSet/Type as written
     bool tabCapable = true;     // see classifyInstrument
     std::vector<int> articulationMidi;
+    std::vector<DrumArticulation> drumKit; // parallel to articulationMidi
     std::vector<StaffDef> staves;
     int transposeChromatic = 0;
     int transposeOctave = 0;
@@ -282,6 +284,55 @@ struct TempoDef
 // ---------------------------------------------------------------------------------------------
 // Value mappers
 // ---------------------------------------------------------------------------------------------
+
+constexpr int kMaxStaffLine = 64; // GPIF StaffLine of a drum articulation is clamped to +-kMaxStaffLine
+constexpr std::size_t kMaxElementTypeBytes = 32; // GPIF Element/Type of a drum kit ("snare", "hiHat", ...)
+
+std::optional<DrumNotehead> drumNoteheadFromName(const std::string& name)
+{
+    static const std::pair<const char*, DrumNotehead> kNames[] = {
+        {"noteheadBlack", DrumNotehead::Black},
+        {"noteheadHalf", DrumNotehead::Half},
+        {"noteheadWhole", DrumNotehead::Whole},
+        {"noteheadXBlack", DrumNotehead::XBlack},
+        {"noteheadXHalf", DrumNotehead::XHalf},
+        {"noteheadXWhole", DrumNotehead::XWhole},
+        {"noteheadCircleX", DrumNotehead::CircleX},
+        {"noteheadCircleXHalf", DrumNotehead::CircleXHalf},
+        {"noteheadCircleXWhole", DrumNotehead::CircleXWhole},
+        {"noteheadCircleSlash", DrumNotehead::CircleSlash},
+        {"noteheadHeavyX", DrumNotehead::HeavyX},
+        {"noteheadHeavyXHat", DrumNotehead::HeavyXHat},
+        {"noteheadDiamondWhite", DrumNotehead::DiamondWhite},
+        {"noteheadTriangleUpBlack", DrumNotehead::TriangleUpBlack},
+        {"noteheadTriangleUpHalf", DrumNotehead::TriangleUpHalf},
+        {"noteheadTriangleUpWhole", DrumNotehead::TriangleUpWhole},
+        {"noteheadSlashedBlack2", DrumNotehead::SlashedBlack2},
+        {"noteheadNull", DrumNotehead::Null},
+    };
+    for (const auto& [text, value] : kNames)
+        if (name == text)
+            return value;
+    return std::nullopt;
+}
+
+std::optional<DrumTechniqueSymbol> drumTechniqueSymbolFromName(const std::string& name)
+{
+    static const std::pair<const char*, DrumTechniqueSymbol> kNames[] = {
+        {"pictEdgeOfCymbal", DrumTechniqueSymbol::EdgeOfCymbal},
+        {"articStaccatoAbove", DrumTechniqueSymbol::StaccatoAbove},
+        {"noteheadParenthesis", DrumTechniqueSymbol::Parenthesis},
+        {"guitarGolpe", DrumTechniqueSymbol::Golpe},
+        {"stringsUpBow", DrumTechniqueSymbol::UpBow},
+        {"stringsDownBow", DrumTechniqueSymbol::DownBow},
+    };
+    if (name.empty())
+        return DrumTechniqueSymbol::None;
+    for (const auto& [text, value] : kNames)
+        if (name == text)
+            return value;
+    return std::nullopt;
+}
 
 std::optional<Rational> noteValueFromName(const std::string& name)
 {
@@ -1280,8 +1331,17 @@ private:
                     else
                         diag.unknown("fade", v);
                 }
-                else if (tag == "TransposedPitchStemOrientation" || tag == "ConcertPitchStemOrientation" ||
-                         tag == "XProperties" || tag == "Legato" || tag == "Variation")
+                else if (tag == "TransposedPitchStemOrientation")
+                {
+                    const std::string v = textOf(child);
+                    if (v == "Upward")
+                        def.stem = StemHint::Up;
+                    else if (v == "Downward")
+                        def.stem = StemHint::Down;
+                    // (anything else, e.g. "Auto": no hint)
+                }
+                else if (tag == "ConcertPitchStemOrientation" || tag == "XProperties" || tag == "Legato" ||
+                         tag == "Variation")
                 {
                     // Known, not needed.
                 }
@@ -1471,6 +1531,63 @@ private:
         }
     }
 
+    /** One GPIF Articulation of a drum kit. Unknown or unusable values fall back to the defaults of DrumArticulation. */
+    DrumArticulation readDrumArticulation(const juce::XmlElement& a, const std::string& elementType, int outputMidi)
+    {
+        DrumArticulation out;
+        out.elementType = elementType;
+        out.outputMidi = outputMidi;
+
+        if (const auto* line = a.getChildByName("StaffLine"))
+        {
+            const std::string text = textOf(line);
+            if (const auto value = parseInt(text))
+                out.staffLine = std::clamp(*value, -kMaxStaffLine, kMaxStaffLine);
+            else
+                diag.warn([&] { return "Drum articulation: unusable StaffLine '" + previewForMessage(text) + "'; using the default"; });
+        }
+
+        if (const auto* heads = a.getChildByName("Noteheads"))
+        {
+            const std::string text = textOf(heads);
+            std::size_t slot = 0;
+            std::size_t pos = 0;
+            while (pos < text.size() && slot < out.noteheads.size())
+            {
+                while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\n' || text[pos] == '\r'))
+                    ++pos;
+                const std::size_t begin = pos;
+                while (pos < text.size() && text[pos] != ' ' && text[pos] != '\t' && text[pos] != '\n' && text[pos] != '\r')
+                    ++pos;
+                if (begin == pos)
+                    break;
+                const std::string word = text.substr(begin, std::min<std::size_t>(pos - begin, 64));
+                if (const auto head = drumNoteheadFromName(word))
+                    out.noteheads[slot] = *head;
+                else
+                    diag.unknown("drum notehead", word);
+                ++slot;
+            }
+        }
+
+        const std::string placement = lowerAscii(childText(a, "TechniquePlacement"));
+        if (placement == "above")
+            out.placement = DrumTechniquePlacement::Above;
+        else if (placement == "below")
+            out.placement = DrumTechniquePlacement::Below;
+        else if (placement == "inside")
+            out.placement = DrumTechniquePlacement::Inside;
+        else if (!placement.empty() && placement != "outside")
+            diag.unknown("technique placement", placement);
+
+        const std::string symbol = childText(a, "TechniqueSymbol");
+        if (const auto value = drumTechniqueSymbolFromName(symbol))
+            out.technique = *value;
+        else
+            diag.unknown("technique symbol", symbol);
+        return out;
+    }
+
     void readTrack(const juce::XmlElement& e, TrackDef& def)
     {
         def.name = limitedChildText(e, "Name", GpifParser::kMaxNameBytes);
@@ -1489,11 +1606,17 @@ private:
                     const auto* articulations = element->getChildByName("Articulations");
                     if (articulations == nullptr)
                         continue;
+                    const std::string elementType = limitedChildText(*element, "Type", kMaxElementTypeBytes);
                     for (const auto* a : articulations->getChildWithTagNameIterator("Articulation"))
                     {
                         if (static_cast<int>(def.articulationMidi.size()) >= kMaxArticulations)
                             break;
-                        def.articulationMidi.push_back(parseInt(childText(*a, "OutputMidiNumber")).value_or(0));
+                        const int outputMidi = parseInt(childText(*a, "OutputMidiNumber")).value_or(0);
+                        def.articulationMidi.push_back(outputMidi);
+                        // (the staff line, the heads and the technique matter to a drum kit only: nothing is read, and nothing warned, for
+                        // an instrument that merely lists articulations)
+                        if (def.kind == InstrumentKind::Drums)
+                            def.drumKit.push_back(readDrumArticulation(*a, elementType, outputMidi));
                     }
                 }
             }
@@ -1884,6 +2007,13 @@ private:
             track.instrumentType = def.instrumentType;
             track.tabCapable = def.tabCapable;
             track.articulationMidi = def.articulationMidi;
+            if (def.kind == InstrumentKind::Drums)
+            {
+                // (the model memory of the kit: charged like the notes are)
+                if (!charge(def.drumKit.size(), def.drumKit.size() * (sizeof(DrumArticulation) + kMaxElementTypeBytes)))
+                    return;
+                track.drumKit = def.drumKit;
+            }
             track.transposeChromatic = def.transposeChromatic;
             track.transposeOctave = def.transposeOctave;
             track.staves.resize(def.staves.size());
@@ -2014,6 +2144,7 @@ private:
             beat.dynamic = bd->dynamic;
             beat.effects = bd->effects;
             beat.effects.text = bd->text;
+            beat.fileStem = bd->stem;
 
             beat.notes.reserve(bd->notes.size());
             for (const NoteDef* nd : bd->notes)

@@ -31,7 +31,7 @@ std::vector<StaffSlot> tabTrackSlots(int trackIndex, NotationMode notation)
 
 bool isDrawableTrack(const Track& track) noexcept
 {
-    return track.instrument != InstrumentKind::Drums && !track.staves.empty();
+    return !track.staves.empty();
 }
 
 bool canShowTab(const Track& track) noexcept
@@ -108,6 +108,9 @@ std::vector<StaffSlot> staffSlotsForTrack(const ScoreModel& score, const TrackVi
     const Track& track = score.tracks[static_cast<std::size_t>(index)];
     if (!isDrawableTrack(track))
         return {};
+    // A drum kit has one staff of its own kind, whatever the notation mode says (there is no tablature of a drum kit).
+    if (track.instrument == InstrumentKind::Drums)
+        return {{index, 0, StaffKind::Percussion}};
     if (canShowTab(track))
         return tabTrackSlots(index, view.notation);
 

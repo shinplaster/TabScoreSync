@@ -66,7 +66,7 @@ struct ViewState
      * kMaxStateShownTracks. EMPTY = one track, the one named by trackIndex / trackName (the form of every older
      * state). sanitizedView() keeps the two forms in step: a list of one is folded into trackIndex / trackName, and
      * with two or more entries trackIndex / trackName are those of the FIRST entry (so that an older build, which
-     * reads only them, opens one of the tracks). Entries that name a drum kit or another track that cannot be drawn
+     * reads only them, opens one of the tracks). Entries that name a track that cannot be drawn (one without a staff)
      * stay in the list: the layout leaves them out.
      */
     std::vector<ShownTrack> shownTracks;

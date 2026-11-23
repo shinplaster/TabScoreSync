@@ -34,7 +34,7 @@ juce::String trackNameForState(const ScoreModel& score, int index);
  *  1. `savedIndex` if it names a track that can be drawn (isDrawableTrack) and `savedName` is empty or equals the name of that
  *     track;
  *  2. else the first drawable track whose name equals `savedName` (when `savedName` is not empty);
- *  3. else firstTabTrackIndex() (the first track with strings, else the first drawable track, or 0 when there is none: the
+ *  3. else firstTabTrackIndex() (the first track with strings, else the first drawable track that is not a drum kit, else the first drum kit, or 0 when there is none: the
  *     layout then reports UnsupportedTrack).
  * A negative `savedIndex` means "no choice yet". Never throws.
  */

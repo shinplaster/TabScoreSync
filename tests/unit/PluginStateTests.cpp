@@ -948,3 +948,230 @@ TEST_CASE("A state with the maximum number of notation overrides is read back wh
     REQUIRE(read.has_value());
     CHECK(read->view == state.view);
 }
+
+// ---- Phase 6b: several shown tracks ----
+
+namespace
+{
+
+std::string shownXml(const std::string& body)
+{
+    return "<TabScoreSyncState version=\"2\"><View track=\"9\" trackName=\"Old\">" + body +
+           "</View></TabScoreSyncState>";
+}
+
+} // namespace
+
+TEST_CASE("The shown tracks round-trip, and the view names the first of them", "[state][view][shown]")
+{
+    PluginState state;
+    state.view.shownTracks = {{1, "Lead"}, {3, "Bass"}, {4, juce::String::fromUTF8("\xE3\x82\xAE\xE3\x82\xBF\xE3\x83\xBC <1> & \"2\"")}};
+    state.view.zoom = 1.5;
+    state.view.notationOverrides = {{3, "Bass", NotationMode::Tab}};
+
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* view = xml->getChildByName("View");
+    REQUIRE(view != nullptr);
+    // The attributes of the view are those of the first shown track: an older build opens that one track.
+    CHECK(view->getIntAttribute("track") == 1);
+    CHECK(view->getStringAttribute("trackName") == "Lead");
+    int shownCount = 0;
+    for (const auto* shown : view->getChildWithTagNameIterator("Shown"))
+    {
+        CHECK(shown->getIntAttribute("track") == state.view.shownTracks[static_cast<std::size_t>(shownCount)].trackIndex);
+        ++shownCount;
+    }
+    CHECK(shownCount == 3);
+
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->view.shownTracks == state.view.shownTracks);
+    CHECK(read->view.trackIndex == 1);
+    CHECK(read->view.trackName == "Lead");
+    CHECK(read->view.notationOverrides == state.view.notationOverrides);
+    CHECK(read->view == sanitizedView(state.view));
+
+    const auto direct = fromXml(*xml);
+    REQUIRE(direct.has_value());
+    CHECK(direct->view == read->view);
+}
+
+TEST_CASE("A state of one track is written as it always was", "[state][view][shown]")
+{
+    PluginState state;
+    state.view.trackIndex = 2;
+    state.view.trackName = "Lead";
+    state.view.zoom = 1.25;
+    state.view.scrollMode = AutoScrollMode::Smooth;
+    state.view.notationOverrides = {{2, "Lead", NotationMode::Standard}};
+
+    const auto plainFormat = juce::XmlElement::TextFormat().singleLine().withoutHeader();
+    const auto before = toXml(state);
+    REQUIRE(before != nullptr);
+    // What the serializer wrote before Phase 6b for this state, on one line (no line wrapping to get in the way).
+    const std::string expected =
+        "<TabScoreSyncState version=\"2\">"
+        "<Embed enabled=\"1\"/>"
+        "<Sync anchorPpq=\"0.000000000000\" expandRepeats=\"1\" displayOffsetMs=\"0.000000000000\" follow=\"1\"/>"
+        "<Editor width=\"0\" height=\"0\"/>"
+        "<View track=\"2\" trackName=\"Lead\" zoom=\"1.250000000000\" scroll=\"smooth\" layout=\"page\" pinHeader=\"1\">"
+        "<Notation track=\"2\" trackName=\"Lead\" mode=\"standard\"/>"
+        "</View>"
+        "<Transport mode=\"score\" bpm=\"120.000000000000\" rate=\"1.000000000000\"/>"
+        "</TabScoreSyncState>";
+    CHECK(before->toString(plainFormat).toStdString() == expected);
+
+    // A list of one is the same state: it folds into the one-track form (no <Shown> element, the same bytes).
+    PluginState listed = state;
+    listed.view.trackIndex = -1;
+    listed.view.trackName = juce::String();
+    listed.view.shownTracks = {{2, "Lead"}};
+    const auto after = toXml(listed);
+    REQUIRE(after != nullptr);
+    CHECK(after->toString(plainFormat).toStdString() == expected);
+    CHECK(after->toString().indexOf("<Shown") < 0);
+}
+
+TEST_CASE("A state from an older build reads as one track", "[state][view][shown]")
+{
+    const std::string text = "<TabScoreSyncState version=\"2\"><View track=\"2\" trackName=\"Lead\" zoom=\"1\"/></TabScoreSyncState>";
+    const auto read = parseText(text);
+    REQUIRE(read.has_value());
+    CHECK(read->view.trackIndex == 2);
+    CHECK(read->view.trackName == "Lead");
+    CHECK(read->view.shownTracks.empty());
+}
+
+TEST_CASE("The shown tracks are read tolerantly", "[state][view][shown]")
+{
+    SECTION("the list decides: the view names its first entry whatever its own attributes say")
+    {
+        const auto read = parseText(shownXml("<Shown track=\"3\" trackName=\"Bass\"/><Shown track=\"1\"/>"));
+        REQUIRE(read.has_value());
+        REQUIRE(read->view.shownTracks.size() == 2);
+        CHECK(read->view.trackIndex == 3);
+        CHECK(read->view.trackName == "Bass");
+        CHECK(read->view.shownTracks[1].trackName.isEmpty());
+    }
+    SECTION("one entry folds into the track of the view")
+    {
+        const auto read = parseText(shownXml("<Shown track=\"5\" trackName=\"Keys\"/>"));
+        REQUIRE(read.has_value());
+        CHECK(read->view.shownTracks.empty());
+        CHECK(read->view.trackIndex == 5);
+        CHECK(read->view.trackName == "Keys");
+    }
+    SECTION("an invalid entry is dropped, the others stay")
+    {
+        const juce::String longName(std::string(kMaxStateTrackNameLength + 1, 'x').c_str());
+        const std::string text = shownXml("<Shown track=\"-2\"/><Shown trackName=\"NoIndex\"/><Shown track=\"abc\"/>"
+                                          "<Shown track=\"70000\"/><Shown track=\"2\" trackName=\"" +
+                                          longName.toStdString() + "\"/><Shown track=\"1\" trackName=\"A\"/><Shown track=\"4\"/>");
+        const auto read = parseText(text);
+        REQUIRE(read.has_value());
+        REQUIRE(read->view.shownTracks.size() == 2);
+        CHECK(read->view.shownTracks[0] == ShownTrack{1, "A"});
+        CHECK(read->view.shownTracks[1] == ShownTrack{4, juce::String()});
+        CHECK(read->view.trackIndex == 1);
+    }
+    SECTION("a track named twice keeps its first entry")
+    {
+        const auto read = parseText(shownXml("<Shown track=\"2\" trackName=\"Lead\"/><Shown track=\"3\" trackName=\"Bass\"/>"
+                                             "<Shown track=\"2\" trackName=\"Lead\"/><Shown track=\"2\"/>"));
+        REQUIRE(read.has_value());
+        REQUIRE(read->view.shownTracks.size() == 3); // (2, Lead) once; (2, "") is another entry
+        CHECK(read->view.shownTracks[0] == ShownTrack{2, "Lead"});
+        CHECK(read->view.shownTracks[1] == ShownTrack{3, "Bass"});
+        CHECK(read->view.shownTracks[2] == ShownTrack{2, juce::String()});
+    }
+    SECTION("the unknown elements next to them are ignored")
+    {
+        const auto read = parseText(shownXml("<Other/><Shown track=\"1\"/><Shown track=\"2\"/><Shown/>"));
+        REQUIRE(read.has_value());
+        CHECK(read->view.shownTracks.size() == 2);
+    }
+}
+
+TEST_CASE("At most kMaxStateShownTracks tracks are read or written", "[state][view][shown][robustness]")
+{
+    std::string body;
+    for (int i = 0; i < kMaxStateShownTracks + 10; ++i)
+        body += "<Shown track=\"" + std::to_string(i + 7) + "\"/>";
+    const auto read = parseText(shownXml(body));
+    REQUIRE(read.has_value());
+    CHECK(read->view.shownTracks.size() == static_cast<std::size_t>(kMaxStateShownTracks));
+    CHECK(read->view.trackIndex == 7);
+    CHECK(read->view.shownTracks.back().trackIndex == 7 + kMaxStateShownTracks - 1);
+
+    PluginState state;
+    for (int i = 0; i < kMaxStateShownTracks + 10; ++i)
+        state.view.shownTracks.push_back({i, "T" + juce::String(i)});
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    int written = 0;
+    for (const auto* shown : xml->getChildByName("View")->getChildWithTagNameIterator("Shown"))
+    {
+        juce::ignoreUnused(shown);
+        ++written;
+    }
+    CHECK(written == kMaxStateShownTracks);
+}
+
+TEST_CASE("The most shown tracks and notation overrides together are read back whole", "[state][view][shown][robustness]")
+{
+    // The node budget of the pre-scan holds both lists at their limits.
+    PluginState state;
+    for (int i = 0; i < kMaxStateShownTracks; ++i)
+        state.view.shownTracks.push_back({i, "Track " + juce::String(i)});
+    for (std::size_t i = 0; i < kMaxNotationOverrides; ++i)
+        state.view.notationOverrides.push_back({static_cast<int>(i), "Track " + juce::String(static_cast<int>(i)),
+                                                i % 2 ? NotationMode::Tab : NotationMode::Standard});
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->view == sanitizedView(state.view)); // (the view names its first shown track)
+}
+
+TEST_CASE("sanitizedView keeps the shown tracks in order with the view in step", "[state][view][shown]")
+{
+    ViewState view;
+    view.trackIndex = 9;
+    view.shownTracks = {{-1, "x"}, {kMaxStateTrackIndex + 1, "y"}, {4, "D"}, {2, "B"}, {4, "D"}};
+    const auto clean = sanitizedView(view);
+    REQUIRE(clean.shownTracks.size() == 2);
+    CHECK(clean.shownTracks[0] == ShownTrack{4, "D"}); // the order given is kept (the editor writes score order)
+    CHECK(clean.trackIndex == 4);
+    CHECK(clean.trackName == "D");
+
+    // One entry left: the one-track form.
+    view.shownTracks = {{3, "C"}, {-5, "z"}};
+    const auto one = sanitizedView(view);
+    CHECK(one.shownTracks.empty());
+    CHECK(one.trackIndex == 3);
+    CHECK(one.trackName == "C");
+
+    // Nothing left: the view keeps its own track.
+    view.shownTracks = {{-5, "z"}};
+    const auto none = sanitizedView(view);
+    CHECK(none.shownTracks.empty());
+    CHECK(none.trackIndex == 9);
+
+    // An entry with a name over the limit goes.
+    ViewState longName;
+    longName.shownTracks = {{1, juce::String(std::string(kMaxStateTrackNameLength + 1, 'n').c_str())}, {2, "B"}, {3, "C"}};
+    CHECK(sanitizedView(longName).shownTracks.size() == 2);
+}
+
+TEST_CASE("Opening another file drops the shown tracks, a restored file keeps them", "[state][view][shown]")
+{
+    ViewState view;
+    view.shownTracks = {{1, "Lead"}, {2, "Bass"}};
+    view = sanitizedView(view);
+    const auto next = viewAfterLoadingFile(view, "C:/music/a.gp", juce::File("C:/music/b.gp"));
+    CHECK(next.shownTracks.empty());
+    CHECK(next.trackIndex == -1);
+    CHECK(next.trackName.isEmpty());
+
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("tss_shown.gp");
+    CHECK(viewAfterLoadingFile(view, file.getFullPathName(), file) == view);
+}

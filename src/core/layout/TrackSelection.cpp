@@ -4,7 +4,10 @@
 #include "core/layout/TrackSelection.h"
 
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/LayoutSettings.h"
 #include "core/layout/StaffSlots.h"
+
+#include <algorithm>
 
 namespace tss::core
 {
@@ -63,6 +66,70 @@ int resolveTrackIndex(const ScoreModel& score, int savedIndex, const juce::Strin
         // Out of memory while copying a name: fall through to the default.
     }
     return firstTabTrackIndex(score);
+}
+
+std::vector<int> resolveShownTracks(const ScoreModel& score, const std::vector<ShownTrack>& shown, int savedIndex,
+                                    const juce::String& savedName)
+{
+    std::vector<int> resolved;
+    try
+    {
+        for (const ShownTrack& entry : shown)
+        {
+            int found = -1;
+            if (isDrawableTrackIndex(score, entry.trackIndex) &&
+                (entry.trackName.isEmpty() || nameOf(score.tracks[static_cast<std::size_t>(entry.trackIndex)]) == entry.trackName))
+                found = entry.trackIndex;
+            else if (entry.trackName.isNotEmpty())
+                for (std::size_t i = 0; i < score.tracks.size() && found < 0; ++i)
+                    if (isDrawableTrack(score.tracks[i]) && nameOf(score.tracks[i]) == entry.trackName)
+                        found = static_cast<int>(i);
+            if (found >= 0 && std::find(resolved.begin(), resolved.end(), found) == resolved.end())
+                resolved.push_back(found);
+        }
+        std::sort(resolved.begin(), resolved.end());
+        if (resolved.size() > kMaxShownTracks)
+            resolved.resize(kMaxShownTracks);
+    }
+    catch (...)
+    {
+        resolved.clear(); // out of memory: the single default track below
+    }
+    if (resolved.empty())
+        resolved.push_back(resolveTrackIndex(score, savedIndex, savedName));
+    return resolved;
+}
+
+std::vector<int> toggleShownTrack(const ScoreModel& score, std::vector<int> shown, int index, bool on)
+{
+    try
+    {
+        std::sort(shown.begin(), shown.end());
+        shown.erase(std::unique(shown.begin(), shown.end()), shown.end());
+        if (!isDrawableTrackIndex(score, index))
+            return shown;
+        const auto at = std::find(shown.begin(), shown.end(), index);
+        if (on)
+        {
+            if (at == shown.end() && shown.size() < kMaxShownTracks)
+                shown.insert(std::lower_bound(shown.begin(), shown.end(), index), index);
+        }
+        else if (at != shown.end() && shown.size() > 1)
+        {
+            shown.erase(at);
+        }
+    }
+    catch (...)
+    {
+    }
+    return shown;
+}
+
+juce::String trackCountSuffix(std::size_t shownCount)
+{
+    if (shownCount <= 1)
+        return {};
+    return " +" + juce::String(static_cast<int>(shownCount - 1));
 }
 
 } // namespace tss::core

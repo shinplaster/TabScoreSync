@@ -7,6 +7,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <string>
+#include <vector>
+
 using namespace tss::core;
 
 namespace
@@ -188,4 +191,119 @@ TEST_CASE("trackNameForState", "[track]")
     CHECK(trackNameForState(score, 0) == "Drums");
     CHECK(trackNameForState(score, -1).isEmpty());
     CHECK(trackNameForState(score, 5).isEmpty());
+}
+
+// ---- Phase 6b: several shown tracks ----
+
+TEST_CASE("resolveShownTracks resolves each saved entry and drops what names nothing", "[track][shown]")
+{
+    const auto score = makeScoreWithTracks(); // 0 Drums, 1 Vocals (no staff), 2 Lead, 3 Bass, 4 Lead
+    using V = std::vector<int>;
+
+    SECTION("entries that fit are kept, in score order")
+    {
+        CHECK(resolveShownTracks(score, {{3, "Bass"}, {2, "Lead"}}, 3, "Bass") == V{2, 3});
+        // the number decides between two "Lead"
+        CHECK(resolveShownTracks(score, {{4, "Lead"}, {2, "Lead"}}, 4, "Lead") == V{2, 4});
+        CHECK(resolveShownTracks(score, {{3, ""}, {4, ""}}, 3, "") == V{3, 4});
+    }
+    SECTION("a number that no longer fits goes by the name")
+    {
+        CHECK(resolveShownTracks(score, {{1, "Bass"}, {9, "Lead"}}, 1, "Bass") == V{2, 3});
+    }
+    SECTION("an entry that names nothing is dropped, not replaced by the default track")
+    {
+        CHECK(resolveShownTracks(score, {{3, "Bass"}, {9, "Nobody"}, {-1, ""}}, 3, "Bass") == V{3});
+        // (3, Nobody): number fits no name
+        CHECK(resolveShownTracks(score, {{2, "Lead"}, {3, "Nobody"}}, 2, "Lead") == V{2});
+    }
+    SECTION("tracks that cannot be drawn are dropped")
+    {
+        CHECK(resolveShownTracks(score, {{0, "Drums"}, {1, "Vocals"}, {3, "Bass"}}, 0, "Drums") == V{3});
+    }
+    SECTION("a track named twice is kept once")
+    {
+        CHECK(resolveShownTracks(score, {{2, "Lead"}, {2, "Lead"}, {3, "Bass"}, {9, "Bass"}}, 2, "Lead") == V{2, 3});
+    }
+    SECTION("nothing left: the one track that a single saved choice gives")
+    {
+        CHECK(resolveShownTracks(score, {}, 3, "Bass") == V{3});
+        CHECK(resolveShownTracks(score, {}, -1, "") == V{resolveTrackIndex(score, -1, "")});
+        CHECK(resolveShownTracks(score, {{9, "Nobody"}, {8, "Else"}}, 9, "Nobody") == V{2});
+        CHECK(resolveShownTracks(score, {{0, "Drums"}}, 0, "Drums") == V{2}); // only a drum kit: the default
+    }
+    SECTION("a score with no drawable track still gives one track (the layout then says UnsupportedTrack)")
+    {
+        ScoreModel drumsOnly;
+        drumsOnly.tracks.push_back(makeTrack("Drums", InstrumentKind::Drums, false));
+        CHECK(resolveShownTracks(drumsOnly, {}, -1, "") == V{0});
+        CHECK(resolveShownTracks(ScoreModel{}, {}, -1, "") == V{0});
+    }
+}
+
+TEST_CASE("resolveShownTracks shows at most kMaxShownTracks, the first in score order", "[track][shown]")
+{
+    ScoreModel score;
+    std::vector<ShownTrack> saved;
+    for (int i = 0; i < static_cast<int>(kMaxShownTracks) + 4; ++i)
+    {
+        score.tracks.push_back(makeTrack(("T" + std::to_string(i)).c_str(), InstrumentKind::Guitar, true));
+        saved.push_back({static_cast<int>(kMaxShownTracks) + 3 - i, "T" + juce::String(static_cast<int>(kMaxShownTracks) + 3 - i)});
+    }
+    const auto shown = resolveShownTracks(score, saved, saved.front().trackIndex, saved.front().trackName);
+    REQUIRE(shown.size() == kMaxShownTracks);
+    for (std::size_t i = 0; i < shown.size(); ++i)
+        CHECK(shown[i] == static_cast<int>(i));
+}
+
+TEST_CASE("toggleShownTrack ticks and unticks, keeps one, caps and orders", "[track][shown]")
+{
+    const auto score = makeScoreWithTracks(); // drawable: 2, 3, 4
+    using V = std::vector<int>;
+
+    CHECK(toggleShownTrack(score, {3}, 2, true) == V{2, 3}); // in score order, not appended
+    CHECK(toggleShownTrack(score, {2, 3}, 4, true) == V{2, 3, 4});
+    CHECK(toggleShownTrack(score, {2, 3}, 3, true) == V{2, 3}); // already shown
+    CHECK(toggleShownTrack(score, {2, 3, 4}, 3, false) == V{2, 4});
+    CHECK(toggleShownTrack(score, {2, 3}, 4, false) == V{2, 3}); // not shown
+    SECTION("the last shown track cannot be unticked")
+    {
+        CHECK(toggleShownTrack(score, {3}, 3, false) == V{3});
+        CHECK(toggleShownTrack(score, {2, 3}, 2, false) == V{3});
+        CHECK(toggleShownTrack(score, toggleShownTrack(score, {2, 3}, 2, false), 3, false) == V{3});
+    }
+    SECTION("tracks that cannot be drawn and numbers that are no tracks change nothing")
+    {
+        CHECK(toggleShownTrack(score, {3}, 0, true) == V{3}); // drum kit
+        CHECK(toggleShownTrack(score, {3}, 1, true) == V{3}); // no staff
+        CHECK(toggleShownTrack(score, {3}, 9, true) == V{3});
+        CHECK(toggleShownTrack(score, {3}, -1, true) == V{3});
+    }
+    SECTION("a messy list comes back sorted and without duplicates")
+    {
+        CHECK(toggleShownTrack(score, {4, 2, 4}, 3, true) == V{2, 3, 4});
+    }
+    SECTION("at kMaxShownTracks no track is added")
+    {
+        ScoreModel big;
+        V all;
+        for (int i = 0; i < static_cast<int>(kMaxShownTracks) + 2; ++i)
+            big.tracks.push_back(makeTrack("T", InstrumentKind::Guitar, true));
+        for (int i = 0; i < static_cast<int>(kMaxShownTracks); ++i)
+            all.push_back(i);
+        CHECK(toggleShownTrack(big, all, static_cast<int>(kMaxShownTracks), true) == all);
+        CHECK(toggleShownTrack(big, all, 0, false).size() == kMaxShownTracks - 1);
+        // One below the cap still takes one more.
+        auto fewer = toggleShownTrack(big, all, 0, false);
+        CHECK(toggleShownTrack(big, fewer, static_cast<int>(kMaxShownTracks) + 1, true).size() == kMaxShownTracks);
+    }
+}
+
+TEST_CASE("trackCountSuffix", "[track][shown]")
+{
+    CHECK(trackCountSuffix(0).isEmpty());
+    CHECK(trackCountSuffix(1).isEmpty());
+    CHECK(trackCountSuffix(2) == " +1");
+    CHECK(trackCountSuffix(3) == " +2");
+    CHECK(trackCountSuffix(kMaxShownTracks) == " +7");
 }

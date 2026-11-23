@@ -93,8 +93,12 @@ std::optional<double> autoScrollTarget(AutoScrollMode mode, const ScrollGeometry
         return target;
     }
 
+    // A system taller than the view (several tracks) cannot be centred: its middle would be in the middle
+    // of the view and both its ends out of it. It is put at the top, like a page turn does, so that the
+    // cursor's system starts where the eye is.
+    const bool taller = (g.systemBottom - g.systemTop) > g.viewHeight;
     const double centre = 0.5 * (g.systemTop + g.systemBottom);
-    const double target = clampTarget(centre - 0.5 * g.viewHeight, g);
+    const double target = clampTarget(taller ? g.systemTop - kPageScrollTopMargin : centre - 0.5 * g.viewHeight, g);
     if (std::abs(target - g.viewTop) <= 0.5)
         return std::nullopt;
     return target;
@@ -173,25 +177,39 @@ std::optional<double> verticalRevealTarget(double viewTop, double viewHeight, do
         return std::nullopt;
     const double maxTop = std::max(0.0, contentHeight - viewHeight);
     double target = viewTop;
-    if ((bottom - top) + 2.0 * kRowRevealMargin > viewHeight)
+    if ((bottom - top) > viewHeight)
     {
-        // The staff and its margins do not fit: showing the bottom would hide the top and the other way round, and
-        // the view would flip between the two every frame. Anchor on the top (it stays where it is once it is within
-        // a margin of the top edge).
-        if (top >= viewTop && top <= viewTop + kRowRevealMargin)
+        // The range is taller than the view (several tracks make a tall system): showing the bottom would hide the top
+        // and the other way round, and the view would flip between the two every frame. A view that shows any part of
+        // the range stays where it is, so that the lower tracks can be looked at (the user's own vertical scroll is not
+        // fought; the cursor line crosses the whole range, so some of it is in sight). Only a view that is wholly above
+        // or below the range is moved, to its top (a margin above it).
+        if (viewTop < bottom && viewTop + viewHeight > top)
             return std::nullopt;
         target = top - kRowRevealMargin;
     }
-    else if (top < viewTop)
-        target = top - kRowRevealMargin;
-    else if (bottom > viewTop + viewHeight)
-        target = bottom + kRowRevealMargin - viewHeight;
     else
-        return std::nullopt;
+    {
+        // The range fits: it is brought fully into view. The margin kept on the side that it moves to is the usual one,
+        // or what is left of the view when the range and the margins together do not fit (so that the range is whole in
+        // view, and the result is stable: applying it and asking again gives nothing).
+        const double margin = std::min(kRowRevealMargin, viewHeight - (bottom - top));
+        if (top < viewTop)
+            target = top - margin;
+        else if (bottom > viewTop + viewHeight)
+            target = bottom + margin - viewHeight;
+        else
+            return std::nullopt;
+    }
     target = std::clamp(target, 0.0, maxTop);
     if (std::abs(target - viewTop) < 0.5)
         return std::nullopt;
     return target;
+}
+
+bool rowVerticalScrollKeepsFollowing(double viewHeight, double top, double bottom) noexcept
+{
+    return std::isfinite(viewHeight) && std::isfinite(top) && std::isfinite(bottom) && bottom >= top && (bottom - top) > viewHeight;
 }
 
 double SmoothFollower::step(double current, double target, double elapsedSeconds) noexcept

@@ -1139,6 +1139,91 @@ TEST_CASE("Scroll policy (row): the staff of the cursor is brought into view ver
     CHECK_FALSE(verticalRevealTarget(std::nan(""), 300.0, 600.0, 100.0, 200.0).has_value());
 }
 
+TEST_CASE("Scroll policy (row): a view that shows part of a tall range stays where the user put it", "[layout][scroll][row][multitrack]")
+{
+    // A tall system (several tracks): 160 high in a view of 120.
+    constexpr double kTop = 200.0;
+    constexpr double kBottom = 360.0;
+    constexpr double kViewHeight = 120.0;
+    constexpr double kContent = 1000.0;
+
+    // Any view that overlaps the range is left alone: the top, the middle, the bottom of the
+    // range (a manual vertical scroll).
+    for (const double viewTop : {120.0, 150.0, 200.0, 250.0, 300.0, 340.0, 359.0})
+    {
+        CAPTURE(viewTop);
+        CHECK_FALSE(verticalRevealTarget(viewTop, kViewHeight, kContent, kTop, kBottom).has_value());
+    }
+    // A view that does not reach the range, from above or below, goes to its top (a margin above it) and then stays.
+    for (const double viewTop : {0.0, 79.0, 360.0, 500.0, 880.0})
+    {
+        CAPTURE(viewTop);
+        const auto target = verticalRevealTarget(viewTop, kViewHeight, kContent, kTop, kBottom);
+        REQUIRE(target.has_value());
+        CHECK(*target == Approx(kTop - kRowRevealMargin));
+        CHECK_FALSE(verticalRevealTarget(*target, kViewHeight, kContent, kTop, kBottom).has_value());
+    }
+
+    // A range that fits is handled as before (shown whole, with the margin).
+    CHECK(*verticalRevealTarget(0.0, 300.0, 600.0, 320.0, 420.0) == Approx(420.0 + kRowRevealMargin - 300.0));
+    CHECK_FALSE(verticalRevealTarget(0.0, 300.0, 600.0, 100.0, 200.0).has_value());
+}
+
+TEST_CASE("Scroll policy (row): a range that fits but not with its margins is brought whole into view, stably",
+          "[layout][scroll][row]")
+{
+    // 115 high in a view of 120: it fits, with 5 to spare; the usual margin is 8, which does
+    // not fit beside it (115 + 8 > 120).
+    constexpr double kViewHeight = 120.0;
+    constexpr double kContent = 1000.0;
+    constexpr double kTop = 300.0;
+    constexpr double kBottom = 415.0;
+    static_assert(kBottom - kTop <= kViewHeight && kViewHeight - (kBottom - kTop) < kRowRevealMargin);
+
+    for (const double viewTop : {0.0, 150.0, 500.0, 800.0, 295.0, 305.0})
+    {
+        CAPTURE(viewTop);
+        const bool whole = viewTop <= kTop && kBottom <= viewTop + kViewHeight;
+        auto target = verticalRevealTarget(viewTop, kViewHeight, kContent, kTop, kBottom);
+        CHECK(target.has_value() == !whole); // not moved when it is whole in view already, as before
+        if (target)
+        {
+            // The range is whole in the view after the move (the old behaviour for ranges that fit) ...
+            CHECK(*target <= kTop);
+            CHECK(kBottom <= *target + kViewHeight);
+            // ... and it stays there: no flip.
+            CHECK_FALSE(verticalRevealTarget(*target, kViewHeight, kContent, kTop, kBottom).has_value());
+        }
+    }
+    // Moving up from below puts it a margin (what there is of it) under the top edge; down
+    // from above, over the bottom edge.
+    CHECK(*verticalRevealTarget(500.0, kViewHeight, kContent, kTop, kBottom) == Approx(kTop - 5.0));
+    CHECK(*verticalRevealTarget(0.0, kViewHeight, kContent, kTop, kBottom) == Approx(kBottom + 5.0 - kViewHeight));
+
+    // A range exactly as high as the view: no room for a margin, and it is still whole in view and stable.
+    const auto exact = verticalRevealTarget(0.0, 100.0, kContent, 300.0, 400.0);
+    REQUIRE(exact.has_value());
+    CHECK(*exact == Approx(300.0));
+    CHECK_FALSE(verticalRevealTarget(*exact, 100.0, kContent, 300.0, 400.0).has_value());
+
+    // One pixel more is a tall range: a view that overlaps it is left alone.
+    CHECK_FALSE(verticalRevealTarget(310.0, 100.0, kContent, 300.0, 401.0).has_value());
+}
+
+TEST_CASE("Scroll policy (row): a manual vertical scroll keeps following only for a range taller than the view",
+          "[layout][scroll][row][multitrack]")
+{
+    CHECK(rowVerticalScrollKeepsFollowing(120.0, 200.0, 360.0));  // 160 in 120: the lower tracks are out of sight
+    CHECK(rowVerticalScrollKeepsFollowing(120.0, 200.0, 320.5));
+    CHECK_FALSE(rowVerticalScrollKeepsFollowing(120.0, 200.0, 320.0)); // exactly as high: it fits
+    CHECK_FALSE(rowVerticalScrollKeepsFollowing(120.0, 200.0, 280.0)); // one staff in a small window: the old behaviour
+    CHECK_FALSE(rowVerticalScrollKeepsFollowing(120.0, 200.0, 320.0 - 1.0e-9));
+    // No cursor (NaN) or nonsense: the scroll suspends as before.
+    CHECK_FALSE(rowVerticalScrollKeepsFollowing(120.0, std::nan(""), std::nan("")));
+    CHECK_FALSE(rowVerticalScrollKeepsFollowing(std::nan(""), 0.0, 500.0));
+    CHECK_FALSE(rowVerticalScrollKeepsFollowing(120.0, 360.0, 200.0));
+}
+
 TEST_CASE("Row: a row that was cut ends at its last kept bar line", "[layout][row][robustness]")
 {
     const auto score = makeQuarters(1800);

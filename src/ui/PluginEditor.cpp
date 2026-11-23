@@ -204,6 +204,8 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     };
     controlPanel.onNotationChanged = [this](core::NotationMode mode) { chooseNotation(mode); };
     controlPanel.onTrackSelected = [this](int index) { chooseTrack(index); };
+    controlPanel.onTrackToggled = [this](int index, bool on) { toggleTrack(index, on); };
+    controlPanel.onTrackNotationChanged = [this](int index, core::NotationMode mode) { chooseNotationFor(index, mode); };
     controlPanel.onZoomSelected = [this](double zoom)
     {
         auto next = view;
@@ -556,27 +558,49 @@ void PluginEditor::applyViewToControls()
     controlPanel.setPinHeader(view.pinHeader);
     scoreView.setAutoScrollMode(view.scrollMode);
     scoreView.setHeaderPinned(view.pinHeader);
-    resolvedTrack = score != nullptr ? core::resolveTrackIndex(score->model, view.trackIndex, view.trackName) : -1;
-    controlPanel.setTracks(trackChoices, resolvedTrack, score != nullptr);
-    controlPanel.setNotation(currentNotation(), score != nullptr && core::canShowTabIndex(score->model, resolvedTrack));
-}
-
-core::NotationMode PluginEditor::currentNotation() const
-{
-    if (score == nullptr)
-        return core::NotationMode::Tab;
-    return core::effectiveNotation(score->model, view.notationOverrides, resolvedTrack);
+    resolvedTracks.clear();
+    std::vector<TrackShowState> states(trackChoices.size());
+    if (score != nullptr)
+    {
+        resolvedTracks = core::resolveShownTracks(score->model, view.shownTracks, view.trackIndex, view.trackName);
+        for (const int index : resolvedTracks)
+            if (index >= 0 && static_cast<std::size_t>(index) < states.size())
+                states[static_cast<std::size_t>(index)].shown = true;
+        for (std::size_t i = 0; i < states.size(); ++i)
+            states[i].notation = core::effectiveNotation(score->model, view.notationOverrides, static_cast<int>(i));
+    }
+    controlPanel.setTracks(trackChoices, std::move(states), score != nullptr);
+    if (score != nullptr)
+    {
+        // The toolbar toggles act on every shown track that can show tablature; they show "mixed" while those disagree.
+        const auto notation = core::shownNotation(score->model, view.notationOverrides, resolvedTracks);
+        controlPanel.setNotation(notation.mode, notation.available, notation.mixed);
+    }
+    else
+    {
+        controlPanel.setNotation(core::NotationMode::Tab, false);
+    }
 }
 
 void PluginEditor::chooseNotation(core::NotationMode mode)
 {
-    if (score == nullptr || !core::canShowTabIndex(score->model, resolvedTrack))
+    if (score == nullptr)
+        return;
+
+    auto next = view;
+    next.notationOverrides = core::withNotationForTracks(score->model, view.notationOverrides, resolvedTracks, mode);
+    changeView(next, false);
+}
+
+void PluginEditor::chooseNotationFor(int index, core::NotationMode mode)
+{
+    if (score == nullptr || !core::canShowTabIndex(score->model, index))
         return;
 
     auto next = view;
     next.notationOverrides = core::withNotationOverride(
-        score->model, view.notationOverrides, resolvedTrack, mode,
-        core::defaultNotationFor(score->model.tracks[static_cast<std::size_t>(resolvedTrack)]));
+        score->model, view.notationOverrides, index, mode,
+        core::defaultNotationFor(score->model.tracks[static_cast<std::size_t>(index)]));
     changeView(next, false);
 }
 
@@ -594,7 +618,8 @@ std::vector<TrackChoice> PluginEditor::buildTrackChoices() const
         auto name = core::safeExternalText(juce::String::fromUTF8(tracks[i].name.c_str()), kMaxTrackNameCodePoints);
         if (name.trim().isEmpty())
             name = "(unnamed)";
-        choices.push_back({juce::String(static_cast<int>(i) + 1) + ". " + name, core::isDrawableTrack(tracks[i])});
+        choices.push_back({juce::String(static_cast<int>(i) + 1) + ". " + name, core::isDrawableTrack(tracks[i]),
+                           core::canShowTab(tracks[i])});
     }
     return choices;
 }
@@ -607,8 +632,8 @@ void PluginEditor::changeView(const core::ViewState& requested, bool debounceLay
 
     // The layout changes with the zoom, the track and the view mode (the pinned header only changes what is drawn on top).
     const bool pageChanges = next.zoom != view.zoom || next.trackIndex != view.trackIndex ||
-                             next.trackName != view.trackName || next.layoutMode != view.layoutMode ||
-                             next.notationOverrides != view.notationOverrides;
+                             next.trackName != view.trackName || next.shownTracks != view.shownTracks ||
+                             next.layoutMode != view.layoutMode || next.notationOverrides != view.notationOverrides;
     view = next;
     applyViewToControls();
     processor.setViewState(view); // keeps it for the saved state and tells the host that the project changed
@@ -621,10 +646,32 @@ void PluginEditor::chooseTrack(int index)
     if (score == nullptr || !core::isDrawableTrackIndex(score->model, index))
         return;
 
+    // "Show only this track": one track, in the one-track form of the view.
     auto next = view;
+    next.shownTracks.clear();
     next.trackIndex = index;
     next.trackName = core::trackNameForState(score->model, index);
     changeView(next, false);
+}
+
+void PluginEditor::toggleTrack(int index, bool on)
+{
+    if (score == nullptr)
+        return;
+    const auto shown = core::toggleShownTrack(score->model, resolvedTracks, index, on);
+    if (shown == resolvedTracks)
+        return;
+
+    // The view keeps the shown tracks in the order of the score; with one track it is
+    // the one-track form (see ViewState).
+    auto next = view;
+    next.shownTracks.clear();
+    if (shown.size() >= 2)
+        for (const int track : shown)
+            next.shownTracks.push_back({track, core::trackNameForState(score->model, track)});
+    next.trackIndex = shown.front();
+    next.trackName = core::trackNameForState(score->model, shown.front());
+    changeView(next, true); // ticks in a row lay the page out once at the end
 }
 
 void PluginEditor::stepZoom(int steps)
@@ -654,11 +701,22 @@ void PluginEditor::requestLayout(bool debounce)
         return; // the view has not been sized yet; its first resize asks again
 
     core::LayoutSettings layoutSettings;
-    layoutSettings.trackIndex = core::resolveTrackIndex(score->model, view.trackIndex, view.trackName);
+    const auto shown = core::resolveShownTracks(score->model, view.shownTracks, view.trackIndex, view.trackName);
     layoutSettings.zoom = core::clampViewZoom(view.zoom);
     layoutSettings.availableWidth = static_cast<double>(width);
     layoutSettings.mode = view.layoutMode;
-    layoutSettings.notation = core::effectiveNotation(score->model, view.notationOverrides, layoutSettings.trackIndex);
+    if (shown.size() >= 2)
+    {
+        // Several tracks: the list, each in its effective notation (a track without tablature is Standard already, so
+        // that equal choices are equal cache keys).
+        layoutSettings.tracks = core::trackViewsFor(score->model, shown, view.notationOverrides);
+    }
+    else
+    {
+        // One track stays in the form that it always had (trackIndex and notation).
+        layoutSettings.trackIndex = shown.front();
+        layoutSettings.notation = core::effectiveNotation(score->model, view.notationOverrides, layoutSettings.trackIndex);
+    }
     // A row does not depend on the width of the window: normalised, so that resizing it does not lay the row out again.
     layoutSettings = layoutSettings.normalized();
 

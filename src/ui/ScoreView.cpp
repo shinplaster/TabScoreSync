@@ -311,8 +311,16 @@ void ScoreView::handleVisibleAreaChanged(const juce::Rectangle<int>& area)
     canvas->setVisibleArea(area);
     if (!programmaticScroll)
         canvas->setSubPixelOffset(0.0f); // the user scrolls: whole pixels (the viewport never sees the offset itself)
-    if (!programmaticScroll && (x != lastViewX || y != lastViewY) && layout != nullptr)
-        setSuspended(true); // the user scrolled
+    // The user scrolled. In a row a vertical scroll stops auto-scroll too, except when the cursor's range is taller
+    // than the view (several tracks): that scroll is to look at the lower tracks, and verticalRevealTarget() leaves a
+    // view alone that shows part of the range.
+    const bool verticalOnly = x == lastViewX && y != lastViewY;
+    const bool keepsFollowing = verticalOnly && isRow() &&
+                                core::rowVerticalScrollKeepsFollowing(static_cast<double>(viewport->getViewHeight()),
+                                                                      cursorRangeTop, cursorRangeBottom);
+    const bool scrolledAlong = (x != lastViewX || y != lastViewY) && !keepsFollowing;
+    if (!programmaticScroll && scrolledAlong && layout != nullptr)
+        setSuspended(true);
     lastViewX = x;
     lastViewY = y;
 }
@@ -339,6 +347,10 @@ void ScoreView::update(const std::optional<core::CursorPlacement>& cursorPlace, 
     lastUpdateSeconds = nowSeconds;
 
     canvas->setCursor(cursorPlace);
+    cursorRangeTop = cursorPlace ? static_cast<double>(cursorPlace->lineTop - core::kCursorLineOverhang)
+                                 : std::numeric_limits<double>::quiet_NaN();
+    cursorRangeBottom = cursorPlace ? static_cast<double>(cursorPlace->lineBottom + core::kCursorLineOverhang)
+                                    : std::numeric_limits<double>::quiet_NaN();
     // Everything that update() changes (the scroll position, the sub-pixel offset) is the view's own doing, not the user's.
     const juce::ScopedValueSetter<bool> guard(programmaticScroll, true);
     if (layout == nullptr || !cursorPlace || suspended)
@@ -382,7 +394,10 @@ void ScoreView::update(const std::optional<core::CursorPlacement>& cursorPlace, 
             target = force ? core::forcedPageTargetX(geometry) : core::autoScrollTargetX(scrollMode, geometry);
         }
         // The row is higher than a small window at a high zoom: keep the cursor's staff in view, moving only as far as
-        // needed (the cursor line is drawn a little beyond the staff: its drawn extent counts). (While auto-scroll is suspended this is not reached, so a manual vertical scroll is never fought.)
+        // needed (the cursor line is drawn a little beyond the staff: its drawn extent counts). (A manual vertical
+        // scroll of a row suspends auto-scroll as usual; only when the range is taller than the view it does not, and
+        // is not fought either as long as the view shows part of the range: see verticalRevealTarget
+        // and rowVerticalScrollKeepsFollowing.)
         revealY = core::verticalRevealTarget(static_cast<double>(viewport->getViewPositionY()),
                                              static_cast<double>(viewport->getViewHeight()),
                                              static_cast<double>(canvas->getHeight()), static_cast<double>(cursorPlace->lineTop - core::kCursorLineOverhang),

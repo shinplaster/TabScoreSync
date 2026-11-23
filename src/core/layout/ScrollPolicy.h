@@ -39,9 +39,10 @@ inline constexpr double kPageScrollTopMargin = 8.0;
  * when the target is within 1 px of the current position, so a view too short to show the system
  * comfortably does not keep re-triggering.
  *
- * Smooth: the target puts the system's centre in the middle of the view. It depends only on the
- * system, never on the position inside it, so the view does not move while the cursor stays in one
- * system. No scroll when within 0.5 px.
+ * Smooth: the target puts the system's centre in the middle of the view; a system taller than the view
+ * (several tracks) is put at the top instead (minus kPageScrollTopMargin), since it cannot be centred. It
+ * depends only on the system, never on the position inside it, so the view does not move while the cursor
+ * stays in one system. No scroll when within 0.5 px.
  *
  * Both targets are clamped to [0, max(0, contentHeight - viewHeight)].
  */
@@ -145,12 +146,24 @@ inline constexpr double kRowRevealMargin = 8.0;
  * The view top that shows the staff of the cursor (page y from `top` to `bottom`) with the least vertical movement, or
  * std::nullopt when it is visible already (or the input is unusable). Row view only: a window lower than the row (a
  * zoom above 100% in a small window) can scroll vertically, and auto-scroll must not leave the cursor out of sight.
- * When the staff and its margins are taller than the view they cannot all be shown: the top is kept (a margin below the
- * top edge) so the result does not flip between the top and the bottom. The result is stable: applying it and asking
- * again gives std::nullopt. It is clamped to [0, max(0, contentHeight - viewHeight)].
+ *
+ * When the range is taller than the view it cannot all be shown: a view that overlaps the range stays where it is (so
+ * that the user can look at the lower tracks of a tall system, and the view does not flip between the top and the
+ * bottom); a view wholly above or below it is moved to the top of the range (a margin above it). A range that fits is
+ * brought fully into view, with a margin of kRowRevealMargin on the side it moves to (less when the view has no more
+ * room than the range and that margin: the range is then whole in view with what is left). The result is stable:
+ * applying it and asking again gives std::nullopt. It is clamped to [0, max(0, contentHeight - viewHeight)].
  */
 std::optional<double> verticalRevealTarget(double viewTop, double viewHeight, double contentHeight, double top,
                                            double bottom) noexcept;
+
+/**
+ * Whether a manual vertical scroll of a row leaves auto-scroll on: only when the range of the cursor (page y from `top`
+ * to `bottom`, as given to verticalRevealTarget) is taller than the view of `viewHeight`. Then the user has to scroll
+ * to see the lower tracks, and verticalRevealTarget() does not fight a view that shows part of the range. For a range
+ * that fits, a vertical scroll suspends auto-scroll like any other manual scroll ("Back to cursor" appears).
+ */
+bool rowVerticalScrollKeepsFollowing(double viewHeight, double top, double bottom) noexcept;
 
 /**
  * Follows a target that moves continuously (the smooth scroll of a row) at its speed, without lagging behind it.

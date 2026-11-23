@@ -5,6 +5,7 @@
 
 #include "core/layout/LayoutSettings.h"
 #include "core/layout/ScrollPolicy.h"
+#include "core/layout/TrackSelection.h"
 #include "core/layout/ViewZoom.h"
 #include "core/state/EmbedLimits.h"
 #include "core/state/NotationOverrides.h"
@@ -60,22 +61,35 @@ struct ViewState
      * listed. At most kMaxNotationOverrides entries.
      */
     std::vector<NotationOverride> notationOverrides;
+    /**
+     * The tracks shown together (Phase 6b), as the user chose them (the order of the score); at most
+     * kMaxStateShownTracks. EMPTY = one track, the one named by trackIndex / trackName (the form of every older
+     * state). sanitizedView() keeps the two forms in step: a list of one is folded into trackIndex / trackName, and
+     * with two or more entries trackIndex / trackName are those of the FIRST entry (so that an older build, which
+     * reads only them, opens one of the tracks). Entries that name a drum kit or another track that cannot be drawn
+     * stay in the list: the layout leaves them out.
+     */
+    std::vector<ShownTrack> shownTracks;
 
     bool operator==(const ViewState& other) const = default;
 };
 
 /**
  * The view with its values forced into range: a negative or too large track index becomes -1, a name longer than
- * kMaxStateTrackNameLength characters is dropped, overrides beyond kMaxNotationOverrides or with an invalid index
- * or a too long name are removed, the zoom is clamped (NaN gives 1.0).
+ * kMaxStateTrackNameLength characters is dropped, overrides beyond kMaxNotationOverrides or with an invalid index or a
+ * too long name are removed, the zoom is clamped (NaN gives 1.0). The shown tracks: entries with an invalid index or a
+ * too long name are removed, a track named twice (number and name) keeps its first entry, the list is cut at
+ * kMaxStateShownTracks; then a list of one is folded into trackIndex / trackName and a longer list sets them to its
+ * first entry (see ViewState::shownTracks).
  */
 ViewState sanitizedView(ViewState view);
 
 /**
- * The view to use after the score `loaded` was loaded while the saved state names `statePath`. A score the user
- * opened (the saved path does not name it) starts on the first track with tablature: the track is reset to "no
- * choice" and the zoom and the scroll mode carry over. The score that a restored state points to (the path names
- * it, in whatever spelling; see statePathNamesFile) keeps the saved track. Touches nothing on the file system.
+ * The view to use after the score `loaded` was loaded while the saved state names `statePath`. A score the user opened
+ * (the saved path does not name it) starts on the first track with tablature: the track is reset to "no choice" and the
+ * zoom and the scroll mode carry over. The score that a restored state points to (the path names it, in whatever
+ * spelling; see statePathNamesFile) keeps the saved track. The shown tracks and the notation choices belong to the
+ * tracks of that file and are cleared as well. Touches nothing on the file system.
  */
 ViewState viewAfterLoadingFile(const ViewState& view, const juce::String& statePath, const juce::File& loaded);
 
@@ -134,6 +148,8 @@ bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& o
  *     <Editor width=".." height=".."/>
  *     <View track="2" trackName="Lead" zoom="1.25" scroll="page|smooth" layout=".." pinHeader="..">
  *       <Notation track="2" trackName="Lead" mode="tab|standard|both"/>   (0..256 times, Phase 4c)
+ *       <Shown track="2" trackName="Lead"/>   (only with 2 or more tracks shown: 2..64 times, the first one is the
+ *                                              track and trackName of <View>; Phase 6b)
  *     </View>                                                             (track, trackName only when set)
  *     <Transport mode="score|manual" bpm="120" rate="1"/>   (standalone transport; read by the plugin build, too)
  *   </TabScoreSyncState>
@@ -150,7 +166,8 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
  * notes, display offset +-2000 ms, editor size 0..8192), and a path longer than 4096 characters is
  * dropped (a truncated path would point to the wrong file). The view: a missing or invalid track is "no choice"
  * (-1), the zoom is clamped to 0.5..3.0 (default 1.0), an unknown scroll mode is "page", and a track name longer
- * than 1024 characters is dropped. The transport: an unknown mode is "score", the manual tempo is clamped to
+ * than 1024 characters is dropped. <Shown> entries (up to 64) are read like the track of <View> and sanitized (see
+ * sanitizedView). The transport: an unknown mode is "score", the manual tempo is clamped to
  * 20..400 (default 120) and the rate to 0.1..2.0 (default 1.0). A newer `version` is read as far as it
  * is understood (version 1 and 2 are both read). A path "~/..." is expanded with `homePath` (see
  * core/state/PortablePath.h; an unusable one stays as it is and is rejected later). A SHA-256 attribute that is not

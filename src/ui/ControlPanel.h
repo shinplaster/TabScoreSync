@@ -8,7 +8,9 @@
 #include "core/sync/StandaloneSettings.h"
 #include "ui/ScoreFonts.h"
 
+#include <cstddef>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -16,15 +18,33 @@
 namespace tss::ui
 {
 
-/** One entry of the track menu: the text to show (already made safe to display) and whether it can be chosen. */
+/**
+ * One entry of the track list: the text to show (already made safe to display) and what the track allows. It describes
+ * the score only; what the user chose (shown or not, in which notation) is a TrackShowState, which changes without the
+ * list being rebuilt (a change of the list closes the open track menu).
+ */
 struct TrackChoice
 {
     /** "N. name" with a 1-based N. */
     juce::String label;
-    /** False for a drum kit or a track without strings: shown greyed out, never chosen. */
+    /** False for a drum kit or another track that cannot be drawn: listed greyed out, never chosen. */
     bool selectable = true;
+    /**
+     * True for a track that can be shown as tablature; the others are standard notation only (the
+     * TAB toggle is off and disabled).
+     */
+    bool canShowTab = false;
 
     bool operator==(const TrackChoice& other) const = default;
+};
+
+/** What the user chose for one track of the list: whether it is shown, and the notation it is drawn in. */
+struct TrackShowState
+{
+    bool shown = false;
+    core::NotationMode notation = core::NotationMode::Standard;
+
+    bool operator==(const TrackShowState& other) const = default;
 };
 
 /**
@@ -52,10 +72,23 @@ class DropDownButton final : public juce::TextButton
 public:
     explicit DropDownButton(const ScoreFonts& fontsToUse);
 
+    /**
+     * A short text drawn after the button text, which is cut with the ellipsis instead of it (" +2" after a long track
+     * name stays readable). Empty for none.
+     */
+    void setSuffix(const juce::String& newSuffix);
+
     void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
 
 private:
     const ScoreFonts& fonts;
+    juce::String suffix;
+    // The widths of the texts as of the last paint (measuring shapes the text, so it is
+    // done once per change of the text).
+    juce::String measuredText;
+    juce::String measuredSuffix;
+    int measuredTextWidth = 0;
+    int measuredSuffixWidth = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DropDownButton)
 };
@@ -76,11 +109,18 @@ public:
 
     GlyphToggleButton(Face faceToDraw, const ScoreFonts& fontsToUse);
 
+    /**
+     * Shows the button in neither state ("mixed": several tracks that disagree): drawn off, dimmed, with an outline in
+     * the colour of the on state. The toggle state itself is up to the owner (it keeps it off).
+     */
+    void setIndeterminate(bool shouldBeIndeterminate);
+
     void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
 
 private:
     Face face;
     const ScoreFonts& fonts;
+    bool indeterminate = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GlyphToggleButton)
 };
@@ -114,11 +154,12 @@ private:
 
 /**
  * The toolbar, two compact rows.
- *  - Row 1 (view): Open, the track menu, the notation toggles ([TAB] and the treble clef: one on = that notation
- *    only, both on = both; the last one on cannot be turned off), zoom ([-], the percentage that opens a list, [+]), the layout
- *    (View: Page / Row) and, while the row is chosen, the toggle that pins its header, the auto-scroll
- *    mode (Scroll: Page / Smooth), Back to cursor (only while auto-scroll is suspended), and the Info toggle
- *    that shows the diagnostics panel.
+ *  - Row 1 (view): Open, the track menu (a checklist, see below), the notation toggles ([TAB] and the treble clef: one
+ *    on = that notation only, both on = both; the last one on cannot be turned off; with several tracks they act on all
+ *    the shown tracks that can show tablature, and show neither state while those disagree), zoom ([-], the percentage
+ *    that opens a list, [+]), the layout (View: Page / Row) and, while the row is chosen, the toggle that pins its
+ *    header, the auto-scroll mode (Scroll: Page / Smooth), Back to cursor (only while auto-scroll is suspended), and
+ *    the Info toggle that shows the diagnostics panel.
  *  - Row 2 (sync): Expand repeats, Follow, Embed score in project, the sync anchor (button and DAW bar number
  *    field), the display offset ("Offset [ +0 ] ms [-][+]": a whole number of milliseconds, signed; [-] and [+]
  *    step by 5 ms, by 1 ms with Shift held; limited to +-2000 ms), a message about the last action, and the
@@ -131,6 +172,13 @@ private:
  * non-focusable component does not move the focus, every button and toggle releases the focus in its
  * onClick, and a click on the blank part of the panel does the same (NFR-8). The pop-up menus (track, zoom)
  * are JUCE PopupMenus, whose windows never take the keyboard focus.
+ *
+ * The track menu is a checklist (Phase 6b): one row per track with a check box, the name, and its own [TAB] and treble
+ * clef toggles. The rows are custom menu components that are not triggered by a click, so the menu stays open while the
+ * user ticks tracks and chooses notations; each change is reported at once (onTrackToggled, onTrackNotationChanged) and
+ * the editor answers with setTracks(), which updates the open rows. A click on a name shows that track only
+ * (onTrackSelected) and closes the menu. The last shown track cannot be unticked; at core::kMaxShownTracks shown tracks
+ * the other rows are disabled; tracks that cannot be drawn are listed and disabled.
  *
  * The standalone app (`standaloneMode`) has a different row 2, because it has no host transport and no anchor:
  * [Start] [Play/Pause] Tempo: [Score|Manual] [BPM] x[rate field and list], then Expand repeats, Follow and the
@@ -222,7 +270,11 @@ public:
     static_assert(kStandaloneRow2Width <= kMinWidth, "the standalone row 2 must fit the same minimum width");
 
     /** `standaloneMode` selects the row 2 of the standalone app (see above). */
-    ControlPanel(const ScoreFonts& fonts, bool standaloneMode);
+    ControlPanel(const ScoreFonts& fontsToUse, bool standaloneMode);
+    /**
+     * Closes the track menu if it is open: the menu is a window of its own and its rows use the fonts of the editor.
+     */
+    ~ControlPanel() override;
 
     std::function<void()> onOpenRequested;
     /** The user asked to load the score named by a restored network path. */
@@ -253,8 +305,18 @@ public:
     std::function<void(core::NotationMode)> onNotationChanged;
     std::function<void()> onBackToCursor;
     std::function<void(bool)> onInfoToggled;
-    /** The user chose a track (an index into the list given to setTracks, always a selectable one). */
+    /**
+     * The user clicked the name of a track: show that track only (an index into the list given to
+     * setTracks, always a selectable one).
+     */
     std::function<void(int)> onTrackSelected;
+    /** The user ticked (true) or unticked a track (an index into the list, always a selectable one). */
+    std::function<void(int, bool)> onTrackToggled;
+    /**
+     * The user chose a notation for one track with the toggles of its row (an index into the list,
+     * a track that can show tablature).
+     */
+    std::function<void(int, core::NotationMode)> onTrackNotationChanged;
     /** The user chose a zoom (a step of core::kZoomPercentSteps) with the buttons or the list. */
     std::function<void(double)> onZoomSelected;
     // Standalone only.
@@ -280,16 +342,23 @@ public:
     void setLayoutMode(core::LayoutMode mode);
     void setPinHeader(bool pinned);
     /**
-     * Shows the notation of the current track on the toggles. `available` false (no score, or a track that is not
-     * drawn as a staff, such as drums) disables both; [TAB] is then shown on.
+     * Shows the notation of the shown tracks on the toggles. `available` false (no score, or no shown track that can
+     * show tablature) disables both. `mixed` (the tracks disagree) shows both in neither state; clicking one then sets
+     * that notation for all of them (the owner is told through onNotationChanged as usual).
      */
-    void setNotation(core::NotationMode mode, bool available);
+    void setNotation(core::NotationMode mode, bool available, bool mixed = false);
     /**
-     * The tracks of the score and the index of the one that is shown (-1: none). No tracks disables the track
-     * button ("No score", or "No tracks" when `hasScore` is true). A change of the list closes the track menu if
-     * it is open (what it offers is out of date) and drops a choice that was made in it just before.
+     * The tracks of the score and what the user chose for each (`states` has one entry per choice; a missing one counts
+     * as not shown). No tracks disables the track button ("No score", or "No tracks" when `hasScore` is true). A change
+     * of the LIST closes the track menu if it is open (what it offers is out of date); a change of `states` alone
+     * updates the rows of an open menu.
      */
-    void setTracks(std::vector<TrackChoice> choices, int current, bool hasScore);
+    void setTracks(std::vector<TrackChoice> choices, std::vector<TrackShowState> states, bool hasScore);
+    /**
+     * One row of the track list for track `index` of the list given to setTracks (null for an index that is not in it):
+     * the component that the track menu is made of. Public so that the developer tool can draw it.
+     */
+    std::unique_ptr<juce::PopupMenu::CustomComponent> createTrackRow(int index);
     /** The zoom that is shown; enables and disables [-] and [+] at the ends of the range. */
     void setZoom(double zoom);
     /** Shows the "Back to cursor" button while auto-scroll is suspended. */
@@ -330,6 +399,18 @@ private:
     void stepZoom(int direction);
     void updateTrackButton();
     void notationButtonClicked(GlyphToggleButton& clicked);
+    /** Brings the rows of the open track menu up to date with `tracks` and `trackStates`. */
+    void refreshTrackRows();
+    /**
+     * Closes the open track menu (and only that menu) if there is one: its rows draw
+     * with the fonts that the editor owns.
+     */
+    void dismissTrackMenu();
+    /** The state of track `index` of the list (not shown when it has none). */
+    TrackShowState trackStateAt(std::size_t index) const;
+    std::size_t shownTrackCount() const;
+
+    class TrackRow;
 
     DropDownButton trackButton;
     juce::TextButton openButton{"Open..."};
@@ -389,12 +470,15 @@ private:
     bool networkLoadVisible = false;
     bool saveVersionVisible = false;
 
+    const ScoreFonts& fonts;
     std::vector<TrackChoice> tracks;
-    int currentTrack = -1;
+    std::vector<TrackShowState> trackStates;
     bool hasScore = false;
-    // The track menu: open now, and the number of the list it was made from (a pick from an older list is ignored).
+    // The track menu: open now, and the rows that it shows (to update them when the choice changes).
     bool trackMenuOpen = false;
-    unsigned trackListGeneration = 0;
+    // The number of the menu that was opened last: the callback of an older menu is ignored.
+    unsigned trackMenuGeneration = 0;
+    std::vector<juce::Component::SafePointer<juce::Component>> trackRows;
     double zoom = 1.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ControlPanel)

@@ -9,6 +9,7 @@
 #include "core/CancellationToken.h"
 #include "core/layout/BarHitTest.h"
 #include "core/layout/CursorMapping.h"
+#include "core/layout/EditorSize.h"
 #include "core/layout/FontMetrics.h"
 #include "core/layout/LayoutDump.h"
 #include "core/layout/LayoutEngine.h"
@@ -776,4 +777,24 @@ TEST_CASE("Several tracks: every fixture lays out in every notation without trou
                         CHECK(system.tracks.size() == layout.shownTracks.size());
             }
     }
+}
+
+TEST_CASE("Several tracks: the editor height stays capped however tall the stacked systems are", "[multitrack][editorsize]")
+{
+    const auto score = loadBand();
+    LayoutSettings settings = settingsFor({{0, NotationMode::Both}, {1, NotationMode::Both}, {3, NotationMode::Standard}});
+    settings.staffSpacing = LayoutSettings::kMaxStaffSpacing; // the tallest a system gets
+    const auto layout = mustLayout(score, settings);
+    const double tallest = static_cast<double>(layout.tallestSystemHeight()) / std::max(layout.zoom, LayoutSettings::kMinZoom);
+
+    EditorChrome chrome;
+    chrome.toolbarHeight = 80;
+    chrome.statusBarHeight = 28;
+    chrome.fallbackScoreHeight = 160;
+    chrome.scoreMargin = 24;
+    chrome.minScoreHeight = 96;
+    chrome.maxScoreHeight = 640;
+    REQUIRE(tallest > 640.0); // otherwise the test says nothing about the cap
+    CHECK(minimumScoreAreaHeight(chrome, tallest) == 640);
+    CHECK(minimumEditorHeight(chrome, tallest) == 80 + 28 + 640);
 }

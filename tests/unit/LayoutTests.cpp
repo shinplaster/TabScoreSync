@@ -1359,6 +1359,47 @@ TEST_CASE("Scroll policy: smooth mode centres the system", "[layout][scroll]")
     CHECK_FALSE(autoScrollTarget(AutoScrollMode::Smooth, g).has_value());
 }
 
+TEST_CASE("Scroll policy: smooth mode puts a system taller than the view at the top", "[layout][scroll][multitrack]")
+{
+    ScrollGeometry g;
+    g.viewTop = 0.0;
+    g.viewHeight = 400.0;
+    g.contentHeight = 5000.0;
+    g.systemTop = 1000.0;
+    g.systemBottom = 1600.0; // 600 high: several tracks in a small window
+
+    // Centring would put the middle of the system in the middle of the view and hide
+    // both of its ends: the top is aligned.
+    const auto target = autoScrollTarget(AutoScrollMode::Smooth, g);
+    REQUIRE(target.has_value());
+    CHECK(*target == Approx(1000.0 - kPageScrollTopMargin));
+
+    // It depends on the system only: the view does not move once it is there, wherever the cursor is inside the system.
+    g.viewTop = *target;
+    CHECK_FALSE(autoScrollTarget(AutoScrollMode::Smooth, g).has_value());
+    g.viewTop = *target + 0.4;
+    CHECK_FALSE(autoScrollTarget(AutoScrollMode::Smooth, g).has_value());
+
+    // A system that fits is centred as before, including one exactly as high as the view.
+    g.viewTop = 0.0;
+    g.systemBottom = 1400.0; // 400 high
+    CHECK(*autoScrollTarget(AutoScrollMode::Smooth, g) == Approx(1200.0 - 200.0));
+    g.systemBottom = 1300.0;
+    CHECK(*autoScrollTarget(AutoScrollMode::Smooth, g) == Approx(1150.0 - 200.0));
+
+    // The first system of the page is clamped to the top.
+    g.systemTop = 0.0;
+    g.systemBottom = 600.0;
+    g.viewTop = 0.0;
+    CHECK_FALSE(autoScrollTarget(AutoScrollMode::Smooth, g).has_value());
+
+    // The end of the page clamps the target.
+    g.contentHeight = 1500.0;
+    g.systemTop = 1300.0;
+    g.systemBottom = 1500.0;
+    CHECK(*autoScrollTarget(AutoScrollMode::Smooth, g) == Approx(1100.0)); // contentHeight - viewHeight
+}
+
 TEST_CASE("Scroll policy: invalid geometry never scrolls", "[layout][scroll]")
 {
     ScrollGeometry g;

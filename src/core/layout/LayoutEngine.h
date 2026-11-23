@@ -117,7 +117,7 @@ struct LayoutEngine
 
 /**
  * The track to show by default: the first track that has strings (isTabTrack), else the first track that can be drawn at all
- * (isDrawableTrack: not a drum kit, has a staff; a piano, say), or 0 when there is none (the layout then reports
+ * (isDrawableTrack: has a staff) that is not a drum kit (a piano, say), else the first drum kit that has a staff, or 0 when there is none (the layout then reports
  * UnsupportedTrack). Never throws.
  */
 int firstTabTrackIndex(const ScoreModel& score) noexcept;

@@ -25,7 +25,7 @@ enum class LayoutMode : std::uint8_t
 /**
  * Which notation a track is drawn in. Phase 4b adds Standard (a five-line staff); 4c adds the combination of both.
  * Tab and Both need a track with strings (a fretted instrument with a tuning and one staff). A track without strings (a piano) or
- * with several staves (a grand staff) is always drawn as standard notation, whatever the mode; the engine does not draw a drum kit.
+ * with several staves (a grand staff) is always drawn as standard notation, whatever the mode; a drum kit is drawn on a percussion staff, whatever the mode.
  */
 enum class NotationMode : std::uint8_t
 {

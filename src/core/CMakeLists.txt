@@ -121,6 +121,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/notation/ChordLayout.h
     ${CMAKE_CURRENT_SOURCE_DIR}/notation/KeySignatures.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/notation/KeySignatures.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/PercussionStaff.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/notation/PercussionStaff.h
     ${CMAKE_CURRENT_SOURCE_DIR}/notation/PitchCurves.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/notation/PitchCurves.h
     ${CMAKE_CURRENT_SOURCE_DIR}/notation/StaffBarAnalysis.cpp

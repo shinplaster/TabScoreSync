@@ -77,7 +77,8 @@ TEST_CASE("layoutScore: the status of a list of tracks", "[layout][tracks][fixtu
 {
     auto loaded = loadFixture("band"); // 0 guitar, 1 bass, 2 drums, 3 piano
     REQUIRE(loaded.ok());
-    const ScoreModel& score = *loaded.score;
+    ScoreModel score = *loaded.score;
+    score.tracks[2].staves.clear(); // (the drum kit is drawn; a track without a staff is what cannot be)
 
     const auto statusOf = [&](std::initializer_list<TrackView> views)
     {
@@ -103,7 +104,7 @@ TEST_CASE("layoutScore: the status of a list of tracks", "[layout][tracks][fixtu
     const auto layout = layoutScore(score, settings, kMetrics);
     REQUIRE(layout.has_value());
     REQUIRE(layout->ok());
-    // The drum kit is left out; the two tracks that are drawn are in score order.
+    // The track without a staff (here the drum kit with its staff taken away) is left out; the two tracks that are drawn are in score order.
     CHECK(layout->trackIndex == 1);
     CHECK(layout->shownTracks == std::vector<int>{1, 3});
 }

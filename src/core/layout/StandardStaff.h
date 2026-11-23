@@ -154,6 +154,12 @@ struct StdNote
     NoteheadStyle style = NoteheadStyle::Normal;
     bool shared = false; // not drawn: the notehead of another voice (a unison) is used
     bool tieDestination = false;
+    /**
+     * A drum staff (Phase 6c): the head of the note for the note value of its beat, as the drum kit lists it (Unset on every other
+     * staff: the head is then NoteheadKind + style), and the articulation it comes from (-1 on every other staff).
+     */
+    DrumNotehead drumHead = DrumNotehead::Unset;
+    int articulation = -1;
     bool ghost = false;          // drawn inside parentheses (see StdBeat::ghost)
     /** A diamond added to the chord for a harmonic (Phase 4d-3): not a note of the model (noteIndex is the note it belongs to). */
     bool extra = false;
@@ -305,6 +311,8 @@ struct StdBar
     bool clefChanged = false;
     bool keyChanged = false;
     bool multiVoice = false;
+    /** A drum staff (Phase 6c): the percussion clef, no key signature, no clef or key change. */
+    bool percussion = false;
     /** u: room before the time signature for a clef change and a key change (not drawn at the start of a system). */
     double clefChangeWidth = 0.0;
     double keyChangeWidth = 0.0;
@@ -336,6 +344,8 @@ struct StdMeasureInput
     const MasterBar* master = nullptr;
     const MasterBar* previousMaster = nullptr; // null for the first bar
     const Bar* previousBar = nullptr;
+    /** The staff is the staff of a drum kit (Phase 6c): the positions and the heads come from the articulations of the kit. */
+    bool percussion = false;
     Rational barDuration;
     /** Distinct starts of the onsets of the bar (sorted, the first is 0) and their positions in quarter notes. */
     std::span<const Rational> onsetStarts;
@@ -378,7 +388,7 @@ double stdBarNumberPad(const StdBar& bar, std::span<const double> onsetX, double
 // ---- Header (clef and key signature at the start of a system, changes inside it) ----
 
 /** Width (u) of the clef region and the key signature at the start of a system, from the left edge of the staff. */
-double stdHeaderWidth(Clef clef, int keyCount);
+double stdHeaderWidth(Clef clef, int keyCount, bool percussion = false);
 double stdClefChangeWidth(Clef clef);
 /** Width (u) of the cancellation naturals and the new signature of a key change (0 when nothing is drawn). */
 double stdKeyChangeWidth(int previousCount, int newCount);
@@ -392,7 +402,8 @@ struct StdTarget
 };
 
 /** The five lines, the line at the start, the clef and the key signature. `staffLeft`/`staffRight` are in u. */
-void emitStdStaff(const StdTarget& target, double staffLeft, double staffRight, Clef clef, int keyCount);
+void emitStdStaff(const StdTarget& target, double staffLeft, double staffRight, Clef clef, int keyCount,
+                  bool percussion = false);
 
 /** A clef change and a key change before a bar (starting at x, u). */
 void emitStdChanges(const StdTarget& target, double x, const StdBar& bar);

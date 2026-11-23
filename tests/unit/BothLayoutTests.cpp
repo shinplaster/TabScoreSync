@@ -645,12 +645,11 @@ TEST_CASE("Both: the dump says so", "[both]")
     CHECK(tab.substr(0, tab.find('\n')).find("notation=") == std::string::npos);
 }
 
-TEST_CASE("Both: a track without a tuning is not drawn, whatever the notation", "[both]")
+TEST_CASE("Both: a track without a staff is not drawn, whatever the notation", "[both]")
 {
     ScoreBuilder b;
-    b.score.tracks[0].instrument = InstrumentKind::Drums;
-    b.score.tracks[0].tuningMidi.clear();
     b.bar({fourQuarters()});
+    b.score.tracks[0].staves.clear();
     for (const auto mode : {NotationMode::Tab, NotationMode::Standard, NotationMode::Both})
     {
         const auto layout = mustLayout(b.score, settingsFor(mode));

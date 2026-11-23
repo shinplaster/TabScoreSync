@@ -7,12 +7,14 @@
 #include "core/layout/StandardStaffInternal.h"
 #include "core/layout/TechniqueSpans.h"
 #include "core/layout/TupletGrouping.h"
+#include "core/notation/PercussionStaff.h"
 #include "core/notation/StaffBarAnalysis.h"
 #include "core/notation/StaffPosition.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <optional>
 
@@ -23,7 +25,7 @@ namespace stdimpl
 {
 
 std::vector<double> beamStemEnds(StemDirection dir, int levels, std::span<const double> t, std::span<const int> lows,
-                                 std::span<const int> highs)
+                                 std::span<const int> highs, bool flat)
 {
     const std::size_t n = t.size();
     std::vector<double> ends(n, static_cast<double>(kMiddleLinePosition));
@@ -47,7 +49,7 @@ std::vector<double> beamStemEnds(StemDirection dir, int levels, std::span<const 
     const double cap = std::min(kMaxBeamRiseSteps, kBeamRisePerGap * static_cast<double>(n - 1));
     // The slope follows the interval from the first to the last note; a group whose inner notes are more extreme than
     // both ends (concave) is flat.
-    double rise = std::clamp(raw[n - 1] - raw[0], -cap, cap);
+    double rise = flat ? 0.0 : std::clamp(raw[n - 1] - raw[0], -cap, cap);
     for (std::size_t i = 1; i + 1 < n; ++i)
     {
         const bool beyond = up ? highs[i] > std::max(highs[0], highs[n - 1]) : lows[i] < std::min(lows[0], lows[n - 1]);
@@ -96,6 +98,14 @@ double tupletExtreme(const StdBar& bar, const StdTuplet& tuplet, StemDirection s
             value = up ? static_cast<double>(beat.highest) + 1.0 : static_cast<double>(beat.lowest) - 1.0;
             if (beat.hasStem && m < ends.size())
                 value = up ? std::max(value, ends[m]) : std::min(value, ends[m]);
+            if (bar.percussion)
+            {
+                // The accents of a drum staff stand beyond the stems: the number and the bracket clear them.
+                ArticSymbol symbols[4];
+                const std::size_t symbolCount = articulationSymbols(beat, symbols, true, m < ends.size() ? ends[m] : std::numeric_limits<double>::quiet_NaN());
+                for (std::size_t k = 0; k < symbolCount; ++k)
+                    value = up ? std::max(value, 2.0 * symbols[k].top) : std::min(value, 2.0 * symbols[k].bottom);
+            }
         }
         extreme = up ? std::max(extreme, value) : std::min(extreme, value);
     }
@@ -115,7 +125,8 @@ const StdBeat* findStdBeat(const StdBar& bar, int voice, const Rational& start) 
 
 int restBaseline(const StdBar& bar, const StdBeat& beat) noexcept
 {
-    return restBaselinePosition(beat.restKind, beat.stem, bar.multiVoice); // (a rest's stem is the direction of its voice)
+    // (a rest's stem is the direction of its voice; a drum staff keeps the rests of its first voice where a single voice has them)
+    return restBaselinePosition(beat.restKind, beat.stem, bar.multiVoice && !bar.percussion);
 }
 
 std::size_t ghostRuns(const StdBeat& beat, GhostRun (&out)[kMaxGhostRuns])
@@ -188,17 +199,29 @@ double curveHeadMinCentre(double mainRight, std::size_t index) noexcept
     return mainRight + kCurveFirstGapSp * kSp + 0.5 * curveHeadWidth() + static_cast<double>(index) * kCurveStepSp * kSp;
 }
 
-std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4]) noexcept
+std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4], bool percussion, double stemEnd) noexcept
 {
     if (beat.articulations == 0 || beat.rest || beat.notes.empty() || beat.grace != GraceType::None)
         return 0;
     const bool above = beat.stem == StemDirection::Down; // opposite the stem
-    const StdNote* outer = &beat.notes.front();
-    for (const StdNote& n : beat.notes)
-        if (above ? n.position > outer->position : n.position < outer->position)
-            outer = &n;
+    // The extreme head on a side (the highest when `up`) is what the symbols of that side are centred over.
+    const auto outerOf = [&](bool up)
+    {
+        const StdNote* outer = &beat.notes.front();
+        for (const StdNote& n : beat.notes)
+            if (up ? n.position > outer->position : n.position < outer->position)
+                outer = &n;
+        return outer;
+    };
+    const StdNote* outer = outerOf(above);
     const double centre = outer->headLeft + 0.5 * outer->headWidth;
     double edge = spOf(outer->position) + (above ? 0.5 + kArticGapSp : -0.5 - kArticGapSp); // staff spaces above the bottom line
+    // A drum staff with a stem: the accent and the marcato are beyond the end of the stem, on the side the stem points to.
+    const bool onStemSide = percussion && beat.hasStem;
+    const bool stemUp = beat.stem == StemDirection::Up;
+    const StdNote* stemOuter = onStemSide ? outerOf(stemUp) : outer;
+    const double stemCentre = stemOuter->headLeft + 0.5 * stemOuter->headWidth;
+    double stemEdge = spOf(std::isnan(stemEnd) ? beat.stemEnd : stemEnd) + (stemUp ? kStemAccentGapSp : -kStemAccentGapSp);
 
     struct Entry
     {
@@ -224,6 +247,18 @@ std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4]) noex
         if ((beat.articulations & e.bit) == 0)
             continue;
         ArticSymbol& symbol = out[count++];
+        if (onStemSide && e.outside)
+        {
+            // (accents are the entries that lie outside the staff: kAccent, kHeavyAccent)
+            const smufl::GlyphBox& stemBox = stemUp ? *e.boxAbove : *e.boxBelow;
+            symbol.codepoint = stemUp ? e.codeAbove : e.codeBelow;
+            symbol.x = stemCentre - 0.5 * static_cast<double>(stemBox.advance) * kSp;
+            symbol.yBaseline = stemEdge;
+            symbol.top = stemEdge + static_cast<double>(stemBox.neY);
+            symbol.bottom = stemEdge + static_cast<double>(stemBox.swY);
+            stemEdge = stemUp ? symbol.top + kArticStepSp : symbol.bottom - kArticStepSp;
+            continue;
+        }
         const smufl::GlyphBox& box = above ? *e.boxAbove : *e.boxBelow;
         symbol.codepoint = above ? e.codeAbove : e.codeBelow;
         symbol.x = centre - 0.5 * static_cast<double>(box.advance) * kSp;
@@ -382,8 +417,19 @@ void mergeLegatoArcs(StdBar& bar)
 }
 
 /** The destination note of a tie, hammer-on or slide: the note of the same string (else the same pitch) in the beat. */
-int destinationNote(const Note& origin, const Beat& destination, bool mustBeTieDestination) noexcept
+int destinationNote(const Note& origin, const Beat& destination, bool mustBeTieDestination, bool byArticulation) noexcept
 {
+    if (byArticulation)
+    {
+        // A drum note continues into the same articulation (two drums can sound the same MIDI note).
+        for (std::size_t i = 0; i < destination.notes.size(); ++i)
+        {
+            const Note& n = destination.notes[i];
+            if (n.articulation == origin.articulation && (!mustBeTieDestination || isTieDestination(n.tie)))
+                return static_cast<int>(i);
+        }
+        return -1;
+    }
     if (origin.string >= 1)
     {
         const StringIndex index(destination);
@@ -496,7 +542,9 @@ StdBar measureStdBar(const StdMeasureInput& in)
         staffOptions.extraNoteBudget = noteCount < in.noteBudget ? in.noteBudget - noteCount : 0;
         staffOptions.curveBudget = in.curveBudget;
     }
-    const StaffBar analysis = analyzeStaffBar(track, *used, key, previous, staffOptions);
+    const StaffBar analysis = in.percussion ? analyzePercussionBar(track, *used)
+                                            : analyzeStaffBar(track, *used, key, previous, staffOptions);
+    out.percussion = in.percussion;
     out.clef = analysis.clef;
     out.keyCount = analysis.keyAccidentalCount;
     out.multiVoice = analysis.multiVoice;
@@ -545,6 +593,9 @@ StdBar measureStdBar(const StdMeasureInput& in)
             {
                 sbeat.hasStem = stemKindOf(beat.noteValue) != StemKind::None;
                 sbeat.level = sbeat.hasStem ? beamLevelOf(beat.noteValue) : 0;
+                // (Guitar Pro 8 draws a flam of a drum kit with one flag, whether the grace note is a 16th or a 32nd.)
+                if (in.percussion && beat.grace != GraceType::None)
+                    sbeat.level = std::min(sbeat.level, 1);
                 sbeat.lowest = sb.lowestPosition;
                 sbeat.highest = sb.highestPosition;
                 sbeat.ledger = sb.ledger;
@@ -559,7 +610,12 @@ StdBar measureStdBar(const StdMeasureInput& in)
                     n.fret = note.fret;
                     n.accidental = sb.notes[i].accidental;
                     n.side = sb.notes[i].side;
-                    n.style = noteheadStyleOf(note.effects);
+                    n.style = in.percussion ? NoteheadStyle::Normal : noteheadStyleOf(note.effects);
+                    if (in.percussion)
+                    {
+                        n.drumHead = percussionNotehead(track, note, sbeat.head);
+                        n.articulation = note.articulation;
+                    }
                     n.tieDestination = isTieDestination(note.tie);
                     n.ghost = note.effects.ghost;
                     n.noteIndex = static_cast<std::uint16_t>(i);
@@ -663,13 +719,34 @@ StdBar measureStdBar(const StdMeasureInput& in)
         for (const TupletGroup& group : tuplets)
             for (std::size_t k = group.first + 1; k < group.first + group.count; ++k)
                 beamBeats[k].start = beamBeats[group.first].start;
-        const auto beams = groupBeams(beamBeats, BeamBoundaries::forMasterBar(master));
+        const BeamBoundaries boundaries = BeamBoundaries::forMasterBar(master);
+        std::vector<BeamGroup> beams;
+        if (in.percussion)
+        {
+            // A drum staff beams across the rests of a group (as Guitar Pro 8 does): the rests are left out of the run, so that
+            // a rest between two notes of one segment no longer cuts the beam. Only the notes are members of the group; the range
+            // of the group (first .. count) still covers the rests between them, which is what a tuplet compares with.
+            std::vector<BeamBeat> kept;
+            std::vector<std::size_t> keptIndex;
+            for (std::size_t k = 0; k < members.size(); ++k)
+                if (!out.beats[members[k]].rest)
+                {
+                    kept.push_back(beamBeats[k]);
+                    keptIndex.push_back(k);
+                }
+            for (const BeamGroup& group : groupBeams(kept, boundaries))
+                beams.push_back({keptIndex[group.first], keptIndex[group.first + group.count - 1] - keptIndex[group.first] + 1});
+        }
+        else
+            beams = groupBeams(beamBeats, boundaries);
 
         for (const BeamGroup& group : beams)
         {
             StdBeamGroup g;
             for (std::size_t k = group.first; k < group.first + group.count; ++k)
             {
+                if (in.percussion && out.beats[members[k]].rest)
+                    continue; // (a rest under the beam of a drum staff is not a member of it)
                 g.members.push_back(members[k]);
                 g.levels = std::max(g.levels, out.beats[members[k]].level);
                 out.beats[members[k]].beamed = true;
@@ -785,7 +862,8 @@ StdBar measureStdBar(const StdMeasureInput& in)
                                 top = &n;
                         bool same = top != nullptr;
                         for (const StdNote& n : out.beats[b].notes)
-                            if (n.position == unison && (top == nullptr || !(n.pitch == top->pitch) || n.style != top->style))
+                            if (n.position == unison && (top == nullptr || !(n.pitch == top->pitch) || n.style != top->style ||
+                                                         n.drumHead != top->drumHead || n.articulation != top->articulation))
                                 same = false;
                         if (same)
                         {
@@ -817,7 +895,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         for (std::size_t k = 1; k < beat.notes.size(); ++k)
             if (up ? beat.notes[k].position < beat.notes[base].position : beat.notes[k].position > beat.notes[base].position)
                 base = k;
-        const smufl::NoteheadMetrics& bm = noteheadMetrics(beat.head, beat.notes[base].style);
+        const smufl::NoteheadMetrics& bm = noteheadMetricsOf(beat.head, beat.notes[base]);
         const double wBase = static_cast<double>(bm.box.width()) * kSp * scale;
         const double thick = kStemThick * scale;
         const double upAnchor = bm.stemUpX > 0.0f ? static_cast<double>(bm.stemUpX) * kSp * scale : wBase;
@@ -831,7 +909,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         double right = -1.0e9;
         for (StdNote& n : beat.notes)
         {
-            n.headWidth = static_cast<double>(noteheadMetrics(beat.head, n.style).box.width()) * kSp * scale;
+            n.headWidth = static_cast<double>(noteheadMetricsOf(beat.head, n).box.width()) * kSp * scale;
             if (n.side == NoteheadSide::Normal)
                 n.headLeft = origin - n.headWidth * 0.5 + beat.dx;
             else if (up)
@@ -874,7 +952,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
                 lows.push_back(beat.lowest);
                 highs.push_back(beat.highest);
             }
-            const auto ends = beamStemEnds(group.dir, group.levels, t, lows, highs);
+            const auto ends = beamStemEnds(group.dir, group.levels, t, lows, highs, out.percussion);
             for (std::size_t k = 0; k < group.members.size(); ++k)
                 out.beats[group.members[k]].stemEnd = ends[k];
         }
@@ -1192,7 +1270,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
             bool hammerLetter = false;
             if (legato)
             {
-                const int destNote = destinationNote(note, *dest.beat, false);
+                const int destNote = destinationNote(note, *dest.beat, false, in.percussion);
                 if (destNote >= 0)
                 {
                     hammered = collect(StdSpanKind::HammerPull, destNote);
@@ -1201,7 +1279,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
             }
             if (slideKind != SlideKind::None)
             {
-                const int destNote = destinationNote(note, *dest.beat, false);
+                const int destNote = destinationNote(note, *dest.beat, false, in.percussion);
                 if (destNote >= 0)
                 {
                     // As in the tab: a legato slide next to a hammer-on is drawn as a shift slide.
@@ -1219,7 +1297,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
             }
             if (tieOrigin && !legato && slideKind != SlideKind::Legato)
             {
-                const int destNote = destinationNote(note, *dest.beat, true);
+                const int destNote = destinationNote(note, *dest.beat, true, in.percussion);
                 if (destNote >= 0)
                     collect(StdSpanKind::Tie, destNote);
             }
@@ -1316,7 +1394,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         if (beat.hasStem)
             touch(spOf(beat.stemEnd));
         ArticSymbol symbols[4];
-        const std::size_t symbolCount = articulationSymbols(beat, symbols);
+        const std::size_t symbolCount = articulationSymbols(beat, symbols, out.percussion);
         for (std::size_t k = 0; k < symbolCount; ++k)
         {
             touch(symbols[k].top);
@@ -1432,7 +1510,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
             if (beat.hasStem)
                 raise(beat.onset, spOf(beat.stemEnd));
             ArticSymbol symbols[4];
-            const std::size_t symbolCount = articulationSymbols(beat, symbols);
+            const std::size_t symbolCount = articulationSymbols(beat, symbols, out.percussion);
             for (std::size_t k = 0; k < symbolCount; ++k)
                 raise(beat.onset, symbols[k].top);
             if (beat.ghost)
@@ -1492,6 +1570,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
     }
     out.inkAbove = top > 4.0 + 1.0e-9 ? (top - 4.0 + kMarginSp) * kSp : 0.0;
     out.inkBelow = bottom < -1.0e-9 ? (-bottom + kMarginSp) * kSp : 0.0;
+    if (!out.percussion) // (the percussion clef stays inside the staff)
     {
         // The clef at the start of a system reaches below the staff.
         const smufl::GlyphBox& box = out.clef == Clef::F4 ? smufl::kFClefBox
@@ -1515,7 +1594,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         estimate += beat.grace != GraceType::None ? 1 : 0;
         estimate += beat.notes.size() * (2 + static_cast<std::size_t>(beat.dots));
         ArticSymbol symbols[4];
-        estimate += articulationSymbols(beat, symbols);
+        estimate += articulationSymbols(beat, symbols, out.percussion);
         GhostRun runs[kMaxGhostRuns];
         estimate += 2 * ghostRuns(beat, runs);
         estimate += beat.hasStem ? static_cast<std::size_t>(beat.tremolo) : 0;

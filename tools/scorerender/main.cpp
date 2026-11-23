@@ -17,7 +17,7 @@
 //
 // --tracks shows several tracks at once (Phase 6b; the first track of the list is the top one); a track without an entry of
 // --track-notation is drawn in the notation of --notation (auto: the default of the track).
-// synth:dense32, synth:combo32, synth:combo1024, synth:normal and synth:band8 are generated scores for stress measurements (see
+// synth:dense32, synth:combo32, synth:combo1024, synth:normal, synth:band8 and synth:drums are generated scores for stress measurements (see
 // buildSynthScore). W is the page width in output units (default 900), Z the zoom (default 1.0), S the number of image
 // pixels per output unit (default 1.0; 2 renders for a HiDPI display), N the track index (default:
 // the first pitched track). --cursor draws the highlight and the cursor line like the plugin. --crop saves
@@ -44,6 +44,7 @@
 #include "ui/StatusBar.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -80,6 +81,7 @@ bool takeValue(int argc, char** argv, int& i, const char* name, std::string& out
 //               and a text on every beat
 //   combo1024   4 bars of 1024 onsets (the limit of the layout), 12 strings, techniques on all of them
 //   normal      40 bars of ordinary eighth notes, single notes and some chords (a typical page)
+//   drums       40 bars of a drum kit (two voices: 32nd notes, ghost notes, flams, rolls; Phase 6c)
 //   band8       40 bars of 8 tracks to show together (--tracks all): guitars, a bass, a piano (grand staff), two tracks without
 //               strings, with different rhythms (eighths, triplets, sixteenths) so that the columns of the tracks differ
 // "KIND:N" makes N bars (e.g. synth:combo32:300).
@@ -156,6 +158,143 @@ tss::core::ScoreModel buildBand8Score(int barCount)
     return score;
 }
 
+/**
+ * synth:drums: one drum track of two voices (Phase 6c). Voice 1 plays a 32nd note on every onset of the bar (hi-hat, an open hi-hat,
+ * a crash, a china, a ride bell on a ledger line), ghost notes, a flam (a grace note) every 16th and a tremolo (roll) on some notes;
+ * voice 2 plays the kick and the snare on the quarter notes, with a rim shot and a tom, and a rest.
+ */
+tss::core::ScoreModel buildDrumsScore(int barCount)
+{
+    using namespace tss::core;
+    ScoreModel score;
+    score.metadata.title = "synthetic drums";
+    for (int b = 0; b < barCount; ++b)
+    {
+        MasterBar master;
+        if (b == 0)
+            master.section = Section{"A", "Intro"};
+        score.masterBars.push_back(master);
+    }
+    Track track;
+    track.name = "Drumkit";
+    track.shortName = "dr.";
+    track.instrument = InstrumentKind::Drums;
+    track.instrumentType = "drumKit";
+    track.tabCapable = false;
+    using Head = DrumNotehead;
+    const auto add = [&](const char* type, int staffLine, std::array<Head, 3> heads, int midi)
+    {
+        DrumArticulation a;
+        a.elementType = type;
+        a.staffLine = staffLine;
+        a.noteheads = heads;
+        a.outputMidi = midi;
+        track.drumKit.push_back(a);
+        track.articulationMidi.push_back(midi);
+        return static_cast<int>(track.drumKit.size()) - 1;
+    };
+    const int snare = add("snare", 3, {Head::Black, Head::Half, Head::Whole}, 38);
+    const int rimShot = add("snare", 3, {Head::DiamondWhite, Head::DiamondWhite, Head::DiamondWhite}, 38);
+    const int hatClosed = add("hiHat", -1, {Head::XBlack, Head::XBlack, Head::XBlack}, 42);
+    const int hatOpen = add("hiHat", -1, {Head::CircleX, Head::CircleX, Head::CircleX}, 46);
+    const int kick = add("kickDrum", 7, {Head::Black, Head::Half, Head::Whole}, 36);
+    const int crash = add("cymbal", -2, {Head::HeavyX, Head::HeavyX, Head::HeavyX}, 49);
+    const int tom = add("tom", 4, {Head::Black, Head::Half, Head::Whole}, 47);
+    const int china = add("cymbal", -3, {Head::HeavyXHat, Head::HeavyXHat, Head::HeavyXHat}, 52);
+    const int bell = add("cymbal", 0, {Head::DiamondWhite, Head::DiamondWhite, Head::DiamondWhite}, 53);
+    const int golpe = add("golpe", -21, {Head::Null, Head::Null, Head::Null}, 62);
+    track.staves.resize(1);
+    constexpr int kOnsets = 32;
+    for (int b = 0; b < barCount; ++b)
+    {
+        Bar bar;
+        Voice upper;
+        for (int i = 0; i < kOnsets; ++i)
+        {
+            const auto makeNote = [&](int articulation)
+            {
+                Note note;
+                note.articulation = articulation;
+                note.midiPitch = track.articulationMidi[static_cast<std::size_t>(articulation)];
+                return note;
+            };
+            if (i % 16 == 7)
+            {
+                // A flam: a snare grace note before the beat.
+                Beat grace;
+                grace.start = Rational(i, kOnsets);
+                grace.duration = Rational(1, 32);
+                grace.noteValue = Rational(1, 32);
+                grace.grace = GraceType::BeforeBeat;
+                grace.notes.push_back(makeNote(snare));
+                upper.beats.push_back(std::move(grace));
+            }
+            Beat beat;
+            beat.start = Rational(i, kOnsets);
+            beat.duration = Rational(1, kOnsets);
+            beat.noteValue = Rational(1, kOnsets);
+            int articulation = hatClosed;
+            if (i % 16 == 0)
+                articulation = (b % 2 == 0) ? crash : china;
+            else if (i % 8 == 4)
+                articulation = hatOpen;
+            else if (i % 16 == 10)
+                articulation = bell;
+            beat.notes.push_back(makeNote(articulation));
+            if (i % 8 == 3)
+            {
+                Note ghost = makeNote(snare);
+                ghost.effects.ghost = true;
+                beat.notes.push_back(ghost);
+            }
+            if (i % 8 == 6)
+                beat.notes.push_back(makeNote(golpe));
+            if (i % 12 == 5)
+                beat.effects.tremoloSlashes = 2;
+            upper.beats.push_back(std::move(beat));
+        }
+        Voice lower;
+        for (int q = 0; q < 4; ++q)
+        {
+            Beat beat;
+            beat.start = Rational(q, 4);
+            beat.duration = Rational(1, 4);
+            beat.noteValue = Rational(1, 4);
+            if (q == 3 && b % 4 == 3)
+            {
+                beat.isRest = true; // (a rest of the lower voice: not drawn)
+            }
+            else if (q % 2 == 0)
+            {
+                Note note;
+                note.articulation = kick;
+                note.midiPitch = 36;
+                beat.notes.push_back(note);
+            }
+            else
+            {
+                Note note;
+                note.articulation = (b % 2 == 0) ? snare : rimShot;
+                note.midiPitch = 38;
+                beat.notes.push_back(note);
+                if (q == 3)
+                {
+                    Note t;
+                    t.articulation = tom;
+                    t.midiPitch = 47;
+                    beat.notes.push_back(t);
+                }
+            }
+            lower.beats.push_back(std::move(beat));
+        }
+        bar.voices.push_back(std::move(upper));
+        bar.voices.push_back(std::move(lower));
+        track.staves[0].bars.push_back(std::move(bar));
+    }
+    score.tracks.push_back(std::move(track));
+    return score;
+}
+
 std::optional<tss::core::ScoreModel> buildSynthScore(const std::string& spec)
 {
     using namespace tss::core;
@@ -165,6 +304,8 @@ std::optional<tss::core::ScoreModel> buildSynthScore(const std::string& spec)
     const int barsOverride = colon == std::string::npos ? 0 : std::atoi(spec.c_str() + colon + 1);
     if (kind == "band8")
         return buildBand8Score(barsOverride > 0 ? std::min(barsOverride, 5000) : 40);
+    if (kind == "drums")
+        return buildDrumsScore(barsOverride > 0 ? std::min(barsOverride, 5000) : 40);
     int onsets = 0;
     int barCount = 0;
     int strings = 6;
@@ -565,7 +706,7 @@ int main(int argc, char** argv)
         loaded.score = buildSynthScore(input.substr(6));
         if (!loaded.score)
         {
-            std::fprintf(stderr, "unknown synthetic score (dense32, combo32, combo1024, normal, band8)\n");
+            std::fprintf(stderr, "unknown synthetic score (dense32, combo32, combo1024, normal, band8, drums)\n");
             return 2;
         }
     }

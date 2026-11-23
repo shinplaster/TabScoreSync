@@ -746,9 +746,17 @@ TEST_CASE("Layout: unusable input gives a status instead of a crash", "[layout][
         auto score = makeScore(3);
         score.tracks[0].instrument = InstrumentKind::Drums;
         auto layout = mustLayout(score, settingsFor(800.0));
+        // A drum kit is drawn on a percussion staff (Phase 6c); only a track without a staff is unsupported.
+        CHECK(layout.status == LayoutStatus::Ok);
+        REQUIRE_FALSE(layout.systems.empty());
+        REQUIRE(layout.systems.front().staves.size() == 1);
+        CHECK(layout.systems.front().staves.front().kind == StaffKind::Percussion);
+        score.tracks[0].staves.clear();
+        layout = mustLayout(score, settingsFor(800.0));
         CHECK(layout.status == LayoutStatus::UnsupportedTrack);
         CHECK(layout.systems.empty());
         CHECK(layout.totalHeight == 0.0f);
+        score = makeScore(3);
 
         // A pitched track without a tuning has no tab: it is drawn as standard notation (Phase 6a).
         score.tracks[0].instrument = InstrumentKind::Other;

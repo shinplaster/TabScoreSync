@@ -1342,7 +1342,7 @@ private:
         double width = 0.0;
         for (std::size_t s = 0; s < slots.size(); ++s)
         {
-            const double own = slots[s].kind == StaffKind::Standard ? bars[index].headerWidth : clefRegion;
+            const double own = slots[s].kind != StaffKind::Tab ? bars[index].headerWidth : clefRegion;
             width = s == 0 ? own : std::max(width, own);
         }
         return width;
@@ -1383,6 +1383,7 @@ private:
     bool hasStandard = false; // a five-line staff is drawn
     bool standard = false;    // no tab staff: the five-line staff replaces it (Standard)
     bool both = false;        // a five-line staff above the tab staff (Both): rhythm only on the five-line staff, time signature too
+    bool percussion = false;  // the staff is the staff of a drum kit (percussion clef, no key signature)
     bool multiStaff = false;  // more than one staff: the vertical structure (gaps, brackets, bar lines through every staff)
     /** Staves of the track whose beats the layout reads: 1, or the number of staves of a grand staff. */
     std::size_t drawnStaves = 1;
@@ -2622,6 +2623,7 @@ void TrackEngine::measureStandard(std::size_t barIndex, BarMeasure& out, std::si
     input.onsetPpq = ppq;
     input.decorationsSoFar = out.decorCandidates;
     input.brushOnStaff = !both; // (next to the tab staff only the tab staff shows the arrow of a brush stroke)
+    input.percussion = percussion;
     input.decorationBudget = limits.decorations;
     input.beatBudget = limits.stdBeats;
     input.noteBudget = limits.stdNotes;
@@ -2664,7 +2666,7 @@ void TrackEngine::measureStandard(std::size_t barIndex, BarMeasure& out, std::si
     }
     // (A grand staff: a change on any staff makes room on all of them, and the header is as wide as the widest.)
     const double changeWidth = notation.clefChangeWidth + notation.keyChangeWidth;
-    const double headerWidth = stdHeaderWidth(notation.clef, notation.keyCount);
+    const double headerWidth = stdHeaderWidth(notation.clef, notation.keyCount, notation.percussion);
     out.changeWidth = ordinal == 0 ? changeWidth : std::max(out.changeWidth, changeWidth);
     out.headerWidth = ordinal == 0 ? headerWidth : std::max(out.headerWidth, headerWidth);
     const bool lastStaff = ordinal + 1 >= drawnStaves;
@@ -3027,8 +3029,9 @@ LayoutStatus TrackEngine::prepare(const TrackView& view, const TrackRole& roleTo
     for (const StaffSlot& slot : slots)
     {
         hasTab = hasTab || slot.kind == StaffKind::Tab;
-        hasStandard = hasStandard || slot.kind == StaffKind::Standard;
+        hasStandard = hasStandard || slot.kind != StaffKind::Tab; // (a percussion staff is a five-line staff too)
     }
+    percussion = slots.front().kind == StaffKind::Percussion;
     standard = !hasTab;
     both = hasStandard && hasTab;
     multiStaff = slots.size() > 1;
@@ -3211,7 +3214,7 @@ void TrackEngine::placeTrackStaves(SysCtx& ctx, double heightAbove, double heigh
         row.kind = slot.kind;
         row.trackIndex = slot.trackIndex;
         row.staffIndex = slot.staffIndex;
-        row.isFiveLine = slot.kind == StaffKind::Standard;
+        row.isFiveLine = slot.kind != StaffKind::Tab;
         row.height = row.isFiveLine ? kStdStaffHeight : staffHeight;
         if (s == 0)
             row.top = ctx.yTop + heightAbove;
@@ -3498,7 +3501,8 @@ double TrackEngine::pinnedHeaderRight(const SysCtx& ctx) const
     double clefs = 0.0; // the widest clef of the staves
     for (const StaffRow& row : ctx.staves)
     {
-        const double own = row.isFiveLine ? stdHeaderWidth(stdBarOfStaff(bars[ctx.first], row.staffIndex).clef, 0) : clefRegion;
+        const StdBar* headerBar = row.isFiveLine ? &stdBarOfStaff(bars[ctx.first], row.staffIndex) : nullptr;
+        const double own = headerBar != nullptr ? stdHeaderWidth(headerBar->clef, 0, headerBar->percussion) : clefRegion;
         clefs = &row == &ctx.staves.front() ? own : std::max(clefs, own);
     }
     double right = ctx.staffLeft + clefs;
@@ -3538,7 +3542,7 @@ bool TrackEngine::emitBlock(LayoutResult& result, SysCtx& ctx, bool isFirst)
             if (row.isFiveLine)
             {
                 const StdBar& own = stdBarOfStaff(bars[first], row.staffIndex);
-                emitStdStaff(StdTarget{&out, unit, row.top}, staffLeft, right, own.clef, pinned ? 0 : own.keyCount);
+                emitStdStaff(StdTarget{&out, unit, row.top}, staffLeft, right, own.clef, pinned ? 0 : own.keyCount, own.percussion);
                 continue;
             }
             for (int k = 0; k < strings; ++k)
@@ -6514,6 +6518,10 @@ int firstTabTrackIndex(const ScoreModel& score) noexcept
 {
     for (std::size_t i = 0; i < score.tracks.size(); ++i)
         if (isTabTrack(score.tracks[i]))
+            return static_cast<int>(i);
+    // Then a drawable track that is not a drum kit (a piano, say): a drum kit is the default only when nothing else can be shown.
+    for (std::size_t i = 0; i < score.tracks.size(); ++i)
+        if (isDrawableTrack(score.tracks[i]) && score.tracks[i].instrument != InstrumentKind::Drums)
             return static_cast<int>(i);
     for (std::size_t i = 0; i < score.tracks.size(); ++i)
         if (isDrawableTrack(score.tracks[i]))

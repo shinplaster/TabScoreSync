@@ -101,7 +101,7 @@ std::vector<NotationOverride> withNotationOverride(const ScoreModel& score, std:
 NotationMode effectiveNotation(const ScoreModel& score, const std::vector<NotationOverride>& overrides,
                                int trackIndex)
 {
-    // A track that is not drawn as a staff (a drum kit) is only ever drawn as before.
+    // A track that is not drawn at all (one without staves) is only ever drawn as before.
     if (!isDrawableTrackIndex(score, trackIndex))
         return NotationMode::Tab;
     // A track without strings (a piano) or with several staves (a grand staff) is standard notation only: no override applies.

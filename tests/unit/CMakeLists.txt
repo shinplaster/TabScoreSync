@@ -24,6 +24,9 @@ add_executable(ScoreSyncTests
     EditorSizeTests.cpp
     EmbedPolicyTests.cpp
     EmbedStateTests.cpp
+    DrumLayoutTests.cpp
+    DrumParseTests.cpp
+    PercussionStaffTests.cpp
     EffectsLayoutTests.cpp
     StdTechniquesTests.cpp
     RunMarksTests.cpp

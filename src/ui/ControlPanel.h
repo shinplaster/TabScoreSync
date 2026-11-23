@@ -27,7 +27,7 @@ struct TrackChoice
 {
     /** "N. name" with a 1-based N. */
     juce::String label;
-    /** False for a drum kit or another track that cannot be drawn: listed greyed out, never chosen. */
+    /** False for a track without a staff, which cannot be drawn: listed greyed out, never chosen. */
     bool selectable = true;
     /**
      * True for a track that can be shown as tablature; the others are standard notation only (the

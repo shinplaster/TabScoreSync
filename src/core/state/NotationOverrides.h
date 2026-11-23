@@ -63,7 +63,7 @@ struct ShownNotation
 {
     /** The notation of the tracks that can show tablature when they agree; else (`mixed`) Both, to be ignored. */
     NotationMode mode = NotationMode::Tab;
-    /** False when no shown track can show tablature (a piano, a grand staff, a drum kit): the toggles are disabled. */
+    /** False when no shown track can show tablature (a piano, a grand staff, a drum kit: it is always drawn on a percussion staff): the toggles are disabled. */
     bool available = false;
     /** The tracks that can show tablature are not all in the same notation: the toggles show no single state. */
     bool mixed = false;

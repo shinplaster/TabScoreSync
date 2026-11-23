@@ -93,6 +93,23 @@ inline constexpr std::uint32_t kFlag32ndUp = 0xE244;
 inline constexpr std::uint32_t kFlag64thUp = 0xE246;
 inline constexpr std::uint32_t kFlag128thUp = 0xE248;
 
+// Percussion (Phase 6c). Values from Bravura.json bravura-1.482 (glyph boxes, stem anchors) and glyphnames.json.
+inline constexpr std::uint32_t kUnpitchedPercussionClef1 = 0xE069;
+inline constexpr std::uint32_t kNoteheadNull = 0xE0A5;
+inline constexpr std::uint32_t kNoteheadCircleXWhole = 0xE0B1;
+inline constexpr std::uint32_t kNoteheadCircleXHalf = 0xE0B2;
+inline constexpr std::uint32_t kNoteheadCircleX = 0xE0B3;
+inline constexpr std::uint32_t kNoteheadTriangleUpWhole = 0xE0BB;
+inline constexpr std::uint32_t kNoteheadTriangleUpHalf = 0xE0BC;
+inline constexpr std::uint32_t kNoteheadTriangleUpBlack = 0xE0BE;
+inline constexpr std::uint32_t kNoteheadSlashedBlack2 = 0xE0D0;
+inline constexpr std::uint32_t kNoteheadDiamondWhite = 0xE0DD;
+inline constexpr std::uint32_t kNoteheadCircleSlash = 0xE0F7;
+inline constexpr std::uint32_t kNoteheadHeavyX = 0xE0F8;
+inline constexpr std::uint32_t kNoteheadHeavyXHat = 0xE0F9;
+inline constexpr std::uint32_t kPictEdgeOfCymbal = 0xE729;
+inline constexpr std::uint32_t kGuitarGolpe = 0xE842;
+
 // ---- Glyph boxes ----
 inline constexpr GlyphBox kTab6StringClefBox{-0.012f, -2.992f, 1.632f, 3.056f, 1.636f};
 inline constexpr GlyphBox kTab4StringClefBox{-0.012f, -2.032f, 1.088f, 2.016f, 1.084f};
@@ -135,6 +152,12 @@ inline constexpr GlyphBox kGClefBox{0.0f, -2.632f, 2.684f, 4.392f, 2.684f};
 inline constexpr GlyphBox kFClefBox{-0.02f, -2.54f, 2.736f, 1.048f, 2.736f};
 inline constexpr GlyphBox kCClefBox{0.0f, -2.024f, 2.796f, 2.024f, 2.796f};
 
+/** The clef of unpitched percussion (two thick vertical bars). The origin is the middle line of the staff (the glyph is centred on it). */
+inline constexpr GlyphBox kUnpitchedPercussionClef1Box{0.0f, -1.0f, 1.528f, 1.0f, 1.528f};
+/** Glyphs that the techniques of a drum articulation draw (parsed and measured in Phase 6c, drawn later). */
+inline constexpr GlyphBox kPictEdgeOfCymbalBox{0.004f, 0.0f, 4.828f, 2.14f, 4.82f};
+inline constexpr GlyphBox kGuitarGolpeBox{0.004f, 0.0f, 1.08f, 1.128f, 1.08f};
+
 /**
  * A notehead and the points where a stem is attached (staff spaces, y up, relative to the glyph origin = the centre of
  * the notehead on its line). A stem that points up is attached at stemUpSE (right edge), one that points down at
@@ -168,6 +191,36 @@ inline constexpr std::array<NoteheadMetrics, kNoteheadKindCount> kNoteheadDiamon
     {kNoteheadDiamondWhole, {0.001f, -0.564f, 1.666f, 0.564f, 1.664f}, 0.0f, 0.0f, 0.0f, 0.0f},
     {kNoteheadDiamondHalf, {0.0f, -0.564f, 0.98f, 0.564f, 0.98f}, 0.978f, 0.0f, 0.0f, 0.0f},
     {kNoteheadDiamondBlack, {0.0f, -0.564f, 0.98f, 0.564f, 0.98f}, 0.978f, 0.0f, 0.0f, 0.0f},
+}};
+
+/**
+ * The noteheads of the standard drum kit, indexed by the value of DrumNotehead (Unset first: it is the black notehead, so that a lookup
+ * of any value is safe). The stem anchors are those of the SMuFL metadata (stemUpSE, stemDownNW; 0 where a glyph has none). The box
+ * of the noteheads whose ink reaches beyond the stem anchors (the slash of noteheadSlashedBlack2, the hat of noteheadHeavyXHat) is
+ * given the width of the ADVANCE (the origin is the left edge of the head and the head is as wide as the advance): that is the
+ * width the layout spaces and stems by. noteheadNull is not drawn (it has no ink); it is as wide as a black notehead.
+ */
+inline constexpr int kDrumNoteheadGlyphCount = 19;
+inline constexpr std::array<NoteheadMetrics, kDrumNoteheadGlyphCount> kDrumNoteheads{{
+    {kNoteheadBlack, {0.0f, -0.5f, 1.18f, 0.5f, 1.18f}, 1.18f, 0.168f, 0.0f, -0.168f},             // Unset (as Black)
+    {kNoteheadBlack, {0.0f, -0.5f, 1.18f, 0.5f, 1.18f}, 1.18f, 0.168f, 0.0f, -0.168f},             // Black
+    {kNoteheadHalf, {0.0f, -0.5f, 1.18f, 0.5f, 1.18f}, 1.18f, 0.168f, 0.0f, -0.168f},              // Half
+    {kNoteheadWhole, {0.0f, -0.5f, 1.688f, 0.5f, 1.688f}, 0.0f, 0.0f, 0.0f, 0.0f},                 // Whole
+    {kNoteheadXBlack, {0.0f, -0.5f, 1.16f, 0.5f, 1.16f}, 1.16f, 0.444f, 0.0f, -0.44f},             // XBlack
+    {kNoteheadXHalf, {0.0f, -0.5f, 1.336f, 0.5f, 1.336f}, 1.336f, 0.412f, 0.0f, -0.412f},          // XHalf
+    {kNoteheadXWhole, {0.0f, -0.5f, 1.508f, 0.5f, 1.508f}, 0.0f, 0.0f, 0.0f, 0.0f},                // XWhole
+    {kNoteheadCircleX, {0.0f, -0.5f, 0.996f, 0.5f, 0.996f}, 0.996f, 0.0f, 0.0f, 0.0f},             // CircleX
+    {kNoteheadCircleXHalf, {0.0f, -0.5f, 1.0f, 0.5f, 1.0f}, 1.0f, 0.0f, 0.0f, 0.0f},               // CircleXHalf
+    {kNoteheadCircleXWhole, {0.0f, -0.5f, 0.996f, 0.5f, 0.996f}, 0.0f, 0.0f, 0.0f, 0.0f},          // CircleXWhole
+    {kNoteheadCircleSlash, {0.0f, -0.5f, 1.0f, 0.5f, 1.0f}, 1.0f, 0.0f, 0.004f, 0.0f},             // CircleSlash
+    {kNoteheadHeavyX, {0.0f, -0.5f, 1.54f, 0.5f, 1.54f}, 1.54f, 0.44f, 0.0f, -0.436f},             // HeavyX
+    {kNoteheadHeavyXHat, {0.0f, -0.5f, 1.54f, 1.04f, 1.54f}, 1.54f, 0.456f, 0.0f, -0.436f},        // HeavyXHat (ink: -0.292 .. 1.828)
+    {kNoteheadDiamondWhite, {0.0f, -0.564f, 1.128f, 0.564f, 1.128f}, 1.128f, 0.004f, 0.0f, 0.0f},  // DiamondWhite
+    {kNoteheadTriangleUpBlack, {0.0f, -0.5f, 1.172f, 0.5f, 1.172f}, 1.172f, -0.5f, 0.0f, -0.5f},   // TriangleUpBlack
+    {kNoteheadTriangleUpHalf, {0.0f, -0.5f, 1.14f, 0.5f, 1.14f}, 1.14f, -0.46f, 0.0f, -0.46f},     // TriangleUpHalf
+    {kNoteheadTriangleUpWhole, {0.0f, -0.5f, 1.276f, 0.5f, 1.276f}, 0.0f, 0.0f, 0.0f, 0.0f},       // TriangleUpWhole
+    {kNoteheadSlashedBlack2, {0.0f, -0.656f, 1.18f, 0.672f, 1.18f}, 1.18f, 0.164f, 0.0f, -0.172f}, // SlashedBlack2 (ink: -0.316 .. 1.504)
+    {kNoteheadNull, {0.0f, -0.5f, 1.18f, 0.5f, 1.18f}, 1.18f, 0.168f, 0.0f, -0.168f},              // Null (not drawn)
 }};
 
 /**

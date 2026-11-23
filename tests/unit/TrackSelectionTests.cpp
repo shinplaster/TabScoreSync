@@ -93,7 +93,8 @@ TEST_CASE("firstTabTrackIndex prefers a track with strings, then any drawable tr
     auto score = makeScoreWithTracks();
     CHECK(firstTabTrackIndex(score) == 2);
 
-    // Only a drum kit and a piano (staves, no strings): the piano is the default.
+    // Only a drum kit and a piano (staves, no strings): the piano is the default, as before: a drum kit is the default only when
+    // nothing else can be shown.
     ScoreModel pianoScore;
     pianoScore.tracks.push_back(makeTrack("Drums", InstrumentKind::Drums, false));
     pianoScore.tracks.push_back(makeTrack("Piano", InstrumentKind::Other, false));
@@ -102,7 +103,14 @@ TEST_CASE("firstTabTrackIndex prefers a track with strings, then any drawable tr
     CHECK(firstTabTrackIndex(pianoScore) == 1);
     CHECK(resolveTrackIndex(pianoScore, -1, "") == 1);
     CHECK(resolveTrackIndex(pianoScore, 1, "Piano") == 1);
-    CHECK(resolveTrackIndex(pianoScore, 0, "Drums") == 1); // a drum kit is never chosen
+    CHECK(resolveTrackIndex(pianoScore, 0, "Drums") == 0); // but a saved choice of the drum kit is kept
+    CHECK(resolveTrackIndex(pianoScore, 0, "Other") == 1); // (an unknown saved name: the default again)
+    // A drum kit alone is shown; a drum kit without a staff is not (nothing can be drawn: track 0, the layout says so).
+    ScoreModel kitOnly;
+    kitOnly.tracks.push_back(makeTrack("Drums", InstrumentKind::Drums, false));
+    kitOnly.tracks[0].staves.resize(1);
+    CHECK(firstTabTrackIndex(kitOnly) == 0);
+    CHECK(resolveTrackIndex(kitOnly, -1, "") == 0);
     // A guitar that comes after the piano is still the default.
     pianoScore.tracks.push_back(makeTrack("Guitar", InstrumentKind::Guitar, true));
     CHECK(firstTabTrackIndex(pianoScore) == 2);

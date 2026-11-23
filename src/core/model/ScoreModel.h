@@ -5,6 +5,7 @@
 
 #include "core/model/Rational.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -150,6 +151,63 @@ enum class FadeKind : std::uint8_t
     FadeIn,
     FadeOut,
     VolumeSwell
+};
+
+/** GPIF Beat/TransposedPitchStemOrientation: the stem direction Guitar Pro wrote for the beat (kept for tests; the layout decides itself). */
+enum class StemHint : std::uint8_t
+{
+    None,
+    Up,
+    Down
+};
+
+/**
+ * The noteheads that a drum articulation can name (GPIF Articulation/Noteheads, SMuFL names). Black, Half and Whole are the normal
+ * heads; the others are the percussion heads of the standard drum kit. Unset: the value of a note that is not a drum note.
+ */
+enum class DrumNotehead : std::uint8_t
+{
+    Unset,
+    Black,
+    Half,
+    Whole,
+    XBlack,
+    XHalf,
+    XWhole,
+    CircleX,
+    CircleXHalf,
+    CircleXWhole,
+    CircleSlash,
+    HeavyX,
+    HeavyXHat,
+    DiamondWhite,
+    TriangleUpBlack,
+    TriangleUpHalf,
+    TriangleUpWhole,
+    SlashedBlack2,
+    Null
+};
+inline constexpr int kDrumNoteheadCount = 19;
+
+/** GPIF Articulation/TechniquePlacement: where the technique symbol of a drum articulation goes (parsed; drawn in a later phase). */
+enum class DrumTechniquePlacement : std::uint8_t
+{
+    Outside,
+    Inside,
+    Above,
+    Below
+};
+
+/** GPIF Articulation/TechniqueSymbol (parsed; drawn in a later phase). */
+enum class DrumTechniqueSymbol : std::uint8_t
+{
+    None,
+    EdgeOfCymbal,
+    StaccatoAbove,
+    Parenthesis,
+    Golpe,
+    UpBow,
+    DownBow
 };
 
 enum class TieState
@@ -436,6 +494,19 @@ struct BeatEffects
     FadeKind fade = FadeKind::None;
 };
 
+/** One articulation of a drum kit (GPIF InstrumentSet/Elements/Element/Articulations/Articulation). */
+struct DrumArticulation
+{
+    std::string elementType; // GPIF Element/Type: "snare", "hiHat", ...
+    /** GPIF StaffLine: 0 = the top line of the staff, +1 = half a staff space further down (negative: above the staff). */
+    int staffLine = 3;
+    /** GPIF order: [black, half, whole] (the reverse of the layout's NoteheadKind: Whole = 0, Half = 1, Black = 2). */
+    std::array<DrumNotehead, 3> noteheads{DrumNotehead::Black, DrumNotehead::Half, DrumNotehead::Whole};
+    DrumTechniquePlacement placement = DrumTechniquePlacement::Outside;
+    DrumTechniqueSymbol technique = DrumTechniqueSymbol::None;
+    int outputMidi = 0;
+};
+
 struct Beat
 {
     /** Offset of the beat within the bar, whole note = 1. Grace beats share the next beat's start. */
@@ -455,6 +526,8 @@ struct Beat
     Dynamic dynamic = Dynamic::F;
     std::vector<Note> notes;
     BeatEffects effects;
+    /** The stem direction of the file (TransposedPitchStemOrientation); only for comparing the layout with Guitar Pro. */
+    StemHint fileStem = StemHint::None;
 };
 
 struct Voice
@@ -493,6 +566,8 @@ struct Track
     int capo = 0;
     /** Flattened OutputMidiNumber of every articulation of the instrument set (drum tracks). */
     std::vector<int> articulationMidi;
+    /** The articulations of the drum kit, in the order of articulationMidi (Note::articulation indexes both). Empty for other tracks. */
+    std::vector<DrumArticulation> drumKit;
     std::vector<Staff> staves; // usually 1
     /**
      * GPIF Track/Transpose, as written there: the sounding pitch is the written pitch + transposeChromatic +

@@ -204,16 +204,22 @@ TEST_CASE("Capo: no label without a capo, and none for a track that is not drawn
             auto without = score;
             without.tracks[0].capo = 0;
             CHECK(capoLabelsOf(layoutOf(without, mode, layoutMode, 0)).empty());
-            // Drums are not drawn at all.
+            // Drums have a staff of their own and no capo; a track without a staff is not drawn at all.
             LayoutSettings settings;
             settings.notation = mode;
             settings.mode = layoutMode;
             settings.trackIndex = 2;
             const auto drums = layoutScore(score, settings, kMetrics);
             REQUIRE(drums.has_value());
-            CHECK(drums->status == LayoutStatus::UnsupportedTrack);
-            CHECK(drums->systems.empty());
-            CHECK_FALSE(drums->pinnedHeader.has_value());
+            CHECK(drums->status == LayoutStatus::Ok);
+            CHECK(capoLabelsOf(*drums).empty());
+            auto noStaff = score;
+            noStaff.tracks[2].staves.clear();
+            const auto none = layoutScore(noStaff, settings, kMetrics);
+            REQUIRE(none.has_value());
+            CHECK(none->status == LayoutStatus::UnsupportedTrack);
+            CHECK(none->systems.empty());
+            CHECK_FALSE(none->pinnedHeader.has_value());
         }
 }
 

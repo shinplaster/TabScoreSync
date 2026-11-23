@@ -481,7 +481,8 @@ void ScoreRenderer::drawPrimitives(juce::Graphics& g, const core::SystemLayout& 
         else if (const auto* text = std::get_if<core::Text>(&primitive))
         {
             use(text->role == core::TextRole::BarNumber ? colours.barNumber : colours.ink);
-            const bool bold = text->role == core::TextRole::TuningName || text->role == core::TextRole::SectionLetter;
+            const bool bold = text->role == core::TextRole::TuningName || text->role == core::TextRole::SectionLetter ||
+                text->role == core::TextRole::RepeatCount;
             texts.draw(g, bold ? FaceKind::Bold : FaceKind::Regular, text->size, text->utf8, text->x, text->y,
                        text->align, text->role == core::TextRole::TechniqueItalic);
         }

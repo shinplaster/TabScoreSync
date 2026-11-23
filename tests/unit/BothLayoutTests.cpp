@@ -309,8 +309,43 @@ TEST_CASE("Both: an onset is as wide as the wider of the two staves", "[both]")
     };
     // (A bar of Both is as wide as the bar of Standard, or wider: the tab numbers can be wider than the heads. The time
     // signature takes the larger of the two sizes, so compare bars without a time signature: bar 1.)
+    // The bar number stands at a fixed height and a bar whose first ink reaches into it is padded in Standard: the wider spaces
+    // of Both may clear the number without that room. Only such bars (ink above the number's baseline in the first two onsets)
+    // may be narrower in Both, and by less than the number plus its gap (about 2 u); every other bar is checked strictly.
+    const auto mayBePadded = [&](int master)
+    {
+        const Track& track = loaded.score->tracks[0];
+        const std::size_t index = static_cast<std::size_t>(master);
+        std::vector<Rational> starts{Rational(0)};
+        for (const auto& voice : track.staves[0].bars[index].voices)
+            for (const auto& beat : voice.beats)
+                if (beat.grace == GraceType::None && std::find(starts.begin(), starts.end(), beat.start) == starts.end())
+                    starts.push_back(beat.start);
+        std::sort(starts.begin(), starts.end());
+        std::vector<double> ppq;
+        for (const auto& s : starts)
+            ppq.push_back(s.toDouble() * 4.0);
+        StdMeasureInput in;
+        in.track = &track;
+        in.bar = &track.staves[0].bars[index];
+        in.nextBar = index + 1 < track.staves[0].bars.size() ? &track.staves[0].bars[index + 1] : nullptr;
+        in.master = &loaded.score->masterBars[index];
+        in.previousMaster = &loaded.score->masterBars[index - 1];
+        in.previousBar = &track.staves[0].bars[index - 1];
+        in.barDuration = loaded.score->masterBars[index].duration();
+        in.onsetStarts = starts;
+        in.onsetPpq = ppq;
+        const StdBar measured = measureStdBar(in);
+        for (std::size_t o = 0; o < measured.onsets.size() && o < 2; ++o)
+            if (measured.onsets[o].topInk > 0.7) // (kBarNumberRise of LayoutEngine.cpp)
+                return true;
+        return false;
+    };
     for (int master = 1; master < 30; ++master)
-        CHECK(barWidth(both, master) >= std::max(barWidth(standard, master), 0.0) - 0.01);
+    {
+        const double slack = mayBePadded(master) ? 2.0 * 11.0 : 0.01;
+        CHECK(barWidth(both, master) >= std::max(barWidth(standard, master), 0.0) - slack);
+    }
     CHECK(barWidth(both, 9) > 0.0);
     (void)tab;
 }

@@ -368,11 +368,12 @@ StdBar measureStdBar(const StdMeasureInput& input);
 void stdAddIncomingInk(StdBar& current, const StdBar& previous);
 
 /**
- * Distance (u) from the top line up to the baseline of the number of a bar, so that the number clears the ink of the
- * onsets under it: `onsetX` are the x of the onsets (any origin, the same as `x`), the number covers [x, x + width].
- * At least `minimum`; with ink under it, the highest of that ink plus a gap.
+ * Room (u) to add before the first onset of a bar so that its ink clears the number of the bar. The number stands at a fixed
+ * height (`rise` above the top line) whatever the notes are; the onsets whose ink reaches up above `rise` and overlaps
+ * [x, x + width] horizontally are moved right until their ink starts `gap` right of the number. `onsetX` are the x of the
+ * onsets (any origin, the same as `x`). 0 when nothing collides.
  */
-double stdBarNumberRise(const StdBar& bar, std::span<const double> onsetX, double x, double width, double minimum);
+double stdBarNumberPad(const StdBar& bar, std::span<const double> onsetX, double x, double width, double rise, double gap);
 
 // ---- Header (clef and key signature at the start of a system, changes inside it) ----
 

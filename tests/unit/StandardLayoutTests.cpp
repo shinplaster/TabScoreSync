@@ -1290,7 +1290,7 @@ TEST_CASE("Standard: staff.gp matches the golden snapshot", "[std-layout][golden
     CHECK(withoutCarriageReturns(readTextFile(golden)) == actual);
 }
 
-TEST_CASE("Standard: the number of a bar sits above the ink under it", "[std-layout][extent]")
+TEST_CASE("Standard: the number of a bar stands at a fixed height; ink that would reach into it moves right", "[std-layout][extent]")
 {
     // The second bar of each score is the one measured (the time signature of the first keeps its number clear anyway).
     const auto firstBar = [](ScoreBuilder& b) { b.bar({quarterRun({pitched(G, 0, 4), pitched(A, 0, 4), pitched(B, 0, 4), pitched(G, 0, 4)})}); };
@@ -1303,32 +1303,42 @@ TEST_CASE("Standard: the number of a bar sits above the ink under it", "[std-lay
     ScoreBuilder sharp;
     firstBar(sharp);
     sharp.bar({quarterRun({pitched(F, 1, 5), pitched(A, 0, 4), pitched(B, 0, 4), pitched(G, 0, 4)})});
-    const auto numberY = [](const LayoutResult& layout)
+    const auto number = [](const LayoutResult& layout)
     {
         int seen = 0;
         for (const auto& text : collect<Text>(layout))
             if (text.role == TextRole::BarNumber && ++seen == 2)
-                return text.y;
-        return 0.0f;
+                return text;
+        return Text{};
     };
-    const auto base = mustLayout(plain.score, standardSettings());
-    // Without ink under it the number is where the tab has it.
-    CHECK(numberY(base) == Approx(base.systems[0].staffTop - 0.7 * kUnit));
-    for (const ScoreBuilder* b : {&tall, &sharp})
+    for (const ScoreBuilder* b : {&plain, &tall, &sharp})
     {
         const auto layout = mustLayout(b->score, standardSettings());
-        float highest = 1.0e9f;
+        const Text n = number(layout);
+        // The same height whatever the notes are (the top line minus 0.7 u), and the band is tall enough for the digits.
+        CHECK(n.y == Approx(layout.systems[0].staffTop - 0.7 * kUnit));
+        CHECK(n.y - 0.8f * static_cast<float>(kUnit) >= layout.systems[0].bounds.y - 0.01f);
+        // The ink of the bar starts right of the number when it would reach into it.
+        const float numberRight = n.x + static_cast<float>(0.6 * 0.95 * kUnit);
         const float barX = layout.systems[0].bars[1].rect.x;
+        float firstInk = 1.0e9f;
         for (const auto& g : glyphsOf(layout, smufl::kNoteheadBlack))
             if (g.x > barX)
-                highest = std::min(highest, g.y);
+                firstInk = std::min(firstInk, g.x);
         for (const auto& g : glyphsOf(layout, smufl::kAccidentalSharp))
             if (g.x > barX)
-                highest = std::min(highest, g.y - 1.4f * static_cast<float>(kSpPx));
-        CHECK(numberY(layout) < highest - 0.3f * static_cast<float>(kUnit)); // clear of the first note and its sign
-        // ...and the band is tall enough for the digits.
-        CHECK(numberY(layout) - 0.8f * static_cast<float>(kUnit) >= layout.systems[0].bounds.y - 0.01f);
+                firstInk = std::min(firstInk, g.x);
+        if (b != &plain)
+            CHECK(firstInk > numberRight);
     }
+    // Only the bars that collide change horizontally: the first bar is the same in all three, and a bar that collides is wider.
+    const auto a = mustLayout(plain.score, standardSettings());
+    const auto t = mustLayout(tall.score, standardSettings());
+    const auto s = mustLayout(sharp.score, standardSettings());
+    CHECK(t.systems[0].bars[1].rect.x == Approx(a.systems[0].bars[1].rect.x));
+    CHECK(s.systems[0].bars[1].rect.x == Approx(a.systems[0].bars[1].rect.x));
+    CHECK(t.systems[0].bars[1].rect.w > a.systems[0].bars[1].rect.w);
+    CHECK(s.systems[0].bars[1].rect.w > a.systems[0].bars[1].rect.w);
 }
 
 TEST_CASE("Standard: a beam of far ledger notes slants with the interval", "[std-layout][beam]")
@@ -1544,4 +1554,76 @@ TEST_CASE("Standard: notes that are all cut by the limit are dropped, not drawn 
         CHECK_FALSE(beat.rest);
         CHECK(beat.notes.size() == 64);
     }
+}
+
+TEST_CASE("Standard: repeat dots are in the 2nd and 3rd spaces of the five-line staff, and the count reads \"3x\"", "[std-layout][repeat]")
+{
+    ScoreBuilder b;
+    b.bar({quarterRun({pitched(G, 0, 4), pitched(A, 0, 4), pitched(B, 0, 4), pitched(G, 0, 4)})});
+    b.bar({quarterRun({pitched(B, 0, 4), pitched(C, 0, 5), pitched(D, 0, 5), pitched(C, 0, 5)})});
+    b.score.masterBars[1].repeatStart = true;
+    b.score.masterBars[1].repeatEndCount = 3;
+    for (const NotationMode mode : {NotationMode::Standard, NotationMode::Both})
+    {
+        auto settings = standardSettings();
+        settings.notation = mode;
+        const auto layout = mustLayout(b.score, settings);
+        const auto& sys = layout.systems[0];
+        const auto dots = glyphsOf(layout, smufl::kRepeatDot);
+        CHECK(dots.size() == (mode == NotationMode::Both ? 8u : 4u));
+        for (const auto& staff : sys.staves)
+        {
+            const float centre = 0.5f * (staff.top + staff.bottom);
+            // A five-line staff is 4 staff spaces high; the tab staff keeps its dots 1 u from the middle.
+            const bool fiveLine = std::abs((staff.bottom - staff.top) - 4.0f * static_cast<float>(kSpPx)) < 0.01f;
+            const float offset = fiveLine ? 0.5f * static_cast<float>(kSpPx) : static_cast<float>(kUnit);
+            std::size_t above = 0;
+            std::size_t below = 0;
+            for (const auto& dot : dots)
+            {
+                above += std::abs(dot.y - (centre - offset)) < 0.01f ? 1 : 0;
+                below += std::abs(dot.y - (centre + offset)) < 0.01f ? 1 : 0;
+            }
+            CHECK(above == 2);
+            CHECK(below == 2);
+        }
+        std::size_t counts = 0;
+        for (const auto& text : collect<Text>(layout))
+            if (text.role == TextRole::RepeatCount)
+            {
+                CHECK(text.utf8 == "3x");
+                ++counts;
+            }
+        CHECK(counts == 1);
+    }
+}
+
+TEST_CASE("Standard: a key change at the start of a bar does not add padding beyond what the number needs", "[std-layout][extent]")
+{
+    // The distance from the right edge of the number to the first notehead of the bar (a high first note collides with it).
+    const auto gap = [](bool keyChange)
+    {
+        ScoreBuilder b;
+        b.bar({quarterRun({pitched(G, 0, 4), pitched(A, 0, 4), pitched(B, 0, 4), pitched(G, 0, 4)})});
+        KeySignature key;
+        key.accidentalCount = 3;
+        // (Notes of A major, so that the key adds no accidental sign in front of the first note.)
+        const int sharp = keyChange ? 1 : 0;
+        b.bar({quarterRun({pitched(C, sharp, 7), pitched(A, 0, 4), pitched(B, 0, 4), pitched(G, sharp, 4)})}, keyChange ? key : KeySignature{});
+        const auto layout = mustLayout(b.score, standardSettings());
+        const auto& sys = layout.systems[0];
+        float numberX = 0.0f;
+        int seen = 0;
+        for (const auto& text : collect<Text>(layout))
+            if (text.role == TextRole::BarNumber && ++seen == 2)
+                numberX = text.x;
+        float firstHead = 1.0e9f;
+        for (const auto& g : glyphsOf(layout, smufl::kNoteheadBlack))
+            if (g.x > sys.bars[1].rect.x)
+                firstHead = std::min(firstHead, g.x);
+        return firstHead - (numberX + static_cast<float>(0.6 * 0.95 * kUnit));
+    };
+    CHECK(gap(false) > 0.0f);
+    // The key change moves the number and the notes right together: the same clearance, not changeWidth more.
+    CHECK(gap(true) == Approx(gap(false)).margin(0.6));
 }

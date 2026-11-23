@@ -49,7 +49,7 @@ std::string bendLabel(double quarterTones);
 /** The largest bend of a note in quarter tones (0 for no bend), rounded, capped at 255. */
 int bendQuarterTonesOf(const NoteEffects& effects) noexcept;
 
-/** Label of an alternate ending from its pass mask: "1.", "1., 2.", "2., 3." ... "" for 0. */
+/** Label of an alternate ending from its pass mask: "1.", "1-2", "2-3", "1-3, 5", "1, 3" ... "" for 0 (one number keeps its dot). */
 std::string endingLabel(std::uint32_t passMask);
 
 /**

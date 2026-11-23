@@ -1533,20 +1533,20 @@ StdBar measureStdBar(const StdMeasureInput& in)
     return out;
 }
 
-double stdBarNumberRise(const StdBar& bar, std::span<const double> onsetX, double x, double width, double minimum)
+double stdBarNumberPad(const StdBar& bar, std::span<const double> onsetX, double x, double width, double rise, double gap)
 {
-    double ink = 0.0;
+    double pad = 0.0;
     for (std::size_t o = 0; o < bar.onsets.size() && o < onsetX.size(); ++o)
     {
         const StdOnsetExtent& e = bar.onsets[o];
-        if (e.topInk <= 0.0)
+        if (e.topInk <= rise) // the ink stays below the digits
             continue;
         const double left = onsetX[o] - e.leftInk - e.graceWidth;
         const double right = onsetX[o] + e.rightInk;
         if (right > x && left < x + width)
-            ink = std::max(ink, e.topInk);
+            pad = std::max(pad, x + width + gap - left);
     }
-    return ink > 0.0 ? std::max(minimum, ink + 0.4) : minimum;
+    return pad;
 }
 
 void stdAddIncomingInk(StdBar& current, const StdBar& previous)

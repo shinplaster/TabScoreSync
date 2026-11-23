@@ -63,10 +63,11 @@ constexpr double kRowMarks = 1.7;    // pick stroke, tap, slap, pop, fermatas (a
 constexpr double kMarkStackRise = 1.5; // a fermata above the marks of its onset stands this much higher (row grows by it;
                                        // clears the tallest mark, the up bow: 1.98 staff spaces at kMarkEm)
 constexpr double kOverlayBase = 1.5; // bar numbers; arcs and bends may need more
-// The number of a bar of the standard staff is raised above the ink under it (see stdBarNumberRise).
+// The number of a bar stands at a fixed height; a bar whose ink would reach into it is moved right (stdBarNumberPad).
 constexpr double kIncomingLeadHalf = 1.2; // half width of the first onset of a bar that spans arrive in (u)
-constexpr double kBarNumberRise = 0.7;   // baseline above the top line without ink under it
+constexpr double kBarNumberRise = 0.7;   // baseline above the top line (the same in every bar)
 constexpr double kBarNumberHeight = 0.8; // from the baseline to the top of the digits, with a little air
+constexpr double kBarNumberGap = 0.3;    // air between the number and the ink of the first onset that was moved right
 
 // ---- Both notations (Phase 4c): the five-line staff above the tab staff ----
 // The distance (u) from the bottom line of the five-line staff to the top line of the tab staff is at least this (Guitar Pro 8:
@@ -195,7 +196,8 @@ constexpr double kGraceFontSize = 0.95;
 constexpr double kBarNumberFontSize = 0.95;
 constexpr double kTuningFontSize = 1.0;
 constexpr double kBoldWidthFactor = 1.12; // bold text is wider than the regular face that is measured
-constexpr double kRepeatCountFontSize = 1.0;
+constexpr double kRepeatCountFontSize = 1.45; // "3x", bold: about 1.5 times as high as a bar number (Guitar Pro 8)
+constexpr double kRepeatCountAir = 0.4;       // between the ink of the bar and the repeat count
 constexpr double kLabelFontSize = 0.9;
 constexpr double kFreeTextFontSize = 1.0;
 constexpr double kTempoFontSize = 1.1;
@@ -243,6 +245,7 @@ constexpr double kGraceColumnPad = 0.15;
 constexpr double kThin = smufl::kThinBarlineThickness;
 constexpr double kThick = smufl::kThickBarlineThickness;
 constexpr double kSeparation = smufl::kThinThickBarlineSeparation;
+constexpr double kEndingRepeatGap = 0.25; // between the right end of an ending bracket and the closing repeat sign
 constexpr double kRepeatDotScale = 0.9;
 constexpr double kRepeatDotWidth = smufl::kRepeatDotBox.advance * kRepeatDotScale;
 constexpr double kDotGap = 0.3;
@@ -575,6 +578,11 @@ struct BarMeasure
      * arrives in over the bar line (the piece of it in this system needs room). Only a bar that starts a system has it.
      */
     double startLead = 0.0;
+    /**
+     * Standard notation: extra room before the first onset (u, part of fixedWidth) so that the ink of the first onsets clears the
+     * number of the bar, which stands at a fixed height. 0 for a bar whose ink does not reach the number.
+     */
+    double numberPad = 0.0;
     /** Standard notation: the clef and the key signature at the start of a system that starts with this bar (u). */
     double headerWidth = 0.0;
     double fixedWidth = 0.0; // everything that does not stretch
@@ -1203,8 +1211,20 @@ private:
     /** The rows above the staff that the bar uses; `overlayNeed` = how far its ink reaches above the staff (u). */
     void fillBandNeeds(BarMeasure& out, double overlayNeed) const;
     void finishMeasure(std::size_t barIndex);
-    /** The room above a standard bar for its number (the top track's): from the minimum spaces of its onsets as they are now. */
-    void applyBarNumberRise(std::size_t barIndex);
+    /**
+     * The number of a bar (the top track's) stands at a fixed height: the room before the first onset of a standard bar whose
+     * ink would reach into it (from the minimum spaces of its onsets as they are now), and the room above for the repeat count.
+     */
+    void applyBarNumberSpace(std::size_t barIndex);
+    /** Distance (u) from the top line up to the baseline of the repeat count of a bar: above the ink of its onsets. */
+    double repeatCountRise(const BarMeasure& bar) const;
+    /** The count "3x" of a closing repeat is written for a count above two, and not in a bar with an alternate ending (the endings say it). */
+    bool showsRepeatCount(const BarMeasure& bar) const
+    {
+        const auto index = static_cast<std::size_t>(bar.masterBarIndex);
+        const bool ending = index < score.masterBars.size() && score.masterBars[index].alternateEndingsMask != 0;
+        return bar.repeatEndCount > 2 && !ending;
+    }
     void assignRuns();
 
     // Placement.
@@ -2933,18 +2953,21 @@ void TrackEngine::finishMeasure(std::size_t barIndex)
     bar.fixedWidth = bar.leftWidth + bar.timeSigWidth + kLeadPad + onsets.front().graceWidth + onsets.front().halfLeft +
                      bar.rightWidth;
 
-    applyBarNumberRise(barIndex);
+    applyBarNumberSpace(barIndex);
 }
 
-void TrackEngine::applyBarNumberRise(std::size_t barIndex)
+void TrackEngine::applyBarNumberSpace(std::size_t barIndex)
 {
     BarMeasure& bar = bars[barIndex];
     const auto& onsets = bar.onsets;
     if (bar.notation && trackRole.top) // (the bar number is the top track's)
     {
-        // The number of the bar sits above the ink under it. Before the justification the onsets are at least as far left as
-        // here (every space is at least its minimum) and the number at most changeWidth further right: what is under the
-        // number then is a subset of what is found here.
+        // The number of the bar stands at a fixed height; the ink that would reach into it is moved right. Before the
+        // justification the onsets are at least as far left as here (every space is at least its minimum). A clef or key
+        // change at the start moves the number and the onsets right by the same changeWidth, so it is left out of both.
+        // (At the start of a system the onsets also move right by startLead, so the pad may over-allow by that: more room only,
+        // never an overlap.)
+        bar.numberPad = 0.0;
         std::vector<double> xs;
         xs.reserve(onsets.size());
         double x = bar.leftWidth + bar.timeSigWidth + kLeadPad + onsets.front().graceWidth + onsets.front().halfLeft;
@@ -2953,10 +2976,30 @@ void TrackEngine::applyBarNumberRise(std::size_t barIndex)
             xs.push_back(x);
             x += onset.minSpace;
         }
-        const double rise = stdBarNumberRise(*bar.notation, xs, 0.25, barNumberWidth(bar.masterBarIndex) + bar.changeWidth, kBarNumberRise);
+        const double pad = stdBarNumberPad(*bar.notation, xs, 0.25, barNumberWidth(bar.masterBarIndex),
+                                           kBarNumberRise, kBarNumberGap);
+        bar.numberPad = pad;
+        bar.fixedWidth += pad;
         bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] =
-            std::max(bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], rise + kBarNumberHeight);
+            std::max(bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], kBarNumberRise + kBarNumberHeight);
     }
+    if (trackRole.top && bar.right == RightStyle::RepeatEnd && showsRepeatCount(bar))
+    {
+        bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] =
+            std::max(bar.needs[static_cast<std::size_t>(AboveBand::Overlay)],
+                     repeatCountRise(bar) + static_cast<double>(fm.digitHeight) * kRepeatCountFontSize + 0.1);
+    }
+}
+
+double TrackEngine::repeatCountRise(const BarMeasure& bar) const
+{
+    // (All the onsets count, wherever they end up after the justification: the same in the measure and in the emission.)
+    double rise = kBarNumberRise;
+    if (bar.notation)
+        for (const StdOnsetExtent& extent : bar.notation->onsets)
+            if (extent.topInk > 0.0)
+                rise = std::max(rise, extent.topInk + kRepeatCountAir);
+    return rise;
 }
 
 LayoutStatus TrackEngine::prepare(const TrackView& view, const TrackRole& roleToUse, const TrackBudget& budgetToUse)
@@ -3386,8 +3429,8 @@ bool TrackEngine::layoutBlock(LayoutResult& result, SysCtx& ctx, bool isLast, do
             const double changes = k == 0 ? bar.startLead : bar.changeWidth;
             g.x1 = x + bar.fixedWidth + changes + flex;
 
-            double ox = x + bar.leftWidth + changes + bar.timeSigWidth + kLeadPad + bar.onsets.front().graceWidth +
-                        bar.onsets.front().halfLeft;
+            double ox = x + bar.leftWidth + changes + bar.timeSigWidth + kLeadPad + bar.numberPad +
+                        bar.onsets.front().graceWidth + bar.onsets.front().halfLeft;
             g.onsetX.reserve(bar.onsets.size());
             for (const Onset& onset : bar.onsets)
             {
@@ -3894,15 +3937,13 @@ void TrackEngine::emitBarContent(SysCtx& ctx, std::size_t k)
     };
 
     // Bar number (the top track's).
-    // (The number of a standard bar stays right of the clef and the key signature that a change puts at its start, and above
-    // the ink under it. In Both it is above the five-line staff.)
+    // (The number stands at a fixed height, right of the clef and the key signature that a change puts at its start; the ink of
+    // the bar that would reach into it was moved right when the bar was measured (numberPad). In Both it is above the five-line
+    // staff.)
     if (trackRole.top)
     {
         const double numberX = x0 + 0.25 + (fiveLine && k > 0 ? bar.changeWidth : 0.0);
-        const double rise = fiveLine && bar.notation
-                                ? stdBarNumberRise(*bar.notation, g.onsetX, numberX, barNumberWidth(bar.masterBarIndex), kBarNumberRise)
-                                : 0.7;
-        addText(sys, std::to_string(bar.masterBarIndex + 1), numberX, ctx.upperAnchor - rise, kBarNumberFontSize,
+        addText(sys, std::to_string(bar.masterBarIndex + 1), numberX, ctx.upperAnchor - kBarNumberRise, kBarNumberFontSize,
                 TextRole::BarNumber, TextAlign::Left);
     }
 
@@ -3917,7 +3958,8 @@ void TrackEngine::emitBarContent(SysCtx& ctx, std::size_t k)
             barLine(box, s, x0 + kThick * 0.5, kThick);
             const double thinX = x0 + kThick + kSeparation + kThin * 0.5;
             barLine(box, s, thinX, kThin);
-            for (const double offset : {-1.0, 1.0})
+            const double dotOffset = box.isFiveLine ? 0.5 * kStdSpace : 1.0; // (2nd and 3rd space of the five-line staff)
+            for (const double offset : {-dotOffset, dotOffset})
             {
                 Glyph dot;
                 dot.codepoint = smufl::kRepeatDot;
@@ -4106,7 +4148,8 @@ void TrackEngine::emitBarContent(SysCtx& ctx, std::size_t k)
             barLine(box, s, x1 - kThick * 0.5, kThick);
             const double thinX = x1 - kThick - kSeparation - kThin * 0.5;
             barLine(box, s, thinX, kThin);
-            for (const double offset : {-1.0, 1.0})
+            const double dotOffset = box.isFiveLine ? 0.5 * kStdSpace : 1.0; // (2nd and 3rd space of the five-line staff)
+            for (const double offset : {-dotOffset, dotOffset})
             {
                 Glyph dot;
                 dot.codepoint = smufl::kRepeatDot;
@@ -4115,9 +4158,18 @@ void TrackEngine::emitBarContent(SysCtx& ctx, std::size_t k)
                 dot.y = px(box.centre + offset);
                 prims.emplace_back(dot);
             }
-            if (bar.repeatEndCount > 2 && s == 0 && trackRole.top)
-                addText(sys, "x" + std::to_string(bar.repeatEndCount), x1 - 0.2, ctx.upperAnchor - 0.7, kRepeatCountFontSize,
-                        TextRole::RepeatCount, TextAlign::Right);
+            if (showsRepeatCount(bar) && s == 0 && trackRole.top)
+            {
+                const std::string count = std::to_string(bar.repeatEndCount) + "x";
+                const double rise = repeatCountRise(bar);
+                // In a narrow bar the count must not run left across the number of the bar (dropped when it does not fit; it
+                // can only meet the number when it stands as low as the number does).
+                const double numberRight = x0 + 0.25 + (fiveLine && k > 0 ? bar.changeWidth : 0.0) + barNumberWidth(bar.masterBarIndex);
+                const double countLeft = x1 - 0.2 - textWidth(count, kRepeatCountFontSize, true);
+                if (rise >= kBarNumberRise + kBarNumberHeight || countLeft > numberRight + 0.3)
+                    addText(sys, count, x1 - 0.2, ctx.upperAnchor - rise, kRepeatCountFontSize, TextRole::RepeatCount,
+                            TextAlign::Right);
+            }
             break;
         }
         }
@@ -4800,7 +4852,7 @@ bool TrackEngine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetw
     for (std::size_t k = 0; k + 1 < n; ++k)
     {
         const std::uint32_t mask = bars[ctx.first + k].endingMask;
-        if (mask != 0 && bars[ctx.first + k + 1].endingMask == mask)
+        if (mask != 0 && bars[ctx.first + k + 1].endingMask != 0) // (consecutive endings share one height, whatever their numbers)
         {
             linked[k][lane(AboveBand::Ending)] = true;
             occupied[k + 1][lane(AboveBand::Ending)] = true;
@@ -5245,7 +5297,14 @@ void TrackEngine::emitSymbolRows(SysCtx& ctx)
             if (takeDecoration(ctx, k, 2))
             {
                 const double xl = ctx.geoms[k].x0 + 0.15;
-                const double xr = ctx.geoms[e].x1 - 0.15;
+                // The right end stops before a closing repeat sign (not at the bar line). It is closed (hooked) after a closing repeat and on
+                // the last bar of the score; an ending that is not closed by either, and one that goes on in the next system, stays open.
+                const bool repeatEnds = bars[ctx.first + e].right == RightStyle::RepeatEnd;
+                const bool lastOfScore = ctx.first + e + 1 >= bars.size();
+                // (A score cut by the bar limit of the layout closes its last drawn bracket: cosmetic.)
+                const double repeatSignWidth = kThick + kSeparation + kThin + kDotGap + kRepeatDotWidth;
+                const double xr = ctx.geoms[e].x1 - (endsHere && repeatEnds ? repeatSignWidth + kEndingRepeatGap : 0.15);
+                const bool closed = endsHere && (repeatEnds || lastOfScore);
                 const double top = rowTop(AboveBand::Ending, k);
                 const double yLine = top + 0.35;
                 const double yHook = top + 1.35;
@@ -5260,7 +5319,7 @@ void TrackEngine::emitSymbolRows(SysCtx& ctx)
                     moveTo(bracket, xl, yLine);
                 }
                 lineTo(bracket, xr, yLine);
-                if (endsHere)
+                if (closed)
                     lineTo(bracket, xr, yHook);
                 sys.primitives.emplace_back(std::move(bracket));
                 addText(sys, endingLabel(mask), xl + 0.4, yLine + 1.0, kEndingFontSize, TextRole::EndingLabel,
@@ -6086,8 +6145,15 @@ void MultiTrackLayout::harmonizeBar(std::size_t b)
             bar.onsets[o].natSpace = natSpace;
         }
     }
-    // (The number of the bar is the top track's: it needs the ink under it at the columns as they are now.)
-    engines.front()->applyBarNumberRise(b);
+    // (The number of the bar is the top track's: its ink at the columns as they are now decides how far the bar is moved.)
+    // (Its room is shared: every track's first onset stands where the shared first column is.)
+    engines.front()->applyBarNumberSpace(b);
+    for (std::size_t t = 1; t < trackCount; ++t)
+    {
+        BarMeasure& bar = engines[t]->bars[b];
+        bar.numberPad = engines.front()->bars[b].numberPad;
+        bar.fixedWidth += bar.numberPad;
+    }
 
     BarShare& share = shares[b];
     const std::size_t columnCount = columns.columns.size();

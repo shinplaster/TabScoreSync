@@ -339,7 +339,36 @@ struct TempoChange
      * means that the tempo ramps linearly from THIS change to the NEXT tempo change.
      */
     bool linear = false;
+    /**
+     * GPIF "Visible": false when the author hid the tempo mark in the score. A hidden change still changes the tempo
+     * (TempoMap); only its mark is not drawn.
+     */
+    bool visible = true;
 };
+
+/**
+ * The length of the note value of a tempo reference unit code (TempoChange::referenceUnitRaw) in quarter notes: 1 eighth (0.5),
+ * 2 quarter (1), 3 dotted quarter (1.5), 4 half (2), 5 dotted half (3). std::nullopt for an unknown code. Only 2 is verified
+ * against Guitar Pro 8 (see TempoChange).
+ */
+inline std::optional<double> tempoUnitInQuarters(int unitRaw) noexcept
+{
+    switch (unitRaw)
+    {
+    case 1:
+        return 0.5;
+    case 2:
+        return 1.0;
+    case 3:
+        return 1.5;
+    case 4:
+        return 2.0;
+    case 5:
+        return 3.0;
+    default:
+        return std::nullopt;
+    }
+}
 
 /** A fermata of a master bar (GPIF MasterBar/Fermatas/Fermata). */
 struct Fermata
@@ -361,6 +390,8 @@ struct MasterBar
     std::vector<DirectionTarget> targets;
     std::vector<DirectionJump> jumps;
     std::optional<Section> section;
+    /** GPIF MasterBar/DoubleBar: the bar ends with a double bar line. */
+    bool doubleBar = false;
     TripletFeel tripletFeel = TripletFeel::None;
     /**
      * Beam grouping override of the bar (empty = default). The group sizes are counted in units of

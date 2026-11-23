@@ -122,6 +122,42 @@ int bendQuarterTonesOf(const NoteEffects& effects) noexcept
     return static_cast<int>(std::min(255.0, std::round(best)));
 }
 
+const char* jumpLabel(DirectionJump jump) noexcept
+{
+    switch (jump)
+    {
+    case DirectionJump::DaCapo:
+        return "Da Capo";
+    case DirectionJump::DaCapoAlCoda:
+        return "D.C. al Coda";
+    case DirectionJump::DaCapoAlDoubleCoda:
+        return "D.C. al Double Coda";
+    case DirectionJump::DaCapoAlFine:
+        return "D.C. al Fine";
+    case DirectionJump::DaSegno:
+        return "Dal Segno";
+    case DirectionJump::DaSegnoAlCoda:
+        return "D.S. al Coda";
+    case DirectionJump::DaSegnoAlDoubleCoda:
+        return "D.S. al Double Coda";
+    case DirectionJump::DaSegnoAlFine:
+        return "D.S. al Fine";
+    case DirectionJump::DaSegnoSegno:
+        return "Dal Segno Segno";
+    case DirectionJump::DaSegnoSegnoAlCoda:
+        return "D.S.S. al Coda";
+    case DirectionJump::DaSegnoSegnoAlDoubleCoda:
+        return "D.S.S. al Double Coda";
+    case DirectionJump::DaSegnoSegnoAlFine:
+        return "D.S.S. al Fine";
+    case DirectionJump::DaCoda:
+        return "Da Coda";
+    case DirectionJump::DaDoubleCoda:
+        return "Da Double Coda";
+    }
+    return "";
+}
+
 std::string endingLabel(std::uint32_t passMask)
 {
     // Runs of consecutive passes are written as a range ("1-2"); the runs are joined with ", ".

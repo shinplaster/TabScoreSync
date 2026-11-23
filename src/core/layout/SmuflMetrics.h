@@ -67,6 +67,9 @@ inline constexpr std::uint32_t kFlag64thDown = 0xE247;
 inline constexpr std::uint32_t kFlag128thDown = 0xE249;
 inline constexpr std::uint32_t kTuplet0 = 0xE880; // tuplet digits 0..9 are consecutive
 inline constexpr std::uint32_t kMetNoteQuarterUp = 0xECA5;
+inline constexpr std::uint32_t kMetNoteHalfUp = 0xECA3;
+inline constexpr std::uint32_t kMetNote8thUp = 0xECA7;
+inline constexpr std::uint32_t kMetAugmentationDot = 0xECB7;
 inline constexpr std::uint32_t kGuitarVibratoStroke = 0xEAB2;
 inline constexpr std::uint32_t kGuitarWideVibratoStroke = 0xEAB3;
 // Standard notation (Phase 4b). Values from Bravura.json bravura-1.482 (glyph boxes, stem anchors) and glyphnames.json.
@@ -109,6 +112,10 @@ inline constexpr std::uint32_t kNoteheadHeavyX = 0xE0F8;
 inline constexpr std::uint32_t kNoteheadHeavyXHat = 0xE0F9;
 inline constexpr std::uint32_t kPictEdgeOfCymbal = 0xE729;
 inline constexpr std::uint32_t kGuitarGolpe = 0xE842;
+
+// Navigation symbols (Phase 7a). Values from Bravura.json bravura-1.482 and glyphnames.json.
+inline constexpr std::uint32_t kSegno = 0xE047;
+inline constexpr std::uint32_t kCoda = 0xE048;
 
 // ---- Glyph boxes ----
 inline constexpr GlyphBox kTab6StringClefBox{-0.012f, -2.992f, 1.632f, 3.056f, 1.636f};
@@ -289,6 +296,11 @@ inline constexpr std::array<GlyphBox, 10> kTupletDigitBoxes{{
 
 /** Quarter note of the metronome mark (note head centred on the baseline, stem up). */
 inline constexpr GlyphBox kMetNoteQuarterUpBox{0.0f, -0.564f, 1.328f, 2.752f, 1.328f};
+inline constexpr GlyphBox kMetNoteHalfUpBox{0.0f, -0.564f, 1.364f, 2.752f, 1.364f};
+inline constexpr GlyphBox kMetNote8thUpBox{0.0f, -0.564f, 2.132f, 2.784f, 2.136f};
+inline constexpr GlyphBox kMetAugmentationDotBox{0.0f, -0.2f, 0.4f, 0.2f, 0.4f};
+inline constexpr GlyphBox kSegnoBox{0.016f, -0.108f, 2.2f, 3.036f, 2.228f};
+inline constexpr GlyphBox kCodaBox{-0.016f, -0.632f, 3.82f, 3.592f, 3.816f};
 
 /**
  * Guitar vibrato strokes (the wiggle that repeats at the x advance; Bravura repeatOffset == advance).

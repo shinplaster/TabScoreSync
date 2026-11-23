@@ -390,3 +390,26 @@ TEST_CASE("a tuned staff reverses the string numbering", "[gpif][synthetic]")
     CHECK(chord.notes[1].midiPitch == 64);
     CHECK(r.score->tracks[0].tuningMidi == std::vector<int>{64, 59, 55, 50, 45, 40});
 }
+
+TEST_CASE("double bar lines and hidden tempo marks (Phase 7a)", "[gpif][synthetic]")
+{
+    GpifBuilder g;
+    g.masterBars = masterBar("0", "<DoubleBar/>") + masterBar("0") + masterBar("0", "<DoubleBar>false</DoubleBar>");
+    g.automations = "<Automation><Type>Tempo</Type><Bar>0</Bar><Position>0</Position><Visible>true</Visible>"
+                    "<Value>120 2</Value></Automation>"
+                    "<Automation><Type>Tempo</Type><Bar>1</Bar><Position>0</Position><Visible>false</Visible>"
+                    "<Value>100 2</Value></Automation>"
+                    "<Automation><Type>Tempo</Type><Bar>2</Bar><Position>0</Position><Value>90 2</Value></Automation>";
+    const auto r = loadFromZip(g.str());
+    REQUIRE(r.ok());
+    REQUIRE(r.score->masterBars.size() == 3);
+    CHECK(r.score->masterBars[0].doubleBar);
+    CHECK_FALSE(r.score->masterBars[1].doubleBar);
+    CHECK_FALSE(r.score->masterBars[2].doubleBar);
+    REQUIRE(r.score->tempos.size() == 3);
+    CHECK(r.score->tempos[0].visible);
+    CHECK_FALSE(r.score->tempos[1].visible); // hidden, but still a tempo change
+    CHECK(r.score->tempos[1].bpmQuarter == 100.0);
+    CHECK(r.score->tempos[2].visible); // no Visible element: shown
+    CHECK_FALSE(anyWarningContains(r, "DoubleBar"));
+}

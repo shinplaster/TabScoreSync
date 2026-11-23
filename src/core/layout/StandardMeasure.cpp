@@ -100,11 +100,20 @@ double tupletExtreme(const StdBar& bar, const StdTuplet& tuplet, StemDirection s
                 value = up ? std::max(value, ends[m]) : std::min(value, ends[m]);
             if (bar.percussion)
             {
-                // The accents of a drum staff stand beyond the stems: the number and the bracket clear them.
+                // The accents and the technique symbols of a drum staff stand beyond the stems: the number and the bracket clear them.
                 ArticSymbol symbols[4];
                 const std::size_t symbolCount = articulationSymbols(beat, symbols, true, m < ends.size() ? ends[m] : std::numeric_limits<double>::quiet_NaN());
                 for (std::size_t k = 0; k < symbolCount; ++k)
                     value = up ? std::max(value, 2.0 * symbols[k].top) : std::min(value, 2.0 * symbols[k].bottom);
+                // ... and so do the technique symbols on the side of the bracket.
+                for (std::size_t k = 0; k < beat.techCount; ++k)
+                {
+                    const StdTechMark& mark = beat.techMarks[k];
+                    if (up && mark.bottom >= 4.0)
+                        value = std::max(value, 2.0 * mark.top);
+                    else if (!up && mark.top <= 0.0)
+                        value = std::min(value, 2.0 * mark.bottom);
+                }
             }
         }
         extreme = up ? std::max(extreme, value) : std::min(extreme, value);
@@ -280,6 +289,147 @@ std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4], bool
         }
     }
     return count;
+}
+
+void placeDrumTechniques(StdBar& bar, const Track& track)
+{
+    if (!bar.percussion)
+        return;
+    // The ink of every onset on both sides (staff spaces above the bottom line): what a mark has to clear.
+    struct Reach
+    {
+        double top = 4.0 + kTechniqueStaffGapSp;
+        double bottom = -kTechniqueStaffGapSp;
+    };
+    std::vector<Reach> reach(bar.onsets.size());
+    for (const StdBeat& beat : bar.beats)
+    {
+        if (beat.rest || beat.notes.empty() || beat.grace != GraceType::None || beat.onset >= reach.size())
+            continue;
+        Reach& r = reach[beat.onset];
+        for (const StdNote& n : beat.notes)
+        {
+            r.top = std::max(r.top, spOf(n.position) + 0.5 + kTechniqueHeadGapSp);
+            r.bottom = std::min(r.bottom, spOf(n.position) - 0.5 - kTechniqueHeadGapSp);
+        }
+        if (beat.hasStem)
+        {
+            if (beat.stem == StemDirection::Up)
+                r.top = std::max(r.top, spOf(beat.stemEnd) + kTechniqueStemGapSp);
+            else
+                r.bottom = std::min(r.bottom, spOf(beat.stemEnd) - kTechniqueStemGapSp);
+        }
+        ArticSymbol symbols[4];
+        const std::size_t symbolCount = articulationSymbols(beat, symbols, true);
+        for (std::size_t k = 0; k < symbolCount; ++k)
+        {
+            r.top = std::max(r.top, symbols[k].top + kTechniqueStepSp);
+            r.bottom = std::min(r.bottom, symbols[k].bottom - kTechniqueStepSp);
+        }
+    }
+
+    struct Candidate
+    {
+        int articulation = 0;
+        std::size_t note = 0;
+        DrumTechniqueSymbol symbol = DrumTechniqueSymbol::None;
+        bool above = false;
+    };
+    for (StdBeat& beat : bar.beats)
+    {
+        beat.techCount = 0;
+        if (beat.rest || beat.notes.empty() || beat.grace != GraceType::None || beat.onset >= reach.size())
+            continue;
+        std::vector<Candidate> found;
+        for (std::size_t i = 0; i < beat.notes.size(); ++i)
+        {
+            const StdNote& n = beat.notes[i];
+            if (n.extra || n.shared || n.articulation < 0 || static_cast<std::size_t>(n.articulation) >= track.drumKit.size())
+                continue;
+            const DrumArticulation& art = track.drumKit[static_cast<std::size_t>(n.articulation)];
+            if (art.technique == DrumTechniqueSymbol::None || art.technique == DrumTechniqueSymbol::Parenthesis)
+                continue;
+            Candidate c;
+            c.articulation = n.articulation;
+            c.note = i;
+            c.symbol = art.technique;
+            if (art.placement == DrumTechniquePlacement::Above)
+                c.above = true;
+            else if (art.placement == DrumTechniquePlacement::Below)
+                c.above = false;
+            else
+                c.above = beat.stem == StemDirection::Down; // opposite the stem
+            found.push_back(c);
+        }
+        std::stable_sort(found.begin(), found.end(), [](const Candidate& a, const Candidate& b) { return a.articulation < b.articulation; });
+        // (the heads and stem of the beat itself are in the reach of its onset; the marks of the voices before it too: the beats
+        // are in the order of the voices, and a later voice stacks beyond the marks of an earlier one at the same onset)
+        double& above = reach[beat.onset].top;
+        double& below = reach[beat.onset].bottom;
+        std::vector<Candidate> kept;
+        for (const Candidate& c : found)
+        {
+            if (kept.size() >= kMaxDrumTechniqueMarks)
+                break;
+            const bool duplicate = std::any_of(kept.begin(), kept.end(),
+                                               [&](const Candidate& k) { return k.symbol == c.symbol && k.above == c.above; });
+            if (!duplicate)
+                kept.push_back(c);
+        }
+        for (const Candidate& c : kept)
+        {
+            std::uint32_t code = 0;
+            const smufl::GlyphBox* box = nullptr;
+            switch (c.symbol)
+            {
+                case DrumTechniqueSymbol::EdgeOfCymbal:
+                    code = smufl::kPictEdgeOfCymbal;
+                    box = &smufl::kPictEdgeOfCymbalBox;
+                    break;
+                case DrumTechniqueSymbol::StaccatoAbove:
+                    code = c.above ? smufl::kArticStaccatoAbove : smufl::kArticStaccatoBelow;
+                    box = c.above ? &smufl::kArticStaccatoAboveBox : &smufl::kArticStaccatoBelowBox;
+                    break;
+                case DrumTechniqueSymbol::Golpe:
+                    code = smufl::kGuitarGolpe;
+                    box = &smufl::kGuitarGolpeBox;
+                    break;
+                case DrumTechniqueSymbol::UpBow:
+                    code = smufl::kStringsUpBow;
+                    box = &smufl::kStringsUpBowBox;
+                    break;
+                case DrumTechniqueSymbol::DownBow:
+                    code = smufl::kStringsDownBow;
+                    box = &smufl::kStringsDownBowBox;
+                    break;
+                case DrumTechniqueSymbol::None:
+                case DrumTechniqueSymbol::Parenthesis:
+                    break;
+            }
+            if (box == nullptr)
+                continue;
+            const StdNote& n = beat.notes[c.note];
+            const double s = kTechniqueScale;
+            StdTechMark& mark = beat.techMarks[beat.techCount++];
+            mark.codepoint = code;
+            mark.scale = s;
+            mark.x = n.headLeft + 0.5 * n.headWidth - 0.5 * static_cast<double>(box->advance) * s * kSp;
+            if (c.above)
+            {
+                mark.yBaseline = above - static_cast<double>(box->swY) * s;
+                mark.bottom = above;
+                mark.top = above + static_cast<double>(box->neY - box->swY) * s;
+                above = mark.top + kTechniqueStepSp;
+            }
+            else
+            {
+                mark.yBaseline = below - static_cast<double>(box->neY) * s;
+                mark.top = below;
+                mark.bottom = below - static_cast<double>(box->neY - box->swY) * s;
+                below = mark.bottom - kTechniqueStepSp;
+            }
+        }
+    }
 }
 
 void strokeSpan(const StdBeat& beat, double& yTop, double& yBottom) noexcept
@@ -618,6 +768,13 @@ StdBar measureStdBar(const StdMeasureInput& in)
                     }
                     n.tieDestination = isTieDestination(note.tie);
                     n.ghost = note.effects.ghost;
+                    if (in.percussion)
+                    {
+                        // A mute (technique symbol "parenthesis"): the head is drawn in parentheses, as a ghost note is.
+                        const DrumArticulation* art = percussionArticulation(track, note);
+                        if (art != nullptr && art->technique == DrumTechniqueSymbol::Parenthesis)
+                            n.ghost = true;
+                    }
                     n.noteIndex = static_cast<std::uint16_t>(i);
                     // The short lines before and after the head: a slide that starts or ends at no other note.
                     if ((note.effects.slides & SlideFlag::kInFromBelow) != 0)
@@ -1354,6 +1511,8 @@ StdBar measureStdBar(const StdMeasureInput& in)
         }
     }
 
+    placeDrumTechniques(out, track);
+
     // ---- How far the ink reaches above and below the staff (staff spaces above the bottom line) ----
     double top = 4.0;
     double bottom = 0.0;
@@ -1399,6 +1558,11 @@ StdBar measureStdBar(const StdMeasureInput& in)
         {
             touch(symbols[k].top);
             touch(symbols[k].bottom);
+        }
+        for (std::size_t k = 0; k < beat.techCount; ++k)
+        {
+            touch(beat.techMarks[k].top);
+            touch(beat.techMarks[k].bottom);
         }
         if (beat.ghost)
         {
@@ -1513,6 +1677,8 @@ StdBar measureStdBar(const StdMeasureInput& in)
             const std::size_t symbolCount = articulationSymbols(beat, symbols, out.percussion);
             for (std::size_t k = 0; k < symbolCount; ++k)
                 raise(beat.onset, symbols[k].top);
+            for (std::size_t k = 0; k < beat.techCount; ++k)
+                raise(beat.onset, beat.techMarks[k].top);
             if (beat.ghost)
                 raise(beat.onset, spOf(beat.ghostHigh) + 0.5 + kGhostPadSp);
             if (beat.brush != StrokeDirection::None || beat.arpeggio != StrokeDirection::None)
@@ -1595,6 +1761,7 @@ StdBar measureStdBar(const StdMeasureInput& in)
         estimate += beat.notes.size() * (2 + static_cast<std::size_t>(beat.dots));
         ArticSymbol symbols[4];
         estimate += articulationSymbols(beat, symbols, out.percussion);
+        estimate += beat.techCount;
         GhostRun runs[kMaxGhostRuns];
         estimate += 2 * ghostRuns(beat, runs);
         estimate += beat.hasStem ? static_cast<std::size_t>(beat.tremolo) : 0;

@@ -21,6 +21,9 @@ namespace tss::core
  * Positions are clamped like those of a pitch.
  */
 
+/** The articulation the note names, or nullptr (a note of another track, or a number the kit does not have). */
+const DrumArticulation* percussionArticulation(const Track& track, const Note& note) noexcept;
+
 /** Position of a drum note on the staff, clamped to [kMinStaffPosition, kMaxStaffPosition]. */
 int percussionPosition(const Track& track, const Note& note) noexcept;
 

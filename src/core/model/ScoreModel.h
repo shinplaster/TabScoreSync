@@ -189,7 +189,7 @@ enum class DrumNotehead : std::uint8_t
 };
 inline constexpr int kDrumNoteheadCount = 19;
 
-/** GPIF Articulation/TechniquePlacement: where the technique symbol of a drum articulation goes (parsed; drawn in a later phase). */
+/** GPIF Articulation/TechniquePlacement: where the technique symbol of a drum articulation goes (Phase 6c). */
 enum class DrumTechniquePlacement : std::uint8_t
 {
     Outside,
@@ -198,7 +198,7 @@ enum class DrumTechniquePlacement : std::uint8_t
     Below
 };
 
-/** GPIF Articulation/TechniqueSymbol (parsed; drawn in a later phase). */
+/** GPIF Articulation/TechniqueSymbol (Phase 6c). */
 enum class DrumTechniqueSymbol : std::uint8_t
 {
     None,

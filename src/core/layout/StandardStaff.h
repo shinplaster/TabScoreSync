@@ -13,6 +13,7 @@
 #include "core/notation/PitchCurves.h"
 #include "core/notation/StaffPosition.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -47,11 +48,13 @@ inline constexpr std::size_t kMaxStdNotesPerBar = 1024;
 inline constexpr int kMaxStdDots = 3;
 /** A partly ghost chord gets parentheses around at most this many runs of ghost heads (a whole ghost chord has one pair). */
 inline constexpr std::size_t kMaxGhostRuns = 2;
+/** A drum beat draws at most this many technique symbols (ride edge, choke dot, up bow, ...; Phase 6c). The rest are left out. */
+inline constexpr std::size_t kMaxDrumTechniqueMarks = 2;
 /**
  * What the marks of one beat add at most (Phase 4d-1): the parentheses of a ghost note (2), the articulations (4), the slashes of a
- * tremolo picking (3), and the arrow of a brush stroke or an arpeggio (2).
+ * tremolo picking (3), the arrow of a brush stroke or an arpeggio (2), and the technique symbols of a drum beat (Phase 6c).
  */
-inline constexpr std::size_t kMaxStdBeatMarkPrimitives = 2 * kMaxGhostRuns + 4 + 3 + 2;
+inline constexpr std::size_t kMaxStdBeatMarkPrimitives = 2 * kMaxGhostRuns + 4 + 3 + 2 + kMaxDrumTechniqueMarks;
 /**
  * The pitch curves of Phase 4d-3 (bends, whammy bar): at most this many notes of a bar get one (the rest are left out), each
  * with a head in parentheses before the main head and kMaxCurveNodes after it; a small head draws the head, its accidental and up
@@ -174,6 +177,17 @@ struct StdNote
     double accX = 0.0;
 };
 
+/** A technique symbol of a drum beat (Phase 6c): a glyph at a fixed place. Positions as ArticSymbol (x relative to the onset, y in staff spaces). */
+struct StdTechMark
+{
+    std::uint32_t codepoint = 0;
+    double x = 0.0;         // u: the left end of the glyph
+    double yBaseline = 0.0; // staff spaces above the bottom line
+    double top = 0.0;       // the ink
+    double bottom = 0.0;
+    double scale = 1.0;     // the glyph is drawn at this fraction of the notation size
+};
+
 /** A beat of one voice (a chord, a rest or a grace note). */
 struct StdBeat
 {
@@ -224,6 +238,9 @@ struct StdBeat
     StrokeDirection arpeggio = StrokeDirection::None;
     /** u: x of the centre of the arrow relative to the onset (negative: left of it); valid when brush or arpeggio is set. */
     double strokeX = 0.0;
+    /** A drum staff (Phase 6c): the technique symbols (placed by placeDrumTechniques: above or below the beat, outside the staff). */
+    std::array<StdTechMark, kMaxDrumTechniqueMarks> techMarks{};
+    std::uint8_t techCount = 0;
 };
 
 /** Bits of StdBeat::articulations. */

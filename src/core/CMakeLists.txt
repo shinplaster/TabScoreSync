@@ -151,6 +151,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StandaloneDeviceSetup.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/ClickSchedule.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/ClickSchedule.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/CursorEstimator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/CursorEstimator.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncAnchor.cpp
@@ -159,6 +161,12 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SyncMapper.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/HostSilenceHint.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/HostSilenceHint.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/MetronomeSettings.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/MetronomeSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/OutputLatency.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/OutputLatency.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneMetronome.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneMetronome.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandalonePosition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandalonePosition.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneSettings.cpp

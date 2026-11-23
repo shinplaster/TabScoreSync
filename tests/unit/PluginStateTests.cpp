@@ -997,7 +997,7 @@ TEST_CASE("The shown tracks round-trip, and the view names the first of them", "
     CHECK(direct->view == read->view);
 }
 
-TEST_CASE("A state of one track is written as it always was", "[state][view][shown]")
+TEST_CASE("A state of one track keeps its one-track form: no <Shown> element", "[state][view][shown]")
 {
     PluginState state;
     state.view.trackIndex = 2;
@@ -1009,16 +1009,19 @@ TEST_CASE("A state of one track is written as it always was", "[state][view][sho
     const auto plainFormat = juce::XmlElement::TextFormat().singleLine().withoutHeader();
     const auto before = toXml(state);
     REQUIRE(before != nullptr);
-    // What the serializer wrote before Phase 6b for this state, on one line (no line wrapping to get in the way).
+    // What the serializer writes for this state, on one line (no line wrapping to get in the way): the form of before
+    // Phase 6b (no <Shown>), plus the <Metronome> element that Phase 6d always writes.
     const std::string expected =
         "<TabScoreSyncState version=\"2\">"
         "<Embed enabled=\"1\"/>"
         "<Sync anchorPpq=\"0.000000000000\" expandRepeats=\"1\" displayOffsetMs=\"0.000000000000\" follow=\"1\"/>"
         "<Editor width=\"0\" height=\"0\"/>"
-        "<View track=\"2\" trackName=\"Lead\" zoom=\"1.250000000000\" scroll=\"smooth\" layout=\"page\" pinHeader=\"1\">"
+        "<View track=\"2\" trackName=\"Lead\" zoom=\"1.250000000000\" scroll=\"smooth\" layout=\"page\" "
+        "pinHeader=\"1\">"
         "<Notation track=\"2\" trackName=\"Lead\" mode=\"standard\"/>"
         "</View>"
         "<Transport mode=\"score\" bpm=\"120.000000000000\" rate=\"1.000000000000\"/>"
+        "<Metronome enabled=\"0\" volume=\"0.700000000000\"/>"
         "</TabScoreSyncState>";
     CHECK(before->toString(plainFormat).toStdString() == expected);
 
@@ -1174,4 +1177,65 @@ TEST_CASE("Opening another file drops the shown tracks, a restored file keeps th
 
     const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("tss_shown.gp");
     CHECK(viewAfterLoadingFile(view, file.getFullPathName(), file) == view);
+}
+
+TEST_CASE("PluginState: the metronome defaults and round-trips", "[state][metronome]")
+{
+    const PluginState defaults;
+    CHECK_FALSE(defaults.metronome.enabled);
+    CHECK(defaults.metronome.volume == 0.7);
+
+    // Without a <Metronome> element (an older state) the defaults stay: off, 0.7.
+    const auto older = parseText("<TabScoreSyncState version=\"2\"><Sync anchorPpq=\"4\"/></TabScoreSyncState>");
+    REQUIRE(older.has_value());
+    CHECK(older->metronome == MetronomeSettings{});
+
+    PluginState state;
+    state.metronome.enabled = true;
+    state.metronome.volume = 0.35;
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* element = xml->getChildByName("Metronome");
+    REQUIRE(element != nullptr);
+    CHECK(element->getStringAttribute("enabled") == "1");
+
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->metronome == state.metronome);
+
+    // The state of the plugin build carries the element too (it is read and written, never played).
+    CHECK(toXml(PluginState{}, StateWriteOptions{{}, false})->getChildByName("Metronome") != nullptr);
+}
+
+TEST_CASE("PluginState: the metronome is validated when read", "[state][metronome]")
+{
+    const auto parse = [](const std::string& attributes)
+    { return parseText("<TabScoreSyncState version=\"2\"><Metronome " + attributes + "/></TabScoreSyncState>"); };
+
+    SECTION("the volume is clamped into 0..1")
+    {
+        const auto high = parse("enabled=\"1\" volume=\"7\"");
+        REQUIRE(high.has_value());
+        CHECK(high->metronome.enabled);
+        CHECK(high->metronome.volume == 1.0);
+        const auto low = parse("volume=\"-2\"");
+        REQUIRE(low.has_value());
+        CHECK(low->metronome.volume == 0.0);
+    }
+    SECTION("text that is not a number, NaN and infinity give the default")
+    {
+        for (const char* text : {"loud", "", "nan", "inf", "-inf"})
+        {
+            const auto state = parse(std::string("volume=\"") + text + "\"");
+            REQUIRE(state.has_value());
+            CHECK(state->metronome.volume == kDefaultMetronomeVolume);
+        }
+    }
+    SECTION("a bad switch is off, a missing attribute is the default")
+    {
+        const auto state = parse("enabled=\"maybe\"");
+        REQUIRE(state.has_value());
+        CHECK_FALSE(state->metronome.enabled);
+        CHECK(state->metronome.volume == kDefaultMetronomeVolume);
+    }
 }

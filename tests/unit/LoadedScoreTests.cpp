@@ -65,3 +65,30 @@ TEST_CASE("buildLoadedScore: builds a tempo map for each timeline", "[score][loa
     REQUIRE(plain != nullptr);
     CHECK(plain->flatTempoMap.bpmAt(0.0) == 120.0);
 }
+
+TEST_CASE("buildLoadedScore: the metronome clicks are built only with the tempo maps", "[score][loaded][metronome]")
+{
+    const auto file = tss::test::fixtureFile("repeats");
+
+    auto withMaps = buildLoadedScore(file, tss::test::loadFixture("repeats"));
+    REQUIRE(withMaps != nullptr);
+    CHECK_FALSE(withMaps->flatClicks.clicks.empty());
+    CHECK(withMaps->expandedClicks.clicks.size() > withMaps->flatClicks.clicks.size()); // the repeats play more bars
+    CHECK(&withMaps->clickSchedule(true) == &withMaps->expandedClicks);
+    CHECK(&withMaps->clickSchedule(false) == &withMaps->flatClicks);
+    // The first click is the accent at the start; the seconds follow the tempo map of the same timeline.
+    CHECK(withMaps->flatClicks.clicks.front().accent);
+    CHECK(withMaps->flatClicks.clicks.front().seconds == 0.0);
+    for (const auto& click : withMaps->expandedClicks.clicks)
+    {
+        CHECK(click.seconds == withMaps->expandedTempoMap.ppqToSeconds(click.ppq));
+        if (click.seconds > 5.0)
+            break;
+    }
+
+    // The plugin build does not pay for them.
+    auto plugin = buildLoadedScore(file, tss::test::loadFixture("repeats"), nullptr, false);
+    REQUIRE(plugin != nullptr);
+    CHECK(plugin->flatClicks.clicks.empty());
+    CHECK(plugin->expandedClicks.clicks.empty());
+}

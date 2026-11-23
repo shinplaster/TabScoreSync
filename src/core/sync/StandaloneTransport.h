@@ -29,6 +29,18 @@ struct StandaloneCommand
 };
 
 /**
+ * One block of the standalone transport as the audio thread sees it: the state at the start of the block and the
+ * position at its end. The block covers the score seconds [state.seconds, endSeconds) (half-open); the next block
+ * starts at exactly `endSeconds` (the same double) unless a seek comes in between, so a consumer that picks events
+ * by that range neither misses nor repeats one at a block boundary.
+ */
+struct StandaloneBlock
+{
+    TransportState state;
+    double endSeconds = 0.0;
+};
+
+/**
  * The internal transport of the standalone app: a play head that the audio thread moves along "score
  * seconds" and the message thread controls.
  *
@@ -85,6 +97,16 @@ public:
         return pending.seekGeneration;
     }
 
+    /**
+     * The generation that the next seek will get. A consumer that must be silent until the transport has applied a
+     * seek (the metronome after a change of the tempo base) tags what it publishes with this number BEFORE it
+     * issues the seek, then waits for TransportState::seekGeneration to reach it.
+     */
+    std::uint64_t nextSeekGeneration() const noexcept
+    {
+        return pending.seekGeneration + 1;
+    }
+
     /** What the message thread has asked for so far (its own copy). */
     const StandaloneCommand& command() const noexcept
     {
@@ -100,6 +122,15 @@ public:
      * unusable sample rate does not advance.
      */
     TransportState advance(int numSamples, double sampleRate) noexcept
+    {
+        return advanceBlock(numSamples, sampleRate).state;
+    }
+
+    /**
+     * Like advance(), and also reports where the block ends (the position after the move: the very value that
+     * the next block starts from). Audio thread only.
+     */
+    StandaloneBlock advanceBlock(int numSamples, double sampleRate) noexcept
     {
         StandaloneCommand fresh;
         if (readCommand(fresh))
@@ -123,7 +154,7 @@ public:
 
         if (applied.playing && numSamples > 0 && sampleRate > 0.0 && sampleRate < 1.0e7)
             position = clampSeconds(position + static_cast<double>(numSamples) / sampleRate * rate);
-        return state;
+        return StandaloneBlock{state, position};
     }
 
 private:

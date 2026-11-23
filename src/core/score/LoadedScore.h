@@ -7,6 +7,7 @@
 #include "core/gpif/LoadResult.h"
 #include "core/model/ScoreModel.h"
 #include "core/state/EmbedPolicy.h"
+#include "core/sync/ClickSchedule.h"
 #include "core/timeline/PlaybackTimeline.h"
 #include "core/timeline/TempoMap.h"
 
@@ -49,9 +50,10 @@ struct ScoreSource
  * never see a half-built score.
  *
  * Both playback timelines are built up front so that switching "expand repeats" on and off needs no
- * reload. The tempo maps (only the standalone app uses them) are built at load time too, but only when
- * asked for (buildLoadedScore's `withTempoMaps`): a plugin never pays their memory (up to 32 MB each for a
- * hostile file). Without them they are constant 120 BPM maps.
+ * reload. The tempo maps and the metronome click schedules (only the standalone app uses them) are built at load
+ * time too, but only when asked for (buildLoadedScore's `withTempoMaps`): a plugin never pays their memory (up to
+ * 32 MB each for a hostile file; up to 24 MB per click schedule). Without them they are constant 120 BPM maps and
+ * empty schedules.
  */
 struct LoadedScore
 {
@@ -74,6 +76,9 @@ struct LoadedScore
     /** The tempo changes of the score placed on expandedTimeline / flatTimeline (see TempoMap). */
     TempoMap expandedTempoMap;
     TempoMap flatTempoMap;
+    /** The metronome clicks of expandedTimeline / flatTimeline (standalone app only; empty otherwise, see below). */
+    ClickSchedule expandedClicks;
+    ClickSchedule flatClicks;
     std::vector<std::string> parserWarnings;
     std::vector<std::string> expansionWarnings;
     /** True when the repeat expansion hit one of its safety limits. */
@@ -89,6 +94,11 @@ struct LoadedScore
         return expandRepeats ? expandedTempoMap : flatTempoMap;
     }
 
+    const ClickSchedule& clickSchedule(bool expandRepeats) const noexcept
+    {
+        return expandRepeats ? expandedClicks : flatClicks;
+    }
+
     std::size_t warningCount() const noexcept
     {
         return parserWarnings.size() + expansionWarnings.size();
@@ -99,8 +109,9 @@ struct LoadedScore
  * Builds a LoadedScore from a successful load result (expands repeats and builds both timelines;
  * may take a while for big scores, so call it on a background thread). Returns nullptr when the
  * result holds no score, memory runs out or `cancel` (may be null) was triggered (poll the token to
- * tell the last case apart). `withTempoMaps` false leaves the tempo maps as constant 120 BPM maps (the plugin
- * build does not use them). `source` records where the bytes came from (see LoadedScore::origin). Never throws.
+ * tell the last case apart). `withTempoMaps` false leaves the tempo maps as constant 120 BPM maps and the click
+ * schedules empty (the plugin build does not use them). `source` records where the bytes came from (see
+ * LoadedScore::origin). Never throws.
  */
 std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, LoadResult&& result,
                                                     const CancellationToken* cancel = nullptr,

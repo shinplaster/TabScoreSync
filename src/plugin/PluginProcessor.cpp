@@ -7,9 +7,11 @@
 #include "core/state/PluginStateBytes.h"
 #include "core/state/RestoreDecision.h"
 #include "core/state/RestorePathPolicy.h"
+#include "core/sync/OutputLatency.h"
 #include "core/text/ExternalText.h"
 #include "ui/PluginEditor.h"
 
+#include <algorithm>
 #include <chrono>
 #include <optional>
 #include <utility>
@@ -62,6 +64,7 @@ PluginProcessor::PluginProcessor()
     : AudioProcessor(makeBusesProperties())
     , isStandaloneWrapper(wrapperType == wrapperType_Standalone)
 {
+    metronome.setAudioRunning(false); // until the first prepareToPlay()
     loadService.addChangeListener(this);
     startTimerHz(kStatePickupHz);
 }
@@ -74,10 +77,14 @@ PluginProcessor::~PluginProcessor()
 
 void PluginProcessor::prepareToPlay(double, int)
 {
+    // Before any processBlock() of this run (the standalone player calls this under the lock of its audio callback).
+    metronome.setAudioRunning(true);
 }
 
 void PluginProcessor::releaseResources()
 {
+    // No processBlock() runs until the next prepareToPlay(): the metronome may release its retired click arrays.
+    metronome.setAudioRunning(false);
 }
 
 bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -105,7 +112,8 @@ void PluginProcessor::publishTransport(int numSamples) noexcept
     {
         // No host: move the internal play head (score seconds) along. The JUCE standalone play head is ignored: it
         // runs on with the audio clock although nothing plays.
-        transport = standaloneTransport.advance(numSamples, getSampleRate());
+        standaloneBlock = standaloneTransport.advanceBlock(numSamples, getSampleRate());
+        transport = standaloneBlock.state;
     }
     else if (auto* hostPlayHead = getPlayHead())
     {
@@ -168,6 +176,24 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     {
         buffer.clear(channel, 0, buffer.getNumSamples());
     }
+
+    // The metronome belongs to the standalone app alone: the plugin formats stay a silent pass-through.
+    if (isStandaloneWrapper)
+        addMetronome(buffer);
+}
+
+void PluginProcessor::addMetronome(juce::AudioBuffer<float>& buffer) noexcept
+{
+    core::MetronomeBlock block;
+    block.startSeconds = standaloneBlock.state.seconds;
+    block.endSeconds = standaloneBlock.endSeconds;
+    block.rate = standaloneBlock.state.rate;
+    block.playing = standaloneBlock.state.isPlaying;
+    block.appliedSeekGeneration = standaloneBlock.state.seekGeneration;
+    // getArrayOfWritePointers() only hands out the pointers that the buffer already has (no allocation).
+    metronome.process(block, buffer.getArrayOfWritePointers(),
+                      std::min(buffer.getNumChannels(), getTotalNumOutputChannels()), buffer.getNumSamples(),
+                      getSampleRate());
 }
 
 void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
@@ -328,6 +354,10 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
 
 void PluginProcessor::timerCallback()
 {
+    // Standalone: let go of the click schedules that the audio thread has left behind (usually nothing: no allocation).
+    if (isStandaloneWrapper)
+        metronome.collectRetired();
+
     // Nothing pending (almost every tick): no allocation at all.
     if (!stateHandoff.hasPending())
         return;
@@ -530,6 +560,9 @@ void PluginProcessor::applyRuntimeState(const core::PluginState& state)
         break;
     }
     }
+
+    if (isStandaloneWrapper)
+        metronome.setSettings(state.metronome);
 
     sendChangeMessage();
 }
@@ -820,6 +853,33 @@ void PluginProcessor::setStandaloneSettings(const core::StandaloneSettings& sett
         currentState.standalone = clean;
     }
 
+    sendChangeMessage();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void PluginProcessor::setOutputLatencySeconds(double seconds) noexcept
+{
+    outputLatencySeconds.store(core::sanitizedOutputLatency(seconds), std::memory_order_relaxed);
+}
+
+core::MetronomeSettings PluginProcessor::getMetronomeSettings() const
+{
+    const juce::ScopedLock lock(stateLock);
+    return currentState.metronome;
+}
+
+void PluginProcessor::setMetronomeSettings(const core::MetronomeSettings& settings)
+{
+    const auto clean = core::sanitizedMetronome(settings);
+    {
+        const juce::ScopedLock lock(stateLock);
+        if (currentState.metronome == clean)
+            return;
+        currentState.metronome = clean;
+    }
+
+    if (isStandaloneWrapper)
+        metronome.setSettings(clean);
     sendChangeMessage();
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
 }

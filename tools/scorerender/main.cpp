@@ -6,7 +6,7 @@
 // the renderer produce without a DAW.
 //
 //   scorerender --toolbar <out.png> [width [network|save|mixed]]   (draws the toolbar, to check its layout)
-//   scorerender --toolbar-standalone <out.png> [width]   (the same for the row 2 of the standalone app)
+//   scorerender --toolbar-standalone <out.png> [width [click volume %]]   (the same for the row 2 of the standalone app)
 //   scorerender --track-rows <out.png> [capped]   (draws the rows of the track list; "capped" = 8 tracks shown)
 //   scorerender --statusbar <out.png> [width]   (draws the status bar with the "host is not processing" hint)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
@@ -425,6 +425,10 @@ int main(int argc, char** argv)
         {
             panel.setStandaloneSettings({tss::core::TempoMode::Manual, 87.5, 0.75});
             panel.setPlaying(true);
+            // A fourth argument turns the click on at that volume in percent (the icon and the value beside the
+            // slider); without it the click is off at the default volume.
+            if (argc > 4)
+                panel.setMetronomeSettings({true, std::atoi(argv[4]) / 100.0});
         }
         panel.setBounds(0, 0, panelWidth, tss::ui::ControlPanel::kPreferredHeight);
         // A fourth argument "mixed" shows three tracks that disagree on the notation (the "+2" of the track button, and

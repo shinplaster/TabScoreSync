@@ -6,6 +6,7 @@
 #include "core/timeline/RepeatExpander.h"
 
 #include <new>
+#include <string>
 #include <utility>
 
 namespace tss::core
@@ -35,7 +36,11 @@ std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, Load
             return nullptr;
         loaded->expandedTimeline = PlaybackTimeline(loaded->model, expanded.bars);
         if (withTempoMaps)
+        {
             loaded->expandedTempoMap = TempoMap(loaded->model, loaded->expandedTimeline);
+            loaded->expandedClicks =
+                buildClickSchedule(loaded->model, loaded->expandedTimeline, loaded->expandedTempoMap, cancel);
+        }
         if (isCancelled(cancel))
             return nullptr;
         loaded->expansionWarnings = expanded.warnings;
@@ -44,8 +49,17 @@ std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, Load
         const ExpansionResult flat = identityExpansion(loaded->model);
         loaded->flatTimeline = PlaybackTimeline(loaded->model, flat.bars);
         if (withTempoMaps)
+        {
             loaded->flatTempoMap = TempoMap(loaded->model, loaded->flatTimeline);
+            loaded->flatClicks = buildClickSchedule(loaded->model, loaded->flatTimeline, loaded->flatTempoMap, cancel);
+        }
+        if (isCancelled(cancel))
+            return nullptr;
         loaded->expansionWarnings.insert(loaded->expansionWarnings.end(), flat.warnings.begin(), flat.warnings.end());
+        if (loaded->expandedClicks.truncated || loaded->flatClicks.truncated)
+            loaded->expansionWarnings.push_back("The metronome has more than " +
+                                                std::to_string(ClickSchedule::kMaxClicks) +
+                                                " clicks; the rest of the score is silent.");
         return loaded;
     }
     catch (const std::bad_alloc&)

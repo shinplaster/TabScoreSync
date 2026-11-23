@@ -288,6 +288,69 @@ void TransportIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAs
 }
 
 // ------------------------------------------------------------------------------------------------
+// VolumeIcon
+// ------------------------------------------------------------------------------------------------
+
+VolumeIcon::VolumeIcon()
+{
+    makeNonFocusable(*this);
+    setInterceptsMouseClicks(false, false);
+}
+
+void VolumeIcon::setState(double level, bool isActive)
+{
+    // The slider steps by 0.01: 1% to 33% one wave, 34% to 66% two, the rest three.
+    const int newWaves = level <= 0.0 ? 0 : (level <= 0.335 ? 1 : (level <= 0.665 ? 2 : 3));
+    if (newWaves == waves && isActive == active)
+        return;
+    waves = newWaves;
+    active = isActive;
+    repaint();
+}
+
+void VolumeIcon::paint(juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat().withSizeKeepingCentre(16.0f, 14.0f);
+    g.setColour(juce::Colour(0xffc8c8d0).withMultipliedAlpha(active ? 1.0f : 0.5f));
+
+    // The speaker: a small box and a cone opening to the right, in the left half.
+    const float x = area.getX();
+    const float cy = area.getCentreY();
+    juce::Path speaker;
+    speaker.startNewSubPath(x, cy - 2.5f);
+    speaker.lineTo(x + 3.0f, cy - 2.5f);
+    speaker.lineTo(x + 7.0f, cy - 6.0f);
+    speaker.lineTo(x + 7.0f, cy + 6.0f);
+    speaker.lineTo(x + 3.0f, cy + 2.5f);
+    speaker.lineTo(x, cy + 2.5f);
+    speaker.closeSubPath();
+    g.fillPath(speaker);
+
+    const juce::PathStrokeType stroke(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    if (waves == 0)
+    {
+        // Silent: a cross where the waves would be.
+        juce::Path cross;
+        cross.startNewSubPath(x + 10.0f, cy - 3.0f);
+        cross.lineTo(x + 16.0f, cy + 3.0f);
+        cross.startNewSubPath(x + 16.0f, cy - 3.0f);
+        cross.lineTo(x + 10.0f, cy + 3.0f);
+        g.strokePath(cross, stroke);
+        return;
+    }
+
+    // Sound waves: arcs around the cone's mouth, growing outwards.
+    for (int i = 0; i < waves; ++i)
+    {
+        const float radius = 3.0f + 3.0f * static_cast<float>(i);
+        juce::Path arc;
+        arc.addCentredArc(x + 7.0f, cy, radius, radius, 0.0f, juce::MathConstants<float>::pi * 0.25f,
+                          juce::MathConstants<float>::pi * 0.75f, true);
+        g.strokePath(arc, stroke);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
 // ControlPanel
 // ------------------------------------------------------------------------------------------------
 
@@ -555,6 +618,50 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     addAndMakeVisible(rateField);
     rateMenuButton.setTooltip("Choose a playback speed");
 
+    // The metronome: a toggle, a loudspeaker icon, a volume slider and its value. None takes the keyboard focus (NFR-8).
+    for (juce::Component* component :
+         {static_cast<juce::Component*>(&metronomeButton), static_cast<juce::Component*>(&volumeIcon),
+          static_cast<juce::Component*>(&volumeSlider), static_cast<juce::Component*>(&volumeValueLabel)})
+    {
+        makeNonFocusable(*component);
+        addAndMakeVisible(*component);
+    }
+    volumeValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
+    volumeValueLabel.setJustificationType(juce::Justification::centredLeft);
+    volumeValueLabel.setBorderSize({1, 2, 1, 1}); // close to the slider, whose track already ends inside its bounds
+    volumeValueLabel.setInterceptsMouseClicks(false, false);
+    metronomeButton.setClickingTogglesState(true);
+    metronomeButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
+    metronomeButton.setTooltip("Metronome click, on every beat of the bar (accent on the first). It follows the score "
+                               "tempo or the manual BPM, and the "
+                               "playback speed (off by default)");
+    volumeSlider.setRange(0.0, 1.0, 0.01);
+    volumeSlider.setValue(core::kDefaultMetronomeVolume, juce::dontSendNotification);
+    volumeSlider.setDoubleClickReturnValue(true, core::kDefaultMetronomeVolume);
+    volumeSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xff3a3a44));
+    volumeSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xff3d6fb5));
+    volumeSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffc8c8d0));
+    volumeSlider.setTooltip("Click volume (double-click for the default)");
+    // The value as a percentage of the slider (the gain follows a dB curve, see core::metronomeGain), in the label
+    // beside it and in a bubble above it while it is dragged (the bubble is a child of the panel: no window of its own).
+    volumeSlider.textFromValueFunction = [](double value)
+    { return juce::String(juce::roundToInt(value * 100.0)) + "%"; };
+    volumeSlider.setPopupDisplayEnabled(true, false, this);
+    const auto reportMetronome = [this]
+    {
+        updateVolumeReadout();
+        if (onMetronomeChanged)
+            onMetronomeChanged(core::MetronomeSettings{metronomeButton.getToggleState(), volumeSlider.getValue()});
+    };
+    metronomeButton.onClick = [this, reportMetronome]
+    {
+        releaseKeyboardFocus();
+        reportMetronome();
+    };
+    volumeSlider.onValueChange = reportMetronome;
+    volumeSlider.onDragEnd = [] { releaseKeyboardFocus(); };
+    updateVolumeReadout();
+
     startButton.onClick = [this]
     {
         releaseKeyboardFocus();
@@ -720,7 +827,9 @@ void ControlPanel::updateRowVisibility()
           static_cast<juce::Component*>(&tempoLabel), static_cast<juce::Component*>(&scoreTempoButton),
           static_cast<juce::Component*>(&manualTempoButton), static_cast<juce::Component*>(&bpmField),
           static_cast<juce::Component*>(&bpmUnitLabel), static_cast<juce::Component*>(&rateLabel),
-          static_cast<juce::Component*>(&rateField), static_cast<juce::Component*>(&rateMenuButton)})
+          static_cast<juce::Component*>(&rateField), static_cast<juce::Component*>(&rateMenuButton),
+          static_cast<juce::Component*>(&metronomeButton), static_cast<juce::Component*>(&volumeIcon),
+          static_cast<juce::Component*>(&volumeSlider), static_cast<juce::Component*>(&volumeValueLabel)})
         component->setVisible(standaloneMode);
 }
 
@@ -739,6 +848,22 @@ void ControlPanel::setStandaloneSettings(const core::StandaloneSettings& setting
         setBpmFieldText(formatNumber(standaloneSettings.manualBpm));
     if (!rateField.hasKeyboardFocus(false))
         setRateFieldText(formatRateText(standaloneSettings.rate));
+}
+
+void ControlPanel::setMetronomeSettings(const core::MetronomeSettings& settings)
+{
+    const auto clean = core::sanitizedMetronome(settings);
+    metronomeButton.setToggleState(clean.enabled, juce::dontSendNotification);
+    if (!volumeSlider.isMouseButtonDown())
+        volumeSlider.setValue(clean.volume, juce::dontSendNotification);
+    updateVolumeReadout();
+}
+
+void ControlPanel::updateVolumeReadout()
+{
+    const auto value = volumeSlider.getValue();
+    volumeValueLabel.setText(volumeSlider.getTextFromValue(value), juce::dontSendNotification);
+    volumeIcon.setState(value, metronomeButton.getToggleState());
 }
 
 void ControlPanel::setBpmFieldText(const juce::String& text)
@@ -1504,6 +1629,12 @@ void ControlPanel::resized()
         rateLabel.setBounds(row2.removeFromLeft(CP::kRateLabelWidth));
         rateField.setBounds(row2.removeFromLeft(CP::kRateFieldWidth));
         rateMenuButton.setBounds(row2.removeFromLeft(CP::kRateMenuWidth).reduced(4, 6));
+        row2.removeFromLeft(kGap);
+        metronomeButton.setBounds(row2.removeFromLeft(CP::kClickWidth));
+        row2.removeFromLeft(4);
+        volumeIcon.setBounds(row2.removeFromLeft(CP::kVolumeIconWidth));
+        volumeSlider.setBounds(row2.removeFromLeft(CP::kVolumeWidth));
+        volumeValueLabel.setBounds(row2.removeFromLeft(CP::kVolumeValueWidth));
         row2.removeFromLeft(kGap);
         expandRepeatsToggle.setBounds(row2.removeFromLeft(CP::kExpandWidth));
         followToggle.setBounds(row2.removeFromLeft(CP::kFollowWidth));

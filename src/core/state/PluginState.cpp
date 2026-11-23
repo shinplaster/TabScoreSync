@@ -234,6 +234,11 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
         transportElement->setAttribute("mode", standalone.tempoMode == TempoMode::Manual ? "manual" : "score");
         transportElement->setAttribute("bpm", formatDouble(standalone.manualBpm));
         transportElement->setAttribute("rate", formatDouble(standalone.rate));
+
+        const MetronomeSettings metronome = sanitizedMetronome(state.metronome);
+        auto* metronomeElement = root->createNewChildElement("Metronome");
+        metronomeElement->setAttribute("enabled", metronome.enabled ? 1 : 0);
+        metronomeElement->setAttribute("volume", formatDouble(metronome.volume));
         return root;
     }
     catch (...)
@@ -347,6 +352,14 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::Stri
                 readDouble(*transport, "bpm", kDefaultManualBpm, kMinManualBpm, kMaxManualBpm, true);
             parsed.rate = readDouble(*transport, "rate", 1.0, kMinPlaybackRate, kMaxPlaybackRate, true);
             state.standalone = sanitizedStandalone(parsed);
+        }
+
+        if (const auto* metronome = xml.getChildByName("Metronome"))
+        {
+            MetronomeSettings parsed;
+            parsed.enabled = readBool(*metronome, "enabled", parsed.enabled);
+            parsed.volume = readDouble(*metronome, "volume", kDefaultMetronomeVolume, 0.0, 1.0, true);
+            state.metronome = sanitizedMetronome(parsed);
         }
 
         return state;

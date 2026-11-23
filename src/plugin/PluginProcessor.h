@@ -8,10 +8,13 @@
 #include "core/state/PluginState.h"
 #include "core/state/PluginStateBytes.h"
 #include "core/state/StateHandoff.h"
+#include "core/sync/MetronomeSettings.h"
+#include "core/sync/StandaloneMetronome.h"
 #include "core/sync/StandaloneSettings.h"
 #include "core/sync/StandaloneTransport.h"
 #include "core/sync/SyncSettings.h"
 #include "core/sync/TransportSnapshot.h"
+#include "plugin/OutputLatencySink.h"
 #include "plugin/ScoreLoadService.h"
 
 #include <atomic>
@@ -33,9 +36,14 @@ namespace tss::plugin
     internal StandaloneTransport along instead and publishes that. It advances "score seconds" only and never
     touches the score or the tempo map; the editor (message thread) turns the seconds into PPQ.
 
+    Metronome. Only the standalone app plays a click (Phase 6d; FR-SA-4): processBlock adds it to the cleared output,
+    from the block that the internal transport has just advanced. The plugin formats never reach that code (they
+    pass the audio through unchanged, see processBlock()). The click array comes from the loaded score through a
+    core::StandaloneMetronome (a SeqLock record plus a retire list, see its class comment).
+
     Threading. The audio thread touches only `transportSnapshot`, `blockCounter`, the audio side of
-    `standaloneTransport` (and, through setStateInformation, the lock-free StateHandoff). Everything else below "message thread" is
-    for the message thread; `stateLock` guards `currentState` because hosts may call
+    `standaloneTransport` and of `metronome` (and, through setStateInformation, the lock-free StateHandoff). Everything
+   else below "message thread" is for the message thread; `stateLock` guards `currentState` because hosts may call
     getStateInformation on other threads.
 
     The processor is a ChangeBroadcaster: it sends a change message whenever the score, the load
@@ -44,7 +52,8 @@ namespace tss::plugin
 class PluginProcessor final : public juce::AudioProcessor,
                               public juce::ChangeBroadcaster,
                               private juce::ChangeListener,
-                              private juce::Timer
+                              private juce::Timer,
+                              public OutputLatencySink
 {
 public:
     PluginProcessor();
@@ -139,6 +148,32 @@ public:
         return standaloneTransport;
     }
 
+    /**
+     * The metronome of the standalone app: the editor publishes the click schedule through it (message thread only).
+     * Nothing plays in the plugin build.
+     */
+    core::StandaloneMetronome& getStandaloneMetronome() noexcept
+    {
+        return metronome;
+    }
+
+    /**
+     * The delay from the processing of a block to hearing it, in seconds (core::sanitizedOutputLatency). The standalone
+     * app sets it from the audio device (StandaloneApp.cpp watches the device manager, on the message thread) and the
+     * editor delays the cursor by it while playing (core::compensatedSeconds). 0 until a device reports one. The audio
+     * thread never reads it. Message thread.
+     */
+    double getOutputLatencySeconds() const noexcept
+    {
+        return outputLatencySeconds.load(std::memory_order_relaxed);
+    }
+    void setOutputLatencySeconds(double seconds) noexcept override;
+
+    core::MetronomeSettings getMetronomeSettings() const;
+    /** A change made by the user (message thread): stores it (forced into range), applies it to the metronome and tells
+        the editor and the host. */
+    void setMetronomeSettings(const core::MetronomeSettings& settings);
+
     core::StandaloneSettings getStandaloneSettings() const;
     /** A change made by the user (message thread): stores it (forced into range) and tells the editor and the host. */
     void setStandaloneSettings(const core::StandaloneSettings& settings);
@@ -225,6 +260,8 @@ private:
     void adoptPayloadLocked(const core::LoadedScore& score);
     /** Publishes the host transport to transportSnapshot. Audio thread only; no allocation or locks. */
     void publishTransport(int numSamples) noexcept;
+    /** Standalone app only: adds the click of the block that publishTransport() has just advanced. Audio thread. */
+    void addMetronome(juce::AudioBuffer<float>& buffer) noexcept;
 
     const bool isStandaloneWrapper;
 
@@ -233,6 +270,13 @@ private:
     std::uint64_t blockCounter = 0;
     // Commands from the message thread (single writer), position kept by the audio thread.
     core::StandaloneTransport standaloneTransport;
+    // The block that the last publishTransport() call advanced (standalone app; audio thread only).
+    core::StandaloneBlock standaloneBlock;
+    // The clicks (standalone app): settings and schedule from the message thread, voice on the audio thread.
+    core::StandaloneMetronome metronome;
+    // Output latency of the audio device (see getOutputLatencySeconds()); message thread only, an atomic only so that a
+    // read from another thread is harmless.
+    std::atomic<double> outputLatencySeconds{0.0};
 
     // Hand-off of setStateInformation data from any thread to the message thread.
     core::StateHandoff stateHandoff{kStateHandoffCapacity, core::kMaxStateBlockBytes};

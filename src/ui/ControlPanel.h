@@ -5,6 +5,7 @@
 
 #include "core/layout/LayoutSettings.h"
 #include "core/layout/ScrollPolicy.h"
+#include "core/sync/MetronomeSettings.h"
 #include "core/sync/StandaloneSettings.h"
 #include "ui/ScoreFonts.h"
 
@@ -153,6 +154,28 @@ private:
 };
 
 /**
+ * A loudspeaker drawn in code (no image), beside the click volume slider so that it reads as a volume control. The
+ * number of sound waves follows the level (0 to 3; a cross at 0 = silent). Dimmed while the click is off. It only ever
+ * draws: no mouse clicks, no keyboard focus.
+ */
+class VolumeIcon final : public juce::Component
+{
+public:
+    VolumeIcon();
+
+    /** `level` in [0, 1] (the slider position); `active` = the click is on. Repaints only on a change. */
+    void setState(double level, bool active);
+
+    void paint(juce::Graphics& g) override;
+
+private:
+    int waves = 0; // 0 = silent (a cross)
+    bool active = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VolumeIcon)
+};
+
+/**
  * The toolbar, two compact rows.
  *  - Row 1 (view): Open, the track menu (a checklist, see below), the notation toggles ([TAB] and the treble clef: one
  *    on = that notation only, both on = both; the last one on cannot be turned off; with several tracks they act on all
@@ -240,6 +263,11 @@ public:
     static constexpr int kRateLabelWidth = 16;
     static constexpr int kRateFieldWidth = 56;
     static constexpr int kRateMenuWidth = 24;
+    /** The metronome (Phase 6d): the [Click] toggle, a loudspeaker icon, the volume slider and its value ("70%"). */
+    static constexpr int kClickWidth = 46;
+    static constexpr int kVolumeIconWidth = 18;
+    static constexpr int kVolumeWidth = 80;
+    static constexpr int kVolumeValueWidth = 38;
     /** The least room of the message of row 2 (the network button, rarely shown, takes over this slot). */
     static constexpr int kMessageMinWidth = 130;
     /** The message is hidden while the network button leaves it less than this. */
@@ -257,11 +285,10 @@ public:
     static_assert(kNetworkWidth <= kMessageMinWidth && kSaveVersionWidth <= kMessageMinWidth,
                   "each of the buttons that take the message's slot must fit the slot at the minimum width");
     static constexpr int kStandaloneMessageMinWidth = 150;
-    static constexpr int kStandaloneRow2Width = kStartWidth + 4 + kPlayWidth + kGap + kTempoLabelWidth +
-                                                kTempoScoreWidth + kTempoManualWidth + kGap + kBpmFieldWidth +
-                                                kBpmUnitWidth + kGap + kRateLabelWidth + kRateFieldWidth +
-                                                kRateMenuWidth + kGap + kExpandWidth + kFollowWidth + kGap +
-                                                kStandaloneMessageMinWidth;
+    static constexpr int kStandaloneRow2Width =
+        kStartWidth + 4 + kPlayWidth + kGap + kTempoLabelWidth + kTempoScoreWidth + kTempoManualWidth + kGap +
+        kBpmFieldWidth + kBpmUnitWidth + kGap + kRateLabelWidth + kRateFieldWidth + kRateMenuWidth + kGap +
+        kClickWidth + 4 + kVolumeIconWidth + kVolumeWidth + kVolumeValueWidth + kGap + kExpandWidth + kFollowWidth + kGap + kStandaloneMessageMinWidth;
     /** The narrowest width at which both rows fit (the standalone row 2 is narrower than the plugin one). */
     static constexpr int kMinWidth = kRow1Width > kRow2Width ? kRow1Width : kRow2Width;
     static_assert(kRow1Width <= kRow2Width,
@@ -327,6 +354,8 @@ public:
     std::function<void(double)> onManualBpmApplied;
     /** A rate that the user typed or chose (already forced into [kMinPlaybackRate, kMaxPlaybackRate]; 1.0 = 100%). */
     std::function<void(double)> onRateApplied;
+    /** The user switched the metronome or moved the volume (the whole setting, the volume already in [0, 1]). */
+    std::function<void(const core::MetronomeSettings&)> onMetronomeChanged;
 
     /** Programmatic updates; they never call the callbacks. */
     void setExpandRepeats(bool enabled);
@@ -370,6 +399,8 @@ public:
     void setPlaying(bool playing);
     /** Standalone: shows the tempo mode, manual tempo and rate (a field that the user is editing is left alone). */
     void setStandaloneSettings(const core::StandaloneSettings& settings);
+    /** Standalone: shows the metronome switch and volume (the slider is left alone while the user drags it). */
+    void setMetronomeSettings(const core::MetronomeSettings& settings);
     /** Shows or hides the "Load from network" button (never shown in the standalone app). */
     void setNetworkLoadVisible(bool visible);
     /** Shows or hides "Save in project" (never shown in the standalone app). */
@@ -383,6 +414,8 @@ public:
 private:
     void applyBarNumber();
     void setBpmFieldText(const juce::String& text);
+    /** Shows the slider position in the value label and the icon (after any change of the switch or the volume). */
+    void updateVolumeReadout();
     void setRateFieldText(const juce::String& text);
     void commitBpmField();
     void commitRateField();
@@ -455,6 +488,10 @@ private:
     juce::Label rateLabel;
     NumberField rateField;
     juce::ArrowButton rateMenuButton{"rate", 0.25f, juce::Colour(0xffc8c8d0)};
+    juce::TextButton metronomeButton{"Click"};
+    VolumeIcon volumeIcon;
+    juce::Slider volumeSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
+    juce::Label volumeValueLabel; // always shows the slider position ("70%"); a bubble shows it too while dragging
 
     // The text last written into the fields by the panel; a field is committed only when the user changed it.
     juce::String bpmShownText;

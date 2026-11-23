@@ -49,6 +49,7 @@ juce_add_plugin(TabScoreSync
 target_sources(TabScoreSync PRIVATE
     PluginProcessor.cpp
     PluginProcessor.h
+    OutputLatencySink.h
     ScoreLoadService.cpp
     ScoreLoadService.h
     ${PROJECT_SOURCE_DIR}/src/ui/ControlPanel.cpp

@@ -40,7 +40,10 @@
 // clang-format on
 
 #include "core/state/StandaloneDeviceSetup.h"
+#include "core/sync/OutputLatency.h"
+#include "plugin/OutputLatencySink.h"
 
+#include <functional>
 #include <memory>
 
 namespace tss::plugin
@@ -55,6 +58,87 @@ constexpr const char* kAudioSetupKey = "audioSetup";
 /** The number of audio channels the standalone app asks the device for: no input, a stereo output. */
 constexpr short kStandaloneInputChannels = 0;
 constexpr short kStandaloneOutputChannels = 2;
+
+/**
+ * Tells the processor how long the sound of a block takes to come out of the audio device, so that the editor can delay
+ * the cursor by it (core::compensatedSeconds). Message thread only; the audio thread is never involved.
+ *
+ * The AudioDeviceManager of the holder is a ChangeBroadcaster that sends a message whenever the device setup changes
+ * (another device, sample rate or buffer size, a restart after an error), so the latency is read again then.
+ *
+ * "Reset to default state" in the options menu (juce::StandaloneFilterWindow::resetToDefaultState) keeps the holder and
+ * its device manager but deletes the processor and creates a new one (StandalonePluginHolder::deletePlugin() and
+ * createPlugin(); checked in the JUCE sources of this build), and the new processor knows no latency. So a slow timer
+ * pushes the latency again every tick (an atomic store, cheap), which also covers a new processor, and moves the
+ * listener over if the holder that the app uses is ever another one.
+ *
+ * The latency is `getOutputLatencySeconds() = AudioIODevice::getOutputLatencyInSamples() / sample rate`. That figure
+ * already includes the buffer of the device in all backends of the standalone app, so nothing is added (see
+ * core::sanitizedOutputLatency).
+ */
+class OutputLatencyWatcher final : private juce::ChangeListener, private juce::Timer
+{
+public:
+    explicit OutputLatencyWatcher(std::function<juce::StandalonePluginHolder*()> holderProvider)
+        : currentHolder(std::move(holderProvider))
+    {
+        startTimer(kHolderCheckMs);
+        follow(currentHolder());
+    }
+
+    ~OutputLatencyWatcher() override
+    {
+        stopTimer();
+        follow(nullptr);
+    }
+
+private:
+    static constexpr int kHolderCheckMs = 1000;
+
+    void follow(juce::StandalonePluginHolder* holder)
+    {
+        if (watched != nullptr)
+            watched->deviceManager.removeChangeListener(this);
+        watched = holder;
+        if (watched != nullptr)
+            watched->deviceManager.addChangeListener(this);
+        refresh();
+    }
+
+    void refresh()
+    {
+        double seconds = 0.0;
+        if (watched != nullptr)
+        {
+            if (auto* device = watched->deviceManager.getCurrentAudioDevice())
+            {
+                const double rate = device->getCurrentSampleRate();
+                if (rate > 0.0)
+                    seconds = static_cast<double>(device->getOutputLatencyInSamples()) / rate;
+            }
+        }
+        seconds = core::sanitizedOutputLatency(seconds);
+        if (watched != nullptr)
+            if (auto* processor = dynamic_cast<OutputLatencySink*>(watched->processor.get()))
+                processor->setOutputLatencySeconds(seconds);
+    }
+
+    void changeListenerCallback(juce::ChangeBroadcaster*) override
+    {
+        refresh();
+    }
+
+    void timerCallback() override
+    {
+        if (auto* holder = currentHolder(); holder != watched)
+            follow(holder); // follow() refreshes
+        else
+            refresh(); // also reaches a processor that was created after the last device change
+    }
+
+    std::function<juce::StandalonePluginHolder*()> currentHolder;
+    juce::StandalonePluginHolder* watched = nullptr;
+};
 
 } // namespace
 
@@ -137,10 +221,19 @@ public:
             mainWindow->setVisible(true);
         else
             pluginHolder = createPluginHolder();
+
+        latencyWatcher = std::make_unique<OutputLatencyWatcher>(
+            [this]() -> juce::StandalonePluginHolder*
+            {
+                if (mainWindow != nullptr)
+                    return mainWindow->pluginHolder.get();
+                return pluginHolder.get();
+            });
     }
 
     void shutdown() override
     {
+        latencyWatcher = nullptr; // before the holder (and the device manager that it listens to) goes
         pluginHolder = nullptr;
         mainWindow = nullptr;
         appProperties.saveIfNeeded();
@@ -225,6 +318,7 @@ private:
     juce::ApplicationProperties appProperties;
     std::unique_ptr<juce::StandaloneFilterWindow> mainWindow;
     std::unique_ptr<juce::StandalonePluginHolder> pluginHolder;
+    std::unique_ptr<OutputLatencyWatcher> latencyWatcher;
 };
 
 } // namespace tss::plugin

@@ -18,6 +18,7 @@ add_executable(ScoreSyncTests
     PinnedHeaderTests.cpp
     BeamGroupingTests.cpp
     CancellationTests.cpp
+    ClickScheduleTests.cpp
     ChordLayoutTests.cpp
     CursorEstimatorTests.cpp
     DisplayTextTests.cpp
@@ -44,6 +45,7 @@ add_executable(ScoreSyncTests
     NotationParseTests.cpp
     NotationRenderTests.cpp
     NotationTextTests.cpp
+    OutputLatencyTests.cpp
     PaintBudgetTests.cpp
     LoadedScoreTests.cpp
     PlaybackTimelineTests.cpp
@@ -57,6 +59,7 @@ add_executable(ScoreSyncTests
     Sha256Tests.cpp
     RepeatExpanderTests.cpp
     StandaloneDeviceSetupTests.cpp
+    StandaloneMetronomeTests.cpp
     StandalonePositionTests.cpp
     StandaloneSettingsTests.cpp
     StaffBarAnalysisTests.cpp

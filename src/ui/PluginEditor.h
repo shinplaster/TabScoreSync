@@ -184,6 +184,13 @@ private:
     void rebaseStandalone(const std::function<void()>& change, bool timelineChanges);
     /** Takes over new standalone settings (from the user or a restored state); `store` also saves them. */
     void applyStandaloneSettings(const core::StandaloneSettings& next, bool store);
+    /**
+     * Standalone: sends the click schedule of the current score, playback order and tempo base to the metronome.
+     * `seekFollows`: the caller issues a seek right after this call (the schedule then waits for that seek, see
+     * core::StandaloneMetronome); false: no seek follows, the schedule is valid as soon as the seeks issued so far
+     * have been applied. Call it AFTER the new state is in place and BEFORE the seek.
+     */
+    void publishMetronome(bool seekFollows);
     void togglePlayPause();
     void returnToStart();
     /** A click on a bar of the score: the transport goes to the start of the bar's first pass. */
@@ -192,6 +199,14 @@ private:
     void stopAtEnd();
     /** One frame of the standalone transport: reads the snapshot, smooths it, stops at the end. */
     void tickStandalone(std::int64_t nowNs);
+    /**
+     * Standalone, every frame: while the app window has the focus and no dialog or menu is up, the keyboard focus
+     * belongs to the editor or something inside it (a number field being typed in). Brings it back when it is
+     * nowhere (the window first shows) or on a part of the window outside the editor: the Options button of the JUCE
+     * wrapper takes it when clicked and gets it back when the Audio/MIDI Settings dialog closes, and Space then
+     * never reaches the editor.
+     */
+    void keepKeyboardFocusInWindow();
     /** Text of the tempo in the status bar: "90.0 BPM (x0.75)". */
     juce::String standaloneTempoText() const;
 
@@ -261,11 +276,13 @@ private:
     core::TempoMap manualTempoMap = core::TempoMap::constant(core::kDefaultManualBpm);
     core::TempoMap fallbackTempoMap; // constant 120 BPM, used while there is no score
     std::optional<core::PendingSeek> pendingSeek;
+    // Standalone: where the playing started from (the last seek target, or the paused position); the output latency
+    // compensation never draws the cursor before it.
+    double playStartSeconds = 0.0;
     bool spaceHeld = false; // Space is down: its auto-repeat must not toggle again
     double liveSeconds = 0.0; // smoothed position of the internal transport, in score seconds
     bool haveLiveSeconds = false;
     double liveScorePpq = 0.0; // the same in quarter notes (after the tempo map)
-    bool initialFocusDone = false;
 
     // Throttled text of the fast-changing info rows (see buildInfoModel).
     juce::String dawPositionText;

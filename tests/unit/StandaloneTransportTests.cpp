@@ -315,3 +315,52 @@ TEST_CASE("StandaloneTransport commands never tear under contention", "[sync][st
     // The last seek is picked up by the next block.
     CHECK(transport.advance(kBlock, kSampleRate).seekGeneration == 200000);
 }
+
+TEST_CASE("StandaloneTransport::advanceBlock reports the range of the block", "[sync][standalone][metronome]")
+{
+    StandaloneTransport transport;
+
+    // Stopped: the block is empty.
+    auto block = transport.advanceBlock(kBlock, kSampleRate);
+    CHECK_FALSE(block.state.isPlaying);
+    CHECK(block.endSeconds == block.state.seconds);
+
+    // Playing: [seconds, endSeconds) is what the block covers, and the next block starts at the very same double.
+    transport.setPlaying(true);
+    transport.setRate(0.75);
+    double previousEnd = 0.0;
+    for (int i = 0; i < 1000; ++i)
+    {
+        block = transport.advanceBlock(kBlock, kSampleRate);
+        CHECK(block.state.seconds == previousEnd);
+        CHECK(block.endSeconds == Approx(block.state.seconds + kBlock / kSampleRate * 0.75));
+        CHECK(block.state.rate == 0.75);
+        previousEnd = block.endSeconds;
+    }
+    CHECK(transport.advance(kBlock, kSampleRate).seconds == previousEnd);
+
+    // A seek starts the next block somewhere else.
+    transport.seek(42.0);
+    block = transport.advanceBlock(kBlock, kSampleRate);
+    CHECK(block.state.seconds == 42.0);
+    CHECK(block.state.seekGeneration == 1);
+
+    // The block that ends at the clamp stays there.
+    transport.seek(kMaxStandaloneSeconds);
+    block = transport.advanceBlock(kBlock, kSampleRate);
+    CHECK(block.endSeconds == kMaxStandaloneSeconds);
+}
+
+TEST_CASE("StandaloneTransport::nextSeekGeneration tells the number the next seek will get",
+          "[sync][standalone][metronome]")
+{
+    StandaloneTransport transport;
+    CHECK(transport.nextSeekGeneration() == 1);
+    CHECK(transport.nextSeekGeneration() == 1); // asking does not use it up
+    CHECK(transport.seek(1.0) == 1);
+    CHECK(transport.nextSeekGeneration() == 2);
+    transport.setPlaying(true); // not a seek
+    CHECK(transport.nextSeekGeneration() == 2);
+    CHECK(transport.seekAndSetPlaying(2.0, false) == 2);
+    CHECK(transport.nextSeekGeneration() == 3);
+}

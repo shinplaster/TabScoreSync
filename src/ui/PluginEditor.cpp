@@ -12,8 +12,9 @@
 #include "core/layout/ViewZoom.h"
 #include "core/state/NotationOverrides.h"
 #include "core/state/RestorePathPolicy.h"
-#include "core/sync/SyncAnchor.h"
+#include "core/sync/OutputLatency.h"
 #include "core/sync/StandaloneTransport.h"
+#include "core/sync/SyncAnchor.h"
 #include "core/sync/TimeSigMismatch.h"
 #include "core/text/ExternalText.h"
 #include "core/timeline/BarSeek.h"
@@ -256,6 +257,8 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         next.rate = rate;
         applyStandaloneSettings(next, true);
     };
+    controlPanel.onMetronomeChanged = [this](const core::MetronomeSettings& next)
+    { processor.setMetronomeSettings(next); };
     controlPanel.onEmbedChanged = [this](bool enabled) { processor.setEmbedEnabled(enabled); };
     controlPanel.onDisplayOffsetChanged = [this](double milliseconds)
     {
@@ -468,6 +471,7 @@ void PluginEditor::refreshFromProcessor()
         const auto newStandalone = processor.getStandaloneSettings();
         if (newStandalone != standaloneSettings)
             applyStandaloneSettings(newStandalone, false);
+        controlPanel.setMetronomeSettings(processor.getMetronomeSettings());
     }
     const auto newScore = processor.getScore();
     loading = processor.isLoadingScore();
@@ -541,7 +545,8 @@ void PluginEditor::refreshFromProcessor()
 
         if (isStandalone)
         {
-            // A new score (or none): stop and return to the start.
+            // A new score (or none): stop and return to the start. The clicks of the new score wait for that seek.
+            publishMetronome(true);
             seekToPpq(0.0, false);
             displayPpq = 0.0;
             haveDisplayPpq = true;
@@ -1008,13 +1013,38 @@ void PluginEditor::rebaseStandalone(const std::function<void()>& change, bool ti
 
     change();
 
+    std::optional<double> target;
     if (origin)
     {
         static const core::PlaybackTimeline kNoTimeline;
         const auto& newTimeline = score != nullptr ? score->timeline(settings.expandRepeats) : kNoTimeline;
-        if (const auto target = core::rebaseTargetPpq(*origin, timelineChanges, newTimeline))
-            seekToPpq(*target);
+        target = core::rebaseTargetPpq(*origin, timelineChanges, newTimeline);
     }
+
+    // The metronome gets the clicks of the new playback order or tempo base first, and waits for the seek below.
+    publishMetronome(target.has_value());
+    if (target)
+        seekToPpq(*target);
+}
+
+void PluginEditor::publishMetronome(bool seekFollows)
+{
+    if (!isStandalone)
+        return;
+    auto& transportControl = processor.getStandaloneTransport();
+    const auto validFrom = core::scheduleValidFromGeneration(seekFollows, transportControl.command().seekGeneration);
+
+    core::ClickSource source;
+    if (score != nullptr)
+    {
+        const auto& schedule = score->clickSchedule(settings.expandRepeats);
+        source.owner = score; // keeps the array alive; the metronome retires it safely when it is replaced
+        source.data = schedule.clicks.data();
+        source.size = schedule.clicks.size();
+    }
+    processor.getStandaloneMetronome().setSchedule(std::move(source),
+                                                   standaloneSettings.tempoMode == core::TempoMode::Manual,
+                                                   standaloneSettings.manualBpm, validFrom);
 }
 
 void PluginEditor::applyStandaloneSettings(const core::StandaloneSettings& requested, bool store)
@@ -1115,9 +1145,20 @@ void PluginEditor::tickStandalone(std::int64_t nowNs)
         haveLiveSeconds = true;
     }
 
+    // The sound of a block comes out of the speakers after the output latency of the audio device, and the click that
+    // the user hears is the one to agree with: while playing, the cursor is drawn where the sound is, not where the
+    // transport is. Not while stopped or while a seek is pending (the target is shown); never before the place that the
+    // playing started from (see core::compensatedSeconds).
+    const bool playingNow = !pendingSeek && haveTransport && transport.hasSeconds && transport.isPlaying;
+    if (!playingNow)
+        playStartSeconds = liveSeconds; // the last seek target, or where it is paused
+    const double shownSeconds =
+        core::compensatedSeconds(liveSeconds, processor.getOutputLatencySeconds(), playingNow ? transport.rate : 1.0,
+                                 playingNow, pendingSeek.has_value(), playStartSeconds);
+
     if (haveLiveSeconds)
     {
-        liveScorePpq = activeTempoMap().secondsToPpq(liveSeconds);
+        liveScorePpq = activeTempoMap().secondsToPpq(shownSeconds);
         haveLivePpq = true;
         if (settings.followEnabled || !haveDisplayPpq)
         {
@@ -1196,6 +1237,25 @@ void PluginEditor::chooseFile()
 // Frame update
 // ------------------------------------------------------------------------------------------------
 
+void PluginEditor::keepKeyboardFocusInWindow()
+{
+    if (!isShowing() || !juce::Process::isForegroundProcess())
+        return;
+    // A modal component (the Options menu, the Audio/MIDI Settings dialog, an alert) has the keys; leave them alone.
+    if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0)
+        return;
+    auto* window = getTopLevelComponent();
+    auto* peer = window != nullptr ? window->getPeer() : nullptr;
+    if (peer == nullptr || !peer->isFocused())
+        return; // another window of the app (or a native file chooser) is in front
+
+    auto* focused = juce::Component::getCurrentlyFocusedComponent();
+    if (focused == this || isParentOf(focused))
+        return; // the editor or one of its fields has it already
+    if (focused == nullptr || focused == window || window->isParentOf(focused))
+        grabKeyboardFocus();
+}
+
 void PluginEditor::tick()
 {
     const auto nowNs = steadyNowNs();
@@ -1210,14 +1270,8 @@ void PluginEditor::tick()
     }
     staleSeconds = static_cast<double>(nowNs - lastBlockChangeNs) / 1.0e9;
 
-    if (isStandalone && !initialFocusDone && isShowing() && juce::Process::isForegroundProcess())
-    {
-        // Once, when the window first shows: Space and Home work without a click first. Never takes the focus from
-        // a component that has it already (a number field that the user is typing in).
-        initialFocusDone = true;
-        if (juce::Component::getCurrentlyFocusedComponent() == nullptr)
-            grabKeyboardFocus();
-    }
+    if (isStandalone)
+        keepKeyboardFocusInWindow();
 
     // The Standalone wrapper of JUCE reports a position that runs on with its audio clock although nothing
     // plays. It is not a transport, so the standalone app ignores it and runs its own (StandaloneTransport:
@@ -1556,6 +1610,8 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             add("Transport", juce::String(processor.getStandaloneTransport().command().playing ? "Playing" : "Paused") +
                                  ", internal");
         add("Rate", juce::String(standaloneSettings.rate * 100.0, 1) + " %");
+        add("Output latency",
+            juce::String(processor.getOutputLatencySeconds() * 1000.0, 1) + " ms (cursor delayed by it)");
     }
     else
     {

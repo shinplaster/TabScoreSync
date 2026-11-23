@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <new>
 #include <optional>
@@ -123,6 +124,7 @@ constexpr bool isBetweenStaves(AboveBand band) noexcept
     case AboveBand::FreeText:
     case AboveBand::Vibrato:
     case AboveBand::StdMarks:
+    case AboveBand::Dynamics:
     case AboveBand::Overlay:
     case AboveBand::Count:
         break;
@@ -146,6 +148,12 @@ constexpr double kTabTremoloGap = 0.35;    // from the fret number to the top of
 constexpr double kDynamicEm = 4.0 * kStdSpace;       // em size of the dynamics (the size of the five-line staff)
 constexpr double kRowDynamics = 2.3;                 // the dynamics row below a staff: air, the letters and their descenders
 constexpr double kDynamicAir = 0.3;
+// The dynamics above a drum staff (AboveBand::Dynamics): one staff space (0.8 u) of air above the glyphs, to what is in the rows above
+// (the tempo mark and its text reach down to the bottom of their row), and a little more than the row under a staff has below
+// them, to the ink of the staff (Guitar Pro 8 leaves about a staff space to the beams and to the tempo mark).
+constexpr double kDynamicsAboveTopGap = 1.0;
+constexpr double kDynamicsAboveAir = 0.8;
+constexpr double kRowDynamicsAbove = kRowDynamics - kDynamicAir + kDynamicsAboveAir + kDynamicsAboveTopGap;
 constexpr double kFermataEm = 4.0 * kStdSpace;
 
 // ---- Marks of Phase 4d-2 ----
@@ -465,6 +473,12 @@ struct OnsetSymbols
     std::uint8_t tremolo = 0;       // slashes, 0..3 (the largest of the voices)
     std::uint8_t stemTremolo = 0;   // the slashes of the first voice, whose beat the stem of the tab belongs to
     std::uint8_t dynamic = 0;       // 0 = none, else the Dynamic + 1 that this onset shows
+    /**
+     * A drum staff (Phase 6c): the dynamic of the first voice (0 = none, else the Dynamic + 1) when another voice has a different one at the
+     * same onset. It is drawn above the staff, and `dynamic` (the other voices) below it; where the voices agree, or only one of
+     * them shows a marking, there is one marking, below the staff as on every other staff.
+     */
+    std::uint8_t dynamicAbove = 0;
     bool slap = false;
     bool pop = false;
     bool tap = false;
@@ -711,6 +725,7 @@ struct SysCtx
     double dynamicsRow = 0.0;
     double dynamicsDepth = 0.0;
     double dynamicsRight = -1.0e9;
+    double dynamicsAboveRight = -1.0e9; // the same for the dynamics above a drum staff (AboveBand::Dynamics)
     // A grand staff: the same for each staff under the top one (index k = staff k + 1): the row hangs under that staff.
     std::vector<double> extraDynamicsRow;
     std::vector<double> extraDynamicsDepth;
@@ -1249,7 +1264,8 @@ private:
     /** One row of dynamics and hairpins under a staff whose bottom line is at `bottomLine`; `rightEnd` is where the last one ended. */
     template<typename ValueAt>
     void emitDynamicsRow(SysCtx& ctx, std::size_t i, double bottomLine, double depth, const ValueAt& valueAt,
-                         const std::vector<HairpinRun>& hairpins, double& rightEnd, bool thumbs);
+                         const std::vector<HairpinRun>& hairpins, double& rightEnd, bool thumbs,
+                         double baselineOverride = std::numeric_limits<double>::quiet_NaN());
     /** The X of a dead slap on each staff that is shown, and the pick scrapes of the five-line staff (Phase 4d-2). */
     void emitEffectLines(SysCtx& ctx, std::size_t i);
     /**
@@ -1760,6 +1776,14 @@ void TrackEngine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
 
     const BarDynamicMarks* dynamics = barIndex < dynamicMarks.size() ? &dynamicMarks[barIndex] : nullptr;
     const auto asByte = [](auto value) { return static_cast<std::uint8_t>(value); };
+    // A drum staff: what the first voice and the other voices show at each onset (see OnsetSymbols::dynamicAbove).
+    struct DrumDynamic
+    {
+        std::uint8_t first = 0; // the dynamic + 1 that the first voice shows (0 = none)
+        std::uint8_t below = 0; // the same for the first of the other voices that shows one
+        int other = -1;         // the dynamic of the first beat (with notes) of another voice at the onset, shown or not; -1 = none
+    };
+    std::vector<DrumDynamic> drumDynamics(percussion ? out.onsets.size() : 0);
     for (const Item& item : itemBuffer)
     {
         // The marks, the dynamics and the hairpins of a grand staff are those of its top staff (the dynamics are indexed by the
@@ -1775,8 +1799,26 @@ void TrackEngine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
             sym.deadSlap = sym.deadSlap || (fx.deadSlapped && beat.grace == GraceType::None);
             continue;
         }
-        if (sym.dynamic == 0 && dynamics != nullptr &&
-            dynamics->isShown(static_cast<std::size_t>(item.voice), item.beatIndex))
+        if (percussion)
+        {
+            DrumDynamic& drum = drumDynamics[item.onsetIndex];
+            const bool shown = dynamics != nullptr && dynamics->isShown(static_cast<std::size_t>(item.voice), item.beatIndex);
+            const int value = static_cast<int>(beat.dynamic);
+            if (item.voice == 0)
+            {
+                if (shown && drum.first == 0)
+                    drum.first = static_cast<std::uint8_t>(value + 1);
+            }
+            else
+            {
+                if (drum.other < 0)
+                    drum.other = value;
+                if (shown && drum.below == 0)
+                    drum.below = static_cast<std::uint8_t>(value + 1);
+            }
+        }
+        else if (sym.dynamic == 0 && dynamics != nullptr &&
+                 dynamics->isShown(static_cast<std::size_t>(item.voice), item.beatIndex))
         {
             sym.dynamic = static_cast<std::uint8_t>(static_cast<int>(beat.dynamic) + 1);
             out.hasDynamics = true;
@@ -1827,6 +1869,25 @@ void TrackEngine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
             sym.whammy = fx.whammy;
         if (fx.golpe == GolpeKind::Thumb)
             out.hasDynamics = true; // (the "*" of a thumb golpe is in the row under the staff)
+    }
+
+    // A drum staff: where the voices disagree at an onset the first voice's marking goes above the staff and the others' below it (Guitar
+    // Pro 8); one marking is below the staff, as on every other staff. The other voice is compared by its value at the onset even when
+    // that marking is not shown (it continues from an earlier beat): a first voice that changes away from a continuing second voice still
+    // goes above, with nothing below. With three or more voices only the first other voice with a note at the onset is compared.
+    for (std::size_t o = 0; o < drumDynamics.size(); ++o)
+    {
+        const DrumDynamic& drum = drumDynamics[o];
+        OnsetSymbols& sym = out.onsets[o].sym;
+        if (drum.first != 0 && drum.other >= 0 && drum.other != drum.first - 1)
+        {
+            sym.dynamicAbove = drum.first;
+            sym.dynamic = drum.below != drum.first ? drum.below : std::uint8_t{0};
+        }
+        else
+            sym.dynamic = drum.first != 0 ? drum.first : drum.below;
+        if (sym.dynamic != 0)
+            out.hasDynamics = true;
     }
 
     // ---- Runs: trills, whammy bars and pick scrapes over consecutive onsets, hairpins over the beats of a voice ----
@@ -1951,7 +2012,7 @@ void TrackEngine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
     for (const Onset& onset : out.onsets)
     {
         const OnsetSymbols& sym = onset.sym;
-        std::size_t cost = sym.dynamic != 0 ? 1 : 0;
+        std::size_t cost = (sym.dynamic != 0 ? 1 : 0) + (sym.dynamicAbove != 0 ? 1 : 0);
         for (std::uint8_t bits = sym.articulations; bits != 0; bits = static_cast<std::uint8_t>(bits & (bits - 1)))
             ++cost;
         cost += (sym.pickStroke != 0 ? 1 : 0) + (sym.slap ? 1 : 0) + (sym.pop ? 1 : 0) + (sym.tap ? 1 : 0) + (sym.leftTap ? 2 : 0);
@@ -2541,6 +2602,13 @@ void TrackEngine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
         if (tabMarks || (anyFermata && !hasStandard))
             needs[static_cast<std::size_t>(AboveBand::TabMarks)] = std::max(marksRow, whammyRow);
     }
+    // A drum staff: the dynamics of its first voice stand above the ink of the staff, between the marks and the bar numbers.
+    for (const Onset& onset : onsets)
+        if (onset.sym.dynamicAbove != 0)
+        {
+            needs[static_cast<std::size_t>(AboveBand::Dynamics)] = kRowDynamicsAbove;
+            break;
+        }
     // (The room for the bar numbers is the top track's: under it a track has what its own ink needs above the staff.)
     needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max(trackRole.top ? kOverlayBase : 0.0, overlayNeed);
 
@@ -2732,6 +2800,7 @@ void TrackEngine::finishMeasure(std::size_t barIndex)
             // Two dynamics in a row (ppp pp p) must not run into each other. A dynamic alone takes no room: it hangs under
             // its staff in a row of its own.
             minSpace = std::max(minSpace, dynamicPairDistance(onset.sym.dynamic, onsets[i + 1].sym.dynamic));
+            minSpace = std::max(minSpace, dynamicPairDistance(onset.sym.dynamicAbove, onsets[i + 1].sym.dynamicAbove)); // (a drum staff)
             // The same for the dynamics of each staff under the top one (a grand staff).
             for (const StaffDynamics& own : bar.extraDynamics)
             {
@@ -4754,7 +4823,7 @@ double TrackEngine::rowBottomY(const SysCtx& ctx, AboveBand band, std::size_t ba
 
 bool TrackEngine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetween, std::size_t& walkSteps) const
 {
-    // The rows above the staff, from the staff outward: Overlay, Vibrato, Harmonic, PalmMute, LetRing, FreeText,
+    // The rows above the staff, from the staff outward: Overlay, Dynamics (a drum staff only), Vibrato, Harmonic, PalmMute, LetRing, FreeText,
     // Ending, Capo, Tempo, Section. In a page every bar of a system gets the same stack (the rows that any of them uses). In a
     // row that would push the symbols of every bar outward because of the one bar that uses many rows, so here each bar
     // stacks only the rows that it uses itself, like a skyline.
@@ -5043,6 +5112,15 @@ bool TrackEngine::planRunLanes(SysCtx& ctx, BandHeights& squeezed) const
     std::vector<double> top(n, 0.0);
     for (std::size_t k = 0; k < n; ++k)
         top[k] = std::max(0.0, bars[ctx.first + k].needs[lane(AboveBand::Overlay)]);
+    // A bar that has dynamics above a drum staff: they stand in the row of the system (above its highest ink), so what the bar stacks
+    // above its ink starts above that row.
+    const double dynamicsReach = std::max(0.0, ctx.bands.height[lane(AboveBand::Overlay)]) +
+                                 std::max(0.0, ctx.bands.height[lane(AboveBand::TabMarks)]) +
+                                 std::max(0.0, ctx.bands.height[lane(AboveBand::Dynamics)]);
+    if (ctx.bands.height[lane(AboveBand::Dynamics)] > 0.0)
+        for (std::size_t k = 0; k < n; ++k)
+            if (bars[ctx.first + k].needs[lane(AboveBand::Dynamics)] > 0.0)
+                top[k] = std::max(top[k], dynamicsReach);
 
     ctx.laneBase.assign(n, std::array<double, kAboveBandCount>{});
     ctx.laneHeight.assign(n, std::array<double, kAboveBandCount>{});
@@ -5083,7 +5161,7 @@ bool TrackEngine::planRunLanes(SysCtx& ctx, BandHeights& squeezed) const
 
     squeezed = ctx.bands.height;
     // The room that the rows of the system give, from the staff outward: the ink (the highest bar) first.
-    double stacked = std::max(0.0, ctx.bands.height[lane(AboveBand::Overlay)]) + std::max(0.0, ctx.bands.height[lane(AboveBand::TabMarks)]);
+    double stacked = dynamicsReach;
     if (ctx.bands.height[lane(AboveBand::StdMarks)] > 0.0)
     {
         const double reach = placeLane(0);
@@ -5858,6 +5936,17 @@ void TrackEngine::emitOnsetMarks(SysCtx& ctx, std::size_t k)
 void TrackEngine::emitDynamics(SysCtx& ctx, std::size_t k)
 {
     const BarMeasure& bar = bars[ctx.first + k];
+    // A drum staff: the dynamics of its first voice, in the row above the ink of the staff (the hairpins stay with the dynamics
+    // below the staff: one row for them, whatever voice they are in). The glyphs stand on the bottom of the row, kDynamicsAboveAir above it.
+    if (rowInUse(ctx, AboveBand::Dynamics))
+    {
+        const double rowBottom = rowBottomY(ctx, AboveBand::Dynamics, k);
+        const double baseline = rowBottom - kDynamicsAboveAir + static_cast<double>(smufl::kDynamicBottom) * kStdSpace;
+        static const std::vector<HairpinRun> kNoHairpins;
+        emitDynamicsRow(
+            ctx, k, 0.0, 0.0, [&](std::size_t o) { return bar.onsets[o].sym.dynamicAbove; }, kNoHairpins, ctx.dynamicsAboveRight, false,
+            baseline);
+    }
     // The top staff (or the only staff): its dynamics, hairpins and thumb golpes hang under it.
     if (ctx.dynamicsRow > 0.0)
         emitDynamicsRow(
@@ -5877,11 +5966,13 @@ void TrackEngine::emitDynamics(SysCtx& ctx, std::size_t k)
 
 template<typename ValueAt>
 void TrackEngine::emitDynamicsRow(SysCtx& ctx, std::size_t k, double bottomLine, double depth, const ValueAt& valueAt,
-                             const std::vector<HairpinRun>& hairpins, double& rightEnd, bool thumbs)
+                             const std::vector<HairpinRun>& hairpins, double& rightEnd, bool thumbs, double baselineOverride)
 {
     SystemLayout& sys = *ctx.sys;
     const BarMeasure& bar = bars[ctx.first + k];
-    const double baseline = bottomLine + depth + kDynamicAir + static_cast<double>(smufl::kDynamicTop) * kStdSpace;
+    const double baseline = std::isnan(baselineOverride)
+                                ? bottomLine + depth + kDynamicAir + static_cast<double>(smufl::kDynamicTop) * kStdSpace
+                                : baselineOverride;
     const double scale = kDynamicEm / 4.0;
     for (std::size_t o = 0; o < bar.onsets.size(); ++o)
     {
@@ -6096,7 +6187,8 @@ void MultiTrackLayout::harmonizeBar(std::size_t b)
             input.onsets.push_back({onset.start, onset.offsetPpq, onset.halfLeft, onset.halfRight, onset.graceWidth});
         for (std::size_t i = 0; i + 1 < bar.onsets.size(); ++i)
         {
-            double distance = dynamicPairDistance(bar.onsets[i].sym.dynamic, bar.onsets[i + 1].sym.dynamic);
+            double distance = std::max(dynamicPairDistance(bar.onsets[i].sym.dynamic, bar.onsets[i + 1].sym.dynamic),
+                                       dynamicPairDistance(bar.onsets[i].sym.dynamicAbove, bar.onsets[i + 1].sym.dynamicAbove));
             for (const StaffDynamics& own : bar.extraDynamics)
                 if (i + 1 < own.values.size())
                     distance = std::max(distance, dynamicPairDistance(own.values[i], own.values[i + 1]));

@@ -5,6 +5,7 @@
 
 #include "TestSupport.h"
 
+#include "core/layout/DynamicMarks.h"
 #include "core/layout/FontMetrics.h"
 #include "core/layout/LayoutDump.h"
 #include "core/layout/LayoutEngine.h"
@@ -20,6 +21,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <variant>
 
@@ -876,4 +879,348 @@ TEST_CASE("Drums: every member of a beamed group has one stem end (the level bea
         }
         CHECK(groups > 0);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dynamics of the voices of a drum staff
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+
+/** The dynamic glyphs of a layout (the ppp ... fff of the SMuFL table) with their codepoint index (0 = ppp ... 7 = fff). */
+struct DynamicGlyph
+{
+    int which = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+std::vector<DynamicGlyph> dynamicGlyphsOf(const LayoutResult& layout)
+{
+    std::vector<DynamicGlyph> out;
+    for (const auto& g : collect<Glyph>(layout))
+        for (std::size_t i = 0; i < smufl::kDynamicCodepoints.size(); ++i)
+            if (g.codepoint == smufl::kDynamicCodepoints[i])
+                out.push_back({static_cast<int>(i), g.x, g.y});
+    return out;
+}
+
+Beat dynamicBeat(int index, int perBar, Dynamic dynamic, Note note)
+{
+    Beat beat;
+    beat.start = Rational(index, perBar);
+    beat.noteValue = Rational(1, perBar);
+    beat.duration = Rational(1, perBar);
+    beat.dynamic = dynamic;
+    beat.notes.push_back(std::move(note));
+    return beat;
+}
+
+} // namespace
+
+TEST_CASE("Drums: the first voice's dynamic is above the staff and the second voice's below it where they differ", "[drums][layout][dynamics]")
+{
+    DrumScore d;
+    // Bar 1: the voices differ at the first onset (MF over F) and at nothing else; bar 2: the voices agree (F) at the first onset, where
+    // the first voice changes; bar 3: the second voice changes alone.
+    std::vector<Beat> upper1{dynamicBeat(0, 4, Dynamic::MF, hit(kHatClosed, d.score)), dynamicBeat(1, 4, Dynamic::MF, hit(kHatClosed, d.score)),
+                             dynamicBeat(2, 4, Dynamic::MF, hit(kHatClosed, d.score)), dynamicBeat(3, 4, Dynamic::MF, hit(kHatClosed, d.score))};
+    std::vector<Beat> lower1{dynamicBeat(0, 2, Dynamic::F, hit(kKick, d.score)), dynamicBeat(1, 2, Dynamic::F, hit(kKick, d.score))};
+    d.bar({upper1, lower1});
+    std::vector<Beat> upper2{dynamicBeat(0, 4, Dynamic::F, hit(kHatClosed, d.score)), dynamicBeat(1, 4, Dynamic::F, hit(kHatClosed, d.score)),
+                             dynamicBeat(2, 4, Dynamic::F, hit(kHatClosed, d.score)), dynamicBeat(3, 4, Dynamic::F, hit(kHatClosed, d.score))};
+    std::vector<Beat> lower2{dynamicBeat(0, 2, Dynamic::F, hit(kKick, d.score)), dynamicBeat(1, 2, Dynamic::F, hit(kKick, d.score))};
+    d.bar({upper2, lower2});
+    std::vector<Beat> upper3{dynamicBeat(0, 4, Dynamic::F, hit(kHatClosed, d.score)), dynamicBeat(1, 4, Dynamic::F, hit(kHatClosed, d.score)),
+                             dynamicBeat(2, 4, Dynamic::F, hit(kHatClosed, d.score)), dynamicBeat(3, 4, Dynamic::F, hit(kHatClosed, d.score))};
+    std::vector<Beat> lower3{dynamicBeat(0, 2, Dynamic::P, hit(kKick, d.score)), dynamicBeat(1, 2, Dynamic::P, hit(kKick, d.score))};
+    d.bar({upper3, lower3});
+
+    const auto layout = mustLayout(d.score, drumSettings(0, 1500.0));
+    REQUIRE(layout.ok());
+    REQUIRE(layout.systems.size() == 1);
+    const auto& system = layout.systems[0];
+    const auto glyphs = dynamicGlyphsOf(layout);
+    int above = 0;
+    int below = 0;
+    for (const DynamicGlyph& g : glyphs)
+        (g.y < system.staffTop ? above : below) += 1;
+    // Bar 1: mf above, f below. Bar 2: one f (the voices agree), below. Bar 3: p below (the first voice's f does not change and
+    // the second voice's p shows alone).
+    REQUIRE(glyphs.size() == 4);
+    CHECK(above == 1);
+    CHECK(below == 3);
+    for (const DynamicGlyph& g : glyphs)
+    {
+        if (g.y < system.staffTop)
+        {
+            CHECK(g.which == static_cast<int>(Dynamic::MF));
+            CHECK(g.x < system.bars[0].rect.x + system.bars[0].rect.w); // in the first bar
+            CHECK(g.y >= system.bounds.y);                              // inside the band of its system
+        }
+        else
+            CHECK(g.y > system.staffBottom);
+    }
+    // The two markings of the first onset are at one x (centred on the onset).
+    const auto mf = std::find_if(glyphs.begin(), glyphs.end(), [](const DynamicGlyph& g) { return g.which == static_cast<int>(Dynamic::MF); });
+    const auto f = std::find_if(glyphs.begin(), glyphs.end(), [&](const DynamicGlyph& g) { return g.which == static_cast<int>(Dynamic::F) && g.x < system.bars[0].rect.x + system.bars[0].rect.w; });
+    REQUIRE(mf != glyphs.end());
+    REQUIRE(f != glyphs.end());
+    const float centreMf = mf->x + 0.5f * (smufl::kDynamicBoxes[static_cast<std::size_t>(Dynamic::MF)].width() + 2 * smufl::kDynamicBoxes[static_cast<std::size_t>(Dynamic::MF)].swX) * static_cast<float>(kStdSpace * kUnit);
+    const float centreF = f->x + 0.5f * (smufl::kDynamicBoxes[static_cast<std::size_t>(Dynamic::F)].width() + 2 * smufl::kDynamicBoxes[static_cast<std::size_t>(Dynamic::F)].swX) * static_cast<float>(kStdSpace * kUnit);
+    CHECK(centreMf == Approx(centreF).margin(0.5));
+
+    // The same bar on a staff of another instrument (the voices of a guitar): the dynamics stay below, as they were.
+    ScoreModel guitar;
+    {
+        Track track;
+        track.name = "Guitar";
+        track.instrument = InstrumentKind::Guitar;
+        track.tuningMidi = {64, 59, 55, 50, 45, 40};
+        track.staves.emplace_back();
+        guitar.tracks.push_back(std::move(track));
+        guitar.masterBars.emplace_back();
+        Bar bar;
+        Voice v1;
+        Voice v2;
+        const auto pitchedNote = [](int fret)
+        {
+            Note n;
+            n.string = 3;
+            n.fret = fret;
+            n.midiPitch = 55 + fret;
+            n.writtenPitch = SpelledPitch{4, 0, 4};
+            return n;
+        };
+        for (int i = 0; i < 4; ++i)
+            v1.beats.push_back(dynamicBeat(i, 4, Dynamic::MF, pitchedNote(i)));
+        for (int i = 0; i < 2; ++i)
+            v2.beats.push_back(dynamicBeat(i, 2, Dynamic::F, pitchedNote(5 + i)));
+        bar.voices.push_back(std::move(v1));
+        bar.voices.push_back(std::move(v2));
+        guitar.tracks[0].staves[0].bars.push_back(std::move(bar));
+    }
+    LayoutSettings settings;
+    settings.availableWidth = 900.0;
+    settings.notation = NotationMode::Standard;
+    const auto other = mustLayout(guitar, settings);
+    REQUIRE(other.ok());
+    const auto otherGlyphs = dynamicGlyphsOf(other);
+    REQUIRE_FALSE(otherGlyphs.empty());
+    for (const DynamicGlyph& g : otherGlyphs)
+        CHECK(g.y > other.systems[0].staffBottom); // (the markings of every staff but a drum staff hang below it)
+}
+
+TEST_CASE("drums.gp: the dynamics of bar 1 are mf above the staff and f below it", "[drums][layout][fixture][dynamics]")
+{
+    auto loaded = loadFixture("drums");
+    REQUIRE(loaded.ok());
+    const int t = drumTrackIndex(*loaded.score);
+    REQUIRE(t >= 0);
+    const Track& track = loaded.score->tracks[static_cast<std::size_t>(t)];
+    // The preconditions are in the file: two voices in the first bar that begin with different dynamics.
+    const Bar& first = track.staves[0].bars[0];
+    REQUIRE(first.voices.size() >= 2);
+    REQUIRE_FALSE(first.voices[0].beats.empty());
+    REQUIRE_FALSE(first.voices[1].beats.empty());
+    const Dynamic upper = first.voices[0].beats.front().dynamic;
+    const Dynamic lower = first.voices[1].beats.front().dynamic;
+    REQUIRE(upper != lower);
+
+    const auto layout = mustLayout(*loaded.score, drumSettings(t, 1500.0));
+    REQUIRE(layout.ok());
+    const auto& system = layout.systems[0];
+    const auto& bar = system.bars[0];
+    const float barRight = bar.rect.x + bar.rect.w;
+    const DynamicGlyph* above = nullptr;
+    const DynamicGlyph* below = nullptr;
+    const auto glyphs = dynamicGlyphsOf(layout);
+    for (const DynamicGlyph& g : glyphs)
+    {
+        if (g.x > barRight || g.y > system.bounds.bottom())
+            continue;
+        if (g.y < system.staffTop && g.which == static_cast<int>(upper))
+            above = &g;
+        if (g.y > system.staffBottom && g.which == static_cast<int>(lower))
+            below = &g;
+    }
+    REQUIRE(above != nullptr);
+    REQUIRE(below != nullptr);
+    CHECK(above->y >= system.bounds.y);
+    CHECK(above->y < system.staffTop);
+    CHECK(below->y > system.staffBottom);
+
+    // Everywhere in the score: what is above the staff is a first-voice marking at an onset where another voice has a different one.
+    const auto marks = findShownDynamics(track);
+    std::size_t expectedAbove = 0;
+    for (std::size_t b = 0; b < track.staves[0].bars.size(); ++b)
+    {
+        const Bar& bb = track.staves[0].bars[b];
+        if (bb.voices.empty())
+            continue;
+        for (std::size_t i = 0; i < bb.voices[0].beats.size(); ++i)
+        {
+            const Beat& beat = bb.voices[0].beats[i];
+            if (beat.notes.empty() || !marks[b].isShown(0, i))
+                continue;
+            bool differs = false;
+            for (std::size_t v = 1; v < bb.voices.size(); ++v)
+                for (const Beat& other : bb.voices[v].beats)
+                    if (other.start == beat.start && !other.notes.empty() && other.grace == GraceType::None)
+                    {
+                        differs = other.dynamic != beat.dynamic;
+                        v = bb.voices.size();
+                        break;
+                    }
+            expectedAbove += differs ? 1 : 0;
+        }
+    }
+    std::size_t actualAbove = 0;
+    for (const DynamicGlyph& g : glyphs)
+        for (const auto& s : layout.systems)
+            if (g.y >= s.bounds.y && g.y < s.staffTop)
+                ++actualAbove;
+    CHECK(actualAbove == expectedAbove);
+    CHECK(expectedAbove >= 1);
+}
+
+TEST_CASE("Drums: the dynamics row above the staff makes room in a row layout and between the tracks", "[drums][layout][fixture][dynamics]")
+{
+    auto loaded = loadFixture("drums");
+    REQUIRE(loaded.ok());
+    const int t = drumTrackIndex(*loaded.score);
+    REQUIRE(t >= 0);
+    LayoutSettings settings = drumSettings(t, 1500.0);
+    settings.mode = LayoutMode::Horizontal;
+    const auto row = mustLayout(*loaded.score, settings);
+    REQUIRE(row.ok());
+    const auto glyphs = dynamicGlyphsOf(row);
+    std::size_t above = 0;
+    for (const DynamicGlyph& g : glyphs)
+    {
+        if (g.y < row.systems.front().staffTop)
+        {
+            ++above;
+            CHECK(g.y >= row.systems.front().bounds.y);
+        }
+        else
+            CHECK(g.y > row.systems.front().staffBottom);
+    }
+    CHECK(above >= 1);
+
+    // band.gp: the guitar, the bass and the drum kit together: the mf above the drum staff does not run into the staff above it.
+    auto band = loadFixture("band");
+    REQUIRE(band.ok());
+    LayoutSettings all;
+    all.availableWidth = 900.0;
+    all.notation = NotationMode::Standard;
+    for (std::size_t i = 0; i < band.score->tracks.size(); ++i)
+        all.tracks.push({static_cast<int>(i), NotationMode::Standard});
+    const auto layout = mustLayout(*band.score, all);
+    REQUIRE(layout.ok());
+    const auto& system = layout.systems.front();
+    // The staff above the drum staff and the drum staff itself.
+    const int drums = drumTrackIndex(*band.score);
+    REQUIRE(drums >= 1);
+    float upperBottom = -1.0f;
+    float drumTop = -1.0f;
+    for (const StaffExtent& staff : system.staves)
+    {
+        if (staff.trackIndex == drums)
+            drumTop = staff.top;
+        else if (staff.trackIndex < drums)
+            upperBottom = std::max(upperBottom, staff.bottom);
+    }
+    REQUIRE(upperBottom > 0.0f);
+    REQUIRE(drumTop > upperBottom);
+    // Markings that stand at one x between the two staves (the f under the staff above and the mf over the drum staff) are at least
+    // a staff space and a half apart, glyph box to glyph box.
+    const float spPx = static_cast<float>(kSpPx);
+    std::vector<DynamicGlyph> between;
+    for (const DynamicGlyph& g : dynamicGlyphsOf(layout))
+        if (g.y > upperBottom && g.y < drumTop + 3.0f * spPx)
+            between.push_back(g);
+    std::size_t pairs = 0;
+    for (const DynamicGlyph& a : between)
+        for (const DynamicGlyph& b : between)
+            if (b.y > a.y && std::abs(a.x - b.x) < 2.0f * spPx && a.y < drumTop - 4.0f * spPx)
+            {
+                ++pairs;
+                const float aBottom = a.y - static_cast<float>(smufl::kDynamicBottom) * spPx;
+                const float bTop = b.y - static_cast<float>(smufl::kDynamicTop) * spPx;
+                CHECK(bTop - aBottom >= 1.5f * spPx);
+            }
+    CHECK(pairs >= 1);
+}
+
+TEST_CASE("Drums: the dynamics above the staff leave a staff space to the tempo mark", "[drums][layout][fixture][dynamics]")
+{
+    auto loaded = loadFixture("drums");
+    REQUIRE(loaded.ok());
+    const int t = drumTrackIndex(*loaded.score);
+    REQUIRE(t >= 0);
+    const auto layout = mustLayout(*loaded.score, drumSettings(t, 1500.0));
+    REQUIRE(layout.ok());
+    const auto& system = layout.systems[0];
+    const float spPx = static_cast<float>(kSpPx);
+    // The tempo mark of the first bar: the quarter note and its text (whose descenders are not counted: the baseline plus a quarter space).
+    float tempoBottom = -1.0e9f;
+    bool tempo = false;
+    for (const auto& g : collect<Glyph>(layout))
+        if (g.codepoint == smufl::kMetNoteQuarterUp)
+        {
+            tempo = true;
+            tempoBottom = std::max(tempoBottom, g.y - static_cast<float>(smufl::kMetNoteQuarterUpBox.swY) * g.size / 4.0f);
+        }
+    for (const auto& text : collect<Text>(layout))
+        if (text.role == TextRole::TempoValue)
+            tempoBottom = std::max(tempoBottom, text.y);
+    REQUIRE(tempo);
+    float dynamicTop = 1.0e9f;
+    for (const DynamicGlyph& g : dynamicGlyphsOf(layout))
+        if (g.y < system.staffTop)
+            dynamicTop = std::min(dynamicTop, g.y - static_cast<float>(smufl::kDynamicTop) * spPx);
+    REQUIRE(dynamicTop < 1.0e8f);
+    CHECK(dynamicTop - tempoBottom >= 0.8f * static_cast<float>(kUnit)); // (a staff space is 0.8 u)
+    // ... and most of a staff space between the glyphs and the stems and beams of the first bar below them.
+    const auto& bar = system.bars[0];
+    float dynamicBottom = -1.0e9f;
+    for (const DynamicGlyph& g : dynamicGlyphsOf(layout))
+        if (g.y < system.staffTop && g.x < bar.rect.x + bar.rect.w)
+            dynamicBottom = std::max(dynamicBottom, g.y - static_cast<float>(smufl::kDynamicBottom) * spPx);
+    float inkTop = 1.0e9f; // the highest end of a stem in the bar
+    for (const auto& line : collect<Line>(layout))
+        if (line.x1 == line.x2 && line.x1 > bar.rect.x + 4.0f && line.x1 < bar.rect.x + bar.rect.w - 4.0f && line.y1 < system.staffTop + 2.0f * spPx &&
+            std::min(line.y1, line.y2) > dynamicBottom - 1.0f)
+            inkTop = std::min(inkTop, std::min(line.y1, line.y2));
+    REQUIRE(inkTop < 1.0e8f);
+    CHECK(inkTop - dynamicBottom >= 0.7f * static_cast<float>(kUnit) * 0.8f);
+}
+
+TEST_CASE("drums.gp matches the golden snapshot", "[drums][layout][golden][fixture]")
+{
+    auto loaded = loadFixture("drums");
+    REQUIRE(loaded.ok());
+    const int t = drumTrackIndex(*loaded.score);
+    REQUIRE(t >= 0);
+    const auto layout = mustLayout(*loaded.score, drumSettings(t, 700.0));
+    const std::string actual = dumpLayout(layout);
+
+    const auto golden = juce::File(juce::String::fromUTF8(TSS_FIXTURES_DIR)).getChildFile("drums.percussion.layout.txt");
+
+    // Set TSS_UPDATE_GOLDEN=1 to rewrite the file after a deliberate layout change; review the diff.
+    if (juce::SystemStats::getEnvironmentVariable("TSS_UPDATE_GOLDEN", {}) == "1")
+    {
+        std::ofstream out(golden.getFullPathName().toStdString(), std::ios::binary | std::ios::trunc);
+        out << actual;
+    }
+
+    REQUIRE(golden.existsAsFile());
+    std::ifstream in(golden.getFullPathName().toStdString(), std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string expected = text.str();
+    expected.erase(std::remove(expected.begin(), expected.end(), '\r'), expected.end());
+    CHECK(expected == actual);
 }

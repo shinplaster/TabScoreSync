@@ -103,11 +103,20 @@ private:
     void changeView(const core::ViewState& next, bool debounceLayout);
     /** The entries of the track menu for the current score (empty without one). */
     std::vector<TrackChoice> buildTrackChoices() const;
+    /** The user clicked the name of a track: show that track only (a view of one track). */
     void chooseTrack(int index);
-    /** The notation of the shown track: the user's choice for it, else the default of the file (Tab without a score). */
-    core::NotationMode currentNotation() const;
-    /** The user turned the notation toggles: stores the choice for the shown track and lays the score out again. */
+    /**
+     * The user ticked or unticked a track: the shown tracks (in the order of the score, at least
+     * one, at most core::kMaxShownTracks).
+     */
+    void toggleTrack(int index, bool on);
+    /**
+     * The user turned the notation toggles of the toolbar: stores the choice for every
+     * shown track that can show tablature.
+     */
     void chooseNotation(core::NotationMode mode);
+    /** The user chose a notation for one track in the track list. */
+    void chooseNotationFor(int index, core::NotationMode mode);
     void stepZoom(int steps);
 
     /** Re-reads settings, score and load status from the processor. */
@@ -204,7 +213,7 @@ private:
     // Message-thread copies of what the processor owns.
     core::SyncSettings settings;
     core::ViewState view;
-    int resolvedTrack = -1; // the track of `score` that `view` names (-1 without a score)
+    std::vector<int> resolvedTracks; // the tracks of `score` that `view` shows, in score order (empty without a score)
     std::vector<TrackChoice> trackChoices; // the track menu of `score`, made once when the score changes
     std::shared_ptr<const core::LoadedScore> score;
     // Title and file name of `score`, made safe to show once when the score changes (not every frame).

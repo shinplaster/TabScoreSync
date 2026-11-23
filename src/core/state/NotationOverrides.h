@@ -49,4 +49,42 @@ std::vector<NotationOverride> withNotationOverride(const ScoreModel& score, std:
 NotationMode effectiveNotation(const ScoreModel& score, const std::vector<NotationOverride>& overrides,
                                int trackIndex);
 
+/**
+ * The request of a layout that shows the tracks `shown` (indices; the order of a list from resolveShownTracks), each in
+ * its effectiveNotation() (so a track that has no tablature is already Standard: the list is canonical, see
+ * normalizedTrackViews, and two equal choices give equal cache keys). At most kMaxShownTracks entries are taken. For
+ * LayoutSettings::tracks; a caller that shows ONE track sets trackIndex and notation instead.
+ */
+TrackViewList trackViewsFor(const ScoreModel& score, const std::vector<int>& shown,
+                            const std::vector<NotationOverride>& overrides);
+
+/** What the notation toggles of the toolbar show for the shown tracks. */
+struct ShownNotation
+{
+    /** The notation of the tracks that can show tablature when they agree; else (`mixed`) Both, to be ignored. */
+    NotationMode mode = NotationMode::Tab;
+    /** False when no shown track can show tablature (a piano, a grand staff, a drum kit): the toggles are disabled. */
+    bool available = false;
+    /** The tracks that can show tablature are not all in the same notation: the toggles show no single state. */
+    bool mixed = false;
+
+    bool operator==(const ShownNotation& other) const noexcept = default;
+};
+
+/**
+ * The state of the toolbar toggles for the shown tracks: only tracks that can show tablature (canShowTab) count,
+ * because the toggles act on those. With none of them the toggles are not available and show the notation of the first
+ * shown track (what a single such track always showed). Never throws.
+ */
+ShownNotation shownNotation(const ScoreModel& score, const std::vector<NotationOverride>& overrides,
+                            const std::vector<int>& shown);
+
+/**
+ * The overrides after every shown track that can show tablature was set to `mode` (a track whose notation
+ * is already the default of the file loses its override: only changed tracks are stored). Tracks that
+ * cannot show tablature are left alone.
+ */
+std::vector<NotationOverride> withNotationForTracks(const ScoreModel& score, std::vector<NotationOverride> overrides,
+                                                    const std::vector<int>& shown, NotationMode mode);
+
 } // namespace tss::core

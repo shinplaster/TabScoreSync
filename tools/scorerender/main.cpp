@@ -5,8 +5,9 @@
 // a PNG with the same ScoreRenderer as the plugin. Developer tool for looking at what the layout and
 // the renderer produce without a DAW.
 //
-//   scorerender --toolbar <out.png> [width [network|save]]   (draws the toolbar, to check its layout)
+//   scorerender --toolbar <out.png> [width [network|save|mixed]]   (draws the toolbar, to check its layout)
 //   scorerender --toolbar-standalone <out.png> [width]   (the same for the row 2 of the standalone app)
+//   scorerender --track-rows <out.png> [capped]   (draws the rows of the track list; "capped" = 8 tracks shown)
 //   scorerender --statusbar <out.png> [width]   (draws the status bar with the "host is not processing" hint)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
@@ -285,18 +286,27 @@ int main(int argc, char** argv)
             panel.setPlaying(true);
         }
         panel.setBounds(0, 0, panelWidth, tss::ui::ControlPanel::kPreferredHeight);
-        panel.setTracks({{"1. Drums", false},
-                         {"2. Lead guitar with a very long name that has to be cut by the button", true},
-                         {"3. Bass", true}},
-                        1, true);
-        panel.setNotation(tss::core::NotationMode::Both, true);
+        // A fourth argument "mixed" shows three tracks that disagree on the notation (the "+2" of the track button, and
+        // the toolbar toggles in neither state).
+        const bool mixed = argc > 4 && std::string(argv[4]) == "mixed";
+        using tss::core::NotationMode;
+        panel.setTracks({{"1. Drums", false, false},
+                         {"2. Lead guitar with a very long name that has to be cut by the button", true, true},
+                         {"3. Bass", true, true},
+                         {"4. Piano", true, false}},
+                        {{false, NotationMode::Tab},
+                         {true, NotationMode::Both},
+                         {mixed, NotationMode::Tab},
+                         {mixed, NotationMode::Standard}},
+                        true);
+        panel.setNotation(NotationMode::Both, true, mixed);
         panel.setZoom(1.25);
         panel.setScrollMode(tss::core::AutoScrollMode::Smooth);
         panel.setLayoutMode(tss::core::LayoutMode::Horizontal); // shows the pin toggle
         panel.setBackToCursorVisible(true);
         // A fourth argument shows the network button, or the "Save in project" button when it is "save".
         const bool saveShown = argc > 4 && std::string(argv[4]) == "save";
-        panel.setNetworkLoadVisible(argc > 4 && !saveShown);
+        panel.setNetworkLoadVisible(argc > 4 && !saveShown && !mixed);
         panel.setSaveVersionVisible(saveShown);
         panel.setDisplayOffset(-40.0);
         panel.setFeedback("Score bar 1 = DAW bar 5", false);
@@ -314,6 +324,62 @@ int main(int argc, char** argv)
         if (!stream.openedOk() || !png.writeImageToStream(background, stream))
             return 1;
         std::printf("%s: toolbar %d x %d\n", argv[2], image.getWidth(), image.getHeight());
+        return 0;
+    }
+
+    if (std::string(argv[1]) == "--track-rows")
+    {
+        // Developer check of the track list (the rows of the track menu): every kind of row, one under the other. With
+        // "capped" eight tracks are shown, so the rest are disabled with the reason.
+        const bool capped = argc > 3 && std::string(argv[3]) == "capped";
+        using tss::core::NotationMode;
+        const tss::ui::ScoreFonts rowFonts;
+        tss::ui::ControlPanel panel(rowFonts, false);
+        std::vector<tss::ui::TrackChoice> choices{{"1. Drumkit", false, false},
+                                                  {"2. Lead guitar with a very long name that has to be cut by the row", true, true},
+                                                  {"3. Rhythm", true, true},
+                                                  {"4. Bass", true, true},
+                                                  {"5. Piano", true, false},
+                                                  {"6. Strings", true, true},
+                                                  {"7. Organ", true, false},
+                                                  {"8. Synth", true, true},
+                                                  {"9. Choir", true, true},
+                                                  {"10. Fx", true, true}};
+        std::vector<tss::ui::TrackShowState> states{{false, NotationMode::Tab},      {true, NotationMode::Both},
+                                                    {true, NotationMode::Tab},       {false, NotationMode::Standard},
+                                                    {true, NotationMode::Standard},  {capped, NotationMode::Both},
+                                                    {capped, NotationMode::Standard}, {capped, NotationMode::Tab},
+                                                    {capped, NotationMode::Tab},     {capped, NotationMode::Both}};
+        panel.setTracks(choices, states, true);
+        std::vector<std::unique_ptr<juce::PopupMenu::CustomComponent>> rows;
+        int totalHeight = 0;
+        int width = 0;
+        for (int i = 0; i < static_cast<int>(choices.size()); ++i)
+        {
+            rows.push_back(panel.createTrackRow(i));
+            int w = 0, h = 0;
+            rows.back()->getIdealSize(w, h);
+            rows.back()->setBounds(0, totalHeight, w, h);
+            totalHeight += h;
+            width = std::max(width, w);
+        }
+        juce::Image background(juce::Image::RGB, width, totalHeight, true);
+        {
+            juce::Graphics g(background);
+            g.fillAll(juce::Colour(0xff2a2a32));
+            for (const auto& row : rows)
+            {
+                juce::Image rowImage = row->createComponentSnapshot(row->getLocalBounds(), false, 1.0f);
+                g.drawImageAt(rowImage, row->getX(), row->getY());
+            }
+        }
+        const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        juce::PNGImageFormat png;
+        if (!stream.openedOk() || !png.writeImageToStream(background, stream))
+            return 1;
+        std::printf("%s: track rows %d x %d\n", argv[2], width, totalHeight);
         return 0;
     }
 

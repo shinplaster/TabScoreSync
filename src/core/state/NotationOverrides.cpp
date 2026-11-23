@@ -112,4 +112,56 @@ NotationMode effectiveNotation(const ScoreModel& score, const std::vector<Notati
     return defaultNotationFor(score.tracks[static_cast<std::size_t>(trackIndex)]);
 }
 
+TrackViewList trackViewsFor(const ScoreModel& score, const std::vector<int>& shown,
+                            const std::vector<NotationOverride>& overrides)
+{
+    TrackViewList views;
+    for (const int index : shown)
+    {
+        if (views.size() >= kMaxShownTracks)
+            break;
+        views.push({index, effectiveNotation(score, overrides, index)});
+    }
+    return views;
+}
+
+ShownNotation shownNotation(const ScoreModel& score, const std::vector<NotationOverride>& overrides,
+                            const std::vector<int>& shown)
+{
+    ShownNotation out;
+    try
+    {
+        std::optional<NotationMode> common;
+        for (const int index : shown)
+        {
+            if (!canShowTabIndex(score, index))
+                continue;
+            const NotationMode mode = effectiveNotation(score, overrides, index);
+            out.available = true;
+            if (!common)
+                common = mode;
+            else if (*common != mode)
+                out.mixed = true;
+        }
+        if (!out.available)
+            out.mode = shown.empty() ? NotationMode::Tab : effectiveNotation(score, overrides, shown.front());
+        else
+            out.mode = out.mixed ? NotationMode::Both : *common;
+    }
+    catch (...)
+    {
+    }
+    return out;
+}
+
+std::vector<NotationOverride> withNotationForTracks(const ScoreModel& score, std::vector<NotationOverride> overrides,
+                                                    const std::vector<int>& shown, NotationMode mode)
+{
+    for (const int index : shown)
+        if (canShowTabIndex(score, index))
+            overrides = withNotationOverride(score, std::move(overrides), index, mode,
+                                             defaultNotationFor(score.tracks[static_cast<std::size_t>(index)]));
+    return overrides;
+}
+
 } // namespace tss::core

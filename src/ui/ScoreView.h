@@ -11,6 +11,7 @@
 #include "ui/ScoreRenderer.h"
 
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -151,6 +152,10 @@ private:
     bool headerPinned = core::kDefaultPinHeader;
     int lastViewX = 0;
     int lastViewY = 0;
+    // The range of the cursor (page y, with the overhang of its line) as of the last update(): NaN without a cursor. A
+    // manual vertical scroll of a row keeps auto-scroll on only when this range is taller than the view.
+    double cursorRangeTop = std::numeric_limits<double>::quiet_NaN();
+    double cursorRangeBottom = std::numeric_limits<double>::quiet_NaN();
     int layoutWidth = 0;
     bool animating = false;
     double smoothPosition = 0.0;

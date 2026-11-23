@@ -6,6 +6,7 @@
 #include "ui/DisplayModel.h"
 
 #include "core/layout/NotationDefaults.h"
+#include "core/layout/TrackSelection.h"
 #include "core/layout/ViewZoom.h"
 #include "core/state/PluginState.h"
 #include "core/text/ParseInteger.h"
@@ -36,6 +37,14 @@ static_assert(kScrollRadioGroup != kViewRadioGroup && kScrollRadioGroup != kTemp
 // Items of the zoom list and the track menu carry these ids (a PopupMenu id must not be 0).
 constexpr int kMenuIdBase = 1;
 constexpr int kMaxTempoChars = 7;
+
+/** The width in pixels that `text` takes in `font` (rounded up). */
+int textWidthOf(const juce::Font& font, const juce::String& text)
+{
+    juce::GlyphArrangement glyphs;
+    glyphs.addLineOfText(font, text, 0.0f, 0.0f);
+    return static_cast<int>(std::ceil(glyphs.getBoundingBox(0, -1, true).getWidth()));
+}
 
 /** "120" for a whole number, "87.5" otherwise (one decimal at most). */
 juce::String formatNumber(double value)
@@ -99,6 +108,14 @@ DropDownButton::DropDownButton(const ScoreFonts& fontsToUse)
 {
 }
 
+void DropDownButton::setSuffix(const juce::String& newSuffix)
+{
+    if (suffix == newSuffix)
+        return;
+    suffix = newSuffix;
+    repaint();
+}
+
 void DropDownButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown)
 {
     auto& laf = getLookAndFeel();
@@ -114,9 +131,30 @@ void DropDownButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighl
                     .withMultipliedAlpha(alpha));
 
     // One line, shaped once and cut with an ellipsis (drawFittedText would try several sizes and wrap).
-    g.setFont(fonts.regular(13.0f));
-    g.drawText(getButtonText(), bounds.withTrimmedLeft(8).withTrimmedRight(kArrowWidth), juce::Justification::centredLeft,
-               true);
+    const juce::Font font = fonts.regular(13.0f);
+    g.setFont(font);
+    auto textArea = bounds.withTrimmedLeft(8).withTrimmedRight(kArrowWidth);
+    if (suffix.isNotEmpty())
+    {
+        // The suffix keeps its width and follows the text; it is the text that gives way to it.
+        if (measuredText != getButtonText() || measuredSuffix != suffix)
+        {
+            measuredText = getButtonText();
+            measuredSuffix = suffix;
+            measuredTextWidth = textWidthOf(font, measuredText) + 2;
+            measuredSuffixWidth = textWidthOf(font, measuredSuffix);
+        }
+        const int suffixWidth = measuredSuffixWidth;
+        const int textWidth = measuredTextWidth;
+        const int room = std::max(0, textArea.getWidth() - suffixWidth);
+        const int used = std::min(textWidth, room);
+        g.drawText(getButtonText(), textArea.removeFromLeft(used), juce::Justification::centredLeft, true);
+        g.drawText(suffix, textArea.withWidth(suffixWidth), juce::Justification::centredLeft, false);
+    }
+    else
+    {
+        g.drawText(getButtonText(), textArea, juce::Justification::centredLeft, true);
+    }
 
     // The arrow of a drop-down.
     const float cx = static_cast<float>(bounds.getRight() - kArrowWidth / 2 - 2);
@@ -142,17 +180,32 @@ GlyphToggleButton::GlyphToggleButton(Face faceToDraw, const ScoreFonts& fontsToU
     setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
 }
 
+void GlyphToggleButton::setIndeterminate(bool shouldBeIndeterminate)
+{
+    if (indeterminate == shouldBeIndeterminate)
+        return;
+    indeterminate = shouldBeIndeterminate;
+    repaint();
+}
+
 void GlyphToggleButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
                                     bool shouldDrawButtonAsDown)
 {
+    const bool on = getToggleState() && !indeterminate;
     getLookAndFeel().drawButtonBackground(
-        g, *this, findColour(getToggleState() ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId),
+        g, *this, findColour(on ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId),
         shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
 
-    const auto ink = findColour(getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
-                         .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f);
+    const auto ink = findColour(on ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
+                         .withMultipliedAlpha(isEnabled() ? (indeterminate ? 0.6f : 1.0f) : 0.5f);
     g.setColour(ink);
     const auto bounds = getLocalBounds().toFloat();
+    if (indeterminate)
+    {
+        g.setColour(findColour(juce::TextButton::buttonOnColourId).withAlpha(0.8f));
+        g.drawRoundedRectangle(bounds.reduced(1.5f), 3.0f, 1.5f);
+        g.setColour(ink);
+    }
 
     switch (face)
     {
@@ -238,12 +291,13 @@ void TransportIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAs
 // ControlPanel
 // ------------------------------------------------------------------------------------------------
 
-ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
-    : trackButton(fonts)
-    , tabNotationButton(GlyphToggleButton::Face::TabText, fonts)
-    , staffNotationButton(GlyphToggleButton::Face::TrebleClef, fonts)
-    , pinHeaderToggle(GlyphToggleButton::Face::Pin, fonts)
+ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
+    : trackButton(fontsToUse)
+    , tabNotationButton(GlyphToggleButton::Face::TabText, fontsToUse)
+    , staffNotationButton(GlyphToggleButton::Face::TrebleClef, fontsToUse)
+    , pinHeaderToggle(GlyphToggleButton::Face::Pin, fontsToUse)
     , standaloneMode(standalone)
+    , fonts(fontsToUse)
 {
     makeNonFocusable(*this);
 
@@ -305,7 +359,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fonts, bool standalone)
 
     trackButton.setEnabled(false);
     trackButton.setButtonText("No score");
-    trackButton.setTooltip("Choose the track to show");
+    trackButton.setTooltip("Choose the tracks to show");
     zoomOutButton.setTooltip("Zoom out");
     zoomInButton.setTooltip("Zoom in");
     zoomOutButton.setConnectedEdges(juce::Button::ConnectedOnRight);
@@ -844,38 +898,324 @@ void ControlPanel::showRateMenu()
                        });
 }
 
+// ------------------------------------------------------------------------------------------------
+// The track list (a row of the track menu)
+// ------------------------------------------------------------------------------------------------
+
+/**
+ * One row of the track menu: a check box, the name of the track and its own [TAB] and treble clef toggles. Not
+ * triggered by a click (so the menu stays open): it handles its own clicks, and takes no keyboard focus. It reads what
+ * it shows from the panel (tracks and trackStates) in refresh(), which the panel calls whenever the choice changes.
+ */
+class ControlPanel::TrackRow final : public juce::PopupMenu::CustomComponent
+{
+public:
+    static constexpr int kWidth = 340;
+    static constexpr int kHeight = 28;
+    static constexpr int kCheckX = 8;
+    static constexpr int kCheckSize = 14;
+    static constexpr int kNameX = 32;
+    static constexpr int kButtonWidth = 30;
+    static constexpr int kRightPad = 8;
+    static constexpr int kButtonsX = kWidth - kRightPad - 2 * kButtonWidth;
+
+    TrackRow(ControlPanel& owner, int trackIndex)
+        : juce::PopupMenu::CustomComponent(false)
+        , panel(&owner)
+        , index(trackIndex)
+        , tabButton(GlyphToggleButton::Face::TabText, owner.fonts)
+        , staffButton(GlyphToggleButton::Face::TrebleClef, owner.fonts)
+    {
+        makeNonFocusable(*this);
+        for (auto* button : {&tabButton, &staffButton})
+        {
+            makeNonFocusable(*button);
+            addAndMakeVisible(*button);
+        }
+        tabButton.setConnectedEdges(juce::Button::ConnectedOnRight);
+        staffButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
+        tabButton.onClick = [this] { notationClicked(tabButton); };
+        staffButton.onClick = [this] { notationClicked(staffButton); };
+        refresh();
+    }
+
+    void getIdealSize(int& idealWidth, int& idealHeight) override
+    {
+        idealWidth = kWidth;
+        idealHeight = kHeight;
+    }
+
+    void resized() override
+    {
+        const int top = (getHeight() - 22) / 2;
+        tabButton.setBounds(getWidth() - kRightPad - 2 * kButtonWidth, top, kButtonWidth, 22);
+        staffButton.setBounds(getWidth() - kRightPad - kButtonWidth, top, kButtonWidth, 22);
+    }
+
+    /**
+     * Takes over what the panel says about this track: the toggles, and the check box and the text (painted from it).
+     */
+    void refresh()
+    {
+        if (panel == nullptr || index < 0 || static_cast<std::size_t>(index) >= panel->tracks.size())
+            return;
+        const auto& choice = panel->tracks[static_cast<std::size_t>(index)];
+        const auto state = panel->trackStateAt(static_cast<std::size_t>(index));
+        const bool usable = rowUsable();
+        const core::NotationMode mode = choice.canShowTab ? state.notation : core::NotationMode::Standard;
+        // A track without strings has no tablature: the clef is on, and the toggles cannot be changed.
+        tabButton.setEnabled(usable && choice.canShowTab);
+        staffButton.setEnabled(usable && choice.canShowTab);
+        tabButton.setToggleState(core::tabToggleOn(mode), juce::dontSendNotification);
+        staffButton.setToggleState(core::standardToggleOn(mode), juce::dontSendNotification);
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        if (panel == nullptr || index < 0 || static_cast<std::size_t>(index) >= panel->tracks.size())
+            return;
+        const auto& choice = panel->tracks[static_cast<std::size_t>(index)];
+        const auto state = panel->trackStateAt(static_cast<std::size_t>(index));
+        const bool usable = rowUsable();
+        const bool lastShown = state.shown && panel->shownTrackCount() <= 1; // cannot be unticked
+        const bool highlighted = isItemHighlighted() && usable;
+
+        if (highlighted)
+            g.fillAll(findColour(juce::PopupMenu::highlightedBackgroundColourId));
+        const auto text = findColour(highlighted ? juce::PopupMenu::highlightedTextColourId : juce::PopupMenu::textColourId);
+        const float alpha = usable ? 1.0f : 0.45f;
+
+        // The check box.
+        const auto box = juce::Rectangle<float>(static_cast<float>(kCheckX),
+                                                0.5f * static_cast<float>(getHeight() - kCheckSize),
+                                                static_cast<float>(kCheckSize), static_cast<float>(kCheckSize));
+        const float boxAlpha = lastShown ? std::min(alpha, 0.6f) : alpha;
+        if (state.shown)
+        {
+            g.setColour(juce::Colour(0xff3d6fb5).withMultipliedAlpha(boxAlpha));
+            g.fillRoundedRectangle(box, 2.0f);
+            juce::Path tick;
+            tick.startNewSubPath(box.getX() + 3.0f, box.getCentreY());
+            tick.lineTo(box.getX() + 6.0f, box.getBottom() - 4.0f);
+            tick.lineTo(box.getRight() - 3.0f, box.getY() + 3.5f);
+            g.setColour(juce::Colours::white.withMultipliedAlpha(boxAlpha));
+            g.strokePath(tick, juce::PathStrokeType(1.8f));
+        }
+        else
+        {
+            g.setColour(text.withMultipliedAlpha(0.8f * boxAlpha));
+            g.drawRoundedRectangle(box.reduced(0.6f), 2.0f, 1.2f);
+        }
+
+        // The name (cut with an ellipsis) and, for a row that cannot be used, why.
+        const juce::Font font = fonts().regular(13.0f);
+        g.setFont(font);
+        juce::String note;
+        if (!choice.selectable)
+            note = "(not supported yet)";
+        else if (!usable)
+            note = "(up to " + juce::String(static_cast<int>(core::kMaxShownTracks)) + " tracks)";
+        auto area = juce::Rectangle<int>(kNameX, 0, kButtonsX - 6 - kNameX, getHeight());
+        // The widths are measured once per text (shaping the text is not free, and a menu
+        // repaints on every mouse move).
+        if (labelWidth < 0)
+            labelWidth = textWidthOf(font, choice.label) + 2;
+        int noteWidth = 0;
+        if (note.isNotEmpty())
+        {
+            int& cached = choice.selectable ? cappedNoteWidth : unsupportedNoteWidth;
+            if (cached < 0)
+                cached = textWidthOf(font, note) + 6;
+            noteWidth = cached;
+        }
+        const int nameRoom = std::max(0, area.getWidth() - noteWidth);
+        const int nameWidth = std::min(labelWidth, nameRoom);
+        g.setColour(text.withMultipliedAlpha(alpha));
+        g.drawText(choice.label, area.removeFromLeft(nameWidth), juce::Justification::centredLeft, true);
+        if (note.isNotEmpty())
+        {
+            g.setColour(text.withMultipliedAlpha(0.6f));
+            g.drawText(note, area.withTrimmedLeft(6), juce::Justification::centredLeft, true);
+        }
+    }
+
+    void mouseUp(const juce::MouseEvent& event) override
+    {
+        if (panel == nullptr || !rowUsable() || !event.mouseWasClicked() || event.x >= kButtonsX)
+            return;
+        const auto state = panel->trackStateAt(static_cast<std::size_t>(index));
+        if (event.x < kNameX - 4)
+        {
+            // The check box. The last shown track cannot be unticked.
+            if (state.shown && panel->shownTrackCount() <= 1)
+                return;
+            if (panel->onTrackToggled)
+                panel->onTrackToggled(index, !state.shown);
+            if (panel != nullptr)
+                panel->refreshTrackRows();
+            return;
+        }
+        // The name: this track only, as the menu has always done; and the menu closes, as it always did. (Closing this
+        // row's own menu leaves any other menu alone. Nothing of the row is touched after it.)
+        const auto safePanel = panel;
+        const juce::Component::SafePointer<juce::Component> self(this);
+        if (safePanel->onTrackSelected)
+            safePanel->onTrackSelected(index);
+        if (self != nullptr)
+            triggerMenuItem();
+    }
+
+private:
+    /**
+     * The fonts of the editor; only while the panel is alive (the menu is closed before the panel goes: ~ControlPanel).
+     */
+    const ScoreFonts& fonts() const
+    {
+        jassert(panel != nullptr);
+        return panel->fonts;
+    }
+
+    /** A row can be used when its track can be drawn and it is shown already or there is room for one more. */
+    bool rowUsable() const
+    {
+        if (panel == nullptr || index < 0 || static_cast<std::size_t>(index) >= panel->tracks.size())
+            return false;
+        const auto state = panel->trackStateAt(static_cast<std::size_t>(index));
+        return panel->tracks[static_cast<std::size_t>(index)].selectable &&
+               (state.shown || panel->shownTrackCount() < core::kMaxShownTracks);
+    }
+
+    void notationClicked(GlyphToggleButton& clicked)
+    {
+        // The same rule as the toolbar toggles: both on = both; the last one on cannot be turned off.
+        const auto mode = core::notationFromToggles(tabButton.getToggleState(), staffButton.getToggleState());
+        if (!mode)
+        {
+            clicked.setToggleState(true, juce::dontSendNotification);
+            return;
+        }
+        if (panel != nullptr && panel->onTrackNotationChanged)
+            panel->onTrackNotationChanged(index, *mode);
+        refresh(); // what the editor made of it (it may have refused)
+    }
+
+    juce::Component::SafePointer<ControlPanel> panel;
+    const int index;
+    // Widths of the texts, measured on the first paint (-1 = not yet): the name and the two notes.
+    int labelWidth = -1;
+    int cappedNoteWidth = -1;
+    int unsupportedNoteWidth = -1;
+    GlyphToggleButton tabButton;
+    GlyphToggleButton staffButton;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackRow)
+};
+
+std::unique_ptr<juce::PopupMenu::CustomComponent> ControlPanel::createTrackRow(int index)
+{
+    if (index < 0 || static_cast<std::size_t>(index) >= tracks.size())
+        return nullptr;
+    return std::make_unique<TrackRow>(*this, index);
+}
+
+TrackShowState ControlPanel::trackStateAt(std::size_t index) const
+{
+    return index < trackStates.size() ? trackStates[index] : TrackShowState{};
+}
+
+std::size_t ControlPanel::shownTrackCount() const
+{
+    return static_cast<std::size_t>(std::count_if(trackStates.begin(), trackStates.end(),
+                                                  [](const TrackShowState& state) { return state.shown; }));
+}
+
+void ControlPanel::refreshTrackRows()
+{
+    std::erase_if(trackRows, [](const auto& row) { return row == nullptr; });
+    for (const auto& row : trackRows)
+        if (auto* trackRow = dynamic_cast<TrackRow*>(row.getComponent()))
+            trackRow->refresh();
+}
+
+void ControlPanel::dismissTrackMenu()
+{
+    if (!trackMenuOpen)
+        return;
+    trackMenuOpen = false; // (the menu is going: asking again does nothing)
+    // A row ends its own menu and no other one; with no row in sight (it is already going) every menu is closed.
+    bool closedByRow = false;
+    for (const auto& row : trackRows)
+        if (auto* trackRow = dynamic_cast<TrackRow*>(row.getComponent()))
+            if (trackRow->isShowing())
+            {
+                trackRow->triggerMenuItem();
+                closedByRow = true;
+                break;
+            }
+    // Closing through a row leaves the window showing until a later callback, and this panel (with the fonts the rows
+    // draw with) may be destroyed before that: the rows are hidden now so that nothing paints them any more.
+    for (const auto& row : trackRows)
+        if (row != nullptr)
+            row->setVisible(false);
+    trackRows.clear();
+    if (!closedByRow)
+        juce::PopupMenu::dismissAllActiveMenus();
+}
+
+ControlPanel::~ControlPanel()
+{
+    // The rows of an open track menu draw with the fonts of the editor, which go right after this panel, and call back
+    // into it. The menu is closed at once: dismissAllActiveMenus makes the windows invisible (closing it through one of
+    // its rows would leave it showing until a later callback), and the rows are hidden so that nothing paints them any
+    // more. Closing every menu is fine when the panel goes.
+    if (trackMenuOpen)
+    {
+        for (const auto& row : trackRows)
+            if (row != nullptr)
+                row->setVisible(false);
+        juce::PopupMenu::dismissAllActiveMenus();
+    }
+    trackRows.clear();
+}
+
 void ControlPanel::showTrackMenu()
 {
     if (tracks.empty())
         return;
 
     juce::PopupMenu menu;
+    trackRows.clear();
     for (std::size_t i = 0; i < tracks.size(); ++i)
     {
-        const auto& choice = tracks[i];
-        const juce::String text = choice.selectable ? choice.label : choice.label + " (not supported)";
-        menu.addItem(juce::PopupMenu::Item(text)
-                         .setID(kMenuIdBase + static_cast<int>(i))
-                         .setEnabled(choice.selectable)
-                         .setTicked(static_cast<int>(i) == currentTrack));
+        auto row = createTrackRow(static_cast<int>(i));
+        trackRows.emplace_back(row.get());
+        // (the text is only what a screen reader says: the row draws itself)
+        juce::PopupMenu::Item item(tracks[i].label);
+        item.setID(kMenuIdBase + static_cast<int>(i))
+            .setEnabled(tracks[i].selectable)
+            .setCustomComponent(juce::ReferenceCountedObjectPtr<juce::PopupMenu::CustomComponent>(row.release()));
+        menu.addItem(std::move(item));
     }
 
-    // The menu is a window of its own, but JUCE keeps it from taking the keyboard focus.
+    // The menu is a window of its own, but JUCE keeps it from taking the keyboard focus. Its rows are
+    // not triggered by a click: the menu stays open while tracks are ticked, and it ends on a click
+    // outside, Escape or a click on a name.
     trackMenuOpen = true;
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&trackButton).withMinimumWidth(trackButton.getWidth()),
-                       [safeThis = juce::Component::SafePointer<ControlPanel>(this),
-                        generation = trackListGeneration](int result)
+    // withDeletionCheck only keeps the result of a menu that outlives the panel from being used; what protects against
+    // a menu that is still showing when the panel is deleted is the dismissal in ~ControlPanel.
+    // The generation tells the callback of an older menu (a quick reopen) from the one of the menu that is open now.
+    const unsigned generation = ++trackMenuGeneration;
+    menu.showMenuAsync(juce::PopupMenu::Options()
+                           .withTargetComponent(&trackButton)
+                           .withMinimumWidth(trackButton.getWidth())
+                           .withDeletionCheck(*this),
+                       [safeThis = juce::Component::SafePointer<ControlPanel>(this), generation](int)
                        {
-                           if (safeThis == nullptr)
+                           if (safeThis == nullptr || generation != safeThis->trackMenuGeneration)
                                return;
                            safeThis->trackMenuOpen = false;
-                           // The list changed while the menu was open (another score): the number means nothing now.
-                           if (generation != safeThis->trackListGeneration || result < kMenuIdBase)
-                               return;
-                           const int index = result - kMenuIdBase;
-                           if (static_cast<std::size_t>(index) < safeThis->tracks.size() &&
-                               safeThis->tracks[static_cast<std::size_t>(index)].selectable && safeThis->onTrackSelected)
-                               safeThis->onTrackSelected(index);
+                           safeThis->trackRows.clear();
                        });
 }
 
@@ -906,19 +1246,17 @@ void ControlPanel::stepZoom(int direction)
             onZoomSelected(*next);
 }
 
-void ControlPanel::setTracks(std::vector<TrackChoice> choices, int current, bool scoreLoaded)
+void ControlPanel::setTracks(std::vector<TrackChoice> choices, std::vector<TrackShowState> states, bool scoreLoaded)
 {
     hasScore = scoreLoaded;
-    if (choices != tracks)
-    {
-        // What an open menu offers is out of date: close it, and ignore a pick that is already on its way.
-        ++trackListGeneration;
-        if (trackMenuOpen)
-            juce::PopupMenu::dismissAllActiveMenus();
-    }
+    const bool listChanged = choices != tracks;
+    if (listChanged && trackMenuOpen)
+        dismissTrackMenu(); // what the open menu offers is out of date
     tracks = std::move(choices);
-    currentTrack = (current >= 0 && static_cast<std::size_t>(current) < tracks.size()) ? current : -1;
+    states.resize(tracks.size());
+    trackStates = std::move(states);
     updateTrackButton();
+    refreshTrackRows();
 }
 
 void ControlPanel::updateTrackButton()
@@ -926,18 +1264,37 @@ void ControlPanel::updateTrackButton()
     if (tracks.empty())
     {
         trackButton.setEnabled(false);
+        trackButton.setSuffix({});
+        trackButton.setTooltip("Choose the tracks to show");
         trackButton.setButtonText(hasScore ? "No tracks" : "No score");
         return;
     }
 
     trackButton.setEnabled(true);
-    if (currentTrack < 0)
+    const auto first = std::find_if(trackStates.begin(), trackStates.end(), [](const TrackShowState& s) { return s.shown; });
+    if (first == trackStates.end())
     {
+        trackButton.setSuffix({});
+        trackButton.setTooltip("Choose the tracks to show");
         trackButton.setButtonText("Track: -");
         return;
     }
-    const auto& choice = tracks[static_cast<std::size_t>(currentTrack)];
+    const auto& choice = tracks[static_cast<std::size_t>(first - trackStates.begin())];
+    const std::size_t shownCount = shownTrackCount();
     trackButton.setButtonText("Track: " + choice.label + (choice.selectable ? "" : " (not supported)"));
+    trackButton.setSuffix(core::trackCountSuffix(shownCount));
+    if (shownCount <= 1)
+    {
+        trackButton.setTooltip("Choose the tracks to show");
+    }
+    else
+    {
+        juce::StringArray names;
+        for (std::size_t i = 0; i < tracks.size(); ++i)
+            if (trackStates[i].shown)
+                names.add(tracks[i].label);
+        trackButton.setTooltip("Shown: " + names.joinIntoString(", "));
+    }
 }
 
 void ControlPanel::setZoom(double newZoom)
@@ -1031,12 +1388,19 @@ void ControlPanel::setPinHeader(bool pinned)
     pinHeaderToggle.setToggleState(pinned, juce::dontSendNotification);
 }
 
-void ControlPanel::setNotation(core::NotationMode mode, bool available)
+void ControlPanel::setNotation(core::NotationMode mode, bool available, bool mixed)
 {
+    mixed = mixed && available;
     tabNotationButton.setEnabled(available);
     staffNotationButton.setEnabled(available);
-    tabNotationButton.setToggleState(core::tabToggleOn(mode), juce::dontSendNotification);
-    staffNotationButton.setToggleState(core::standardToggleOn(mode), juce::dontSendNotification);
+    // Mixed: both toggles are off and drawn indeterminate; the first click then turns one on
+    // (see notationButtonClicked).
+    tabNotationButton.setToggleState(!mixed && core::tabToggleOn(mode), juce::dontSendNotification);
+    staffNotationButton.setToggleState(!mixed && core::standardToggleOn(mode), juce::dontSendNotification);
+    tabNotationButton.setIndeterminate(mixed);
+    staffNotationButton.setIndeterminate(mixed);
+    tabNotationButton.setTooltip(mixed ? "Mixed: set per track in the track list" : "Tablature");
+    staffNotationButton.setTooltip(mixed ? "Mixed: set per track in the track list" : "Standard notation");
 }
 
 void ControlPanel::notationButtonClicked(GlyphToggleButton& clicked)
@@ -1049,6 +1413,10 @@ void ControlPanel::notationButtonClicked(GlyphToggleButton& clicked)
         clicked.setToggleState(true, juce::dontSendNotification);
         return;
     }
+    // A click settles a mixed state: the toggles now stand for one notation (the owner
+    // answers with setNotation() as usual).
+    tabNotationButton.setIndeterminate(false);
+    staffNotationButton.setIndeterminate(false);
     if (onNotationChanged)
         onNotationChanged(*mode);
 }

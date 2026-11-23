@@ -5,6 +5,7 @@
 
 #include "core/gpif/PartConfiguration.h"
 #include "core/layout/NotationDefaults.h"
+#include "core/layout/StaffSlots.h"
 #include "core/state/NotationOverrides.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -309,4 +310,127 @@ TEST_CASE("every duplicate override of a track goes when the choice changes", "[
     list = withNotationOverride(score, hostile, 1, NotationMode::Tab, fileDefault);
     CHECK(effectiveNotation(score, list, 1) == NotationMode::Tab);
     CHECK(list.size() == 2);
+}
+
+// ---- Phase 6b: the notation of several shown tracks ----
+
+namespace
+{
+
+/**
+ * 0 "Lead" (tab-capable, file default Both), 1 "Bass" (tab-capable, default Both), 2 "Piano" (no strings), 3 "Drums".
+ */
+ScoreModel makeBand()
+{
+    ScoreModel score;
+    for (const char* name : {"Lead", "Bass"})
+    {
+        Track track;
+        track.name = name;
+        track.tuningMidi = {64, 59, 55, 50, 45, 40};
+        track.staves.resize(1);
+        score.tracks.push_back(track);
+    }
+    Track piano;
+    piano.name = "Piano";
+    piano.tabCapable = false;
+    piano.staves.resize(2);
+    score.tracks.push_back(piano);
+    Track drums;
+    drums.name = "Drums";
+    drums.instrument = InstrumentKind::Drums;
+    score.tracks.push_back(drums);
+    return score;
+}
+
+} // namespace
+
+TEST_CASE("trackViewsFor gives each track its effective notation, canonical for the cache key", "[partconfig][shown]")
+{
+    const auto score = makeBand();
+    const std::vector<NotationOverride> overrides{{1, "Bass", NotationMode::Tab}, {2, "Piano", NotationMode::Tab}};
+
+    const TrackViewList views = trackViewsFor(score, {0, 1, 2}, overrides);
+    REQUIRE(views.size() == 3);
+    CHECK(views.items[0] == TrackView{0, NotationMode::Both}); // the file default
+    CHECK(views.items[1] == TrackView{1, NotationMode::Tab});  // the override
+    CHECK(views.items[2] == TrackView{2, NotationMode::Standard}); // a piano is Standard whatever the override says
+
+    // The list is what normalizedTrackViews() would make of it: the engine's own normalization changes nothing.
+    LayoutSettings settings;
+    settings.tracks = views;
+    const auto normalized = normalizedTrackViews(score, settings);
+    REQUIRE(normalized.size() == views.size());
+    for (std::size_t i = 0; i < normalized.size(); ++i)
+        CHECK(normalized[i] == views.items[i]);
+
+    // Equal choices are equal requests, however the overrides came about.
+    LayoutSettings other;
+    other.tracks = trackViewsFor(score, {0, 1, 2}, {{1, "Bass", NotationMode::Tab}});
+    CHECK(settings.normalized() == other.normalized());
+
+    // No more than kMaxShownTracks.
+    std::vector<int> many(kMaxShownTracks + 3, 0);
+    CHECK(trackViewsFor(score, many, {}).size() == kMaxShownTracks);
+}
+
+TEST_CASE("shownNotation: what the toolbar toggles show for the shown tracks", "[partconfig][shown]")
+{
+    const auto score = makeBand();
+
+    SECTION("one track that can show tablature: its notation")
+    {
+        const auto shown = shownNotation(score, {{0, "Lead", NotationMode::Tab}}, {0});
+        CHECK(shown == ShownNotation{NotationMode::Tab, true, false});
+    }
+    SECTION("tracks that agree")
+    {
+        CHECK(shownNotation(score, {}, {0, 1}) == ShownNotation{NotationMode::Both, true, false});
+        const std::vector<NotationOverride> both{{0, "Lead", NotationMode::Standard}, {1, "Bass", NotationMode::Standard}};
+        CHECK(shownNotation(score, both, {0, 1}) == ShownNotation{NotationMode::Standard, true, false});
+    }
+    SECTION("tracks that disagree are mixed")
+    {
+        const auto shown = shownNotation(score, {{1, "Bass", NotationMode::Tab}}, {0, 1});
+        CHECK(shown.available);
+        CHECK(shown.mixed);
+    }
+    SECTION("a track without tablature does not count, in either direction")
+    {
+        // The piano is Standard; the lead is Both: no mix, because the toggles do not act on the piano.
+        CHECK(shownNotation(score, {}, {0, 2}) == ShownNotation{NotationMode::Both, true, false});
+        // Only a piano: not available, and the notation shown is its own (Standard).
+        CHECK(shownNotation(score, {}, {2}) == ShownNotation{NotationMode::Standard, false, false});
+        CHECK(shownNotation(score, {}, {}) == ShownNotation{NotationMode::Tab, false, false});
+    }
+}
+
+TEST_CASE("withNotationForTracks sets every shown track that can show tablature", "[partconfig][shown]")
+{
+    const auto score = makeBand();
+    const std::vector<NotationOverride> start{{1, "Bass", NotationMode::Tab}};
+
+    auto list = withNotationForTracks(score, start, {0, 1, 2}, NotationMode::Standard);
+    CHECK(effectiveNotation(score, list, 0) == NotationMode::Standard);
+    CHECK(effectiveNotation(score, list, 1) == NotationMode::Standard);
+    CHECK(effectiveNotation(score, list, 2) == NotationMode::Standard); // the piano is left alone
+    CHECK(list.size() == 2);                                            // (no entry for the piano)
+    CHECK(shownNotation(score, list, {0, 1, 2}) == ShownNotation{NotationMode::Standard, true, false});
+
+    // The file default is stored as no override at all.
+    list = withNotationForTracks(score, list, {0, 1}, NotationMode::Both);
+    CHECK(list.empty());
+
+    // From a mixed state the click sets all of them to the notation of the toggle.
+    const std::vector<NotationOverride> mixed{{1, "Bass", NotationMode::Tab}};
+    CHECK(shownNotation(score, mixed, {0, 1}).mixed);
+    const auto tabs = withNotationForTracks(score, mixed, {0, 1}, NotationMode::Tab);
+    CHECK(shownNotation(score, tabs, {0, 1}) == ShownNotation{NotationMode::Tab, true, false});
+    const auto staves = withNotationForTracks(score, mixed, {0, 1}, NotationMode::Standard);
+    CHECK(shownNotation(score, staves, {0, 1}) == ShownNotation{NotationMode::Standard, true, false});
+
+    // Tracks that are not shown keep what they had.
+    const auto partial = withNotationForTracks(score, {{0, "Lead", NotationMode::Tab}}, {1}, NotationMode::Standard);
+    CHECK(effectiveNotation(score, partial, 0) == NotationMode::Tab);
+    CHECK(effectiveNotation(score, partial, 1) == NotationMode::Standard);
 }

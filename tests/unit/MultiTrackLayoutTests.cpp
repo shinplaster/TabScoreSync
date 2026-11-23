@@ -798,3 +798,42 @@ TEST_CASE("Several tracks: the editor height stays capped however tall the stack
     CHECK(minimumScoreAreaHeight(chrome, tallest) == 640);
     CHECK(minimumEditorHeight(chrome, tallest) == 80 + 28 + 640);
 }
+
+TEST_CASE("Several tracks: a padded bar of the top track keeps the first onset of every track in one column", "[multitrack]")
+{
+    const auto score = loadBand("band_repeats");
+    const auto layout = mustLayout(score, settingsFor({{0, NotationMode::Standard}, {1, NotationMode::Standard}, {3, NotationMode::Standard}}));
+    REQUIRE(layout.ok());
+    for (const auto& system : layout.systems)
+    {
+        REQUIRE(system.staves.size() >= 3);
+        // The number of every bar stands at the same height (the top staff's top line minus 0.7 u).
+        for (const Text* number : textsOf(system, TextRole::BarNumber))
+            CHECK(number->y == Approx(system.staves[0].top - 0.7 * kUnit));
+        for (const auto& bar : system.bars)
+        {
+            // The leftmost notehead of every staff in the bar: one column (heads of a chord may be displaced by a head width).
+            std::vector<float> firstHeads;
+            for (const auto& staff : system.staves)
+            {
+                float first = 1.0e9f;
+                for (const Primitive& primitive : system.primitives)
+                    if (const auto* glyph = std::get_if<Glyph>(&primitive))
+                        if ((glyph->codepoint == smufl::kNoteheadBlack || glyph->codepoint == smufl::kNoteheadHalf ||
+                             glyph->codepoint == smufl::kNoteheadWhole) &&
+                            glyph->x >= bar.rect.x && glyph->x < bar.endX && glyph->y >= staff.top - 30.0f && glyph->y <= staff.bottom + 30.0f)
+                            first = std::min(first, glyph->x);
+                if (first < 1.0e8f)
+                    firstHeads.push_back(first);
+            }
+            if (firstHeads.size() > 1)
+            {
+                const auto [lo, hi] = std::minmax_element(firstHeads.begin(), firstHeads.end());
+                CHECK(*hi - *lo < 0.9f * static_cast<float>(kUnit) * 1.4f); // within a head width (displaced chord heads)
+            }
+            // The bar lines are shared by all tracks: the bar ends where the next begins.
+        }
+        for (std::size_t i = 0; i + 1 < system.bars.size(); ++i)
+            CHECK(system.bars[i].endX == Approx(system.bars[i + 1].rect.x).margin(0.6));
+    }
+}

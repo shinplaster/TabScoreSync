@@ -362,6 +362,41 @@ TEST_CASE("repeats.gp: repeat signs and alternate endings", "[gpif][fixture]")
     }
 }
 
+TEST_CASE("repeat_endings.gp: repeats with alternate endings saved by Guitar Pro 8", "[gpif][fixture]")
+{
+    // (Its playback order is not verified in Guitar Pro 8: this checks the signs and brackets only.)
+    const auto result = loadFixture("repeat_endings");
+    const auto& score = modelOf(result);
+    REQUIRE(score.masterBars.size() == 16);
+    REQUIRE(score.tracks.size() == 1);
+
+    std::vector<bool> repeatStart(16, false);
+    for (const std::size_t bar : {2, 4, 7, 10})
+        repeatStart[bar - 1] = true;
+    std::vector<int> repeatEnd(16, 0);
+    repeatEnd[3 - 1] = 2;
+    repeatEnd[5 - 1] = 2;
+    repeatEnd[8 - 1] = 3;
+    repeatEnd[11 - 1] = 2;
+    repeatEnd[12 - 1] = 2;
+    repeatEnd[13 - 1] = 2;
+    repeatEnd[15 - 1] = 2;
+    std::vector<std::uint32_t> endings(16, 0);
+    endings[5 - 1] = 0b1;
+    endings[6 - 1] = 0b10;
+    endings[11 - 1] = 0b111;
+    endings[12 - 1] = 0b11000;
+    endings[13 - 1] = 0b100000;
+    endings[14 - 1] = 0b1000000;
+    endings[16 - 1] = 0b10000000;
+    for (std::size_t i = 0; i < 16; ++i)
+    {
+        CHECK(score.masterBars[i].repeatStart == repeatStart[i]);
+        CHECK(score.masterBars[i].repeatEndCount == repeatEnd[i]);
+        CHECK(score.masterBars[i].alternateEndingsMask == endings[i]);
+    }
+}
+
 TEST_CASE("alternate_endings.gp: a bracket covering two passes", "[gpif][fixture]")
 {
     const auto result = loadFixture("alternate_endings");

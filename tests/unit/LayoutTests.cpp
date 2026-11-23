@@ -532,14 +532,14 @@ TEST_CASE("Layout: repeat signs, count text and double bars", "[layout][content]
 
     // Dots: two for the start, two for each end.
     CHECK(countGlyph(layout, 0xE044) == 6);
-    // "x3" only for a count above two.
+    // "3x" only for a count above two.
     std::size_t repeatTexts = 0;
     for (const auto& system : layout.systems)
         for (const auto& primitive : system.primitives)
             if (const auto* text = std::get_if<Text>(&primitive))
                 if (text->role == TextRole::RepeatCount)
                 {
-                    CHECK(text->utf8 == "x3");
+                    CHECK(text->utf8 == "3x");
                     ++repeatTexts;
                 }
     CHECK(repeatTexts == 1);

@@ -87,7 +87,7 @@ enum class TextRole : std::uint8_t
     FretNumber,    // regular weight
     BarNumber,     // regular weight, small
     TuningName,    // bold
-    RepeatCount,   // regular weight ("x3")
+    RepeatCount,   // bold ("3x": the count, then the x)
     GraceFret,     // small fret number of a grace note
     TechniqueLabel, // "P.M.", "H", "P", "A.H.", bend amounts (the regular face)
     FreeText,      // text of a beat

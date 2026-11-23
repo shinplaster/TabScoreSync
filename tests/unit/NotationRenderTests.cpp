@@ -521,7 +521,7 @@ TEST_CASE("Symbols: one bracket spans the bars that share an alternate ending", 
         bars.push_back({eighthsVoice()});
     const auto layout = mustLayout(buildScore(std::move(bars), masters), settingsFor(2000.0));
     REQUIRE(layout.systems.size() == 1);
-    CHECK(textsOf(layout, TextRole::EndingLabel) == std::vector<std::string>{"1.", "2.", "2., 3."});
+    CHECK(textsOf(layout, TextRole::EndingLabel) == std::vector<std::string>{"1.", "2.", "2-3"});
     CHECK(countPaths(layout, false) == 3);
 }
 

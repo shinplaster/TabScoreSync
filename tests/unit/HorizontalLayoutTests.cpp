@@ -13,6 +13,7 @@
 #include "core/layout/LayoutEngine.h"
 #include "core/layout/PrimitiveBounds.h"
 #include "core/layout/RowScrollAnchor.h"
+#include "core/layout/SmuflMetrics.h"
 #include "core/layout/ScrollPolicy.h"
 #include "core/state/PluginState.h"
 
@@ -23,6 +24,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -620,13 +622,60 @@ TEST_CASE("Row: an alternate ending bracket over many segments is one bracket", 
     const auto brackets = distinctPaths(layout, false);
     REQUIRE(brackets.size() == 1);
     const auto& bracket = brackets[0];
-    // A hook at the start and at the end: move, line (the hook), line (along), line (the hook).
+    // A hook at the start and at the end (the last bar of the score closes it): move, line (the hook), line (along), line (the hook).
     CHECK(bracket.path.segments.size() == 4);
     CHECK(bracket.segments.size() == layout.systems.size()); // a copy in every segment that it crosses
     const float left = bracket.path.segments[0].x1;
     const float right = bracket.path.segments[2].x1;
     CHECK(left < layout.systems[0].bars.front().rect.x + 5.0f);
     CHECK(right > static_cast<float>(layout.totalWidth) - 40.0f);
+}
+
+TEST_CASE("Row: consecutive endings share one height, and a bracket stops before its closing repeat", "[layout][row][ending]")
+{
+    // Bar 1: ending "1." closed by a repeat; bar 2: ending "2." (no repeat); the next bars have none.
+    const auto score = makeBars(4, {},
+                                [](int b, MasterBar& master)
+                                {
+                                    if (b == 1)
+                                    {
+                                        master.alternateEndingsMask = 1;
+                                        master.repeatEndCount = 2;
+                                    }
+                                    if (b == 2)
+                                        master.alternateEndingsMask = 2;
+                                });
+    for (const auto& settings : {rowSettings(), pageSettings(900.0)})
+    {
+        const auto layout = mustLayout(score, settings);
+        REQUIRE(layout.ok());
+        const auto brackets = distinctPaths(layout, false);
+        std::vector<DistinctPath> endings;
+        for (const auto& path : brackets)
+            if (path.path.segments.size() >= 3 && path.path.segments[1].x1 == path.path.segments[0].x1)
+                endings.push_back(path);
+        REQUIRE(endings.size() == 2);
+        // The same height (the line along the top of the bracket).
+        CHECK(endings[0].path.segments[2].y1 == Approx(endings[1].path.segments[2].y1));
+        // "1.": closed by a hook, its right end left of the dots of the repeat sign. "2.": open.
+        CHECK(endings[0].path.segments.size() == 4);
+        CHECK(endings[1].path.segments.size() == 3);
+        float firstDot = 1.0e9f;
+        float barLine = 0.0f;
+        for (const auto& system : layout.systems)
+        {
+            for (const auto& primitive : system.primitives)
+                if (const auto* glyph = std::get_if<Glyph>(&primitive))
+                    if (glyph->codepoint == smufl::kRepeatDot)
+                        firstDot = std::min(firstDot, glyph->x);
+            for (const auto& bar : system.bars)
+                if (bar.masterBarIndex == 2)
+                    barLine = bar.endX;
+        }
+        CHECK(endings[0].path.segments[2].x1 < firstDot);
+        // "2." ends at its own bar line, a little short of it (nothing closes it).
+        CHECK(barLine - endings[1].path.segments[2].x1 < 5.0f);
+    }
 }
 
 TEST_CASE("Row: a long free text has the whole row, not the edge of a segment", "[layout][row][seam]")
@@ -2183,4 +2232,89 @@ TEST_CASE("Scroll: with a capo the strip can be wider than the row start; bar 1 
             }
         }
     }
+}
+
+TEST_CASE("Layout: the repeat count is not written in a bar with an alternate ending", "[layout][ending]")
+{
+    const auto score = makeBars(4, {},
+                                [](int b, MasterBar& master)
+                                {
+                                    master.repeatEndCount = b == 0 || b == 2 ? 3 : 0;
+                                    master.alternateEndingsMask = b == 2 ? 1 : 0;
+                                });
+    const auto layout = mustLayout(score, pageSettings(900.0));
+    // Bar 1 shows "3x"; bar 3 has the ending "1." and shows none.
+    CHECK(distinctTexts(layout, TextRole::RepeatCount) == std::vector<std::string>{"3x"});
+}
+
+TEST_CASE("Layout: a bracket that goes on in the next system is open at the system end; the last bar of the score closes it", "[layout][ending]")
+{
+    // Bars 3..10 share one ending and the score goes on after them.
+    const auto score = makeBars(14, {}, [](int b, MasterBar& master) { master.alternateEndingsMask = b >= 2 && b <= 9 ? 1 : 0; });
+    const auto layout = mustLayout(score, pageSettings(420.0));
+    REQUIRE(layout.systems.size() > 2);
+    std::size_t brackets = 0;
+    for (const auto& bracket : distinctPaths(layout, false))
+        if (bracket.path.segments.size() >= 2 && bracket.path.segments.size() <= 4 && bracket.path.segments[0].x1 != bracket.path.segments.back().x1)
+        {
+            ++brackets;
+            const auto& last = bracket.path.segments.back();
+            const auto& before = bracket.path.segments[bracket.path.segments.size() - 2];
+            CHECK(last.y1 == Approx(before.y1)); // the last piece runs along the top: no hook at the end
+        }
+    CHECK(brackets >= 3);
+
+    // The last bar of the score closes its bracket, with no repeat sign to stop before.
+    const auto closed = makeBars(3, {}, [](int b, MasterBar& master) { master.alternateEndingsMask = b == 2 ? 1 : 0; });
+    const auto layout2 = mustLayout(closed, pageSettings(900.0));
+    std::size_t hooks = 0;
+    for (const auto& bracket : distinctPaths(layout2, false))
+        if (bracket.path.segments.size() == 4)
+        {
+            ++hooks;
+            float barEnd = 0.0f;
+            for (const auto& bar : layout2.systems[0].bars)
+                if (bar.masterBarIndex == 2)
+                    barEnd = bar.endX;
+            CHECK(barEnd - bracket.path.segments[2].x1 < 5.0f);
+        }
+    CHECK(hooks == 1);
+}
+
+TEST_CASE("repeat_endings.gp: labels, and which bracket ends are open or closed", "[layout][ending]")
+{
+    auto loaded = loadFixture("repeat_endings");
+    REQUIRE(loaded.ok());
+    LayoutSettings settings = pageSettings(1000.0);
+    settings.notation = NotationMode::Both;
+    const auto layout = mustLayout(*loaded.score, settings);
+    REQUIRE(layout.ok());
+    CHECK(distinctTexts(layout, TextRole::EndingLabel) ==
+          std::vector<std::string>{"1.", "2.", "1-3", "4-5", "6.", "7.", "8."});
+    // Only the count above bar 8 (the others are 2, or sit under a bracket).
+    CHECK(distinctTexts(layout, TextRole::RepeatCount) == std::vector<std::string>{"3x"});
+    // Closed (the right end hooks down) after a closing repeat (1., 1-3, 4-5, 6.) and on the last bar of the score (8.); open
+    // (it runs along the top) for "2." and "7.". Each bracket is found by its label, which stands just right of its left end.
+    std::map<std::string, bool> closedOf;
+    for (const auto& system : layout.systems)
+        for (const auto& label : system.primitives)
+        {
+            const auto* text = std::get_if<Text>(&label);
+            if (text == nullptr || text->role != TextRole::EndingLabel)
+                continue;
+            for (const auto& primitive : system.primitives)
+            {
+                const auto* path = std::get_if<Path>(&primitive);
+                if (path == nullptr || path->fill || path->segments.size() < 3)
+                    continue;
+                const auto& first = path->segments.front();
+                if (std::abs(text->x - first.x1) > 12.0f)
+                    continue;
+                const auto& last = path->segments.back();
+                const auto& before = path->segments[path->segments.size() - 2];
+                closedOf[text->utf8] = last.y1 != before.y1;
+            }
+        }
+    const std::map<std::string, bool> expected{{"1.", true}, {"2.", false}, {"1-3", true}, {"4-5", true}, {"6.", true}, {"7.", false}, {"8.", true}};
+    CHECK(closedOf == expected);
 }

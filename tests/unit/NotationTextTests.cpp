@@ -71,10 +71,13 @@ TEST_CASE("NotationText: the label of an alternate ending", "[layout][text]")
     CHECK(endingLabel(0).empty());
     CHECK(endingLabel(1) == "1.");
     CHECK(endingLabel(2) == "2.");
-    CHECK(endingLabel(3) == "1., 2.");
-    CHECK(endingLabel(6) == "2., 3.");
-    CHECK(endingLabel(0b101) == "1., 3.");
-    CHECK(endingLabel(0xFFFFFFFFu) == "1., 2., 3., 4., 5., 6., 7., 8., ...");
+    CHECK(endingLabel(3) == "1-2");
+    CHECK(endingLabel(6) == "2-3");
+    CHECK(endingLabel(0b101) == "1, 3");
+    CHECK(endingLabel(0b10111) == "1-3, 5");
+    CHECK(endingLabel(0xFFFFFFFFu) == "1-32");
+    CHECK(endingLabel(0x80000000u) == "32.");
+    CHECK(endingLabel(0x55555555u) == "1, 3, 5, 7, 9, 11, 13, 15, ...");
 }
 
 TEST_CASE("NotationText: harmonic labels", "[layout][text]")

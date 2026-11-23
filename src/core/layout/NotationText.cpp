@@ -124,22 +124,37 @@ int bendQuarterTonesOf(const NoteEffects& effects) noexcept
 
 std::string endingLabel(std::uint32_t passMask)
 {
+    // Runs of consecutive passes are written as a range ("1-2"); the runs are joined with ", ".
     std::string label;
     std::uint32_t listed = 0;
-    for (std::uint32_t bit = 0; bit < 32; ++bit)
+    std::uint32_t numbers = 0;
+    std::uint32_t bit = 0;
+    while (bit < 32)
     {
         if ((passMask & (1u << bit)) == 0)
+        {
+            ++bit;
             continue;
+        }
+        std::uint32_t last = bit;
+        while (last + 1 < 32 && (passMask & (1u << (last + 1))) != 0)
+            ++last;
         if (listed == kMaxEndingsListed)
         {
             label += ", ...";
-            break;
+            return label;
         }
         if (listed > 0)
             label += ", ";
-        label += std::to_string(bit + 1) + ".";
+        label += std::to_string(bit + 1);
+        if (last > bit)
+            label += "-" + std::to_string(last + 1);
+        numbers += last - bit + 1;
         ++listed;
+        bit = last + 1;
     }
+    if (numbers == 1)
+        label += "."; // a single pass keeps its dot: "3."
     return label;
 }
 

@@ -978,10 +978,12 @@ std::optional<core::ScorePosition> PluginEditor::mapStandalonePpq(double scorePp
 {
     if (score == nullptr)
         return std::nullopt;
-    // The DAW anchor means nothing here: the score starts at the start of the internal transport.
+    // The DAW anchor means nothing here: the score starts at the start of the internal transport (the transport position is a
+    // timeline position, so the anchor is where the timeline puts bar 1).
+    const auto& timeline = score->timeline(settings.expandRepeats);
     auto standaloneSync = settings;
-    standaloneSync.anchorDawPpq = 0.0;
-    const core::SyncMapper mapper(score->timeline(settings.expandRepeats), score->model, standaloneSync);
+    standaloneSync.anchorDawPpq = timeline.barOnePpq();
+    const core::SyncMapper mapper(timeline, score->model, standaloneSync);
     const auto mapped = mapper.map(scorePpq);
     if (mapped.status == core::SyncStatus::NoScore)
         return std::nullopt;
@@ -1624,7 +1626,8 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
         if (!transport.isPlaying || nowNs - lastPositionTextNs >= kPositionTextIntervalNs)
         {
             dawPositionText = formatPpq(liveDawPpq);
-            scorePositionText = formatPpq(liveDawPpq - settings.anchorDawPpq);
+            const double barOne = score != nullptr ? score->timeline(settings.expandRepeats).barOnePpq() : 0.0;
+            scorePositionText = formatPpq(liveDawPpq - settings.anchorDawPpq + barOne);
             lastPositionTextNs = nowNs;
         }
         add("DAW position", dawPositionText);

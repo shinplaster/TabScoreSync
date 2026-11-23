@@ -29,6 +29,11 @@ struct TimelineEntry
     double startPpq = 0.0;  // quarter notes from the start of the score (timeline origin = 0)
     double lengthPpq = 0.0; // MasterBar::duration() * 4; always > 0 for entries of a timeline
     int pass = 1;           // repeat pass (1-based), for display
+    /**
+     * The part of a full bar before the start of this entry, in quarter notes (MasterBar::pickupLeadIn() * 4): non-zero only for
+     * a pickup bar. Position p in the entry is beat position p + leadInPpq of its (full) bar.
+     */
+    double leadInPpq = 0.0;
 };
 
 enum class TimelineStatus
@@ -56,6 +61,11 @@ struct TimelinePosition
  * Bars with a zero, negative or otherwise unusable length, and expanded entries whose masterBarIndex
  * is out of range, are left out of the timeline (counted in skippedBars()), so every entry has a
  * strictly positive length and starts strictly after the previous one.
+ *
+ * A pickup (Phase 7a, MasterBar::isPickup) is as long as its notes. When the order starts with it, the timeline starts with the
+ * missing beats of its bar (leadInPpq()): the first entry starts there, not at 0, so that the bars after the pickup fall on the
+ * bar lines of full bars (barOnePpq() = the start of bar 1, the first full bar; the pickup stands at the end of the DAW bar
+ * before the anchor, decision of 2026-11-24). A pickup that is played again later (after a D.C.) gets no such gap.
  */
 class PlaybackTimeline
 {
@@ -78,6 +88,27 @@ public:
         return total;
     }
 
+    /**
+     * Quarter notes before the first entry (the missing beats of a pickup at the start; 0 otherwise). Positions in
+     * [0, leadInPpq()) are BeforeStart.
+     */
+    double leadInPpq() const noexcept
+    {
+        return entryList.empty() ? 0.0 : entryList.front().startPpq;
+    }
+
+    /**
+     * Where bar 1 of the score starts (quarter notes): the end of a pickup that starts the timeline (its full bar: the lead-in
+     * plus the pickup), 0 otherwise. Bar 1 is the first full bar, as Guitar Pro 8 numbers it (printedBarNumber); the anchor of
+     * the sync settings is the DAW position of this point.
+     */
+    double barOnePpq() const noexcept
+    {
+        return (!entryList.empty() && entryList.front().leadInPpq > 0.0)
+                   ? entryList.front().startPpq + entryList.front().lengthPpq
+                   : 0.0;
+    }
+
     /** Number of entries of the order that were left out (invalid index or length). */
     std::size_t skippedBars() const noexcept
     {
@@ -88,7 +119,7 @@ public:
      * Finds the bar instance that contains the score position (binary search, O(log n)).
      * Returns std::nullopt only for an empty timeline. Never throws. Boundaries are fuzzy by
      * kBoundaryEpsilonPpq: a position that is that close below a bar start belongs to that bar.
-     *  - scorePpq < -kBoundaryEpsilonPpq, -inf and NaN: BeforeStart (entry 0, inBarPpq 0).
+     *  - scorePpq < leadInPpq() - kBoundaryEpsilonPpq, -inf and NaN: BeforeStart (entry 0, inBarPpq 0).
      *  - scorePpq >= totalLengthPpq() - kBoundaryEpsilonPpq, +inf: AfterEnd (last entry, inBarPpq =
      *    its length).
      *  - otherwise Inside, with inBarPpq in [0, lengthPpq] (a value within the tolerance below 0 is 0).

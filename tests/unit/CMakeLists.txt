@@ -10,6 +10,7 @@ include(Catch)
 # ScoreSyncCore must be linked PRIVATE (see src/core/CMakeLists.txt).
 add_executable(ScoreSyncTests
     AccidentalTests.cpp
+    AnacrusisTests.cpp
     BandAllocationTests.cpp
     CircleGroupsTests.cpp
     BarHitTestTests.cpp

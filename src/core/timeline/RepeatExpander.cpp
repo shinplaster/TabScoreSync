@@ -16,22 +16,12 @@ namespace
 {
 
 constexpr int kMaskBits = 32;
+/** At most this many repeat sections are open at once (bounds the walk's memory for hostile files). */
+constexpr std::size_t kMaxRepeatNesting = 64;
 
 bool isMaskBitSet(std::uint32_t mask, int pass)
 {
     return pass >= 1 && pass <= kMaskBits && ((mask >> (pass - 1)) & 1u) != 0;
-}
-
-/** Highest 1-based pass number named by the mask (0 for an empty mask). */
-int highestMaskPass(std::uint32_t mask)
-{
-    int highest = 0;
-    for (int bit = 0; bit < kMaskBits; ++bit)
-    {
-        if (((mask >> bit) & 1u) != 0)
-            highest = bit + 1;
-    }
-    return highest;
 }
 
 enum class JumpTarget
@@ -166,8 +156,6 @@ public:
 
         const std::size_t outputLimit = std::min(bars.size() * kMaxExpansionFactor, kMaxExpandedBars);
         int i = 0;
-        int pass = 1;
-        int sectionStart = 0;
         bool viaRepeatBack = false;
         std::size_t steps = 0;
 
@@ -192,50 +180,60 @@ public:
             const auto idx = static_cast<std::size_t>(i);
             const MasterBar& bar = bars[idx];
 
+            // A repeat start that is reached sequentially or by a jump opens a section (nested in the open ones); one that
+            // is reached by its own repeat-back keeps its pass.
             if (bar.repeatStart && !viaRepeatBack)
             {
-                sectionStart = i;
-                pass = 1;
+                lastSectionStart = i;
+                // (A start that no repeat end closes only marks where a stray repeat end goes back to.)
+                if (closedStart[idx])
+                    openSection(i);
             }
             viaRepeatBack = false;
 
-            // Alternate endings. Before a jump the pass decides; after a jump each repeat section is
-            // played once as its final pass (UNVERIFIED convention, see the header).
-            int emittedPass = pass;
-            if (jumpTaken)
-                emittedPass = 1;
-            if (bar.alternateEndingsMask != 0)
+            const int pass = currentPass();
+            if (bar.alternateEndingsMask != 0 && !isMaskBitSet(bar.alternateEndingsMask, pass))
             {
-                if (jumpTaken)
-                    emittedPass = finalPassOfSection[static_cast<std::size_t>(sectionStartOf[idx])];
-                if (!isMaskBitSet(bar.alternateEndingsMask, emittedPass))
-                {
-                    ++i;
-                    continue;
-                }
+                // Not this pass's ending. When the bar would close the section, the section is over (its last pass
+                // goes on through the endings after it).
+                if (bar.repeatEndCount > 0 && !sections.empty())
+                    closeSection();
+                ++i;
+                continue;
             }
 
-            result.bars.push_back(ExpandedBar{i, emittedPass});
+            result.bars.push_back(ExpandedBar{i, pass});
 
             if (fineArmed && hasTarget(bar, DirectionTarget::Fine))
                 break;
 
-            if (bar.repeatEndCount > 0 && !jumpTaken && pass < bar.repeatEndCount)
+            if (bar.repeatEndCount > 0)
             {
-                ++pass;
-                i = sectionStart;
-                viaRepeatBack = true;
-                continue;
+                if (sections.empty())
+                {
+                    // A repeat end without an open start: back to the start of the last section (the start of the score
+                    // when there was none), with the pass the walk has.
+                    sections.push_back(Section{lastSectionStart, outerPass});
+                }
+                Section& section = sections.back();
+                if (section.pass < bar.repeatEndCount)
+                {
+                    ++section.pass;
+                    i = section.start;
+                    viaRepeatBack = true;
+                    continue;
+                }
+                closeSection();
             }
 
             const int target = evaluateJumps(i);
             if (target >= 0)
             {
-                // The top of the loop resets the section when the target is a repeat start; for any
-                // other target the section is the one the target lies in.
+                // After a jump the repeats are played again as written (verified in Guitar Pro 8): the walk starts fresh.
+                sections.clear();
+                outerPass = 1;
+                lastSectionStart = nearestStart[static_cast<std::size_t>(target)];
                 i = target;
-                pass = 1;
-                sectionStart = sectionStartOf[static_cast<std::size_t>(target)];
                 continue;
             }
             ++i;
@@ -250,17 +248,32 @@ private:
     int barCount;
     ExpansionResult result;
 
-    // Nearest repeat start at or before each bar (0 when there is none).
-    std::vector<int> sectionStartOf;
-    // Indexed by a section start: final pass of that section (UNVERIFIED convention).
-    std::vector<int> finalPassOfSection;
+    /** An open repeat section: the bar of its repeat start and its current pass. */
+    struct Section
+    {
+        int start = 0;
+        int pass = 1;
+    };
+    // The open sections, innermost last (repeats nest, as Guitar Pro 8 plays them).
+    std::vector<Section> sections;
+    // The pass of the bars outside every open section: the last pass of the section that closed last (the bars after a
+    // repeat carry it, so the endings after it see the pass that ended the repeat).
+    int outerPass = 1;
+    // The last repeat start reached (where a repeat end without an open section goes back to).
+    int lastSectionStart = 0;
+    // Per bar: true for a repeat start that a later repeat end closes (matched like brackets, in score order).
+    std::vector<char> closedStart;
+    // Per bar: the nearest repeat start at or before it (scoreStart when there is none).
+    std::vector<int> nearestStart;
+    // The first bar of the score as a jump target: bar 1, or bar 2 after a pickup (Guitar Pro 8 does not play a pickup
+    // again after a D.C.).
+    int scoreStart = 0;
     std::vector<std::uint16_t> takenJumps; // bit = DirectionJump value, per bar
     int segnoBar = -1;
     int segnoSegnoBar = -1;
     int codaBar = -1;
     int doubleCodaBar = -1;
 
-    bool jumpTaken = false;
     bool fineArmed = false;
     bool codaArmed = false;
     bool doubleCodaArmed = false;
@@ -268,24 +281,56 @@ private:
     void prepare()
     {
         const auto n = static_cast<std::size_t>(barCount);
-        sectionStartOf.assign(n, 0);
-        finalPassOfSection.assign(n, 1);
         takenJumps.assign(n, 0);
+        scoreStart = (n > 1 && bars.front().isPickup()) ? 1 : 0;
+        lastSectionStart = scoreStart;
 
-        int start = 0;
+        closedStart.assign(n, 0);
+        nearestStart.assign(n, scoreStart);
+        std::vector<int> open;
+        int nearest = scoreStart;
         for (std::size_t i = 0; i < n; ++i)
         {
             if (bars[i].repeatStart)
-                start = static_cast<int>(i);
-            sectionStartOf[i] = start;
-            auto& finalPass = finalPassOfSection[static_cast<std::size_t>(start)];
-            finalPass = std::max({finalPass, bars[i].repeatEndCount, highestMaskPass(bars[i].alternateEndingsMask)});
+            {
+                open.push_back(static_cast<int>(i));
+                nearest = static_cast<int>(i);
+            }
+            nearestStart[i] = nearest;
+            if (bars[i].repeatEndCount > 0 && !open.empty())
+            {
+                closedStart[static_cast<std::size_t>(open.back())] = 1;
+                open.pop_back();
+            }
         }
 
         segnoBar = findTarget(bars, DirectionTarget::Segno);
         segnoSegnoBar = findTarget(bars, DirectionTarget::SegnoSegno);
         codaBar = findTarget(bars, DirectionTarget::Coda);
         doubleCodaBar = findTarget(bars, DirectionTarget::DoubleCoda);
+    }
+
+    /** Opens the section of the repeat start at `bar` (a start that is open already is reopened: its pass starts again). */
+    void openSection(int bar)
+    {
+        const auto open = std::find_if(sections.begin(), sections.end(), [bar](const Section& s) { return s.start == bar; });
+        sections.erase(open, sections.end());
+        if (sections.size() >= kMaxRepeatNesting)
+            sections.erase(sections.begin()); // (hostile nesting: the outermost is forgotten)
+        sections.push_back(Section{bar, 1});
+    }
+
+    /** Closes the innermost section: its pass becomes the pass of the bars after it when no outer section is open. */
+    void closeSection()
+    {
+        outerPass = sections.back().pass;
+        lastSectionStart = sections.back().start;
+        sections.pop_back();
+    }
+
+    int currentPass() const
+    {
+        return sections.empty() ? outerPass : sections.back().pass;
     }
 
     void warn(const std::string& message)
@@ -347,7 +392,7 @@ private:
             switch (info->target)
             {
             case JumpTarget::ScoreStart:
-                target = 0;
+                target = scoreStart;
                 break;
             case JumpTarget::Segno:
                 target = segnoBar;
@@ -361,7 +406,6 @@ private:
                 warn(std::string(jumpName(jump)) + " ignored: the target sign is missing.");
                 continue;
             }
-            jumpTaken = true;
             switch (info->mode)
             {
             case JumpMode::Plain:

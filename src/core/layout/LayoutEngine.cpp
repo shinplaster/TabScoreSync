@@ -1366,7 +1366,8 @@ private:
     /** Width of the number of a bar (u), about. */
     double barNumberWidth(int masterBarIndex) const noexcept
     {
-        return 0.6 * kBarNumberFontSize * static_cast<double>(std::to_string(masterBarIndex + 1).size());
+        const int number = printedBarNumber(score, masterBarIndex);
+        return number > 0 ? 0.6 * kBarNumberFontSize * static_cast<double>(std::to_string(number).size()) : 0.0;
     }
     /** Height of a row of the digits of a time signature (u). */
     double timeSigRowHeight() const noexcept
@@ -4013,10 +4014,12 @@ void TrackEngine::emitBarContent(SysCtx& ctx, std::size_t k)
     // (The number stands at a fixed height, right of the clef and the key signature that a change puts at its start; the ink of
     // the bar that would reach into it was moved right when the bar was measured (numberPad). In Both it is above the five-line
     // staff.)
-    if (trackRole.top)
+    // (Guitar Pro 8 numbers the first full bar after a pickup 1 and gives the pickup no number.)
+    const int printedNumber = printedBarNumber(score, bar.masterBarIndex);
+    if (trackRole.top && printedNumber > 0)
     {
         const double numberX = x0 + 0.25 + (fiveLine && k > 0 ? bar.changeWidth : 0.0);
-        addText(sys, std::to_string(bar.masterBarIndex + 1), numberX, ctx.upperAnchor - kBarNumberRise, kBarNumberFontSize,
+        addText(sys, std::to_string(printedNumber), numberX, ctx.upperAnchor - kBarNumberRise, kBarNumberFontSize,
                 TextRole::BarNumber, TextAlign::Left);
     }
 

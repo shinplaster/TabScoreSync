@@ -55,7 +55,10 @@ public:
     /** Segment k ends at ends[k] (strictly increasing); everything after the last end is one more segment. */
     static BeamBoundaries explicitEnds(std::vector<Rational> ends);
 
-    /** Segment index of a position inside the bar (never negative). Total: no overflow, no throw. */
+    /**
+     * Segment index of a position inside the bar (never negative). Total: no overflow, no throw. A pickup's positions are
+     * counted from the start of its full bar (forMasterBar adds MasterBar::pickupLeadIn()).
+     */
     std::int64_t segmentOf(const Rational& start) const noexcept;
 
     /** True when the bar's own beam groups were used. */
@@ -68,9 +71,13 @@ public:
     static Rational defaultSegmentLength(int numerator, int denominator) noexcept;
 
 private:
+    /** forMasterBar without the origin of a pickup. */
+    static BeamBoundaries forFullBar(const MasterBar& bar);
+
     bool overridden = false;
     Rational segmentLength;       // periodic grid: > 0
     std::vector<Rational> ends;   // explicit grid
+    Rational origin;              // added to every position (the lead-in of a pickup)
     bool isPeriodic = true;
 };
 

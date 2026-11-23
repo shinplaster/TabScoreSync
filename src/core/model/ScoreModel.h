@@ -371,11 +371,42 @@ struct MasterBar
     int beamGroupUnit = 0;
     /** The fermatas of the bar, in the order of the file (at most GpifParser::kMaxFermatasPerBar). */
     std::vector<Fermata> fermatas;
+    /**
+     * GPIF MasterBar/Anacrusis (Phase 7a): the bar is a pickup, shorter than its time signature. The parser keeps the flag on the
+     * first bar only, and only when the bar is really shorter (see pickupDuration).
+     */
+    bool anacrusis = false;
+    /**
+     * The played length of a pickup bar in whole notes: the longest voice of the bar over all the tracks (Guitar Pro writes only
+     * the notes of the pickup, not the missing beats). Zero for a normal bar.
+     */
+    Rational pickupDuration;
 
-    /** Length of the bar in whole notes. */
+    /** True for a usable pickup: the flag is set and 0 < pickupDuration < the length of the time signature. */
+    bool isPickup() const
+    {
+        return anacrusis && pickupDuration > Rational(0) && pickupDuration < timeSig.duration();
+    }
+
+    /** Played length of the bar in whole notes: the time signature, or the shorter content of a pickup. */
     Rational duration() const
     {
+        return isPickup() ? pickupDuration : timeSig.duration();
+    }
+
+    /** Length of a full bar of the time signature in whole notes (also for a pickup). */
+    Rational fullDuration() const
+    {
         return timeSig.duration();
+    }
+
+    /**
+     * The part of a full bar that comes before the notes of a pickup (whole notes): the pickup stands at the END of a full bar,
+     * the missing beats count as a rest at its start (decision of 2026-11-24). Zero for a normal bar.
+     */
+    Rational pickupLeadIn() const
+    {
+        return isPickup() ? timeSig.duration() - pickupDuration : Rational(0);
     }
 };
 
@@ -603,5 +634,15 @@ struct ScoreModel
     /** Sorted by (barIndex, positionRatio). May be empty. */
     std::vector<TempoChange> tempos;
 };
+
+/**
+ * The number of a bar as Guitar Pro 8 prints it (decision of 2026-11-24): masterBarIndex + 1, except in a score that starts with
+ * a pickup, where the pickup has no number (0) and the first full bar is 1.
+ */
+inline int printedBarNumber(const ScoreModel& score, int masterBarIndex) noexcept
+{
+    const bool pickup = !score.masterBars.empty() && score.masterBars.front().isPickup();
+    return masterBarIndex + (pickup ? 0 : 1);
+}
 
 } // namespace tss::core

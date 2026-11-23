@@ -909,7 +909,7 @@ TEST_CASE("Marks: a bar that carries every mark on every onset stays within the 
 
 TEST_CASE("Marks: the worst case of a bar still fits into a system", "[layout][effects][limits]")
 {
-    static_assert(kMaxStdBeatMarkPrimitives == 2 * kMaxGhostRuns + 4 + 3 + 2);
+    static_assert(kMaxStdBeatMarkPrimitives == 2 * kMaxGhostRuns + 4 + 3 + 2 + kMaxDrumTechniqueMarks);
     static_assert(kMaxStdBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutSystemPrimitives);
     static_assert(kMaxBothBarPrimitives + kMaxSystemFixedPrimitives <= kMaxLayoutSystemPrimitives);
     SUCCEED();

@@ -1224,3 +1224,544 @@ TEST_CASE("drums.gp matches the golden snapshot", "[drums][layout][golden][fixtu
     expected.erase(std::remove(expected.begin(), expected.end(), '\r'), expected.end());
     CHECK(expected == actual);
 }
+
+// ---- Technique symbols (Phase 6c, PR 2) ----
+
+namespace
+{
+
+void setTechnique(DrumScore& d, int articulationIndex, DrumTechniqueSymbol symbol, DrumTechniquePlacement placement)
+{
+    auto& art = d.score.tracks[0].drumKit[static_cast<std::size_t>(articulationIndex)];
+    art.technique = symbol;
+    art.placement = placement;
+}
+
+/** The beat of `voice` at the onset `index` quarters (the first one found). */
+const StdBeat& beatAt(const StdBar& bar, int voice, int quarterIndex)
+{
+    const StdBeat* found = nullptr;
+    for (const StdBeat& beat : bar.beats)
+        if (found == nullptr && beat.voice == voice && beat.start == Rational(quarterIndex, 4))
+            found = &beat;
+    REQUIRE(found != nullptr);
+    return *found;
+}
+
+} // namespace
+
+TEST_CASE("Drums: a choke (outside) is below an up stem, beyond the other voice's ink at that x", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kHatClosed, DrumTechniqueSymbol::StaccatoAbove, DrumTechniquePlacement::Outside);
+    // Voice 1: the hat (stem up) on beats 1 and 2; voice 2: a kick (stem down) on beat 1 only.
+    d.bar({{quarter(0, {hit(kHatClosed, d.score)}), quarter(1, {hit(kHatClosed, d.score)}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {hit(kKick, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const StdBeat& withKick = beatAt(bar, 0, 0);
+    const StdBeat& alone = beatAt(bar, 0, 1);
+    const StdBeat& kick = beatAt(bar, 1, 0);
+    REQUIRE(withKick.techCount == 1);
+    REQUIRE(alone.techCount == 1);
+    CHECK(withKick.techMarks[0].codepoint == smufl::kArticStaccatoBelow);
+    // Just below the staff where nothing else is; below the end of the kick's stem where the other voice has a note.
+    CHECK(alone.techMarks[0].top <= -kTechniqueStaffGapSp + 1.0e-6);
+    CHECK(alone.techMarks[0].top >= -kTechniqueStaffGapSp - 1.0e-6);
+    CHECK(withKick.techMarks[0].top <= spOf(kick.stemEnd) - kTechniqueStemGapSp + 1.0e-6);
+    CHECK(withKick.techMarks[0].bottom < alone.techMarks[0].bottom);
+    // The ink of the bar includes it, and the layout draws it.
+    CHECK(bar.inkBelow >= (-withKick.techMarks[0].bottom) * kStdSpace - 1.0e-6);
+    const auto layout = mustLayout(d.score, drumSettings(0));
+    CHECK(glyphsOf(layout, smufl::kArticStaccatoBelow).size() == 2);
+}
+
+TEST_CASE("Drums: the marks of a stem-down beat are mirrored (outside is above the staff)", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kKick, DrumTechniqueSymbol::UpBow, DrumTechniquePlacement::Outside);
+    d.bar({{quarter(0, {hit(kHatClosed, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {hit(kKick, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const StdBeat& kick = beatAt(bar, 1, 0);
+    REQUIRE(kick.stem == StemDirection::Down);
+    REQUIRE(kick.techCount == 1);
+    CHECK(kick.techMarks[0].codepoint == smufl::kStringsUpBow);
+    // Above the staff and above the hat of voice 1 at that onset (its stem points up)
+    const StdBeat& hat = beatAt(bar, 0, 0);
+    CHECK(kick.techMarks[0].bottom >= 4.0 + kTechniqueStaffGapSp - 1.0e-6);
+    CHECK(kick.techMarks[0].bottom >= spOf(hat.stemEnd) + kTechniqueStemGapSp - 1.0e-6);
+    CHECK(bar.inkAbove >= (kick.techMarks[0].top - 4.0) * kStdSpace - 1.0e-6);
+}
+
+TEST_CASE("Drums: a mark above stands over the end of the stem and over the accent of the beat", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kCrash, DrumTechniqueSymbol::EdgeOfCymbal, DrumTechniquePlacement::Above);
+    setTechnique(d, kHatOpen, DrumTechniqueSymbol::UpBow, DrumTechniquePlacement::Above);
+    Note accented = hit(kHatOpen, d.score);
+    accented.effects.accent = true;
+    d.bar({{quarter(0, {accented}), quarter(1, {hit(kCrash, d.score)}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {hit(kKick, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const StdBeat& first = beatAt(bar, 0, 0);
+    const StdBeat& second = beatAt(bar, 0, 1);
+    REQUIRE(first.techCount == 1);
+    REQUIRE(second.techCount == 1);
+    ArticSymbol accent[4];
+    REQUIRE(articulationSymbols(first, accent, true) == 1);
+    CHECK(first.techMarks[0].bottom >= accent[0].top + kTechniqueStepSp - 1.0e-6);
+    CHECK(second.techMarks[0].bottom >= spOf(second.stemEnd) + kTechniqueStemGapSp - 1.0e-6);
+    CHECK(second.techMarks[0].codepoint == smufl::kPictEdgeOfCymbal);
+    CHECK(second.techMarks[0].scale == Approx(kTechniqueScale));
+}
+
+TEST_CASE("Drums: a mark below stands under everything at its x, the other voice's stem included", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kSnare, DrumTechniqueSymbol::Golpe, DrumTechniquePlacement::Below);
+    d.bar({{quarter(0, {hit(kSnare, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {hit(kKick, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const StdBeat& snare = beatAt(bar, 0, 0);
+    const StdBeat& kick = beatAt(bar, 1, 0);
+    REQUIRE(snare.techCount == 1);
+    CHECK(snare.techMarks[0].codepoint == smufl::kGuitarGolpe);
+    CHECK(snare.techMarks[0].top <= spOf(kick.stemEnd) - kTechniqueStemGapSp + 1.0e-6);
+}
+
+TEST_CASE("Drums: a mute is drawn in parentheses, one pair for a ghost mute, no mark", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kSnare, DrumTechniqueSymbol::Parenthesis, DrumTechniquePlacement::Inside);
+    setTechnique(d, kCrash, DrumTechniqueSymbol::Parenthesis, DrumTechniquePlacement::Outside); // (placement does not matter)
+    Note ghostMute = hit(kSnare, d.score);
+    ghostMute.effects.ghost = true;
+    d.bar({{quarter(0, {hit(kSnare, d.score)}), quarter(1, {ghostMute}), quarter(2, {hit(kCrash, d.score)}),
+            quarter(3, {hit(kHatClosed, d.score)})},
+           {quarter(0, {}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    for (int i = 0; i < 4; ++i)
+        CHECK(beatAt(bar, 0, i).techCount == 0);
+    GhostRun runs[kMaxGhostRuns];
+    CHECK(ghostRuns(beatAt(bar, 0, 0), runs) == 1);
+    CHECK(ghostRuns(beatAt(bar, 0, 1), runs) == 1);
+    CHECK(ghostRuns(beatAt(bar, 0, 2), runs) == 1);
+    CHECK(ghostRuns(beatAt(bar, 0, 3), runs) == 0);
+    // The head of the mute has its parentheses in the layout: two arcs for each of the three mutes (and nothing else draws a path).
+    const auto layout = mustLayout(d.score, drumSettings(0));
+    std::size_t paths = 0;
+    for (const auto& system : layout.systems)
+        for (const auto& primitive : system.primitives)
+            if (std::holds_alternative<Path>(primitive))
+                ++paths;
+    CHECK(paths >= 6);
+}
+
+TEST_CASE("Drums: at most two marks per beat, each (symbol, side) once, the lowest articulation numbers first", "[drums][layout][technique]")
+{
+    DrumScore d;
+    // (kSnare = 0 and kHatClosed = 1 have the same mark: the same symbol on the same side counts once.)
+    setTechnique(d, kSnare, DrumTechniqueSymbol::DownBow, DrumTechniquePlacement::Above);
+    setTechnique(d, kHatClosed, DrumTechniqueSymbol::DownBow, DrumTechniquePlacement::Above);
+    setTechnique(d, kKick, DrumTechniqueSymbol::Golpe, DrumTechniquePlacement::Above);
+    setTechnique(d, kCrash, DrumTechniqueSymbol::UpBow, DrumTechniquePlacement::Above);
+    setTechnique(d, kHatOpen, DrumTechniqueSymbol::EdgeOfCymbal, DrumTechniquePlacement::Above);
+    d.bar({{quarter(0, {hit(kHatOpen, d.score), hit(kCrash, d.score), hit(kKick, d.score), hit(kHatClosed, d.score),
+                        hit(kSnare, d.score)}),
+            quarter(1, {hit(kSnare, d.score), hit(kHatClosed, d.score)}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const StdBeat& chord = beatAt(bar, 0, 0);
+    REQUIRE(chord.techCount == kMaxDrumTechniqueMarks);
+    CHECK(chord.techMarks[0].codepoint == smufl::kStringsDownBow); // articulation 0 (and 1: the same mark)
+    CHECK(chord.techMarks[1].codepoint == smufl::kGuitarGolpe);    // articulation 2
+    CHECK(chord.techMarks[1].bottom >= chord.techMarks[0].top + kTechniqueStepSp - 1.0e-6);
+    CHECK(beatAt(bar, 0, 1).techCount == 1);
+}
+
+TEST_CASE("Drums: a symbol that is not the parentheses is placed outside whatever Inside says", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kHatClosed, DrumTechniqueSymbol::DownBow, DrumTechniquePlacement::Inside);
+    d.bar({{quarter(0, {hit(kHatClosed, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const StdBeat& beat = beatAt(bar, 0, 0);
+    REQUIRE(beat.techCount == 1);
+    CHECK(beat.techMarks[0].top <= 0.0); // below the staff (up stem)
+}
+
+TEST_CASE("drums.gp: the last eighth of bar 9 has a ride edge above its beam, and nothing else has a technique mark",
+          "[drums][layout][fixture][technique]")
+{
+    auto loaded = loadFixture("drums");
+    REQUIRE(loaded.ok());
+    const int t = drumTrackIndex(*loaded.score);
+    REQUIRE(t >= 0);
+    std::size_t marks = 0;
+    for (std::size_t b = 0; b < loaded.score->masterBars.size(); ++b)
+    {
+        const StdBar bar = measureDrumBar(*loaded.score, static_cast<std::size_t>(t), b);
+        for (const StdBeat& beat : bar.beats)
+        {
+            marks += beat.techCount;
+            if (beat.techCount == 0)
+                continue;
+            CHECK(b == 8);
+            CHECK(beat.techMarks[0].codepoint == smufl::kPictEdgeOfCymbal);
+            CHECK(beat.stem == StemDirection::Up);
+            CHECK(beat.techMarks[0].bottom >= spOf(beat.stemEnd) + kTechniqueStemGapSp - 1.0e-6);
+            CHECK(bar.inkAbove >= (beat.techMarks[0].top - 4.0) * kStdSpace - 1.0e-6);
+        }
+    }
+    CHECK(marks == 1);
+    const auto layout = mustLayout(*loaded.score, drumSettings(t));
+    CHECK(glyphsOf(layout, smufl::kPictEdgeOfCymbal).size() == 1);
+}
+
+TEST_CASE("drums_techniques.gp: every technique of the bars 4, 6 and 8 is drawn outside the staff and inside the ink of its bar",
+          "[drums][layout][fixture][technique]")
+{
+    auto loaded = loadFixture("drums_techniques");
+    REQUIRE(loaded.ok());
+    const int t = drumTrackIndex(*loaded.score);
+    REQUIRE(t >= 0);
+    const ScoreModel& score = *loaded.score;
+    std::size_t edge = 0, dots = 0, golpe = 0, up = 0, down = 0, mutes = 0;
+    for (std::size_t b = 0; b < score.masterBars.size(); ++b)
+    {
+        const StdBar bar = measureDrumBar(score, static_cast<std::size_t>(t), b);
+        for (const StdBeat& beat : bar.beats)
+        {
+            CHECK(beat.techCount <= kMaxDrumTechniqueMarks);
+            for (const StdNote& n : beat.notes)
+                if (n.articulation >= 0 &&
+                    score.tracks[static_cast<std::size_t>(t)].drumKit[static_cast<std::size_t>(n.articulation)].technique ==
+                        DrumTechniqueSymbol::Parenthesis)
+                {
+                    ++mutes;
+                    CHECK(n.ghost); // (drawn in parentheses)
+                }
+            for (std::size_t k = 0; k < beat.techCount; ++k)
+            {
+                const StdTechMark& m = beat.techMarks[k];
+                CHECK((m.bottom >= 4.0 || m.top <= 0.0));
+                CHECK(bar.inkAbove >= (m.top - 4.0) * kStdSpace - 1.0e-6);
+                CHECK(bar.inkBelow >= -m.bottom * kStdSpace - 1.0e-6);
+                edge += m.codepoint == smufl::kPictEdgeOfCymbal;
+                dots += m.codepoint == smufl::kArticStaccatoBelow || m.codepoint == smufl::kArticStaccatoAbove;
+                golpe += m.codepoint == smufl::kGuitarGolpe;
+                up += m.codepoint == smufl::kStringsUpBow;
+                down += m.codepoint == smufl::kStringsDownBow;
+            }
+        }
+    }
+    CHECK(edge == 4);  // bar 4: ride edge (14), ride 2 edge (88), ride edge (14); bar 9: ride edge (14)
+    CHECK(dots == 5);  // bar 4: the chokes 17, 19, 23, 25, 91
+    CHECK(golpe == 2); // bar 8: thumb (below) and finger (above)
+    CHECK(up == 2);    // bar 8: tambourine return, cabasa return
+    CHECK(down == 1);  // bar 8: tambourine roll
+    CHECK(mutes == 4); // bar 6: bongo, conga, triangle; bar 8: conga high mute
+    const auto layout = mustLayout(score, drumSettings(t, 1400.0));
+    CHECK(glyphsOf(layout, smufl::kPictEdgeOfCymbal).size() == edge);
+}
+
+TEST_CASE("drums_techniques.gp matches the golden snapshot", "[drums][layout][golden][fixture][technique]")
+{
+    auto loaded = loadFixture("drums_techniques");
+    REQUIRE(loaded.ok());
+    const int t = drumTrackIndex(*loaded.score);
+    REQUIRE(t >= 0);
+    const auto layout = mustLayout(*loaded.score, drumSettings(t, 700.0));
+    const std::string actual = dumpLayout(layout);
+    const auto golden = juce::File(juce::String::fromUTF8(TSS_FIXTURES_DIR)).getChildFile("drums_techniques.percussion.layout.txt");
+    if (juce::SystemStats::getEnvironmentVariable("TSS_UPDATE_GOLDEN", {}) == "1")
+    {
+        std::ofstream out(golden.getFullPathName().toStdString(), std::ios::binary | std::ios::trunc);
+        out << actual;
+    }
+    REQUIRE(golden.existsAsFile());
+    std::ifstream in(golden.getFullPathName().toStdString(), std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string expected = text.str();
+    expected.erase(std::remove(expected.begin(), expected.end(), '\r'), expected.end());
+    CHECK(expected == actual);
+}
+
+// ---- Technique symbols: review round 1 ----
+
+namespace
+{
+
+struct Box
+{
+    float left = 1.0e9f, right = -1.0e9f, top = 1.0e9f, bottom = -1.0e9f;
+};
+
+Box pathBox(const Path& path)
+{
+    Box box;
+    const auto touch = [&](float x, float y)
+    {
+        box.left = std::min(box.left, x);
+        box.right = std::max(box.right, x);
+        box.top = std::min(box.top, y);
+        box.bottom = std::max(box.bottom, y);
+    };
+    for (const auto& segment : path.segments)
+    {
+        if (segment.kind == PathSegmentKind::Close)
+            continue;
+        touch(segment.x1, segment.y1);
+        if (segment.kind == PathSegmentKind::QuadTo || segment.kind == PathSegmentKind::CubicTo)
+            touch(segment.x2, segment.y2);
+        if (segment.kind == PathSegmentKind::CubicTo)
+            touch(segment.x3, segment.y3);
+    }
+    return box;
+}
+
+float pageY(const LayoutResult& layout, double staffSpacesAboveBottom)
+{
+    return layout.systems.front().staffTop + static_cast<float>((4.0 - staffSpacesAboveBottom) * kSpPx);
+}
+
+Beat eighthTriplet(int index, std::vector<Note> notes)
+{
+    Beat beat;
+    beat.start = Rational(index, 12);
+    beat.noteValue = Rational(1, 8);
+    beat.duration = Rational(1, 12);
+    beat.tupletNumerator = 3;
+    beat.tupletDenominator = 2;
+    beat.notes = std::move(notes);
+    return beat;
+}
+
+} // namespace
+
+TEST_CASE("Drums: the number of a tuplet clears the technique symbols above its notes", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kCrash, DrumTechniqueSymbol::EdgeOfCymbal, DrumTechniquePlacement::Above);
+    d.bar({{eighthTriplet(0, {hit(kCrash, d.score)}), eighthTriplet(1, {hit(kCrash, d.score)}), eighthTriplet(2, {hit(kCrash, d.score)}),
+            quarter(1, {}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {}), quarter(1, {}), quarter(2, {}), quarter(3, {hit(kKick, d.score)})}}); // (two voices: the stems of voice 1 point up)
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    REQUIRE(bar.tuplets.size() == 1);
+    REQUIRE(bar.beats[0].stem == StemDirection::Up);
+    std::vector<double> ends;
+    double markTop = -1.0e9;
+    for (const StdBeat& beat : bar.beats)
+    {
+        ends.push_back(beat.stemEnd);
+        for (std::size_t k = 0; k < beat.techCount; ++k)
+            markTop = std::max(markTop, beat.techMarks[k].top);
+    }
+    REQUIRE(markTop > 4.0);
+    CHECK(tupletExtreme(bar, bar.tuplets[0], StemDirection::Up, ends) >= 2.0 * markTop - 1.0e-9);
+    CHECK(bar.inkAbove >= (markTop + kTupletRoomSp - 4.0) * kStdSpace - 1.0e-6);
+    // In the layout the digit is above the marks.
+    const auto layout = mustLayout(d.score, drumSettings(0));
+    const auto digits = glyphsOf(layout, smufl::kTuplet0 + 3);
+    REQUIRE(digits.size() == 1);
+    CHECK(digits[0].y <= pageY(layout, markTop) + 1.0e-3f);
+}
+
+TEST_CASE("Drums: marks of two voices on one side at one onset stack, they do not overlap", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kHatClosed, DrumTechniqueSymbol::UpBow, DrumTechniquePlacement::Above);
+    setTechnique(d, kKick, DrumTechniqueSymbol::Golpe, DrumTechniquePlacement::Above);
+    d.bar({{quarter(0, {hit(kHatClosed, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {hit(kKick, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const StdBeat& first = beatAt(bar, 0, 0);
+    const StdBeat& second = beatAt(bar, 1, 0);
+    REQUIRE(first.techCount == 1);
+    REQUIRE(second.techCount == 1);
+    CHECK(second.techMarks[0].bottom >= first.techMarks[0].top + kTechniqueStepSp - 1.0e-6);
+    CHECK(bar.inkAbove >= (second.techMarks[0].top - 4.0) * kStdSpace - 1.0e-6);
+}
+
+TEST_CASE("Drums: a head shared by two voices draws its technique symbol once", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kSnare, DrumTechniqueSymbol::Golpe, DrumTechniquePlacement::Below);
+    d.bar({{quarter(0, {hit(kSnare, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {hit(kSnare, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    std::size_t shared = 0;
+    std::size_t marks = 0;
+    for (const StdBeat& beat : bar.beats)
+    {
+        for (const StdNote& n : beat.notes)
+            shared += n.shared ? 1 : 0;
+        marks += beat.techCount;
+    }
+    REQUIRE(shared == 1);
+    CHECK(marks == 1);
+    const auto layout = mustLayout(d.score, drumSettings(0));
+    CHECK(glyphsOf(layout, smufl::kGuitarGolpe).size() == 1);
+}
+
+TEST_CASE("Drums: the emitted glyph of a technique symbol is where and as big as the measure says", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kCrash, DrumTechniqueSymbol::EdgeOfCymbal, DrumTechniquePlacement::Above);
+    setTechnique(d, kKick, DrumTechniqueSymbol::Golpe, DrumTechniquePlacement::Below);
+    d.bar({{quarter(0, {hit(kCrash, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {hit(kKick, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const auto layout = mustLayout(d.score, drumSettings(0));
+    const auto head = glyphsOf(layout, smufl::kDrumNoteheads[static_cast<std::size_t>(DrumNotehead::HeavyX)].codepoint);
+    REQUIRE(head.size() == 1);
+    const StdBeat& crash = beatAt(bar, 0, 0);
+    REQUIRE(crash.techCount == 1);
+    const auto edge = glyphsOf(layout, smufl::kPictEdgeOfCymbal);
+    REQUIRE(edge.size() == 1);
+    CHECK(edge[0].size == Approx(4.0 * kSpPx * kTechniqueScale));
+    CHECK(edge[0].x - head[0].x == Approx((crash.techMarks[0].x - crash.notes[0].headLeft) * kUnit).margin(0.01));
+    CHECK(edge[0].y == Approx(layout.systems.front().staffTop + (4.0 - crash.techMarks[0].yBaseline) * kSpPx).margin(0.01));
+    // (the same for a mark below)
+    const StdBeat& kick = beatAt(bar, 1, 0);
+    REQUIRE(kick.techCount == 1);
+    const auto golpe = glyphsOf(layout, smufl::kGuitarGolpe);
+    REQUIRE(golpe.size() == 1);
+    CHECK(golpe[0].size == Approx(4.0 * kSpPx * kTechniqueScale));
+    CHECK(golpe[0].y == Approx(layout.systems.front().staffTop + (4.0 - kick.techMarks[0].yBaseline) * kSpPx).margin(0.01));
+}
+
+TEST_CASE("Drums: an articulation the kit does not have, or no kit, gives no mark and no crash", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kHatClosed, DrumTechniqueSymbol::DownBow, DrumTechniquePlacement::Above);
+    Note odd;
+    odd.articulation = 99;
+    odd.midiPitch = 42;
+    Note negative;
+    negative.articulation = -1;
+    d.bar({{quarter(0, {odd}), quarter(1, {negative}), quarter(2, {hit(kHatClosed, d.score)}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    CHECK(beatAt(bar, 0, 0).techCount == 0);
+    CHECK(beatAt(bar, 0, 1).techCount == 0);
+    CHECK(beatAt(bar, 0, 2).techCount == 1);
+    CHECK(mustLayout(d.score, drumSettings(0)).ok());
+
+    d.score.tracks[0].drumKit.clear();
+    d.score.tracks[0].articulationMidi.clear();
+    const StdBar empty = measureDrumBar(d.score, 0, 0);
+    for (const StdBeat& beat : empty.beats)
+        CHECK(beat.techCount == 0);
+    CHECK(mustLayout(d.score, drumSettings(0)).ok());
+}
+
+TEST_CASE("Drums: a grace note and a rest have no technique symbol", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kCrash, DrumTechniqueSymbol::EdgeOfCymbal, DrumTechniquePlacement::Above);
+    Beat grace = quarter(0, {hit(kCrash, d.score)});
+    grace.grace = GraceType::BeforeBeat;
+    grace.noteValue = Rational(1, 8);
+    grace.duration = Rational(1, 8);
+    d.bar({{grace, quarter(0, {hit(kCrash, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    std::size_t graces = 0;
+    std::size_t rests = 0;
+    std::size_t marks = 0;
+    for (const StdBeat& beat : bar.beats)
+    {
+        graces += beat.grace != GraceType::None ? 1 : 0;
+        rests += beat.rest ? 1 : 0;
+        marks += beat.techCount;
+        if (beat.grace != GraceType::None || beat.rest)
+            CHECK(beat.techCount == 0);
+    }
+    CHECK(graces == 1);
+    CHECK(rests == 3);
+    CHECK(marks == 1);
+}
+
+TEST_CASE("Drums: a chord with an Above and a Below placement has a mark on each side", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kCrash, DrumTechniqueSymbol::EdgeOfCymbal, DrumTechniquePlacement::Above);
+    setTechnique(d, kKick, DrumTechniqueSymbol::Golpe, DrumTechniquePlacement::Below);
+    d.bar({{quarter(0, {hit(kKick, d.score), hit(kCrash, d.score)}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const StdBeat& chord = beatAt(bar, 0, 0);
+    REQUIRE(chord.techCount == 2);
+    // (kKick = 2 < kCrash = 3: the golpe has the lower articulation number, so it is the first mark)
+    CHECK(chord.techMarks[0].codepoint == smufl::kGuitarGolpe);
+    CHECK(chord.techMarks[0].top <= -kTechniqueHeadGapSp + 1.0e-6);
+    CHECK(chord.techMarks[1].codepoint == smufl::kPictEdgeOfCymbal);
+    CHECK(chord.techMarks[1].bottom >= 4.0 + kTechniqueStaffGapSp - 1.0e-6);
+    CHECK(bar.inkAbove >= (chord.techMarks[1].top - 4.0) * kStdSpace - 1.0e-6);
+    CHECK(bar.inkBelow >= -chord.techMarks[0].bottom * kStdSpace - 1.0e-6);
+}
+
+TEST_CASE("Drums: marks of a beamed group stand over the beam, one height for the group", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kCrash, DrumTechniqueSymbol::EdgeOfCymbal, DrumTechniquePlacement::Above);
+    const auto eighth = [&](int index, Note n)
+    {
+        Beat beat;
+        beat.start = Rational(index, 8);
+        beat.noteValue = Rational(1, 8);
+        beat.duration = Rational(1, 8);
+        beat.notes.push_back(std::move(n));
+        return beat;
+    };
+    d.bar({{eighth(0, hit(kCrash, d.score)), eighth(1, hit(kSnare, d.score)), eighth(2, hit(kCrash, d.score)),
+            eighth(3, hit(kHatClosed, d.score)), quarter(2, {}), quarter(3, {})},
+           {quarter(0, {}), quarter(1, {}), quarter(2, {}), quarter(3, {hit(kKick, d.score)})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    REQUIRE(!bar.beams.empty());
+    std::size_t marks = 0;
+    for (const StdBeamGroup& group : bar.beams)
+        for (const std::size_t m : group.members)
+        {
+            const StdBeat& beat = bar.beats[m];
+            CHECK(beat.beamed);
+            for (std::size_t k = 0; k < beat.techCount; ++k)
+            {
+                ++marks;
+                CHECK(beat.techMarks[k].bottom >= spOf(beat.stemEnd) + kTechniqueStemGapSp - 1.0e-6);
+            }
+        }
+    CHECK(marks == 2);
+}
+
+TEST_CASE("Drums: the parentheses of a mute are around its own head", "[drums][layout][technique]")
+{
+    DrumScore d;
+    setTechnique(d, kSnare, DrumTechniqueSymbol::Parenthesis, DrumTechniquePlacement::Inside);
+    d.bar({{quarter(0, {hit(kHatClosed, d.score)}), quarter(1, {hit(kSnare, d.score)}), quarter(2, {hit(kHatClosed, d.score)}),
+            quarter(3, {})},
+           {quarter(0, {}), quarter(1, {}), quarter(2, {}), quarter(3, {})}});
+    const StdBar bar = measureDrumBar(d.score, 0, 0);
+    const StdBeat& mute = beatAt(bar, 0, 1);
+    REQUIRE(mute.notes.size() == 1);
+    REQUIRE(mute.notes[0].ghost);
+    const auto layout = mustLayout(d.score, drumSettings(0));
+    const auto heads = glyphsOf(layout, smufl::kNoteheadBlack);
+    REQUIRE(heads.size() == 1); // (the snare: the hat is an X)
+    const auto paths = collect<Path>(layout);
+    REQUIRE(paths.size() == 2);
+    const float headRight = heads[0].x + static_cast<float>(mute.notes[0].headWidth * kUnit);
+    const Box a = pathBox(paths[0]);
+    const Box b = pathBox(paths[1]);
+    const Box& left = a.left < b.left ? a : b;
+    const Box& right = a.left < b.left ? b : a;
+    CHECK(left.right <= heads[0].x + 0.01f);
+    CHECK(left.left >= heads[0].x - 0.9f * static_cast<float>(kUnit));
+    CHECK(right.left >= headRight - 0.01f);
+    CHECK(right.right <= headRight + 0.9f * static_cast<float>(kUnit));
+    for (const Box* box : {&left, &right})
+    {
+        CHECK(box->top <= heads[0].y);    // (page y grows downwards) the parenthesis spans the head vertically
+        CHECK(box->bottom >= heads[0].y);
+    }
+}

@@ -31,14 +31,6 @@ constexpr MidiLine kGeneralMidiLines[] = {
 
 constexpr int kDefaultStaffLine = 3;
 
-/** The articulation the note names, or nullptr (a note of another track, or a number the kit does not have). */
-const DrumArticulation* articulationOf(const Track& track, const Note& note) noexcept
-{
-    if (note.articulation < 0 || static_cast<std::size_t>(note.articulation) >= track.drumKit.size())
-        return nullptr;
-    return &track.drumKit[static_cast<std::size_t>(note.articulation)];
-}
-
 DrumNotehead normalNotehead(NoteheadKind kind) noexcept
 {
     switch (kind)
@@ -55,6 +47,13 @@ DrumNotehead normalNotehead(NoteheadKind kind) noexcept
 
 } // namespace
 
+const DrumArticulation* percussionArticulation(const Track& track, const Note& note) noexcept
+{
+    if (note.articulation < 0 || static_cast<std::size_t>(note.articulation) >= track.drumKit.size())
+        return nullptr;
+    return &track.drumKit[static_cast<std::size_t>(note.articulation)];
+}
+
 int generalMidiStaffLine(int midi) noexcept
 {
     for (const MidiLine& entry : kGeneralMidiLines)
@@ -65,7 +64,7 @@ int generalMidiStaffLine(int midi) noexcept
 
 int percussionPosition(const Track& track, const Note& note) noexcept
 {
-    const DrumArticulation* articulation = articulationOf(track, note);
+    const DrumArticulation* articulation = percussionArticulation(track, note);
     // (a hand-built model can hold any int: clamp the line before subtracting)
     constexpr int kMaxLine = 64;
     const int staffLine =
@@ -75,7 +74,7 @@ int percussionPosition(const Track& track, const Note& note) noexcept
 
 DrumNotehead percussionNotehead(const Track& track, const Note& note, NoteheadKind kind) noexcept
 {
-    const DrumArticulation* articulation = articulationOf(track, note);
+    const DrumArticulation* articulation = percussionArticulation(track, note);
     if (articulation == nullptr)
         return normalNotehead(kind);
     // (GPIF lists black, half, whole; NoteheadKind is whole, half, black.)

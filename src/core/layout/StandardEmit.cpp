@@ -337,6 +337,9 @@ void emitBeatMarks(const Pen& pen, const StdTarget& target, const StdBeat& beat,
     const std::size_t symbolCount = articulationSymbols(beat, symbols, percussion, stemEnd);
     for (std::size_t k = 0; k < symbolCount; ++k)
         pen.glyph(symbols[k].codepoint, ox + symbols[k].x, pen.y(2.0 * symbols[k].yBaseline), 4.0 * kSp);
+    for (std::size_t k = 0; k < beat.techCount; ++k)
+        pen.glyph(beat.techMarks[k].codepoint, ox + beat.techMarks[k].x, pen.y(2.0 * beat.techMarks[k].yBaseline),
+                  4.0 * kSp * beat.techMarks[k].scale);
 
     const bool arpeggio = beat.arpeggio != StrokeDirection::None;
     if (arpeggio || beat.brush != StrokeDirection::None)

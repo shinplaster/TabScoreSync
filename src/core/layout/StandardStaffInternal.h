@@ -141,6 +141,31 @@ struct ArticSymbol
 std::size_t articulationSymbols(const StdBeat& beat, ArticSymbol (&out)[4], bool percussion = false,
                                 double stemEnd = std::numeric_limits<double>::quiet_NaN()) noexcept;
 
+// ---- Technique symbols of a drum staff (Phase 6c; staff spaces) ----
+/** The technique symbols are drawn at this fraction of the notation size (as Guitar Pro 8 draws them). */
+inline constexpr double kTechniqueScale = 0.5;
+/** A mark above (below) a stem end is this far beyond it; beyond the staff or a head, these far. */
+inline constexpr double kTechniqueStemGapSp = 1.0;
+inline constexpr double kTechniqueStaffGapSp = 0.9;
+inline constexpr double kTechniqueHeadGapSp = 0.5;
+/** Two marks of a beat on the same side are this far apart. */
+inline constexpr double kTechniqueStepSp = 0.2;
+
+/**
+ * Places the technique symbols (DrumArticulation::technique) of the beats of a measured drum bar. Needs the final stem ends, so it is
+ * called when the bar is complete. Per beat: the symbols of its notes in the order of the articulation numbers (then of the notes),
+ * the same (symbol, side) once, at most kMaxDrumTechniqueMarks (the rest are dropped).
+ *  - The side: placement Above = above, Below = below, Outside (and Inside, for a symbol other than the parentheses) = the side
+ *    opposite the stem of the beat (below for an up stem). The parentheses (Parenthesis, whatever the placement) are not a mark:
+ *    the measure makes the note a ghost note (one pair of parentheses around its head).
+ *  - The place: beyond ALL the ink of the onset on that side (the heads, the stems that point that way and the accents of every
+ *    voice), at least beyond the staff; a second mark on the same side, in the same beat or in a later voice at the same onset, stacks
+ *    beyond the first. Each mark is centred over the head of the first note (lowest articulation number, then note order) that
+ *    asks for that (symbol, side); a note whose head is shared with another voice asks for nothing (the owning voice draws it).
+ * Does nothing for a bar that is not a drum bar.
+ */
+void placeDrumTechniques(StdBar& bar, const Track& track);
+
 /** One pair of parentheses of a ghost chord: the positions it spans and the x range (u, relative to the onset) it encloses. */
 struct GhostRun
 {

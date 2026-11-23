@@ -919,6 +919,9 @@ public:
     static constexpr int kRightPad = 8;
     static constexpr int kButtonsX = kWidth - kRightPad - 2 * kButtonWidth;
 
+    /** The right end of the text: before the toggles, or the row's right padding when the row has none. */
+    static int textRight(const TrackChoice& choice) { return choice.canShowTab ? kButtonsX - 6 : kWidth - kRightPad; }
+
     TrackRow(ControlPanel& owner, int trackIndex)
         : juce::PopupMenu::CustomComponent(false)
         , panel(&owner)
@@ -963,7 +966,10 @@ public:
         const auto state = panel->trackStateAt(static_cast<std::size_t>(index));
         const bool usable = rowUsable();
         const core::NotationMode mode = choice.canShowTab ? state.notation : core::NotationMode::Standard;
-        // A track without strings has no tablature: the clef is on, and the toggles cannot be changed.
+        // A track without tablature (drums, an instrument without strings, a grand staff) has no toggles: its row shows
+        // none (the toolbar's toggles skip it).
+        tabButton.setVisible(choice.canShowTab);
+        staffButton.setVisible(choice.canShowTab);
         tabButton.setEnabled(usable && choice.canShowTab);
         staffButton.setEnabled(usable && choice.canShowTab);
         tabButton.setToggleState(core::tabToggleOn(mode), juce::dontSendNotification);
@@ -1016,7 +1022,7 @@ public:
             note = "(not supported yet)";
         else if (!usable)
             note = "(up to " + juce::String(static_cast<int>(core::kMaxShownTracks)) + " tracks)";
-        auto area = juce::Rectangle<int>(kNameX, 0, kButtonsX - 6 - kNameX, getHeight());
+        auto area = juce::Rectangle<int>(kNameX, 0, textRight(choice) - kNameX, getHeight());
         // The widths are measured once per text (shaping the text is not free, and a menu
         // repaints on every mouse move).
         if (labelWidth < 0)
@@ -1042,8 +1048,10 @@ public:
 
     void mouseUp(const juce::MouseEvent& event) override
     {
-        if (panel == nullptr || !rowUsable() || !event.mouseWasClicked() || event.x >= kButtonsX)
+        if (panel == nullptr || !rowUsable() || !event.mouseWasClicked())
             return;
+        if (event.x >= kButtonsX && panel->tracks[static_cast<std::size_t>(index)].canShowTab)
+            return; // the toggles take their own clicks
         const auto state = panel->trackStateAt(static_cast<std::size_t>(index));
         if (event.x < kNameX - 4)
         {

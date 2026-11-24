@@ -38,9 +38,9 @@ constexpr int kMargin = 12;
 constexpr int kToolbarPadding = 8;
 constexpr int kToolbarHeight = ControlPanel::kPreferredHeight + 2 * kToolbarPadding;
 constexpr int kInfoPadding = 8;
-// The diagnostics panel needs two columns of kMaxRows / 2 rows each (see InfoPanel), so that nothing
+// The diagnostics panel needs two columns of kMaxRows / 2 rows each and the strip of buttons (see InfoPanel), so that nothing
 // (Host, Plugin) is clipped at the bottom.
-constexpr int kInfoHeight = (InfoPanel::kMaxRows / 2) * InfoPanel::kRowHeight + 2 * kInfoPadding;
+constexpr int kInfoHeight = InfoPanel::kFullHeight + 2 * kInfoPadding;
 constexpr int kFallbackScoreHeight = 160; // the score area's minimum while there is no layout to measure
 // Longest track name (code points) in the track menu and on its button; the rest is cut with "...". Short, because
 // a score can hold 256 tracks and every name in a script the embedded font lacks costs a system font lookup each time
@@ -161,6 +161,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     , controlPanel(fonts, isStandalone)
     , statusBar(fonts)
     , infoPanel(fonts)
+    , aboutOverlay(fonts)
     , vblank(this, [this] { tick(); })
 {
     // Never take keyboard focus: the host (DAW) must keep receiving its shortcuts, such as space to
@@ -181,6 +182,12 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     addAndMakeVisible(controlPanel);
     addAndMakeVisible(statusBar);
     addChildComponent(infoPanel); // hidden until the Info button is pressed
+    addChildComponent(aboutOverlay); // hidden until the About button is pressed; on top of everything
+
+    buildLine = core::formatBuildLine(core::buildStamp());
+    aboutOverlay.setProductInfo(core::versionString(), buildLine);
+    infoPanel.onAbout = [this] { aboutOverlay.open(isStandalone); };
+    infoPanel.onCopyDiagnostics = [this] { juce::SystemClipboard::copyTextToClipboard(diagnosticsText()); };
 
     scoreView.onLayoutWidthChanged = [this](int) { requestLayout(true); };
     scoreView.onAutoScrollSuspendedChanged = [this](bool suspended) { controlPanel.setBackToCursorVisible(suspended); };
@@ -347,6 +354,7 @@ void PluginEditor::resized()
         infoPanel.setBounds(area.removeFromBottom(height).reduced(kMargin, kInfoPadding));
     }
     scoreView.setBounds(area);
+    aboutOverlay.setBounds(getLocalBounds());
 
     if (internalResizeDepth == 0)
         saveEditorSize(); // a resize from outside (the user, the host)
@@ -424,7 +432,7 @@ bool PluginEditor::keyPressed(const juce::KeyPress& key)
 
 bool PluginEditor::isInterestedInFileDrag(const juce::StringArray& files)
 {
-    return files.size() == 1 && files[0].endsWithIgnoreCase(".gp");
+    return !aboutOverlay.isOpen() && files.size() == 1 && files[0].endsWithIgnoreCase(".gp"); // not behind the About box
 }
 
 void PluginEditor::filesDropped(const juce::StringArray& files, int, int)
@@ -1320,7 +1328,10 @@ void PluginEditor::tick()
     showSilenceHint = !isStandalone && silenceHint.update(haveTransport && transport.blockCounter != 0, nowNs);
     statusBar.setModel(buildPositionModel(position));
     if (infoShown)
-        infoPanel.setModel(buildInfoModel(position, nowNs));
+    {
+        lastInfoModel = buildInfoModel(position, nowNs);
+        infoPanel.setModel(lastInfoModel);
+    }
 
     // Where the cursor goes on the page, and the scrolling that follows it. Auto-scroll that the user
     // suspended by scrolling resumes when the transport starts playing.
@@ -1512,12 +1523,14 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
     InfoModel rows;
     auto add = [&rows](const char* label, const juce::String& value, Tone tone = Tone::Neutral)
     { rows.push_back({label, value, tone}); };
+    auto addPersonal = [&rows](const char* label, const juce::String& value, Tone tone = Tone::Neutral)
+    { rows.push_back({label, value, tone, true}); };
 
     // Score.
     if (score != nullptr)
     {
-        add("Score", scoreTitleText.isNotEmpty() ? scoreTitleText : juce::String("(untitled)"));
-        add("File", scoreFileNameText);
+        addPersonal("Score", scoreTitleText.isNotEmpty() ? scoreTitleText : juce::String("(untitled)"));
+        addPersonal("File", scoreFileNameText);
 
         const auto& timeline = score->timeline(settings.expandRepeats);
         add("Bars", juce::String(static_cast<juce::int64>(score->model.masterBars.size())) + " bars, " +
@@ -1537,8 +1550,8 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
     }
     else
     {
-        add("Score", "(none)");
-        add("File", "-");
+        addPersonal("Score", "(none)");
+        addPersonal("File", "-");
         add("Bars", "-");
         add("Warnings", "-");
     }
@@ -1580,7 +1593,7 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
     if (loading)
         add("Load", "Loading" + ellipsis());
     else if (loadError.isNotEmpty())
-        add("Load", loadError, Tone::Error);
+        addPersonal("Load", loadError, Tone::Error); // may name a file
     else
         add("Load", score != nullptr ? "OK" : "-");
 
@@ -1706,6 +1719,7 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
 
     add("Host", hostDescription);
     add("Plugin", pluginDescription);
+    add("Build", buildLine);
 
     const auto dropped = processor.getDroppedStateCount();
     if (dropped > 0)
@@ -1714,6 +1728,20 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
 
     jassert(rows.size() <= static_cast<std::size_t>(InfoPanel::kMaxRows)); // the panel has room for this many rows
     return rows;
+}
+
+
+juce::String PluginEditor::diagnosticsText() const
+{
+    juce::StringArray lines;
+    lines.add("OS: " + juce::SystemStats::getOperatingSystemName() +
+              (juce::SystemStats::isOperatingSystem64Bit() ? " (64-bit)" : " (32-bit)"));
+
+    // The Info rows (they carry the plugin, build and host lines), without the personal ones (a title, a file name).
+    for (const auto& row : lastInfoModel)
+        if (!row.personal)
+            lines.add(row.label + ": " + row.value);
+    return lines.joinIntoString("\n") + "\n";
 }
 
 } // namespace tss::ui

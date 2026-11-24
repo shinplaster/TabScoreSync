@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#include "ui/AboutOverlay.h"
+
+#include "core/Credits.h"
+
+#include <algorithm>
+
+namespace tss::ui
+{
+
+namespace
+{
+
+constexpr int kCardMaxWidth = 600;
+constexpr int kCardPadding = 20;
+constexpr int kParagraphGap = 10;
+constexpr int kButtonWidth = 80;
+constexpr int kButtonHeight = 26;
+constexpr float kBodySize = 12.5f;
+constexpr float kTitleSize = 20.0f;
+
+const char* const kCopyright = "Copyright (C) 2026 Shin-plaster";
+const char* const kNotice =
+    "This program comes with ABSOLUTELY NO WARRANTY. It is free software: you can redistribute it and/or modify it "
+    "under the terms of the GNU Affero General Public License version 3. See https://www.gnu.org/licenses/agpl-3.0.html.";
+const char* const kSourceUrl = "https://github.com/shinplaster/TabScoreSync";
+
+
+const juce::Colour kCardColour(0xff2a2a33);
+const juce::Colour kCardBorder(0xff4a4a58);
+const juce::Colour kTextColour(0xffe6e6ee);
+const juce::Colour kDimTextColour(0xff9a9aaa);
+
+juce::TextLayout makeLayout(const juce::String& text, const juce::Font& font, juce::Colour colour, float width)
+{
+    juce::AttributedString attributed;
+    attributed.setJustification(juce::Justification::topLeft);
+    attributed.setWordWrap(juce::AttributedString::byWord);
+    attributed.append(text, font, colour);
+    juce::TextLayout layout;
+    layout.createLayout(attributed, width);
+    return layout;
+}
+
+} // namespace
+
+AboutOverlay::AboutOverlay(const ScoreFonts& fontsToUse)
+    : fonts(fontsToUse)
+{
+    // Hidden and without keyboard focus until open(): a closed overlay never sees a key.
+    setVisible(false);
+    makeNonFocusable(*this);
+    makeNonFocusable(closeButton);
+    addAndMakeVisible(closeButton);
+    closeButton.onClick = [this] { close(); };
+}
+
+void AboutOverlay::setProductInfo(const juce::String& newVersion, const juce::String& newBuildLine)
+{
+    version = newVersion;
+    buildLine = newBuildLine;
+    if (isVisible()) // open() lays out when it shows the box
+        layoutBlocks();
+    repaint();
+}
+
+void AboutOverlay::setStatusLine(const juce::String& text)
+{
+    statusLine = text;
+    if (isVisible())
+        layoutBlocks();
+    repaint();
+}
+
+void AboutOverlay::open(bool takeKeyboardFocus)
+{
+    layoutBlocks();
+    setVisible(true);
+    toFront(false);
+    if (takeKeyboardFocus)
+    {
+        setWantsKeyboardFocus(true);
+        grabKeyboardFocus();
+    }
+}
+
+void AboutOverlay::close()
+{
+    const bool hadFocus = hasKeyboardFocus(true);
+    setWantsKeyboardFocus(false);
+    setVisible(false);
+    // Standalone: the editor takes the focus back (Space plays). Plugin: it never had it, nobody takes it.
+    if (hadFocus)
+        releaseKeyboardFocus();
+}
+
+void AboutOverlay::layoutBlocks()
+{
+    const int cardWidth = juce::jmin(kCardMaxWidth, juce::jmax(200, getWidth() - 24));
+    const float textWidth = static_cast<float>(cardWidth - 2 * kCardPadding);
+    const auto build = [&](float bodySize) -> float
+    {
+    blocks.clear();
+    float y = static_cast<float>(kCardPadding);
+    const auto add = [&](const juce::String& text, const juce::Font& font, juce::Colour colour, int gapAfter)
+    {
+        Block block;
+        block.layout = makeLayout(text, font, colour, textWidth);
+        const float height = std::ceil(block.layout.getHeight());
+        block.bounds = {static_cast<float>(kCardPadding), y, textWidth, height};
+        blocks.push_back(std::move(block));
+        y += height + static_cast<float>(gapAfter);
+    };
+
+    add("TabScoreSync " + version, fonts.bold(kTitleSize), kTextColour, 2);
+    if (buildLine.isNotEmpty())
+        add("Build: " + buildLine, fonts.regular(bodySize), kDimTextColour, kParagraphGap);
+    add(kCopyright, fonts.regular(bodySize), kTextColour, kParagraphGap);
+    add(kNotice, fonts.regular(bodySize), kTextColour, kParagraphGap);
+    add(juce::String("Source code: ") + kSourceUrl +
+            (buildLine.isNotEmpty() ? juce::String(" (commit ") + buildLine.upToFirstOccurrenceOf(" ", false, false) + ")"
+                                    : juce::String()),
+        fonts.regular(bodySize), kTextColour, kParagraphGap);
+    add("Third-party software", fonts.bold(bodySize), kTextColour, 2);
+    // The credits come from core::thirdPartyCredits() (checked against packaging/THIRD_PARTY_NOTICES.txt). The libraries
+    // bundled in JUCE share one line.
+    juce::StringArray bundled;
+    for (const auto& credit : core::thirdPartyCredits())
+    {
+        const auto nameAndVersion = credit.version.isEmpty() ? credit.name : credit.name + " " + credit.version;
+        if (credit.bundledInJuce)
+        {
+            bundled.add(nameAndVersion);
+            continue;
+        }
+        auto line = nameAndVersion + " - " + credit.licence;
+        if (credit.usedIn.isNotEmpty())
+            line << " (" << credit.usedIn << ")";
+        add(line, fonts.regular(bodySize), kDimTextColour, 1);
+    }
+    add("Bundled in JUCE: " + bundled.joinIntoString(", ") + " - licences in THIRD_PARTY_NOTICES.txt",
+        fonts.regular(bodySize), kDimTextColour, 1);
+    // (the gap above the Close button is added by the caller)
+    if (statusLine.isNotEmpty())
+    {
+        // Reserved place for a licence or trial status.
+        add(statusLine, fonts.regular(bodySize), kTextColour, kParagraphGap);
+    }
+
+    return y;
+    };
+
+    // The Close button has a row of its own under the text, with a paragraph gap above it. If the box would be taller
+    // than the editor (the smallest editor), the text is set a little smaller, down to 10.5 px.
+    const int availableHeight = getHeight() > 0 ? getHeight() - 12 : 100000;
+    const int chrome = kParagraphGap + kButtonHeight + kCardPadding;
+    float y = 0.0f;
+    for (const float bodySize : {kBodySize, 11.5f, 10.5f})
+    {
+        y = build(bodySize);
+        if (static_cast<int>(y) + chrome <= availableHeight)
+            break;
+    }
+    const int cardHeight = juce::jmin(availableHeight, static_cast<int>(y) + chrome);
+    card = juce::Rectangle<int>(cardWidth, cardHeight).withCentre(getLocalBounds().getCentre());
+    closeButton.setBounds(card.getRight() - kCardPadding - kButtonWidth, card.getBottom() - kCardPadding - kButtonHeight,
+                          kButtonWidth, kButtonHeight);
+}
+
+void AboutOverlay::resized()
+{
+    if (isVisible()) // open() lays out when it shows the box
+        layoutBlocks();
+}
+
+void AboutOverlay::paint(juce::Graphics& g)
+{
+    g.fillAll(juce::Colour(0xc0101014));
+    g.setColour(kCardColour);
+    g.fillRoundedRectangle(card.toFloat(), 8.0f);
+    g.setColour(kCardBorder);
+    g.drawRoundedRectangle(card.toFloat().reduced(0.5f), 8.0f, 1.0f);
+
+    g.reduceClipRegion(card.reduced(1));
+    for (const auto& block : blocks)
+        block.layout.draw(g, block.bounds.translated(static_cast<float>(card.getX()), static_cast<float>(card.getY())));
+}
+
+void AboutOverlay::mouseDown(const juce::MouseEvent& event)
+{
+    if (!card.contains(event.getPosition()))
+        close();
+}
+
+bool AboutOverlay::keyPressed(const juce::KeyPress& key)
+{
+    // Only reached while the box has the focus (standalone). It swallows every key, so the editor behind it (Space,
+    // Home) does not act.
+    if (key == juce::KeyPress::escapeKey)
+        close();
+    return true;
+}
+
+} // namespace tss::ui

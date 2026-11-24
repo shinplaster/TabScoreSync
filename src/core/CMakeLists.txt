@@ -29,8 +29,10 @@ add_library(tss::core ALIAS ScoreSyncCore)
 
 target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/CancellationToken.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/HostName.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/HostName.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/Credits.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Credits.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/HostIdentity.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/HostIdentity.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Version.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Version.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpArchiveReader.cpp
@@ -215,3 +217,27 @@ target_compile_options(ScoreSyncCore INTERFACE
 )
 
 target_link_libraries(ScoreSyncCore INTERFACE juce::juce_core juce::juce_cryptography)
+
+# Build stamp (commit, uncommitted changes, date, CI or local). A custom target runs BuildStamp.cmake on EVERY build;
+# the script rewrites the generated source only when its content changes, so nothing recompiles otherwise. The
+# generated file lives in the build directory. Consumers link the core through tss_link_core() below (the
+# BYPRODUCTS tell Ninja which command produces the file).
+set(tssBuildStampSource ${tssGeneratedDir}/tss_core/BuildStamp.cpp)
+add_custom_target(tss_build_stamp
+    COMMAND ${CMAKE_COMMAND}
+        -DTSS_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+        -DTSS_OUT=${tssBuildStampSource}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/BuildStamp.cmake
+    BYPRODUCTS ${tssBuildStampSource}
+    COMMENT "Generating the build stamp"
+    VERBATIM)
+set_source_files_properties(${tssBuildStampSource} PROPERTIES GENERATED TRUE)
+target_sources(ScoreSyncCore INTERFACE ${tssBuildStampSource})
+
+# Every target that uses the core calls this instead of linking ScoreSyncCore itself: a utility target cannot be
+# linked, so the dependency on tss_build_stamp has to be added next to the (PRIVATE) link, and a target that forgot it
+# would fail to link BuildStamp.cpp.
+function(tss_link_core target)
+    target_link_libraries(${target} PRIVATE ScoreSyncCore)
+    add_dependencies(${target} tss_build_stamp)
+endfunction()

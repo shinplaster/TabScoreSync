@@ -20,7 +20,42 @@ constexpr float kFontSize = 13.0f; // em size in the embedded sans serif
 InfoPanel::InfoPanel(const ScoreFonts& fonts)
     : font(fonts.regular(kFontSize))
 {
+    // None of the buttons may take the keyboard focus: the host keeps its keys (NFR-8).
     makeNonFocusable(*this);
+    makeNonFocusable(copyButton);
+    makeNonFocusable(aboutButton);
+    copyButton.setTooltip("Copy the version, build, host and status lines to the clipboard, for a support request");
+    addAndMakeVisible(copyButton);
+    addAndMakeVisible(aboutButton);
+    copyButton.onClick = [this]
+    {
+        releaseKeyboardFocus(); // end the editing of the bar number field: the host gets its keys back (NFR-8)
+        if (onCopyDiagnostics)
+            onCopyDiagnostics();
+        // Brief feedback on the button itself. The timer belongs to the panel, so nothing can fire after it is gone.
+        copyButton.setButtonText("Copied");
+        startTimer(1500);
+    };
+    aboutButton.onClick = [this]
+    {
+        releaseKeyboardFocus(); // as above
+        if (onAbout)
+            onAbout();
+    };
+}
+
+void InfoPanel::timerCallback()
+{
+    stopTimer();
+    copyButton.setButtonText("Copy diagnostics");
+}
+
+void InfoPanel::resized()
+{
+    // The buttons sit under the rows, at the left edge.
+    const int top = (kMaxRows / 2) * kRowHeight + 4;
+    copyButton.setBounds(0, top, 140, kButtonStripHeight - 8);
+    aboutButton.setBounds(148, top, 80, kButtonStripHeight - 8);
 }
 
 void InfoPanel::mouseDown(const juce::MouseEvent&)
@@ -38,8 +73,13 @@ juce::Rectangle<int> InfoPanel::rowBounds(int index, int rowCount) const
     return {column * (columnWidth + kColumnGap), row * kRowHeight, columnWidth, kRowHeight};
 }
 
-void InfoPanel::setModel(const InfoModel& newModel)
+void InfoPanel::setModel(const InfoModel& requested)
 {
+    // Rows beyond kMaxRows would be clipped (the editor has room for that many): cut them, in Release builds too.
+    InfoModel newModel = requested;
+    if (newModel.size() > static_cast<std::size_t>(kMaxRows))
+        newModel.resize(static_cast<std::size_t>(kMaxRows));
+
     if (model == newModel)
         return;
 

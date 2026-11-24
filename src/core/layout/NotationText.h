@@ -53,6 +53,16 @@ int bendQuarterTonesOf(const NoteEffects& effects) noexcept;
 std::string endingLabel(std::uint32_t passMask);
 
 /**
+ * The text of a jump instruction as Guitar Pro 8 writes it at the end of its bar: "Da Capo", "D.C. al Coda", "Dal Segno",
+ * "D.S. al Fine", "Dal Segno Segno", "D.S.S. al Double Coda", "Da Coda" (To Coda), "Da Double Coda" ... (all fourteen compared
+ * with Guitar Pro 8's directions.gp).
+ */
+const char* jumpLabel(DirectionJump jump) noexcept;
+
+/** The text of the target Fine ("fine", lower case, as Guitar Pro 8 writes it). Only Fine is a text; the other targets are glyphs. */
+inline constexpr const char* kFineLabel = "fine";
+
+/**
  * The text role of a technique label: "sl." and "let ring" are written in italics (as Guitar Pro 8 does, like "rasg."), every
  * other label ("P.M.", "H", "P", "A.H.", the bend amounts ...) in the plain face. The italic face is the regular face sheared about
  * the baseline, so the advance widths (and so every width the layout measures with textWidth) are the same for both roles.

@@ -75,6 +75,10 @@ const char* roleName(TextRole role)
         return "italic";
     case TextRole::TrackName:
         return "trackname";
+    case TextRole::Direction:
+        return "direction";
+    case TextRole::TripletFeel:
+        return "feel";
     }
     return "?";
 }

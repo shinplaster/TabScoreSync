@@ -16,6 +16,8 @@ namespace tss::core
 enum class AboveBand : std::size_t
 {
     Section,   // section name (boxed)
+    Direction, // navigation (Phase 7a): Segno / Coda glyphs over the first beat, "D.S. al Coda" and "fine" at the end of the bar
+    TripletFeel, // the mark of a triplet feel at the start of the bar (Phase 7a)
     Tempo,     // tempo marks
     Capo,      // "Capo 2" (once, at the left edge of the first system; right below the tempo marks)
     Ending,    // alternate ending brackets

@@ -279,6 +279,7 @@ struct TempoDef
     double bpmQuarter = 120.0;
     int unitRaw = 2;
     bool linear = false;
+    bool visible = true;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -568,21 +569,7 @@ std::uint32_t alternateEndingsMaskFromText(const std::string& text, ParseDiagnos
 /** Quarter-note BPM from the value and the unit code of a tempo automation (see TempoChange). */
 std::optional<double> unitFactorToQuarter(int unitRaw)
 {
-    switch (unitRaw)
-    {
-    case 1:
-        return 0.5; // eighth note (unverified)
-    case 2:
-        return 1.0; // quarter note (verified)
-    case 3:
-        return 1.5; // dotted quarter (unverified)
-    case 4:
-        return 2.0; // half note (unverified)
-    case 5:
-        return 3.0; // dotted half (unverified)
-    default:
-        return std::nullopt;
-    }
+    return tempoUnitInQuarters(unitRaw);
 }
 
 BendKind classifyBend(double origin, double middle, double destination)
@@ -1786,6 +1773,8 @@ private:
             def.bar = parseInt(childText(*a, "Bar")).value_or(0);
             def.position = std::clamp(parseNumber(childText(*a, "Position")).value_or(0.0), 0.0, 1.0);
             def.linear = lowerAscii(childText(*a, "Linear")) == "true";
+            // Only an explicit "false" hides the mark (a file without the element shows it).
+            def.visible = lowerAscii(childText(*a, "Visible")) != "false";
             tempoDefs.push_back(def);
         }
     }
@@ -1992,7 +1981,9 @@ private:
                 else
                     diag.warn([&] { return where + ": a pickup (anacrusis) that is not the first bar is ignored"; });
             }
-            else if (tag == "DoubleBar" || tag == "FreeTime")
+            else if (tag == "DoubleBar")
+                mb.doubleBar = lowerAscii(textOf(child)) != "false"; // (an empty element: the flag is set)
+            else if (tag == "FreeTime")
             {
                 // Known, not needed.
             }
@@ -2354,6 +2345,7 @@ private:
             c.bpmQuarter = t.bpmQuarter;
             c.referenceUnitRaw = t.unitRaw;
             c.linear = t.linear;
+            c.visible = t.visible;
             model.tempos.push_back(c);
         }
         std::stable_sort(model.tempos.begin(), model.tempos.end(),

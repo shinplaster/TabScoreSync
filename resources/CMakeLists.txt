@@ -15,6 +15,7 @@ juce_add_binary_data(TabScoreSyncFonts
         fonts/Bravura.otf
         fonts/NotoSans-Regular.ttf
         fonts/NotoSans-Bold.ttf
+        fonts/NotoSerif-Italic.ttf
 )
 
 # The binary data library is linked into shared libraries / plugin modules, so it must be

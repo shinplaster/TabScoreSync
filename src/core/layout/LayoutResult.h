@@ -97,7 +97,9 @@ enum class TextRole : std::uint8_t
     EndingLabel,   // "1.", "1., 2." of an alternate ending bracket
     Capo,          // "Capo 2" (regular weight), once at the start of the first system and in the pinned header of a row
     TechniqueItalic, // "rasg.", "sl." and "let ring" (the regular face, slanted; the advance widths are those of the regular face)
-    TrackName       // the name of a track at the start of a system (the regular face, horizontal)
+    TrackName,      // the name of a track at the start of a system (the regular face, horizontal)
+    Direction,      // a jump instruction or "fine" at the end of a bar (the regular face; Phase 7a)
+    TripletFeel     // "(", "=" and ")" of the mark of a triplet feel (the regular face; Phase 7a)
 };
 
 enum class TextAlign : std::uint8_t

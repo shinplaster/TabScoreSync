@@ -17,6 +17,7 @@
 #include "core/layout/StandardStaff.h"
 #include "core/layout/TrackBudget.h"
 #include "core/layout/TrackSelection.h"
+#include "core/layout/TripletFeelMark.h"
 #include "core/text/ExternalText.h"
 #include "core/layout/TechniqueSpans.h"
 #include "core/layout/TupletGrouping.h"
@@ -53,6 +54,29 @@ constexpr double kSystemGap = 1.5;
 
 // ---- Rows above the staff (heights; a system only gets the rows it uses) ----
 constexpr double kRowSection = 1.9;
+// The row of the navigation symbols (Phase 7a, compared with Guitar Pro 8): above the tempo marks. The glyphs (Segno, Coda; a
+// Segno Segno is two segni and a Double Coda two codas) are a little larger than the marks of the notes and stand at the start of
+// their bar; the texts ("D.S. al Coda", "fine") end at the right end of their bar, also when they reach into the bars before it.
+// Glyphs and texts share one baseline. Symbols that would overlap are stacked in lines above it, as Guitar Pro 8 does (two targets
+// of one bar: the first one in the lowest line; a text that reaches over the symbols of the bars before it: one line higher).
+// The texts are set in a serif italic, as printed music writes them, and the glyphs are about as large as the texts (the owner's
+// request after comparing with Guitar Pro 8, whose glyphs are larger: smaller glyphs keep the row low).
+constexpr double kRowDirection = 2.2;
+constexpr double kDirectionGlyphEm = 1.8;
+constexpr double kDirectionFontSize = 1.35;
+constexpr double kDirectionBaselineGap = 0.4; // from the bottom of the row up to the baseline (the coda reaches 0.28 u below it)
+constexpr double kDirectionEndGap = 0.2;      // from the end of a text to the bar line
+constexpr double kDirectionItemGap = 0.5;     // between two symbols of the row
+constexpr double kDirectionGlyphPad = 1.1;    // from the start of the bar to the first glyph
+constexpr double kDirectionGlyphGap = 0.1;    // between the two glyphs of a Segno Segno or a Double Coda
+constexpr double kDirectionLaneHeight = 1.9;  // from one line of the row to the next (a coda clears the segno above it)
+constexpr int kMaxDirectionLanes = 4;         // the most lines a bar reserves (a crowd beyond that moves right instead)
+// The mark of a triplet feel (Phase 7a, compared with Guitar Pro 8): "(two eighths = the played rhythm)" at the start of the bar,
+// in a row of its own above the tempo marks. The small notes are about as large as the note of a tempo mark.
+constexpr double kFeelNoteSpace = 0.55; // a staff space of its small notes (u)
+constexpr double kFeelRowGap = 0.3;     // air above and below the mark in its row
+constexpr double kFeelBarPad = 0.1;     // from the bar line to the "("
+constexpr double kFeelFontSize = 1.5;   // "(", "=" and ")": about as tall as the small notes, as in Guitar Pro 8
 constexpr double kRowTempo = 1.7;
 constexpr double kRowCapo = 1.6; // "Capo 2": one line of text under the tempo marks, at the left edge of the staff
 constexpr double kRowEnding = 1.8;
@@ -119,6 +143,8 @@ constexpr bool isBetweenStaves(AboveBand band) noexcept
     case AboveBand::TabMarks:
         return true;
     case AboveBand::Section:
+    case AboveBand::Direction:
+    case AboveBand::TripletFeel:
     case AboveBand::Tempo:
     case AboveBand::Ending:
     case AboveBand::FreeText:
@@ -448,8 +474,26 @@ struct TextItem
 struct TempoMark
 {
     double ratio = 0.0;
-    int bpm = 120;
+    int bpm = 120; // in the unit of the mark (Phase 7a: "eighth = 140" shows 140, not the quarter-note tempo 70)
+    std::uint32_t note = smufl::kMetNoteQuarterUp;
+    bool dotted = false;
 };
+
+/** The em size of the note of a tempo mark is 4 * kTempoNoteScale (u). */
+constexpr double kTempoNoteScale = 0.45;
+constexpr double kTempoDotGap = 0.15; // between the note and its dot (u)
+
+/** Width (u) of the note (and its dot) of a tempo mark, without the gap to the value. */
+double tempoNoteWidth(const TempoMark& mark) noexcept
+{
+    const smufl::GlyphBox& box = mark.note == smufl::kMetNote8thUp  ? smufl::kMetNote8thUpBox
+                                 : mark.note == smufl::kMetNoteHalfUp ? smufl::kMetNoteHalfUpBox
+                                                                      : smufl::kMetNoteQuarterUpBox;
+    double width = static_cast<double>(box.advance) * kTempoNoteScale;
+    if (mark.dotted)
+        width += kTempoDotGap + static_cast<double>(smufl::kMetAugmentationDotBox.advance) * kTempoNoteScale;
+    return width;
+}
 
 struct BarRun
 {
@@ -622,6 +666,14 @@ struct BarMeasure
     std::string sectionLetter;
     std::string sectionText;
     std::uint32_t endingMask = 0;
+    /** Phase 7a, top track only: the targets drawn as glyphs (Segno, Segno Segno, Coda, Double Coda), in the order of the file. */
+    std::vector<DirectionTarget> directionTargets;
+    /** Phase 7a: the lines of the navigation row this bar reserves (1 + the symbols it may have to stack over). */
+    int directionLanes = 1;
+    /** Phase 7a, top track only: "fine" and the jump instructions, in this order, at the end of the bar. */
+    std::vector<std::string> directionTexts;
+    /** Phase 7a, top track only: the triplet feel changes here (TripletFeel::None: it ends here). */
+    std::optional<TripletFeel> feelMark;
 
     // What the bar asks of its system.
     BandHeights needs{};
@@ -1214,6 +1266,27 @@ private:
         return both && isBetweenStaves(band);
     }
     void collectTempos(std::size_t barIndex, BarMeasure& out) const;
+    /** The navigation symbols of a master bar (Phase 7a): the targets drawn as glyphs and the texts (BarMeasure::directionTargets / Texts). */
+    static void collectDirections(const MasterBar& master, BarMeasure& out);
+    /** One navigation symbol of a system as placed: its bar (in the system), its left x, its width, its line and what it is. */
+    struct DirectionItem
+    {
+        std::size_t bar = 0;
+        double x = 0.0;
+        double width = 0.0;
+        std::uint32_t glyph = 0;          // a target glyph (drawn glyphCount times side by side), or 0 for a text
+        int glyphCount = 0;
+        const std::string* text = nullptr; // the text (glyph == 0)
+        int lane = 0;                     // 0 = the line next to the tempo marks, higher lines above it
+    };
+    /**
+     * Places the navigation symbols of a system (the same for planLanes and emitSymbolRows): the glyphs of a target from
+     * kDirectionGlyphPad after the start of their bar, the texts of a bar together, ending kDirectionEndGap before its right end
+     * (but not left of the system's first bar). From left to right each symbol takes the lowest line, among the lines its bar
+     * reserved (BarMeasure::directionLanes), where it does not overlap the symbol before it; when there is none it moves right
+     * of the end of the line that ends first, and it is left out when it would then not fit before the right edge.
+     */
+    void placeDirections(const SysCtx& ctx, std::vector<DirectionItem>& out) const;
     /** The marks of the beats of the bar's onsets, its dynamics and its fermatas (all modes). */
     void collectOnsetSymbols(std::size_t barIndex, BarMeasure& out);
     /**
@@ -1334,6 +1407,11 @@ private:
     double textWidth(const std::string& text, double size, bool bold = false) const
     {
         return static_cast<double>(fm.textAdvance(text)) * size * (bold ? kBoldWidthFactor : 1.0);
+    }
+    /** Width (u) of the text of a jump instruction (the serif italic face, kDirectionFontSize). */
+    double directionTextWidth(const std::string& text) const
+    {
+        return static_cast<double>(fm.serifItalicTextAdvance(text)) * kDirectionFontSize;
     }
     double fretTextWidth(const std::string& text) const
     {
@@ -1657,6 +1735,30 @@ bool TrackEngine::measureBar(std::size_t barIndex, BarMeasure& out)
     {
         out.sectionLetter = sanitizeLabel(master.section->letter);
         out.sectionText = sanitizeLabel(master.section->text);
+    }
+    if (trackRole.top)
+    {
+        collectDirections(master, out);
+        // The lines this bar reserves: one per target (they stack), and for its texts one more for its own targets and for each of
+        // the bars just before it that has navigation symbols too (a text may reach back over them).
+        if (!out.directionTargets.empty() || !out.directionTexts.empty())
+        {
+            int run = 0;
+            for (std::size_t b = barIndex; b > 0 && barIndex - b < static_cast<std::size_t>(kMaxDirectionLanes - 1); --b)
+            {
+                const MasterBar& before = score.masterBars[b - 1];
+                if (!before.targets.empty() || !before.jumps.empty())
+                    ++run;
+            }
+            const int ownTargets = out.directionTargets.empty() ? 0 : 1;
+            const int textLanes = out.directionTexts.empty() ? 1 : 1 + run + ownTargets;
+            out.directionLanes = std::clamp(std::max(textLanes, static_cast<int>(out.directionTargets.size())), 1,
+                                            kMaxDirectionLanes);
+        }
+        // Guitar Pro 8 writes the mark where the feel changes, also where it ends (not at the start of a straight score).
+        const TripletFeel before = barIndex > 0 ? score.masterBars[barIndex - 1].tripletFeel : TripletFeel::None;
+        if (master.tripletFeel != before)
+            out.feelMark = master.tripletFeel;
     }
 
     // Collect the beats of all voices of the staves that are drawn (the first staff, or every staff of a grand staff: the
@@ -2034,6 +2136,105 @@ void TrackEngine::collectOnsetSymbols(std::size_t barIndex, BarMeasure& out)
         out.decorCandidates += 4 + run.curve.points.size();
 }
 
+void TrackEngine::collectDirections(const MasterBar& master, BarMeasure& out)
+{
+    for (const DirectionTarget target : master.targets)
+    {
+        switch (target)
+        {
+        case DirectionTarget::Segno:
+        case DirectionTarget::SegnoSegno:
+        case DirectionTarget::Coda:
+        case DirectionTarget::DoubleCoda:
+            out.directionTargets.push_back(target);
+            break;
+        case DirectionTarget::Fine:
+            out.directionTexts.emplace_back(kFineLabel);
+            break;
+        }
+    }
+    for (const DirectionJump jump : master.jumps)
+        out.directionTexts.emplace_back(jumpLabel(jump));
+}
+
+namespace
+{
+const smufl::GlyphBox& directionGlyphBox(std::uint32_t glyph) noexcept
+{
+    return glyph == smufl::kCoda ? smufl::kCodaBox : smufl::kSegnoBox;
+}
+} // namespace
+
+void TrackEngine::placeDirections(const SysCtx& ctx, std::vector<DirectionItem>& out) const
+{
+    out.clear();
+    if (ctx.count == 0)
+        return;
+    const double glyphScale = kDirectionGlyphEm / 4.0; // u per staff space of the glyphs
+    const double systemLeft = ctx.geoms[0].x0;
+
+    // Where each symbol would stand on its own, in the order of the bars.
+    for (std::size_t k = 0; k < ctx.count; ++k)
+    {
+        const BarMeasure& bar = bars[ctx.first + k];
+        const BarGeom& geom = ctx.geoms[k];
+        for (const DirectionTarget target : bar.directionTargets)
+        {
+            const bool coda = target == DirectionTarget::Coda || target == DirectionTarget::DoubleCoda;
+            const int count = (target == DirectionTarget::SegnoSegno || target == DirectionTarget::DoubleCoda) ? 2 : 1;
+            const std::uint32_t glyph = coda ? smufl::kCoda : smufl::kSegno;
+            const double advance = static_cast<double>(directionGlyphBox(glyph).advance) * glyphScale;
+            const double width = count * advance + (count - 1) * kDirectionGlyphGap;
+            out.push_back({k, geom.x0 + kDirectionGlyphPad, width, glyph, count, nullptr, 0});
+        }
+        if (!bar.directionTexts.empty())
+        {
+            double total = kDirectionItemGap * static_cast<double>(bar.directionTexts.size() - 1);
+            for (const std::string& text : bar.directionTexts)
+                total += directionTextWidth(text);
+            double x = std::max(geom.x1 - kDirectionEndGap - total, systemLeft);
+            for (const std::string& text : bar.directionTexts)
+            {
+                const double width = directionTextWidth(text);
+                out.push_back({k, x, width, 0, 0, &text, 0});
+                x += width + kDirectionItemGap;
+            }
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const DirectionItem& a, const DirectionItem& b) { return a.x < b.x; });
+
+    // The lines, from left to right.
+    std::array<double, kMaxDirectionLanes> laneEnd;
+    laneEnd.fill(-1.0e9);
+    std::vector<DirectionItem> placed;
+    placed.reserve(out.size());
+    for (DirectionItem item : out)
+    {
+        const int lanes = std::clamp(bars[ctx.first + item.bar].directionLanes, 1, kMaxDirectionLanes);
+        int lane = -1;
+        for (int l = 0; l < lanes; ++l)
+            if (laneEnd[static_cast<std::size_t>(l)] + kDirectionItemGap <= item.x)
+            {
+                lane = l;
+                break;
+            }
+        if (lane < 0)
+        {
+            lane = 0;
+            for (int l = 1; l < lanes; ++l)
+                if (laneEnd[static_cast<std::size_t>(l)] < laneEnd[static_cast<std::size_t>(lane)])
+                    lane = l;
+            item.x = laneEnd[static_cast<std::size_t>(lane)] + kDirectionItemGap;
+        }
+        if (item.x + item.width > ctx.rightEdge)
+            continue;
+        item.lane = lane;
+        laneEnd[static_cast<std::size_t>(lane)] = item.x + item.width;
+        placed.push_back(item);
+    }
+    out = std::move(placed);
+}
+
 void TrackEngine::collectTempos(std::size_t barIndex, BarMeasure& out) const
 {
     if (!trackRole.top)
@@ -2044,11 +2245,17 @@ void TrackEngine::collectTempos(std::size_t barIndex, BarMeasure& out) const
                           out.tempos.size() < kMaxTempoMarksPerBar;
          ++it)
     {
-        if (!std::isfinite(it->bpmQuarter) || it->bpmQuarter < 0.5 || it->bpmQuarter > 999.5)
+        if (!it->visible || !std::isfinite(it->bpmQuarter) || it->bpmQuarter < 0.5 || it->bpmQuarter > 999.5)
             continue;
-        out.tempos.push_back({clampd(std::isfinite(it->positionRatio) ? it->positionRatio : 0.0, 0.0, 1.0),
-                              static_cast<int>(std::lround(it->bpmQuarter))});
-        out.decorCandidates += 2;
+        // The mark is written in the unit of the file (an unknown unit counts as a quarter note, like the tempo itself).
+        TempoMark mark;
+        mark.ratio = clampd(std::isfinite(it->positionRatio) ? it->positionRatio : 0.0, 0.0, 1.0);
+        const double unit = tempoUnitInQuarters(it->referenceUnitRaw).value_or(1.0);
+        mark.bpm = static_cast<int>(std::lround(std::clamp(it->bpmQuarter / unit, 0.0, 9999.0)));
+        mark.note = unit == 0.5 ? smufl::kMetNote8thUp : unit >= 2.0 ? smufl::kMetNoteHalfUp : smufl::kMetNoteQuarterUp;
+        mark.dotted = unit == 1.5 || unit == 3.0;
+        out.tempos.push_back(mark);
+        out.decorCandidates += mark.dotted ? 3 : 2;
     }
 }
 
@@ -2501,6 +2708,18 @@ void TrackEngine::fillBandNeeds(BarMeasure& out, double overlayNeed) const
     }
     if (trackRole.top && !out.tempos.empty())
         needs[static_cast<std::size_t>(AboveBand::Tempo)] = kRowTempo;
+    if (!out.directionTargets.empty() || !out.directionTexts.empty())
+    {
+        needs[static_cast<std::size_t>(AboveBand::Direction)] =
+            kRowDirection + static_cast<double>(out.directionLanes - 1) * kDirectionLaneHeight;
+        out.decorCandidates += 2 * out.directionTargets.size() + out.directionTexts.size();
+    }
+    if (out.feelMark)
+    {
+        const FeelMarkShape mark = tripletFeelMark(*out.feelMark, kFeelNoteSpace, kFeelFontSize, fm);
+        needs[static_cast<std::size_t>(AboveBand::TripletFeel)] = mark.ascent + mark.descent + 2.0 * kFeelRowGap;
+        out.decorCandidates += mark.primitiveCount();
+    }
     if (trackRole.top && out.endingMask != 0)
     {
         needs[static_cast<std::size_t>(AboveBand::Ending)] = kRowEnding;
@@ -3165,6 +3384,8 @@ bool TrackEngine::measureAll(bool& truncated, std::size_t barLimit)
             bar.right = RightStyle::RepeatEnd;
         else if (b + 1 == score.masterBars.size())
             bar.right = RightStyle::Final;
+        else if (master.doubleBar)
+            bar.right = RightStyle::Double;
         else if (b + 1 < score.masterBars.size() &&
                  (score.masterBars[b + 1].timeSig.numerator != master.timeSig.numerator ||
                   score.masterBars[b + 1].timeSig.denominator != master.timeSig.denominator ||
@@ -4893,6 +5114,46 @@ bool TrackEngine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetw
         spanTo(AboveBand::Section, k, x + 2.0 * kPad + letterWidth + (text.empty() ? 0.0 : gap) + textWidth(text, kSectionFontSize));
     }
 
+    // Navigation symbols: a text that ends at the right end of its bar may start in an earlier bar; the row is linked from the bar
+    // in which a symbol starts to the bar in which it ends.
+    {
+        std::vector<DirectionItem> items;
+        placeDirections(ctx, items);
+        // (The items are not in the order of the bars they start in once one moved right, so each is linked on its own instead of
+        // through spanTo, which relies on that order.)
+        const std::size_t row = lane(AboveBand::Direction);
+        for (const DirectionItem& item : items)
+        {
+            std::size_t from = item.bar;
+            while (from > 0 && ctx.geoms[from].x0 > item.x + 0.05)
+                --from;
+            occupied[from][row] = true;
+            for (std::size_t j = from; j + 1 < n && ctx.geoms[j + 1].x0 < item.x + item.width - 0.05; ++j)
+            {
+                linked[j][row] = true;
+                occupied[j + 1][row] = true;
+                ++walkSteps;
+            }
+        }
+    }
+
+    // Triplet feel marks: from the start of the bar to the end of the mark (a later one moves right of an earlier one).
+    {
+        double nextFree = -1.0e9;
+        for (std::size_t k = 0; k < n; ++k)
+        {
+            const BarMeasure& bar = bars[ctx.first + k];
+            if (!bar.feelMark)
+                continue;
+            const double width = tripletFeelMark(*bar.feelMark, kFeelNoteSpace, kFeelFontSize, fm).width;
+            const double x = std::max(ctx.geoms[k].x0 + kFeelBarPad, nextFree);
+            if (x + width > ctx.rightEdge)
+                continue;
+            nextFree = x + width + kDirectionItemGap;
+            spanTo(AboveBand::TripletFeel, k, x + width);
+        }
+    }
+
     // Tempo marks: the note and the value at the position of the change.
     {
         constexpr double kNoteScale = 0.45;
@@ -4905,7 +5166,7 @@ bool TrackEngine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetw
             for (const TempoMark& mark : bar.tempos)
             {
                 const std::string value = "= " + std::to_string(mark.bpm);
-                const double noteAdvance = static_cast<double>(smufl::kMetNoteQuarterUpBox.advance) * kNoteScale;
+                const double noteAdvance = tempoNoteWidth(mark);
                 const double markWidth = noteAdvance + 0.2 + textWidth(value, kTempoFontSize);
                 double x = std::max(xAtPpq(bar, ctx.geoms[k], mark.ratio * bar.lengthPpq), nextFree);
                 if (x + markWidth > ctx.rightEdge)
@@ -5322,6 +5583,57 @@ void TrackEngine::emitSymbolRows(SysCtx& ctx)
         }
     }
 
+    // ---- Navigation symbols: the target glyphs over the first beat, the texts at the end of the bar ----
+    if (bandHeightOf(ctx, AboveBand::Direction) > 0.0)
+    {
+        std::vector<DirectionItem> items;
+        placeDirections(ctx, items);
+        for (const DirectionItem& item : items)
+        {
+            if (!takeDecoration(ctx, item.bar, item.glyph != 0 ? static_cast<std::size_t>(item.glyphCount) : 1))
+                continue;
+            // On the baseline of its line in the row of its bar (the row is linked over the bars it covers).
+            const double baseline = rowBottom(AboveBand::Direction, item.bar) - kDirectionBaselineGap -
+                                    static_cast<double>(item.lane) * kDirectionLaneHeight;
+            if (item.glyph != 0)
+            {
+                const double advance = static_cast<double>(directionGlyphBox(item.glyph).advance) * kDirectionGlyphEm / 4.0;
+                for (int g = 0; g < item.glyphCount; ++g)
+                    addGlyph(sys, item.glyph, item.x + g * (advance + kDirectionGlyphGap), baseline, kDirectionGlyphEm);
+            }
+            else if (item.text != nullptr)
+                addText(sys, *item.text, item.x, baseline, kDirectionFontSize, TextRole::Direction, TextAlign::Left);
+        }
+    }
+
+    // ---- Triplet feel marks: at the start of the bar ----
+    if (bandHeightOf(ctx, AboveBand::TripletFeel) > 0.0)
+    {
+        double nextFree = -1.0e9; // (the same placement as planLanes)
+        for (std::size_t k = 0; k < ctx.count; ++k)
+        {
+            const BarMeasure& bar = bars[ctx.first + k];
+            if (!bar.feelMark)
+                continue;
+            const FeelMarkShape mark = tripletFeelMark(*bar.feelMark, kFeelNoteSpace, kFeelFontSize, fm);
+            const double x = std::max(ctx.geoms[k].x0 + kFeelBarPad, nextFree);
+            if (x + mark.width > ctx.rightEdge)
+                continue;
+            nextFree = x + mark.width + kDirectionItemGap;
+            if (!takeDecoration(ctx, k, mark.primitiveCount()))
+                continue;
+            const double baseline = rowBottom(AboveBand::TripletFeel, k) - kFeelRowGap - mark.descent;
+            for (const auto& g : mark.glyphs)
+                addGlyph(sys, g.codepoint, x + g.x, baseline + g.y, g.em);
+            for (const auto& l : mark.lines)
+                addLine(sys, x + l.x1, baseline + l.y1, x + l.x2, baseline + l.y2, l.thickness);
+            for (const auto& r : mark.rects)
+                addRect(sys, RectRole::Fill, x + r.x, baseline + r.y, r.w, r.h);
+            for (const auto& t : mark.texts)
+                addText(sys, t.text, x + t.x, baseline + t.y, t.size, TextRole::TripletFeel, TextAlign::Left);
+        }
+    }
+
     // ---- Tempo marks: a quarter note and the value, at the position of the change ----
     if (bandHeightOf(ctx, AboveBand::Tempo) > 0.0)
     {
@@ -5333,7 +5645,7 @@ void TrackEngine::emitSymbolRows(SysCtx& ctx)
             for (const TempoMark& mark : bar.tempos)
             {
                 const std::string value = "= " + std::to_string(mark.bpm);
-                const double noteAdvance = static_cast<double>(smufl::kMetNoteQuarterUpBox.advance) * kNoteScale;
+                const double noteAdvance = tempoNoteWidth(mark);
                 const double markWidth = noteAdvance + 0.2 + textWidth(value, kTempoFontSize);
                 // At the position of the change. A mark that would overlap the one before it moves right of it;
                 // one that would then leave the page moves left to stay inside, and when it would overlap the
@@ -5345,11 +5657,15 @@ void TrackEngine::emitSymbolRows(SysCtx& ctx)
                     if (x < nextFree || x < ctx.geoms[k].x0)
                         continue;
                 }
-                if (!takeDecoration(ctx, k, 2))
+                if (!takeDecoration(ctx, k, mark.dotted ? 3 : 2))
                     continue;
                 nextFree = x + markWidth + 0.4;
                 const double baseline = rowBottom(AboveBand::Tempo, k) - 0.4;
-                addGlyph(sys, smufl::kMetNoteQuarterUp, x, baseline, 4.0 * kNoteScale);
+                addGlyph(sys, mark.note, x, baseline, 4.0 * kNoteScale);
+                if (mark.dotted)
+                    addGlyph(sys, smufl::kMetAugmentationDot, x + noteAdvance -
+                                 static_cast<double>(smufl::kMetAugmentationDotBox.advance) * kNoteScale,
+                             baseline, 4.0 * kNoteScale);
                 addText(sys, value, x + noteAdvance + 0.2, baseline + 0.4, kTempoFontSize, TextRole::TempoValue,
                         TextAlign::Left);
             }

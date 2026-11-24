@@ -108,6 +108,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TrackBudget.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TrackSelection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TrackSelection.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/TripletFeelMark.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/TripletFeelMark.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TupletGrouping.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/TupletGrouping.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ViewZoom.cpp

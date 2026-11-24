@@ -103,7 +103,7 @@ cp "$repo_root/LICENSE" "$stage/root-docs/LICENSE.txt"
     rule="$(printf '=%.0s' $(seq 1 78))"
     printf '\n\n%s\nAppendix A: Bravura font licence (SIL Open Font License 1.1)\n%s\n\n' "$rule" "$rule"
     cat "$repo_root/resources/fonts/Bravura-OFL.txt"
-    printf '\n\n%s\nAppendix B: Noto Sans font licence (SIL Open Font License 1.1)\n%s\n\n' "$rule" "$rule"
+    printf '\n\n%s\nAppendix B: Noto Sans and Noto Serif font licence (SIL Open Font License 1.1)\n%s\n\n' "$rule" "$rule"
     cat "$repo_root/resources/fonts/NotoSans-OFL.txt"
     printf '
 

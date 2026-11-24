@@ -25,6 +25,7 @@ ScoreFonts::ScoreFonts()
     : bravuraFace(load(tss_fonts::Bravura_otf, tss_fonts::Bravura_otfSize))
     , regularFace(load(tss_fonts::NotoSansRegular_ttf, tss_fonts::NotoSansRegular_ttfSize))
     , boldFace(load(tss_fonts::NotoSansBold_ttf, tss_fonts::NotoSansBold_ttfSize))
+    , serifItalicFace(load(tss_fonts::NotoSerifItalic_ttf, tss_fonts::NotoSerifItalic_ttfSize))
 {
     const auto font = regular(kMeasureSize);
 
@@ -46,6 +47,13 @@ ScoreFonts::ScoreFonts()
             fontMetrics.digitAdvance[static_cast<size_t>(c - '0')] = advance;
     }
     fontMetrics.fallbackAdvance = letterCount > 0 ? letterSum / static_cast<float>(letterCount) : 0.6f;
+
+    // The serif italic face of the jump instructions: printable ASCII only.
+    const auto serif = serifItalic(kMeasureSize);
+    for (int c = core::FontMetrics::kFirstAscii; c <= core::FontMetrics::kLastAscii; ++c)
+        fontMetrics.serifItalicAdvance[static_cast<size_t>(c - core::FontMetrics::kFirstAscii)] =
+            juce::GlyphArrangement::getStringWidth(serif, juce::String::charToString(static_cast<juce::juce_wchar>(c))) /
+            kMeasureSize;
 
     // Height of a figure: the ink of a '1' (flat top and bottom, no overshoot).
     juce::GlyphArrangement arrangement;
@@ -85,6 +93,11 @@ juce::Font ScoreFonts::bravura(float emSize) const
 juce::Font ScoreFonts::regular(float emSize) const
 {
     return make(regularFace, emSize);
+}
+
+juce::Font ScoreFonts::serifItalic(float emSize) const
+{
+    return make(serifItalicFace != nullptr ? serifItalicFace : regularFace, emSize);
 }
 
 juce::Font ScoreFonts::bold(float emSize) const

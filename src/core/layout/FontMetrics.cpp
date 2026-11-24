@@ -100,6 +100,21 @@ float FontMetrics::textAdvance(std::string_view utf8) const noexcept
     return total;
 }
 
+float FontMetrics::serifItalicTextAdvance(std::string_view utf8) const noexcept
+{
+    float total = 0.0f;
+    std::size_t i = 0;
+    while (i < utf8.size())
+    {
+        const char32_t cp = decodeOne(utf8, i);
+        if (cp >= static_cast<char32_t>(kFirstAscii) && cp <= static_cast<char32_t>(kLastAscii))
+            total += serifItalicAdvance[static_cast<std::size_t>(cp) - static_cast<std::size_t>(kFirstAscii)];
+        else
+            total += advanceOf(cp);
+    }
+    return total;
+}
+
 FontMetrics FontMetrics::sanitized() const noexcept
 {
     FontMetrics out;
@@ -107,6 +122,8 @@ FontMetrics FontMetrics::sanitized() const noexcept
         out.digitAdvance[i] = sane(digitAdvance[i], 0.55f, kMinAdvance, kMaxAdvance);
     for (std::size_t i = 0; i < asciiAdvance.size(); ++i)
         out.asciiAdvance[i] = sane(asciiAdvance[i], 0.55f, 0.0f, kMaxAdvance);
+    for (std::size_t i = 0; i < serifItalicAdvance.size(); ++i)
+        out.serifItalicAdvance[i] = sane(serifItalicAdvance[i], 0.5f, 0.0f, kMaxAdvance);
     out.fallbackAdvance = sane(fallbackAdvance, 0.6f, kMinAdvance, kMaxAdvance);
     out.digitHeight = sane(digitHeight, 0.714f, 0.2f, 1.5f);
     // The digits are also part of the ASCII table; keep the two in step.
@@ -121,6 +138,7 @@ FontMetrics FontMetrics::nominal() noexcept
     m.digitAdvance.fill(0.5f);
     m.asciiAdvance.fill(0.5f);
     m.asciiAdvance[static_cast<std::size_t>(' ' - kFirstAscii)] = 0.25f;
+    m.serifItalicAdvance = m.asciiAdvance;
     m.fallbackAdvance = 0.5f;
     m.digitHeight = 0.75f;
     return m;

@@ -42,6 +42,11 @@ struct FontMetrics
     std::array<float, 10> digitAdvance{};
     /** Advance widths of the printable ASCII characters 32..126. */
     std::array<float, kAsciiCount> asciiAdvance{};
+    /**
+     * Advance widths of the printable ASCII characters 32..126 in the serif italic face (the texts of the jump instructions,
+     * Phase 7a; they are plain ASCII). Anything else is measured with the regular face.
+     */
+    std::array<float, kAsciiCount> serifItalicAdvance{};
     /** Advance used for every character outside printable ASCII that is not wide (see isWideCodePoint: 1.0 em). */
     float fallbackAdvance = 0.6f;
     /** Height of a figure above the baseline. */
@@ -52,6 +57,8 @@ struct FontMetrics
 
     /** Width of a UTF-8 string (invalid sequences count as one fallback character each). */
     float textAdvance(std::string_view utf8) const noexcept;
+    /** The same in the serif italic face (printable ASCII; anything else as textAdvance measures it). */
+    float serifItalicTextAdvance(std::string_view utf8) const noexcept;
 
     /** A copy with every value forced into a sane range (NaN, negative and absurd values are replaced). */
     FontMetrics sanitized() const noexcept;

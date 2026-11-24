@@ -161,7 +161,7 @@ $notices = Read-Text (Join-Path $repoRoot 'packaging\THIRD_PARTY_NOTICES.txt')
 $sep = '=' * 78
 $notices += "`n`n$sep`nAppendix A: Bravura font licence (SIL Open Font License 1.1)`n$sep`n`n"
 $notices += Read-Text (Join-Path $repoRoot 'resources\fonts\Bravura-OFL.txt')
-$notices += "`n`n$sep`nAppendix B: Noto Sans font licence (SIL Open Font License 1.1)`n$sep`n`n"
+$notices += "`n`n$sep`nAppendix B: Noto Sans and Noto Serif font licence (SIL Open Font License 1.1)`n$sep`n`n"
 $notices += Read-Text (Join-Path $repoRoot 'resources\fonts\NotoSans-OFL.txt')
 $notices += "`n`n$sep`nAppendix C: Licences of the libraries bundled in JUCE`n$sep`n`n"
 $notices += $juceLicenses

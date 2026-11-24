@@ -51,7 +51,7 @@ Software that is part of the plug-in and the standalone app
    SIL Open Font License 1.1 (full text in Appendix A).
    Copyright (c) 2015, Steinberg Media Technologies GmbH, with Reserved Font Name "Bravura".
 
-4. Noto Sans (https://github.com/notofonts/notofonts.github.io)
+4. Noto Sans and Noto Serif (https://github.com/notofonts/notofonts.github.io)
    SIL Open Font License 1.1 (full text in Appendix B).
    Copyright 2022 The Noto Project Authors.
 

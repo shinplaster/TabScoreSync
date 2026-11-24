@@ -59,15 +59,17 @@ constexpr double kRowSection = 1.9;
 // their bar; the texts ("D.S. al Coda", "fine") end at the right end of their bar, also when they reach into the bars before it.
 // Glyphs and texts share one baseline. Symbols that would overlap are stacked in lines above it, as Guitar Pro 8 does (two targets
 // of one bar: the first one in the lowest line; a text that reaches over the symbols of the bars before it: one line higher).
-constexpr double kRowDirection = 2.6;
-constexpr double kDirectionGlyphEm = 2.7;
-constexpr double kDirectionFontSize = 1.2;
-constexpr double kDirectionBaselineGap = 0.5; // from the bottom of the row up to the baseline (the coda reaches 0.43 u below it)
+// The texts are set in a serif italic, as printed music writes them, and the glyphs are about as large as the texts (the owner's
+// request after comparing with Guitar Pro 8, whose glyphs are larger: smaller glyphs keep the row low).
+constexpr double kRowDirection = 2.2;
+constexpr double kDirectionGlyphEm = 1.8;
+constexpr double kDirectionFontSize = 1.35;
+constexpr double kDirectionBaselineGap = 0.4; // from the bottom of the row up to the baseline (the coda reaches 0.28 u below it)
 constexpr double kDirectionEndGap = 0.2;      // from the end of a text to the bar line
 constexpr double kDirectionItemGap = 0.5;     // between two symbols of the row
 constexpr double kDirectionGlyphPad = 1.1;    // from the start of the bar to the first glyph
 constexpr double kDirectionGlyphGap = 0.1;    // between the two glyphs of a Segno Segno or a Double Coda
-constexpr double kDirectionLaneHeight = 2.4;  // from one line of the row to the next (a coda clears the segno above it)
+constexpr double kDirectionLaneHeight = 1.9;  // from one line of the row to the next (a coda clears the segno above it)
 constexpr int kMaxDirectionLanes = 4;         // the most lines a bar reserves (a crowd beyond that moves right instead)
 // The mark of a triplet feel (Phase 7a, compared with Guitar Pro 8): "(two eighths = the played rhythm)" at the start of the bar,
 // in a row of its own above the tempo marks. The small notes are about as large as the note of a tempo mark.
@@ -1406,6 +1408,11 @@ private:
     {
         return static_cast<double>(fm.textAdvance(text)) * size * (bold ? kBoldWidthFactor : 1.0);
     }
+    /** Width (u) of the text of a jump instruction (the serif italic face, kDirectionFontSize). */
+    double directionTextWidth(const std::string& text) const
+    {
+        return static_cast<double>(fm.serifItalicTextAdvance(text)) * kDirectionFontSize;
+    }
     double fretTextWidth(const std::string& text) const
     {
         return textWidth(text, kFretFontSize);
@@ -2184,11 +2191,11 @@ void TrackEngine::placeDirections(const SysCtx& ctx, std::vector<DirectionItem>&
         {
             double total = kDirectionItemGap * static_cast<double>(bar.directionTexts.size() - 1);
             for (const std::string& text : bar.directionTexts)
-                total += textWidth(text, kDirectionFontSize);
+                total += directionTextWidth(text);
             double x = std::max(geom.x1 - kDirectionEndGap - total, systemLeft);
             for (const std::string& text : bar.directionTexts)
             {
-                const double width = textWidth(text, kDirectionFontSize);
+                const double width = directionTextWidth(text);
                 out.push_back({k, x, width, 0, 0, &text, 0});
                 x += width + kDirectionItemGap;
             }

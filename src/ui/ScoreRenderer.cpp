@@ -138,7 +138,8 @@ enum class FaceKind
 {
     Bravura,
     Regular,
-    Bold
+    Bold,
+    SerifItalic // the jump instructions (Phase 7a)
 };
 
 /**
@@ -289,9 +290,10 @@ private:
             }
         if (slot == nullptr)
         {
-            const auto font = face == FaceKind::Bravura  ? fonts.bravura(size)
-                              : face == FaceKind::Bold   ? fonts.bold(size)
-                                                         : fonts.regular(size);
+            const auto font = face == FaceKind::Bravura       ? fonts.bravura(size)
+                              : face == FaceKind::Bold        ? fonts.bold(size)
+                              : face == FaceKind::SerifItalic ? fonts.serifItalic(size)
+                                                              : fonts.regular(size);
             slots.push_back(std::make_unique<FontSlot>(FontSlot{face, size, font, {}}));
             slot = slots.back().get();
         }
@@ -483,8 +485,11 @@ void ScoreRenderer::drawPrimitives(juce::Graphics& g, const core::SystemLayout& 
             use(text->role == core::TextRole::BarNumber ? colours.barNumber : colours.ink);
             const bool bold = text->role == core::TextRole::TuningName || text->role == core::TextRole::SectionLetter ||
                 text->role == core::TextRole::RepeatCount;
-            texts.draw(g, bold ? FaceKind::Bold : FaceKind::Regular, text->size, text->utf8, text->x, text->y,
-                       text->align, text->role == core::TextRole::TechniqueItalic);
+            const FaceKind face = text->role == core::TextRole::Direction ? FaceKind::SerifItalic
+                                  : bold                                  ? FaceKind::Bold
+                                                                          : FaceKind::Regular;
+            texts.draw(g, face, text->size, text->utf8, text->x, text->y, text->align,
+                       text->role == core::TextRole::TechniqueItalic);
         }
     }
 }

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <variant>
 #include <vector>
@@ -103,7 +104,7 @@ std::vector<PlacedText> directionTexts(const LayoutResult& layout)
                 if (text->role == TextRole::Direction)
                 {
                     REQUIRE(text->align == TextAlign::Left);
-                    const float width = kMetrics.textAdvance(text->utf8) * text->size;
+                    const float width = kMetrics.serifItalicTextAdvance(text->utf8) * text->size;
                     out.push_back({text->utf8, text->x, text->x + width, text->y, s});
                 }
     return out;
@@ -280,7 +281,7 @@ TEST_CASE("Signposts: crowded symbols are stacked in lines and never overlap in 
             for (const auto& primitive : layout.systems[s].primitives)
             {
                 if (const auto* text = std::get_if<Text>(&primitive); text != nullptr && text->role == TextRole::Direction)
-                    spans.push_back({text->y, text->x, text->x + kMetrics.textAdvance(text->utf8) * text->size});
+                    spans.push_back({text->y, text->x, text->x + kMetrics.serifItalicTextAdvance(text->utf8) * text->size});
                 else if (const auto* glyph = std::get_if<Glyph>(&primitive))
                 {
                     if (glyph->codepoint == smufl::kSegno)
@@ -483,4 +484,36 @@ TEST_CASE("Signposts: the triplet feel marks", "[layout][signposts]")
             digits += glyph.codepoint == smufl::kTuplet0 + 3 ? 1 : 0;
         CHECK(digits == (triplet ? 1u : 0u));
     }
+}
+
+TEST_CASE("Signposts: the jump texts are measured in the serif italic face", "[layout][signposts]")
+{
+    FontMetrics metrics = FontMetrics::nominal();
+    metrics.serifItalicAdvance.fill(0.4f);
+    CHECK(metrics.serifItalicTextAdvance("fine") == Approx(1.6f));
+    CHECK(metrics.textAdvance("fine") == Approx(2.0f)); // (the regular face is not affected)
+    // Outside printable ASCII the regular face measures.
+    CHECK(metrics.serifItalicTextAdvance("\xC3\xA9") == Approx(metrics.textAdvance("\xC3\xA9")));
+    // A garbage value is replaced.
+    metrics.serifItalicAdvance[0] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(std::isfinite(metrics.sanitized().serifItalicAdvance[0]));
+
+    // The layout uses those widths: a wider face moves a right-aligned text further left.
+    auto score = quarterBars(2);
+    score.masterBars[0].jumps = {DirectionJump::DaCapo};
+    LayoutSettings settings;
+    settings.availableWidth = 900.0;
+    const auto narrow = layoutScore(score, settings, metrics);
+    metrics.serifItalicAdvance.fill(0.6f);
+    const auto wide = layoutScore(score, settings, metrics);
+    REQUIRE(narrow.has_value());
+    REQUIRE(wide.has_value());
+    const auto leftOf = [](const LayoutResult& layout)
+    {
+        for (const auto& primitive : layout.systems.front().primitives)
+            if (const auto* text = std::get_if<Text>(&primitive); text != nullptr && text->role == TextRole::Direction)
+                return text->x;
+        return 0.0f;
+    };
+    CHECK(leftOf(*wide) < leftOf(*narrow));
 }

@@ -29,6 +29,8 @@ public:
     juce::Font regular(float emSize) const;
     /** Tuning names. */
     juce::Font bold(float emSize) const;
+    /** The serif italic face of the jump instructions (Phase 7a). */
+    juce::Font serifItalic(float emSize) const;
 
     /**
      * Whether the embedded face has a glyph for the character (a lookup in the font's own cmap). A character
@@ -49,6 +51,7 @@ private:
     juce::Typeface::Ptr bravuraFace;
     juce::Typeface::Ptr regularFace;
     juce::Typeface::Ptr boldFace;
+    juce::Typeface::Ptr serifItalicFace;
     core::FontMetrics fontMetrics;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ScoreFonts)

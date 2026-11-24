@@ -26,16 +26,17 @@ struct ScorePosition
     SyncStatus status = SyncStatus::NoScore;
     std::size_t entryIndex = 0; // index into PlaybackTimeline::entries()
     int masterBarIndex = 0;     // 0-based
-    int barNumber = 1;          // masterBarIndex + 1
+    int barNumber = 1;          // printedBarNumber: masterBarIndex + 1, or masterBarIndex after a pickup (the pickup is 0)
     int pass = 1;               // repeat pass of the bar instance
     double inBarPpq = 0.0;      // quarter notes since the start of the bar
-    int beatIndex = 0;          // 0-based; a beat is 4 / denominator quarter notes of the SCORE bar
+    int beatIndex = 0;          // 0-based; a beat is 4 / denominator quarter notes of the SCORE bar (a pickup counts from its full bar)
     double beatFraction = 0.0;  // 0..1 inside the beat
     TimeSignature timeSig;      // time signature of the score bar
 };
 
 /**
- * Maps a DAW position to a position in the score: scorePpq = dawPpq - anchorDawPpq, then a lookup
+ * Maps a DAW position to a position in the score: scorePpq = dawPpq - anchorDawPpq + timeline.barOnePpq() (the anchor is where
+ * bar 1 starts; after a pickup that is the first full bar), then a lookup
  * in the PlaybackTimeline.
  *
  * Non-owning: the timeline and the score must outlive the mapper (it is meant to be created

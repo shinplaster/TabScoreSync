@@ -113,6 +113,17 @@ TempoMap::TempoMap(const ScoreModel& score, const PlaybackTimeline& timeline)
             }
         }
 
+        // The missing beats of a pickup at the start (timeline.leadInPpq()) are played at the tempo of the start of the score: a
+        // change at the start of the first entry also covers them.
+        const double leadIn = timeline.leadInPpq();
+        if (leadIn > 0.0)
+            for (auto& point : points)
+            {
+                if (point.ppq > leadIn)
+                    break;
+                point.ppq = 0.0;
+            }
+
         // Before the first change the tempo is 120 BPM: an implicit point at the origin.
         const bool implicitOrigin = points.empty() || points.front().ppq > 0.0;
         if (implicitOrigin)

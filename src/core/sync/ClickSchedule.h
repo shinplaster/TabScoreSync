@@ -46,6 +46,9 @@ struct ClickSchedule
  * master bar (a 6/8 bar clicks six times, every eighth note). The click k = 0, at the start of the bar, is the accent.
  * The length of an entry comes from the time signature of its bar (num / den of a whole note), so a bar holds exactly
  * `numerator` beats; the length check keeps the clicks inside the entry whatever the timeline gives.
+ * A pickup (TimelineEntry::leadInPpq > 0) clicks on the beats of its full bar, which starts leadInPpq before the entry: at the
+ * start of the timeline every beat of that bar from 0 (the missing beats count in to the pickup, with the accent at 0), a pickup
+ * played again later only the beats from its own start (without an accent).
  * `tempoMap` turns each position into seconds (ramps included). An entry with an unknown master bar is skipped.
  * `cancel` (may be null) is polled once per entry; a cancelled build returns what it has so far (the caller discards
  * it). Does not throw: when memory runs out the schedule is left empty and flagged truncated.

@@ -39,7 +39,8 @@ struct TempoPoint
  * the tempo is kDefaultBpm (120); without any tempo change the whole map is constant 120 BPM. A change with a
  * non-finite tempo is skipped; other tempos are clamped to [kMinBpm, kMaxBpm]. At most kMaxPoints points are
  * made (hostile files can combine many tempo changes with many passes); when the limit cuts the list short
- * truncated() is true and the last point that fit holds on constant.
+ * truncated() is true and the last point that fit holds on constant. The changes at the start of a pickup that begins the
+ * timeline move to 0, so that its missing beats (PlaybackTimeline::leadInPpq) are played at the tempo of the start.
  *
  * Shape. A point with `linear == false` holds its tempo until the next point (a step). With `linear == true` the
  * tempo ramps linearly IN PPQ from this point's tempo to the tempo of the NEXT point in playback order; without a

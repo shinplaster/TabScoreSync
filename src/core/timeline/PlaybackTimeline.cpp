@@ -30,7 +30,8 @@ PlaybackTimeline::PlaybackTimeline(const ScoreModel& score, const std::vector<Ex
                 ++skipped;
                 continue;
             }
-            const Rational duration = score.masterBars[static_cast<std::size_t>(expanded.masterBarIndex)].duration();
+            const MasterBar& master = score.masterBars[static_cast<std::size_t>(expanded.masterBarIndex)];
+            const Rational duration = master.duration();
             // Multiplying by 4 is exact in floating point, so this is the nearest double of the exact value.
             const double length = duration.toDouble() * 4.0;
             if (duration.isZero() || duration.isNegative() || !std::isfinite(length) || !(length > 0.0))
@@ -39,13 +40,20 @@ PlaybackTimeline::PlaybackTimeline(const ScoreModel& score, const std::vector<Ex
                 continue;
             }
 
+            const Rational leadIn = master.pickupLeadIn();
+            const double leadInPpq = leadIn.toDouble() * 4.0;
+            if (entryList.empty() && leadIn > Rational(0))
+            {
+                // A pickup at the start: the timeline starts with its missing beats (exactStart is still 0 here).
+                exactStart = leadIn;
+            }
             const double start = exactValid ? exactStart.toDouble() * 4.0 : approxStart;
-            if (!std::isfinite(start))
+            if (!std::isfinite(start) || !std::isfinite(leadInPpq))
             {
                 ++skipped;
                 continue;
             }
-            entryList.push_back(TimelineEntry{expanded.masterBarIndex, start, length, expanded.pass});
+            entryList.push_back(TimelineEntry{expanded.masterBarIndex, start, length, expanded.pass, leadInPpq});
 
             if (exactValid)
             {
@@ -84,8 +92,8 @@ std::optional<TimelinePosition> PlaybackTimeline::locate(double scorePpq) const 
         return std::nullopt;
 
     TimelinePosition position;
-    if (std::isnan(scorePpq) || scorePpq < -kBoundaryEpsilonPpq)
-        return position; // BeforeStart, entry 0, inBarPpq 0
+    if (std::isnan(scorePpq) || scorePpq < entryList.front().startPpq - kBoundaryEpsilonPpq)
+        return position; // BeforeStart (also the missing beats of a pickup at the start), entry 0, inBarPpq 0
 
     if (scorePpq >= total - kBoundaryEpsilonPpq)
     {
@@ -97,7 +105,7 @@ std::optional<TimelinePosition> PlaybackTimeline::locate(double scorePpq) const 
 
     // Last entry whose start is <= scorePpq, where a start up to kBoundaryEpsilonPpq ahead still
     // counts (a position a rounding error short of a bar start belongs to that bar). Starts are
-    // strictly increasing and entry 0 starts at 0.
+    // strictly increasing and entry 0 starts at leadInPpq() (0 without a pickup).
     const double probe = scorePpq + kBoundaryEpsilonPpq;
     const auto it = std::upper_bound(entryList.begin(), entryList.end(), probe,
                                      [](double value, const TimelineEntry& entry) { return value < entry.startPpq; });

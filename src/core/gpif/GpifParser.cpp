@@ -657,6 +657,13 @@ public:
         if (stopNow())
             return;
 
+        // Guitar Pro 8 stores the pickup as a setting of the score (MasterTrack/Anacrusis, an empty element), which always means
+        // the first bar. (A MasterBar/Anacrusis element is read as well, see readMasterBar.)
+        if (const auto* master = root.getChildByName("MasterTrack"))
+            if (const auto* anacrusis = master->getChildByName("Anacrusis"))
+                if (lowerAscii(textOf(anacrusis)) != "false")
+                    model.masterBars.front().anacrusis = true;
+        finishPickup(model);
         finishTempos(model);
 
         result.score = std::move(model);
@@ -1976,7 +1983,16 @@ private:
             }
             else if (tag == "Fermatas")
                 readFermatas(*child, where, mb);
-            else if (tag == "DoubleBar" || tag == "FreeTime" || tag == "Anacrusis")
+            else if (tag == "Anacrusis")
+            {
+                if (lowerAscii(textOf(child)) == "false")
+                    continue;
+                if (index == 0)
+                    mb.anacrusis = true; // (measured in finishPickup once the tracks are built)
+                else
+                    diag.warn([&] { return where + ": a pickup (anacrusis) that is not the first bar is ignored"; });
+            }
+            else if (tag == "DoubleBar" || tag == "FreeTime")
             {
                 // Known, not needed.
             }
@@ -2272,6 +2288,49 @@ private:
         out.fret = 0;
         out.midiPitch = *def.midi;
         return true;
+    }
+
+    /**
+     * The length of a pickup bar (Phase 7a): the longest voice of the first bar over all the tracks and staves (the end of its last
+     * beat that is not a grace note; voices of rests only are left out). A pickup that is empty or not shorter than its time
+     * signature is a normal bar.
+     */
+    void finishPickup(ScoreModel& model)
+    {
+        if (model.masterBars.empty() || !model.masterBars.front().anacrusis)
+            return;
+        MasterBar& first = model.masterBars.front();
+        Rational longest;
+        for (const auto& track : model.tracks)
+            for (const auto& staff : track.staves)
+            {
+                if (staff.bars.empty())
+                    continue;
+                for (const auto& voice : staff.bars.front().voices)
+                {
+                    // A voice of rests only (a track that is silent in the pickup) does not set its length.
+                    const bool silent = std::all_of(voice.beats.begin(), voice.beats.end(),
+                                                    [](const Beat& beat) { return beat.isRest || beat.notes.empty(); });
+                    if (silent)
+                        continue;
+                    for (const auto& beat : voice.beats)
+                    {
+                        if (beat.grace != GraceType::None)
+                            continue;
+                        const auto end = Rational::tryAdd(beat.start, beat.duration);
+                        if (end && *end > longest)
+                            longest = *end;
+                    }
+                }
+            }
+        if (longest > Rational(0) && longest < first.timeSig.duration())
+        {
+            first.pickupDuration = longest;
+            return;
+        }
+        first.anacrusis = false;
+        diag.warn("Master bar 1: the notes of the pickup (anacrusis) are not shorter than its time signature, or there are none; "
+                  "it is played as a full bar");
     }
 
     void finishTempos(ScoreModel& model)

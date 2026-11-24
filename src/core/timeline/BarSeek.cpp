@@ -18,7 +18,7 @@ std::optional<std::size_t> firstEntryOfMasterBar(const PlaybackTimeline& timelin
 std::optional<double> firstOccurrenceStartPpq(const PlaybackTimeline& timeline, int masterBarIndex) noexcept
 {
     if (const auto index = firstEntryOfMasterBar(timeline, masterBarIndex))
-        return timeline.entries()[*index].startPpq;
+        return *index == 0 ? 0.0 : timeline.entries()[*index].startPpq;
     return std::nullopt;
 }
 

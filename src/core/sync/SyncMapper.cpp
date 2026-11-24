@@ -14,7 +14,8 @@ ScorePosition SyncMapper::map(double dawPpq) const noexcept
     ScorePosition position;
 
     const double anchor = std::isfinite(settings.anchorDawPpq) ? settings.anchorDawPpq : 0.0;
-    const auto located = timeline.locate(dawPpq - anchor);
+    // The anchor is the DAW position of bar 1 (the first full bar after a pickup: timeline.barOnePpq()).
+    const auto located = timeline.locate(dawPpq - anchor + timeline.barOnePpq());
     if (!located)
         return position; // NoScore
 
@@ -34,7 +35,7 @@ ScorePosition SyncMapper::map(double dawPpq) const noexcept
     const TimelineEntry& entry = timeline.entries()[located->entryIndex];
     position.entryIndex = located->entryIndex;
     position.masterBarIndex = entry.masterBarIndex;
-    position.barNumber = entry.masterBarIndex + 1;
+    position.barNumber = printedBarNumber(score, entry.masterBarIndex);
     position.pass = entry.pass;
     position.inBarPpq = located->inBarPpq + 0.0; // never -0.0
 
@@ -54,8 +55,10 @@ ScorePosition SyncMapper::map(double dawPpq) const noexcept
         beatCount = numerator;
     }
 
-    // A position a rounding error short of a beat boundary counts as the next beat.
-    double beats = position.inBarPpq / beatLength;
+    // A position a rounding error short of a beat boundary counts as the next beat. The beats of a pickup are counted from
+    // the start of its full bar (a pickup of one beat in 4/4 is beat 4).
+    const double leadIn = std::isfinite(entry.leadInPpq) && entry.leadInPpq > 0.0 ? entry.leadInPpq : 0.0;
+    double beats = (position.inBarPpq + leadIn) / beatLength;
     const double nearestBoundary = std::round(beats);
     if (std::fabs(beats - nearestBoundary) <= kBoundaryEpsilonPpq / beatLength)
         beats = nearestBoundary;

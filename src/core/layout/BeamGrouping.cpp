@@ -68,7 +68,14 @@ BeamBoundaries BeamBoundaries::explicitEnds(std::vector<Rational> ends)
 
 BeamBoundaries BeamBoundaries::forMasterBar(const MasterBar& bar)
 {
-    const Rational barLength = bar.duration();
+    BeamBoundaries out = forFullBar(bar);
+    out.origin = bar.pickupLeadIn(); // a pickup stands at the end of its full bar
+    return out;
+}
+
+BeamBoundaries BeamBoundaries::forFullBar(const MasterBar& bar)
+{
+    const Rational barLength = bar.fullDuration();
 
     // The override is used only when it describes the whole bar exactly.
     if (!bar.beamGroups.empty() && bar.beamGroups.size() <= kMaxExplicitGroups && bar.beamGroupUnit >= 1 &&
@@ -132,8 +139,16 @@ BeamBoundaries BeamBoundaries::forMasterBar(const MasterBar& bar)
     return periodic(defaultSegmentLength(numerator, bar.timeSig.denominator));
 }
 
-std::int64_t BeamBoundaries::segmentOf(const Rational& start) const noexcept
+std::int64_t BeamBoundaries::segmentOf(const Rational& position) const noexcept
 {
+    Rational start = position;
+    if (!origin.isZero())
+    {
+        const auto shifted = Rational::tryAdd(position, origin);
+        if (!shifted)
+            return 0;
+        start = *shifted;
+    }
     if (start.isNegative())
         return 0;
 

@@ -168,14 +168,15 @@ TEST_CASE("Repeat ends", "[timeline][repeat]")
         CHECK(numbers(expandRepeats(score)) == Order{1, 1, 1, 2});
         CHECK(passes(expandRepeats(score)) == Order{1, 2, 3, 3}); // the pass is kept after the repeat
     }
-    SECTION("nested-looking repeats: the second end returns to the latest start with its pass kept")
+    SECTION("nested repeats: each end returns to its own start, the inner repeat is played again in the outer one")
     {
         auto score = makeScore(4);
         score.masterBars[0].repeatStart = true;
         score.masterBars[1].repeatStart = true;
         score.masterBars[2].repeatEndCount = 2;
         score.masterBars[3].repeatEndCount = 2;
-        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 3, 2, 3, 4});
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 3, 2, 3, 4, 1, 2, 3, 2, 3, 4});
+        CHECK(passes(expandRepeats(score)) == Order{1, 1, 1, 2, 2, 1, 2, 1, 1, 2, 2, 2});
     }
     SECTION("the pass counter restarts at the next repeat start")
     {
@@ -352,8 +353,8 @@ TEST_CASE("Jumps", "[timeline][repeat]")
         score.masterBars[1].repeatEndCount = 2;
         score.masterBars[1].jumps = {DirectionJump::DaCapo};
         // Pass 1 repeats back (no jump yet); pass 2 satisfies the repeat and jumps; after the jump
-        // the repeat end is not repeated (convention) and the jump is spent.
-        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 2, 1, 2, 3});
+        // the repeat is played again (as Guitar Pro 8 does) and the jump is spent.
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 2, 1, 2, 1, 2, 3});
     }
     SECTION("a bar that jumps to itself terminates")
     {
@@ -363,18 +364,38 @@ TEST_CASE("Jumps", "[timeline][repeat]")
     }
 }
 
-TEST_CASE("Convention: repeats and endings after a D.C./D.S. jump (not verified in Guitar Pro)",
-          "[timeline][repeat][convention]")
+TEST_CASE("Fixtures expand to the order of Guitar Pro 8's MIDI export (Phase 7a)", "[timeline][repeat]")
 {
-    SECTION("repeat ends are not repeated after the jump")
+    const std::pair<const char*, const Order*> cases[] = {
+        {"anacrusis", &expectations::kAnacrusisOrder},
+        {"anacrusis_68", &expectations::kAnacrusis68Order},
+        {"conv_repeat_after_jump", &expectations::kConvRepeatAfterJumpOrder},
+        {"conv_ending_after_jump", &expectations::kConvEndingAfterJumpOrder},
+        {"conv_nested_repeats", &expectations::kConvNestedRepeatsOrder},
+    };
+    for (const auto& [name, order] : cases)
+    {
+        CAPTURE(name);
+        const auto result = expandFixture(name);
+        CHECK(numbers(result) == *order);
+        CHECK(result.warnings.empty());
+        CHECK_FALSE(result.truncated);
+    }
+    // The endings after the D.S. carry their passes again.
+    CHECK(passes(expandFixture("conv_ending_after_jump")) == Order{1, 1, 1, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2});
+}
+
+TEST_CASE("After a D.C./D.S. jump the repeats and endings are played again", "[timeline][repeat]")
+{
+    SECTION("a repeat before the D.C.")
     {
         auto score = makeScore(3);
         score.masterBars[0].repeatStart = true;
         score.masterBars[1].repeatEndCount = 3;
         score.masterBars[2].jumps = {DirectionJump::DaCapo};
-        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 2, 1, 2, 3, 1, 2, 3});
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 2, 1, 2, 3, 1, 2, 1, 2, 1, 2, 3});
     }
-    SECTION("alternate_endings.gp with a D.C. on the last bar plays only the final ending")
+    SECTION("alternate_endings.gp with a D.C. on the last bar plays all the endings again")
     {
         const auto loaded = loadFixture("alternate_endings");
         REQUIRE(loaded.ok());
@@ -382,25 +403,12 @@ TEST_CASE("Convention: repeats and endings after a D.C./D.S. jump (not verified 
         score.masterBars[5].jumps = {DirectionJump::DaCapo};
         const auto result = expandRepeats(score);
         Order expected = expectations::kAlternateEndingsOrder;
-        expected.insert(expected.end(), {1, 2, 3, 5, 6});
-        CHECK(numbers(result) == expected);
-        // The ending that is played after the jump carries the final pass (3).
-        CHECK(result.bars[result.bars.size() - 2].pass == 3);
-    }
-    SECTION("repeats.gp with a D.C. on the last bar")
-    {
-        const auto loaded = loadFixture("repeats");
-        REQUIRE(loaded.ok());
-        auto score = *loaded.score;
-        score.masterBars[7].jumps = {DirectionJump::DaCapo};
-        const auto result = expandRepeats(score);
-        Order expected = expectations::kRepeatsOrder;
-        // After the jump: bars 1-3 once (repeat not repeated), 4, then ending 2 only (final pass 2), 7, 8.
-        expected.insert(expected.end(), {1, 2, 3, 4, 6, 7, 8});
+        expected.insert(expected.end(), expectations::kAlternateEndingsOrder.begin(),
+                        expectations::kAlternateEndingsOrder.end());
         CHECK(numbers(result) == expected);
         CHECK(result.warnings.empty());
     }
-    SECTION("only the final ending is played after the jump, and a spent jump does not fire again")
+    SECTION("a spent jump does not fire again")
     {
         auto score = makeScore(3);
         score.masterBars[0].repeatStart = true;
@@ -408,8 +416,16 @@ TEST_CASE("Convention: repeats and endings after a D.C./D.S. jump (not verified 
         score.masterBars[1].alternateEndingsMask = 0b1;
         score.masterBars[2].alternateEndingsMask = 0b10;
         score.masterBars[2].jumps = {DirectionJump::DaCapo};
-        // 1 2 (repeat) 1 [2 skipped] 3 (D.C.) 1 [2 skipped: final pass 2] 3 (D.C. spent).
-        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 3, 1, 3});
+        // 1 2 (repeat) 1 [2 skipped] 3 (D.C.) 1 2 (repeat) 1 [2 skipped] 3 (D.C. spent).
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 3, 1, 2, 1, 3});
+    }
+    SECTION("a D.C. does not play a pickup again")
+    {
+        auto score = makeScore(3);
+        score.masterBars[0].anacrusis = true;
+        score.masterBars[0].pickupDuration = Rational(1, 4);
+        score.masterBars[2].jumps = {DirectionJump::DaCapo};
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 3, 2, 3});
     }
 }
 
@@ -462,5 +478,39 @@ TEST_CASE("Hostile repeat structures terminate quickly", "[timeline][repeat][rob
         }
         const auto result = expandRepeats(score);
         CHECK(result.bars.size() <= score.masterBars.size() * kMaxExpansionFactor);
+    }
+}
+
+TEST_CASE("Repeat starts that no end closes and stray repeat ends", "[timeline][repeat]")
+{
+    SECTION("an unclosed start does not swallow the pass of a later section with endings")
+    {
+        // Start on bar 1 that nothing closes; a section on bars 3-5: "1." with the end on bar 4, "2." on bar 5.
+        auto score = makeScore(6);
+        score.masterBars[0].repeatStart = true;
+        score.masterBars[2].repeatStart = true;
+        score.masterBars[3].repeatEndCount = 2;
+        score.masterBars[3].alternateEndingsMask = 0b1;
+        score.masterBars[4].alternateEndingsMask = 0b10;
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 3, 4, 3, 5, 6});
+        CHECK(passes(expandRepeats(score)) == Order{1, 1, 1, 1, 2, 2, 2});
+    }
+    SECTION("a stray end goes back to the last start reached, as before")
+    {
+        auto score = makeScore(5);
+        score.masterBars[1].repeatStart = true; // never closed by a matching end ...
+        score.masterBars[3].repeatEndCount = 0;
+        score.masterBars[4].repeatEndCount = 2; // ... this end closes it (brackets)
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 3, 4, 5, 2, 3, 4, 5});
+    }
+    SECTION("after a jump a stray end goes back to the nearest start at or before the target")
+    {
+        // A section on bars 2-4 whose end is reached after a D.S. to bar 3 (inside it): back to bar 2, not to bar 1.
+        auto score = makeScore(6);
+        score.masterBars[1].repeatStart = true;
+        score.masterBars[2].targets = {DirectionTarget::Segno};
+        score.masterBars[3].repeatEndCount = 2;
+        score.masterBars[5].jumps = {DirectionJump::DaSegno};
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 3, 4, 2, 3, 4, 5, 6, 3, 4, 2, 3, 4, 5, 6});
     }
 }

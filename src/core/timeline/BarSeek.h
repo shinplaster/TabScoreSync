@@ -19,7 +19,10 @@ namespace tss::core
  */
 std::optional<std::size_t> firstEntryOfMasterBar(const PlaybackTimeline& timeline, int masterBarIndex) noexcept;
 
-/** The start of that entry in quarter notes (timeline PPQ), or std::nullopt. */
+/**
+ * The start of that entry in quarter notes (timeline PPQ), or std::nullopt. For the first entry it is 0: a pickup at the start
+ * is reached through its missing beats (PlaybackTimeline::leadInPpq), as when playing from the start.
+ */
 std::optional<double> firstOccurrenceStartPpq(const PlaybackTimeline& timeline, int masterBarIndex) noexcept;
 
 } // namespace tss::core

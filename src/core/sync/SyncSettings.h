@@ -9,7 +9,7 @@ namespace tss::core
 /** User-adjustable synchronisation settings; persisted in the plugin state. */
 struct SyncSettings
 {
-    /** DAW position (quarter notes) at which bar 1 of the score starts. */
+    /** DAW position (quarter notes) at which bar 1 of the score starts (after a pickup: the first full bar, see printedBarNumber). */
     double anchorDawPpq = 0.0;
     /** Follow repeats, alternate endings and jumps (false: every bar once, in score order). */
     bool expandRepeats = true;

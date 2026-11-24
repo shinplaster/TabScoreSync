@@ -134,10 +134,10 @@ New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 # The licence texts of the libraries that JUCE bundles are committed (copied from the JUCE source tree),
 # so they must match the JUCE version that is built.
 $juceTag = $null
-if ($cmakeText -match '(?s)FetchContent_Declare\(\s*JUCE\b.*?GIT_TAG\s+(\S+)') { $juceTag = $Matches[1] }
+if ($cmakeText -match '(?m)^\s*set\(\s*TSS_JUCE_VERSION\s+(\d+(?:\.\d+){1,3})\s*\)') { $juceTag = $Matches[1] }
 $juceLicenses = Read-Text (Join-Path $repoRoot 'packaging\THIRD_PARTY_JUCE_LICENSES.txt')
 if (-not $juceTag -or $juceLicenses -notmatch "(?m)JUCE_VERSION=$([regex]::Escape($juceTag))\b") {
-    throw "packaging/THIRD_PARTY_JUCE_LICENSES.txt is not for JUCE '$juceTag' (the GIT_TAG in CMakeLists.txt). Update it from the JUCE source tree."
+    throw "packaging/THIRD_PARTY_JUCE_LICENSES.txt is not for JUCE '$juceTag' (TSS_JUCE_VERSION in CMakeLists.txt). Update it from the JUCE source tree."
 }
 
 $licenseText = Read-Text (Join-Path $repoRoot 'LICENSE')

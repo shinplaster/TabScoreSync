@@ -22,6 +22,10 @@ concurrency:
 permissions:
   contents: read
 
+# Every action is pinned to a full commit SHA (the release tag is in the comment), so that a moved tag cannot change
+# what runs. To update one, resolve the new tag to its commit (git ls-remote https://github.com/<owner>/<action>.git
+# refs/tags/<tag>) and replace both the SHA and the comment. Downloaded tools are verified by their SHA-256 below.
+
 env:
   PLUGINVAL_VERSION: v1.0.4
   # SHA-256 of pluginval_Windows.zip from the v1.0.4 release.
@@ -52,7 +56,7 @@ jobs:
         shell: pwsh
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Prefer Git for Windows bash
         # "shell: bash" is resolved through PATH. On a self-hosted machine that could pick WSL's
@@ -158,7 +162,7 @@ jobs:
         # are split so the cache is still saved when a later step (tests, pluginval) fails.
         id: sccache-restore
         if: runner.environment == 'github-hosted'
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache-cache
           key: sccache-windows-${{ github.sha }}
@@ -183,7 +187,7 @@ jobs:
 
       - name: Save sccache cache
         if: always() && runner.environment == 'github-hosted' && steps.sccache-restore.outcome == 'success' && steps.sccache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache-cache
           key: ${{ steps.sccache-restore.outputs.cache-primary-key }}
@@ -219,7 +223,7 @@ jobs:
         run: ./packaging/windows/build-installer.ps1 -BuildDir build/windows-ci -Config Release
 
       - name: Upload installer
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-windows
           path: build/installer/*.exe
@@ -227,7 +231,7 @@ jobs:
 
       - name: Upload pluginval logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pluginval-logs
           path: ${{ runner.temp }}/pluginval-logs
@@ -246,7 +250,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Add self-hosted tool directory to PATH
         # The setup script for the self-hosted Mac links cmake, ctest and ninja into this directory.
@@ -316,7 +320,7 @@ jobs:
         run: bash packaging/macos/build-pkg.sh build/macos Release
 
       - name: Upload installer
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-macos
           path: build/installer/*.pkg
@@ -324,7 +328,7 @@ jobs:
 
       - name: Upload pluginval logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pluginval-logs-macos
           path: ${{ runner.temp }}/pluginval-logs

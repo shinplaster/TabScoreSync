@@ -51,10 +51,10 @@ version="$(sed -n -E 's/^[[:space:]]*project\([[:space:]]*TabScoreSync[[:space:]
 echo "Version: $version"
 
 # --- Licence texts of the libraries bundled in JUCE: the committed file must match the JUCE we build ----
-# The JUCE version is the GIT_TAG of FetchContent_Declare(JUCE ...) in the top-level CMakeLists.txt.
-juce_tag="$(tr '\n' ' ' < "$repo_root/CMakeLists.txt" | sed -n -E 's/.*FetchContent_Declare\([[:space:]]*JUCE[[:space:]][^)]*GIT_TAG[[:space:]]+([^[:space:]]+).*/\1/p')"
+# The JUCE version is set(TSS_JUCE_VERSION ...) in the top-level CMakeLists.txt (checked there against the fetched JUCE).
+juce_tag="$(sed -n -E 's/^[[:space:]]*set\([[:space:]]*TSS_JUCE_VERSION[[:space:]]+([0-9]+(\.[0-9]+){1,3})[[:space:]]*\).*$/\1/p' "$repo_root/CMakeLists.txt" | head -n 1)"
 if [ -z "$juce_tag" ] || ! grep -qE "^JUCE_VERSION=$juce_tag([^0-9.]|$)|[[:space:]]JUCE_VERSION=$juce_tag([^0-9.]|$)" "$repo_root/packaging/THIRD_PARTY_JUCE_LICENSES.txt"; then
-    fail "packaging/THIRD_PARTY_JUCE_LICENSES.txt is not for JUCE '$juce_tag' (the GIT_TAG in CMakeLists.txt): update it from the JUCE source tree"
+    fail "packaging/THIRD_PARTY_JUCE_LICENSES.txt is not for JUCE '$juce_tag' (TSS_JUCE_VERSION in CMakeLists.txt): update it from the JUCE source tree"
 fi
 
 

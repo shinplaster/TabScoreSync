@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -578,6 +579,11 @@ TEST_CASE("StandaloneMetronome: the audio thread only ever reads a live array wh
     constexpr int kSlots = 16;
     constexpr int kClicksPerSlot = 8;
     constexpr int kReaderBlocks = 20000;
+    // The reader goes on until the writer has really replaced the array this many times: how many replacements fit into
+    // 20000 blocks depends on how the threads are scheduled (under load the reader can finish first). The wall-clock cap
+    // only keeps a broken writer from hanging the test.
+    constexpr int kMinPublishes = 50;
+    constexpr auto kSafetyCap = std::chrono::seconds(20);
 
     std::vector<PoolSlot> pool(kSlots);
     for (auto& slot : pool)
@@ -613,13 +619,22 @@ TEST_CASE("StandaloneMetronome: the audio thread only ever reads a live array wh
     std::atomic<int> deadReads{0};
     std::atomic<int> goodBlocks{0};
     std::atomic<int> oddBlocks{0};
+    std::atomic<int> publishedCount{0};
+    std::atomic<int> readerBlocksDone{0};
+    std::atomic<bool> timedOut{false};
 
     std::thread reader(
         [&]
         {
             Buffers buffers(480);
-            for (int block = 0; block < kReaderBlocks; ++block)
+            const auto deadline = std::chrono::steady_clock::now() + kSafetyCap;
+            for (int block = 0; block < kReaderBlocks || publishedCount.load() < kMinPublishes; ++block)
             {
+                if ((block & 255) == 0 && std::chrono::steady_clock::now() > deadline)
+                {
+                    timedOut.store(true);
+                    break;
+                }
                 std::fill(buffers.data[0].begin(), buffers.data[0].end(), 0.0f);
                 std::fill(buffers.data[1].begin(), buffers.data[1].end(), 0.0f);
                 const auto before = metronome.startedClickCount();
@@ -632,6 +647,7 @@ TEST_CASE("StandaloneMetronome: the audio thread only ever reads a live array wh
                     goodBlocks.fetch_add(1);
                 else if (started != 0) // 0 is a read that failed during a write
                     oddBlocks.fetch_add(1);
+                readerBlocksDone.fetch_add(1);
             }
             done.store(true);
         });
@@ -640,7 +656,10 @@ TEST_CASE("StandaloneMetronome: the audio thread only ever reads a live array wh
     while (!done.load())
     {
         if (publishNext())
+        {
             ++publishes;
+            publishedCount.store(publishes);
+        }
         metronome.collectRetired();
         if (publishes % 7 == 0)
             metronome.setSettings(MetronomeSettings{true, 1.0});
@@ -648,11 +667,14 @@ TEST_CASE("StandaloneMetronome: the audio thread only ever reads a live array wh
     }
     reader.join();
 
+    INFO("the writer published " << publishes << " times; the reader did " << readerBlocksDone.load() << " blocks");
+    CHECK_FALSE(timedOut.load()); // the writer could not publish enough replacements within the safety cap
     CHECK(deadReads.load() == 0);
     CHECK(oddBlocks.load() == 0);
-    CHECK(goodBlocks.load() > kReaderBlocks / 2); // most blocks read a record
-    CHECK(publishes > 10);                        // and the writer really did replace the array while it ran
-    CHECK(metronome.blockCount() == static_cast<std::uint64_t>(kReaderBlocks));
+    CHECK(goodBlocks.load() > readerBlocksDone.load() / 2); // most blocks read a record
+    CHECK(publishes >= kMinPublishes);                      // and the writer really did replace the array while it ran
+    CHECK(readerBlocksDone.load() >= kReaderBlocks);
+    CHECK(metronome.blockCount() == static_cast<std::uint64_t>(readerBlocksDone.load()));
 
     // The audio has stopped: everything that is left is released at once.
     metronome.setAudioRunning(false);

@@ -577,8 +577,13 @@ TEST_CASE("StateHandoff: concurrent small and large blocks stay intact and in or
     };
 
     juce::MemoryBlock out;
-    const auto deadline = juce::Time::getMillisecondCounter() + 300;
-    for (int i = 0; intact && ordered && juce::Time::getMillisecondCounter() < deadline; ++i)
+    // Runs for at least 300 ms AND until enough blocks were taken: under load the producer may not get scheduled for a
+    // while. The long cap only keeps a broken producer from hanging the test.
+    constexpr int kMinTaken = 20;
+    // Elapsed time as a difference of the unsigned counter, so that a wrap of the counter cannot end the loop early.
+    const auto start = juce::Time::getMillisecondCounter();
+    const auto elapsedMs = [start] { return juce::Time::getMillisecondCounter() - start; };
+    for (int i = 0; intact && ordered && elapsedMs() < 20000u && (elapsedMs() < 300u || taken < kMinTaken); ++i)
     {
         std::uint64_t sequence = 0;
         switch (i % 5)
@@ -611,7 +616,7 @@ TEST_CASE("StateHandoff: concurrent small and large blocks stay intact and in or
 
     CHECK(intact);
     CHECK(ordered);
-    CHECK(taken > 0);
+    CHECK(taken >= kMinTaken);
     handoff.discard();
     CHECK(handoff.currentBufferCapacity() == 64);
 }

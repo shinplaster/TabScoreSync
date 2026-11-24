@@ -176,7 +176,14 @@ jobs:
         run: cmake --build --preset windows-ci
 
       - name: Test (Release)
+        id: tests
         run: ctest --preset windows-ci
+
+      - name: Re-run the failed tests with full output
+        # A test that dies without any output (no Catch2 report) is hard to diagnose after the fact: this shows whether
+        # it fails again (a real bug) or passes (a flake of the machine), with ctest's verbose output.
+        if: failure() && steps.tests.conclusion == 'failure'
+        run: ctest --preset windows-ci --rerun-failed --output-on-failure -V
 
       - name: sccache statistics
         # Stopping the server flushes the cache directory before the cache is saved.

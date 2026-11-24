@@ -21,6 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -1911,6 +1912,62 @@ TEST_CASE("Row: linking the items that span bars is linear in the bars", "[layou
         // takes about 4 * bars * bars / 2 steps here).
         CHECK(layout.laneWalkSteps <= 12u * static_cast<std::size_t>(barCount));
         CHECK(layout.laneWalkSteps > 0);
+    }
+}
+
+TEST_CASE("Row: ten thousand bars full of jumps and targets lay out quickly", "[layout][row][robustness][bands]")
+{
+    // Every bar has all 14 jumps and 5 targets: the texts pile up far to the right of their bars, so linking the row over
+    // the bars they reach must stay linear (it was quadratic: about 10^8 steps).
+    auto score = makeQuarters(10000);
+    const std::vector<DirectionJump> jumps = {
+        DirectionJump::DaCapo,         DirectionJump::DaCapoAlCoda,        DirectionJump::DaCapoAlDoubleCoda,
+        DirectionJump::DaCapoAlFine,   DirectionJump::DaSegno,             DirectionJump::DaSegnoAlCoda,
+        DirectionJump::DaSegnoAlDoubleCoda, DirectionJump::DaSegnoAlFine,  DirectionJump::DaSegnoSegno,
+        DirectionJump::DaSegnoSegnoAlCoda, DirectionJump::DaSegnoSegnoAlDoubleCoda, DirectionJump::DaSegnoSegnoAlFine,
+        DirectionJump::DaCoda,         DirectionJump::DaDoubleCoda};
+    for (auto& masterBar : score.masterBars)
+    {
+        masterBar.jumps = jumps;
+        masterBar.targets = {DirectionTarget::Coda, DirectionTarget::DoubleCoda, DirectionTarget::Segno,
+                             DirectionTarget::SegnoSegno, DirectionTarget::Fine};
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const auto layout = mustLayout(score, rowSettings());
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    REQUIRE(layout.ok());
+    CHECK(seconds < 20.0);
+    CAPTURE(layout.laneWalkSteps);
+    CHECK(layout.laneWalkSteps <= 12u * 10000u);
+    CHECK(layout.laneWalkSteps > 1000u); // (the direction row is linked over the bars that the texts reach)
+}
+
+TEST_CASE("Row: an octave line over ten thousand bars stays bounded", "[layout][row][robustness][ottava]")
+{
+    // One run of 8va over the whole row (and, in a second score, a run per bar that alternates with 8vb): the dashes are
+    // drawn once per segment that they cross, not once per segment for every bar.
+    for (const bool alternate : {false, true})
+    {
+        CAPTURE(alternate);
+        auto score = makeQuarters(10000);
+        for (std::size_t b = 0; b < score.tracks[0].staves[0].bars.size(); ++b)
+            for (auto& beat : score.tracks[0].staves[0].bars[b].voices[0].beats)
+                beat.effects.ottava = (alternate && b % 2 == 1) ? Ottava::Bassa8 : Ottava::Alta8;
+        const auto start = std::chrono::steady_clock::now();
+        auto settings = rowSettings();
+        settings.notation = NotationMode::Both;
+        const auto layout = mustLayout(score, settings);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        REQUIRE(layout.ok());
+        CHECK(seconds < 20.0);
+        std::size_t dashes = 0;
+        for (const auto& system : layout.systems)
+            for (const auto& primitive : system.primitives)
+                if (const auto* path = std::get_if<Path>(&primitive); path != nullptr && path->dashOn > 0.0f)
+                    ++dashes;
+        CAPTURE(layout.systems.size(), dashes);
+        // At most a few dash paths per bar and segment (one per run, clipped to the segments it crosses).
+        CHECK(dashes <= 2u * 10000u + layout.systems.size());
     }
 }
 

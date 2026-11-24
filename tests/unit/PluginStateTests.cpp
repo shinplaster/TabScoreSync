@@ -421,6 +421,27 @@ TEST_CASE("toXml returns a document that fromXml accepts", "[state]")
     CHECK(fromXml(*xml).has_value());
 }
 
+TEST_CASE("A state with misparsed character references is rejected quickly", "[state][robustness][xml]")
+{
+    const auto repeated = [](const std::string& text, int count)
+    {
+        std::string out;
+        for (int i = 0; i < count; ++i)
+            out += text;
+        return out;
+    };
+    const auto start = std::chrono::steady_clock::now();
+    CHECK_FALSE(parseText("<TabScoreSyncState version=\"1\"><File path=\"&#x\"/>" + repeated("&amp;", 150000) +
+                          "</TabScoreSyncState>")
+                    .has_value());
+    CHECK_FALSE(parseText("<TabScoreSyncState version=\"1\">&#x<!--" + repeated("<a/>", 100000) +
+                          "--></TabScoreSyncState>")
+                    .has_value());
+    CHECK_FALSE(parseText("<TabScoreSyncState version=\"1\"><File path=\"&foo\"/>;\"/></TabScoreSyncState>")
+                    .has_value());
+    CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < 2.0);
+}
+
 TEST_CASE("A state path made of entities is rejected quickly", "[state][robustness][xml]")
 {
     // juce::XmlDocument takes seconds for a value like this (it runs on the message thread).

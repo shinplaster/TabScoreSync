@@ -34,6 +34,8 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 option(TSS_BUILD_TESTS "Build the unit tests (fetches Catch2)" ON)
 option(TSS_BUILD_TOOLS "Build developer tools such as gpdump" ON)
+option(TSS_BUILD_PLUGIN "Build the VST3 / Standalone plugin (needs the GUI JUCE modules)" ON)
+option(TSS_BUILD_FUZZERS "Build the libFuzzer targets of tests/fuzz INSTEAD of the product (MSVC, AddressSanitizer; see tests/fuzz/README.md)" OFF)
 set(TSS_VST3_COPY_DIR "" CACHE STRING
     "If non-empty, copy the built VST3 bundle into this directory after every build")
 
@@ -47,6 +49,16 @@ if(MSVC)
     # (Optimization=Full), which loses them: the VS preset then produced a Release VST3 about 2.5 MB larger
     # than the Ninja build of the CI, which passes both flags to cl. Stating them keeps every generator alike.
     add_compile_options("$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:/Gy>" "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:/GF>")
+endif()
+
+if(TSS_BUILD_FUZZERS)
+    # A fuzz-only tree: no plugin, no unit tests, no tools. See tests/fuzz/CMakeLists.txt for the instrumentation.
+    if(NOT MSVC)
+        message(FATAL_ERROR "TSS_BUILD_FUZZERS needs MSVC (cl with /fsanitize=fuzzer); use the windows-fuzz preset")
+    endif()
+    set(TSS_BUILD_PLUGIN OFF)
+    set(TSS_BUILD_TESTS OFF)
+    set(TSS_BUILD_TOOLS OFF)
 endif()
 
 include(FetchContent)
@@ -79,8 +91,10 @@ if(NOT tssJuceProjectLine MATCHES "^project\\(JUCE VERSION ${TSS_JUCE_VERSION}[ 
 endif()
 
 add_subdirectory(src/core)
-add_subdirectory(resources)
-add_subdirectory(src/plugin)
+if(TSS_BUILD_PLUGIN)
+    add_subdirectory(resources)
+    add_subdirectory(src/plugin)
+endif()
 
 if(TSS_BUILD_TESTS)
     FetchContent_Declare(
@@ -101,4 +115,8 @@ endif()
 # CTest (enable_testing() has to be in effect first).
 if(TSS_BUILD_TOOLS)
     add_subdirectory(tools)
+endif()
+
+if(TSS_BUILD_FUZZERS)
+    add_subdirectory(tests/fuzz)
 endif()

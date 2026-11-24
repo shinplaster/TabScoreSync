@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -232,6 +233,11 @@ TEST_CASE("prescan limits the length of an attribute value", "[xml][prescan]")
     check({"single quotes", "<GPIF><a c=\"1\" b='" + std::string(limits.maxAttributeValueBytes + 1, 'x') + "'/></GPIF>",
            LoadError::TooComplex});
 
+    // A reference is skipped as a whole: the written length counts, up to and including the last reference.
+    const std::string filler(limits.maxAttributeValueBytes - 5, 'x');
+    check({"reference ends at the limit", "<GPIF><a b=\"" + filler + "&amp;\"/></GPIF>", LoadError::None});
+    check({"reference ends over the limit", "<GPIF><a b=\"" + filler + "&#x10FFFF;\"/></GPIF>", LoadError::TooComplex});
+
     // Custom limits are honoured.
     XmlLimits tight;
     tight.maxAttributeValueBytes = 8;
@@ -254,9 +260,9 @@ TEST_CASE("prescan limits the references in an attribute value", "[xml][prescan]
     check({"one reference too many", doc(limits.maxReferencesPerAttributeValue + 1), LoadError::TooComplex});
     check({"numeric references", doc(limits.maxReferencesPerAttributeValue + 1, "&#65;"), LoadError::TooComplex});
     check({"hex references", doc(limits.maxReferencesPerAttributeValue + 1, "&#x41;"), LoadError::TooComplex});
-    // Every '&' counts, valid or not: that is what juce::XmlDocument does too.
-    check({"bare ampersands", doc(limits.maxReferencesPerAttributeValue + 1, "&"), LoadError::TooComplex});
-    check({"unknown entities", doc(limits.maxReferencesPerAttributeValue + 1, "&zz;"), LoadError::TooComplex});
+    // Anything but the accepted forms is malformed, however few there are.
+    check({"bare ampersands", doc(limits.maxReferencesPerAttributeValue + 1, "&"), LoadError::MalformedXml});
+    check({"unknown entities", doc(limits.maxReferencesPerAttributeValue + 1, "&zz;"), LoadError::MalformedXml});
 
     // The budget is per value, not per document.
     std::string many = "<GPIF>";
@@ -267,4 +273,58 @@ TEST_CASE("prescan limits the references in an attribute value", "[xml][prescan]
 
     // References in text nodes are not limited.
     check({"text references", "<GPIF><a>" + repeated("&amp;", 100000) + "</a></GPIF>", LoadError::None});
+}
+
+TEST_CASE("prescan accepts exactly the character references juce::XmlDocument reads as written", "[xml][prescan]")
+{
+    const auto attr = [](const std::string& v) { return "<a><b c=\"" + v + "\"/></a>"; };
+    const auto text = [](const std::string& v) { return "<a><b>x" + v + "y</b></a>"; };
+
+    for (const char* ok : {"&amp;", "&lt;", "&gt;", "&quot;", "&apos;", "&#65;", "&#0000065;", "&#1114111;", "&#x41;",
+                           "&#xa9;", "&#xAB;", "&#x10FFFF;", "&#x000041;", "&#10;", "&#x9;"})
+    {
+        CAPTURE(ok);
+        CHECK(prescanXml(attr(ok)).ok());
+        CHECK(prescanXml(text(ok)).ok());
+    }
+
+    for (const char* bad : {"&", "&;", "&#;", "&#x;", "&#x", "&#", "&#1", "&#12", "&#1x;", "&#x4g;", "&#X41;", "&#x41",
+                            "&#12345678;", "&#x1234567;", "&#1114112;", "&#x110000;", "&#0;", "&#x0;", "&#xD800;",
+                            "&#55296;", "&#xDFFF;", "&foo;", "&foo", "&amp", "&AMP;", "&lt", "&#-1;", "&# 1;",
+                            "&#x-1;", "& amp;", "&&amp;", "&#65&amp;", "&#x<!-- <a1/> -->", "&foo<a1/>;"})
+    {
+        CAPTURE(bad);
+        const auto a = prescanXml(attr(bad));
+        CHECK(a.error == LoadError::MalformedXml);
+        const auto t = prescanXml(text(bad));
+        CHECK(t.error == LoadError::MalformedXml);
+    }
+
+    // References are not decoded in CDATA sections, comments or processing instructions.
+    CHECK(prescanXml("<a><![CDATA[&#x &foo & ]]><!-- &#x --><?pi &#1 ?></a>").ok());
+}
+
+TEST_CASE("prescan stops the character reference attacks that juce::XmlDocument misreads", "[xml][prescan]")
+{
+    using clock = std::chrono::steady_clock;
+    const auto start = clock::now();
+
+    // A: "&#x" swallows the closing quote in juce::XmlDocument, so the whole rest becomes one value.
+    check({"hex escape eats the quote", "<a><x v=\"&#x\"/>" + repeated("&amp;", 6'700'000) + "</a>",
+           LoadError::MalformedXml});
+    check({"hex escape eats the quote (single)", "<a><x v='&#x'/>" + repeated("&amp;", 1000) + "</a>",
+           LoadError::MalformedXml});
+
+    // B: "&#x" eats the '<' of a comment that juce::XmlDocument then parses as nodes.
+    std::string flood = "<a>&#x<!--";
+    for (int i = 0; i < 200'000; ++i)
+        flood += "<a" + std::to_string(i) + "/>";
+    flood += "--></a>";
+    check({"hex escape eats a comment start", flood, LoadError::MalformedXml});
+
+    check({"decimal escape swallows 12 characters", "<a>&#1<b/><b/><b/><b/>;</a>", LoadError::MalformedXml});
+    check({"unknown name swallows markup", "<a>&foo<b x=\"1\"/>;</a>", LoadError::MalformedXml});
+    check({"unknown name swallows quotes", "<a><b c=\"&foo\"/>;\"/></a>", LoadError::MalformedXml});
+
+    CHECK(std::chrono::duration<double>(clock::now() - start).count() < 5.0);
 }

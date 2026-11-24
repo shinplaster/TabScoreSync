@@ -174,6 +174,24 @@ TEST_CASE("the pre-scan fails closed on constructs it cannot follow", "[gpif][ro
     CHECK(GpifParser::parse("<GPIF a=\">>>\" b='\"'><c d='>'/></GPIF>").error == LoadError::EmptyScore);
 }
 
+TEST_CASE("character reference misparses cannot bypass the XML limits", "[gpif][robustness]")
+{
+    const auto start = std::chrono::steady_clock::now();
+    // juce::XmlDocument reads "&#x" + '"' as one escape and carries on inside the value.
+    CHECK(GpifParser::parse("<GPIF><x v=\"&#x\"/>" + repeated("&amp;", 2'000'000) + "</GPIF>").error ==
+          LoadError::MalformedXml);
+    std::string flood = "<GPIF>&#x<!--";
+    for (int i = 0; i < 100'000; ++i)
+        flood += "<a" + std::to_string(i) + "/>";
+    flood += "--></GPIF>";
+    CHECK(GpifParser::parse(flood).error == LoadError::MalformedXml);
+    CHECK(GpifParser::parse("<GPIF>&#1<a/><a/>;</GPIF>").error == LoadError::MalformedXml);
+    CHECK(GpifParser::parse("<GPIF>&foo<a/>;</GPIF>").error == LoadError::MalformedXml);
+    // Well-formed references still load.
+    CHECK(GpifParser::parse("<GPIF a=\"&amp;&#65;&#x41;\">&lt;&gt;&quot;&apos;</GPIF>").error == LoadError::EmptyScore);
+    CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < 5.0);
+}
+
 TEST_CASE("the XML node budget applies to the whole load", "[gpif][robustness]")
 {
     // CDATA sections and text runs are covered with small limits in XmlPrescanTests.cpp; here only the
@@ -491,14 +509,32 @@ TEST_CASE("invalid UTF-8 produced by character references is replaced", "[gpif][
     const std::string marker = "<![CDATA[x]]>";
     const auto at = xml.find(marker);
     REQUIRE(at != std::string::npos);
-    xml.replace(at, marker.size(), "a\xC3\xA9&#xD800;b&#x110000;c&#0;d&#99999999999;e&#xFFFE;f");
-    const auto r = loadFromZip(xml);
+    // Valid references and text survive.
+    auto good = xml;
+    good.replace(at, marker.size(), "a\xC3\xA9&#x41;b&#10;c&#x10FFFF;d");
+    const auto r = loadFromZip(good);
     REQUIRE(r.ok());
     const auto& title = r.score->metadata.title;
     CHECK(isValidUtf8(title));
-    CHECK(title.find('\0') == std::string::npos);
+    CHECK(title.find(char(0)) == std::string::npos);
     CHECK(title.front() == 'a');
     CHECK(title.find("\xC3\xA9") != std::string::npos); // valid text survives
+    CHECK(title.find("Ab") != std::string::npos);
+
+    // References that would put invalid text (NUL, surrogates, beyond Unicode) into the DOM are refused by the pre-scan.
+    for (const char* bad : {"&#xD800;", "&#x110000;", "&#0;", "&#99999999999;", "&#xFFFFFFFF;"})
+    {
+        CAPTURE(bad);
+        auto hostile = xml;
+        hostile.replace(at, marker.size(), std::string("a\xC3\xA9") + bad + "b");
+        CHECK(loadFromZip(hostile).error == LoadError::MalformedXml);
+    }
+    // (a noncharacter is valid Unicode and is made safe by the text sanitizer)
+    auto nonCharacter = xml;
+    nonCharacter.replace(at, marker.size(), "a&#xFFFE;f");
+    const auto n = loadFromZip(nonCharacter);
+    REQUIRE(n.ok());
+    CHECK(isValidUtf8(n.score->metadata.title));
 }
 
 TEST_CASE("duplicate ids keep the first definition", "[gpif][robustness]")

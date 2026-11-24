@@ -1,0 +1,100 @@
+name: Fuzz
+
+# Manual only: a fuzz run takes a long time and its result does not gate anything. Never add push or pull_request here.
+on:
+  workflow_dispatch:
+    inputs:
+      seconds_per_target:
+        description: Seconds of fuzzing for each target
+        type: string
+        default: "600"
+      targets:
+        description: Targets to run, space separated (fuzz_gp_archive fuzz_gpif_xml fuzz_plugin_state), or "all"
+        type: string
+        default: all
+      jobs:
+        description: Parallel libFuzzer jobs per target
+        type: string
+        default: "4"
+
+concurrency:
+  # Two fuzz runs on the one self-hosted machine must never overlap (they share the work directory and the CPU).
+  group: fuzz
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz (libFuzzer + AddressSanitizer)
+    runs-on: ["self-hosted", "tss-win"]
+    # GitHub expressions cannot do arithmetic, so the job limit is the maximum (360). Each target is bounded by its own
+    # -max_total_time plus a grace period inside run-fuzz.ps1, so a stuck run is stopped there much earlier.
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # The corpus lives here between runs. NOT on drive C:, which is nearly full.
+      FUZZ_WORKDIR: D:\TabScoreSync-fuzz\ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Fuzz
+        env:
+          SECONDS_PER_TARGET: ${{ inputs.seconds_per_target }}
+          TARGETS: ${{ inputs.targets }}
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          # The inputs are text typed by a person: they are validated here and never put into a command line unchecked.
+          # (An empty variable is $null in PowerShell, so every value is turned into a string first.)
+          $seconds = "$env:SECONDS_PER_TARGET".Trim()
+          $jobs = "$env:JOBS".Trim()
+          if ($seconds -notmatch '^\d{1,5}$' -or [int]$seconds -lt 1 -or [int]$seconds -gt 21600) { throw "seconds_per_target must be 1..21600, got '$seconds'" }
+          if ($jobs -notmatch '^\d{1,2}$' -or [int]$jobs -lt 1 -or [int]$jobs -gt 16) { throw "jobs must be 1..16, got '$jobs'" }
+          $all = 'fuzz_gp_archive', 'fuzz_gpif_xml', 'fuzz_plugin_state'
+          $requested = "$env:TARGETS".Trim()
+          $targets = if ($requested -in '', 'all') { $all } else { @($requested -split '\s+') }
+          foreach ($t in $targets) { if ($t -notin $all) { throw "unknown target: $t" } }
+          New-Item -ItemType Directory -Force $env:FUZZ_WORKDIR | Out-Null
+          & "$env:GITHUB_WORKSPACE\tests\fuzz\run-fuzz.ps1" -WorkDir $env:FUZZ_WORKDIR -Targets $targets `
+            -SecondsPerTarget ([int]$seconds) -Jobs ([int]$jobs) -MinFreeGB 3 *>&1 |
+            Tee-Object -FilePath (Join-Path $env:FUZZ_WORKDIR 'last-run.txt')
+          exit $LASTEXITCODE
+
+      - name: Collect findings
+        if: always()
+        run: |
+          # Only the small things go into the workflow artifact: the crash inputs (at most 50 per target, each at most
+          # 256 KiB) and the last 2000 lines of each log.
+          $out = Join-Path $env:RUNNER_TEMP 'fuzz-findings'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $art = Join-Path $env:FUZZ_WORKDIR 'artifacts'
+          if (Test-Path $art) {
+            foreach ($dir in Get-ChildItem $art -Directory) {
+              $dest = Join-Path $out "inputs\$($dir.Name)"
+              New-Item -ItemType Directory -Force $dest | Out-Null
+              Get-ChildItem $dir.FullName -File | Where-Object { $_.Name -match '^(crash|timeout|oom|leak)-' } |
+                Select-Object -First 50 | Copy-Item -Destination $dest
+            }
+          }
+          $logs = Join-Path $env:FUZZ_WORKDIR 'logs'
+          if (Test-Path $logs) {
+            New-Item -ItemType Directory -Force (Join-Path $out 'logs') | Out-Null
+            foreach ($log in Get-ChildItem $logs -File -Filter *.log) {
+              Get-Content $log.FullName -Tail 2000 | Set-Content (Join-Path $out "logs\$($log.Name)")
+            }
+          }
+          $last = Join-Path $env:FUZZ_WORKDIR 'last-run.txt'
+          if (Test-Path $last) { Copy-Item $last $out }
+
+      - name: Upload findings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-findings
+          path: ${{ runner.temp }}/fuzz-findings
+          if-no-files-found: ignore
+          retention-days: 30

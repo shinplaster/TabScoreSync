@@ -4911,6 +4911,10 @@ void TrackEngine::emitOttavaLines(SysCtx& ctx, const StaffRow& row)
                                !bars[ctx.first + ctx.count].onsetOttava.empty() &&
                                bars[ctx.first + ctx.count].onsetOttava.front() == kind;
         const double endX = continues ? ctx.systemEnd : ctx.geoms[lastBar].onsetX[lastOnset] + 0.7;
+        // A non-finite position (a hostile file that overflowed the layout) must not reach the loop that cuts the line
+        // into pieces: it would not end.
+        if (!std::isfinite(startX) || !std::isfinite(endX))
+            continue;
         if (!takeDecoration(ctx, firstBar, 2))
             continue;
 
@@ -4942,12 +4946,24 @@ void TrackEngine::emitOttavaLines(SysCtx& ctx, const StaffRow& row)
         const double dashStart = startX + static_cast<double>(box->advance) * scale + kOttavaLabelGap;
         if (endX > dashStart)
         {
-            Path dashes = makePath(kLineThickness, false, kDashOn, kDashOff);
-            moveTo(dashes, dashStart, lineY);
-            lineTo(dashes, endX, lineY);
-            if (!continues)
-                lineTo(dashes, endX, above ? lineY + kOttavaHook : lineY - kOttavaHook);
-            sys.primitives.emplace_back(std::move(dashes));
+            // A long run is drawn in pieces of a whole number of dash periods (the pattern continues without a seam), so that
+            // cutting a row into segments copies each piece into the segments it touches, not one line over the whole row into
+            // every segment. A run shorter than a piece (every normal score) is one path as before.
+            constexpr double kPieceLength = 512.0 * (kDashOn + kDashOff);
+            for (std::size_t piece = 0;; ++piece)
+            {
+                const double from = dashStart + static_cast<double>(piece) * kPieceLength;
+                const bool last = endX - from <= kPieceLength;
+                const double to = last ? endX : from + kPieceLength;
+                Path dashes = makePath(kLineThickness, false, kDashOn, kDashOff);
+                moveTo(dashes, from, lineY);
+                lineTo(dashes, to, lineY);
+                if (last && !continues)
+                    lineTo(dashes, endX, above ? lineY + kOttavaHook : lineY - kOttavaHook);
+                sys.primitives.emplace_back(std::move(dashes));
+                if (last)
+                    break;
+            }
         }
     }
 }
@@ -5308,19 +5324,71 @@ bool TrackEngine::planLanes(SysCtx& ctx, double& heightAbove, double& heightBetw
         placeDirections(ctx, items);
         // (The items are not in the order of the bars they start in once one moved right, so each is linked on its own instead of
         // through spanTo, which relies on that order.)
+        // Each item marks a contiguous range of bars. The ranges are found by binary search over the bar starts (which
+        // never decrease) and applied through a difference array afterwards, so a crowd of items that drifted far right of
+        // their bars costs the bars once, not once per item (quadratic in a row with thousands of bars).
         const std::size_t row = lane(AboveBand::Direction);
+        std::vector<std::int64_t> linkDelta(n + 1, 0);
+        std::vector<std::int64_t> occupyDelta(n + 1, 0);
+        // The first bar in [lo, n) whose start is not before `x` (n when there is none).
+        const auto firstStartNotBefore = [&](std::size_t lo, double x)
+        {
+            std::size_t hi = n;
+            while (lo < hi)
+            {
+                const std::size_t mid = lo + (hi - lo) / 2;
+                if (ctx.geoms[mid].x0 < x)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        };
+        std::size_t itemIndex = 0;
         for (const DirectionItem& item : items)
         {
+            if (++itemIndex % 4096 == 0 && cancelled())
+                return false;
+            // The bar in which the symbol starts: the last one that begins at or before it (at most the bar of the item).
             std::size_t from = item.bar;
-            while (from > 0 && ctx.geoms[from].x0 > item.x + 0.05)
-                --from;
+            {
+                std::size_t lo = 0;
+                std::size_t hi = item.bar + 1;
+                const double limitX = item.x + 0.05;
+                while (lo < hi)
+                {
+                    const std::size_t mid = lo + (hi - lo) / 2;
+                    if (ctx.geoms[mid].x0 > limitX)
+                        hi = mid;
+                    else
+                        lo = mid + 1;
+                }
+                from = lo > 0 ? lo - 1 : 0;
+            }
             occupied[from][row] = true;
-            for (std::size_t j = from; j + 1 < n && ctx.geoms[j + 1].x0 < item.x + item.width - 0.05; ++j)
+            // Bars from+1 .. end-1 start inside the symbol: the row is linked from `from` up to the one before the last.
+            const std::size_t end = firstStartNotBefore(from + 1, item.x + item.width - 0.05);
+            if (end > from + 1)
+            {
+                ++linkDelta[from];
+                --linkDelta[end - 1];
+                ++occupyDelta[from + 1];
+                --occupyDelta[end];
+            }
+        }
+        std::int64_t linkRun = 0;
+        std::int64_t occupyRun = 0;
+        for (std::size_t j = 0; j < n; ++j)
+        {
+            linkRun += linkDelta[j];
+            occupyRun += occupyDelta[j];
+            if (linkRun > 0 && !linked[j][row])
             {
                 linked[j][row] = true;
-                occupied[j + 1][row] = true;
                 ++walkSteps;
             }
+            if (occupyRun > 0)
+                occupied[j][row] = true;
         }
     }
 

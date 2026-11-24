@@ -93,6 +93,12 @@ TabScoreSync is built with [JUCE](https://juce.com/), used under its AGPLv3 lice
 
 ## Trademarks
 
+The name TabScoreSync, the "TSS" mark and the TabScoreSync logo and app icon (`resources/icon/`) identify
+this product. As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are
+granted for them. The icon files themselves are under AGPL-3.0-or-later like the rest of the code, but a
+modified version of TabScoreSync, or one that you distribute as your own product, must use a different
+name and must replace the icon.
+
 Guitar Pro is a trademark of Arobas Music. This project is not affiliated with or endorsed by Arobas Music.
 
 VST is a trademark of Steinberg Media Technologies GmbH.

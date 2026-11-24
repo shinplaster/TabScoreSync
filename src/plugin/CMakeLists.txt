@@ -11,6 +11,18 @@ if(TSS_VST3_COPY_DIR)
     list(APPEND tssCopyArgs COPY_PLUGIN_AFTER_BUILD TRUE VST3_COPY_DIR "${TSS_VST3_COPY_DIR}")
 endif()
 
+# App icon (sources and the size rules are in resources/icon/README.md). JUCE generates the platform icon
+# file from ICON_BIG / ICON_SMALL during juce_add_plugin; it is replaced with our own below, so these two
+# images only need to exist (and are a fallback for any other platform).
+set(tssIconDir "${PROJECT_SOURCE_DIR}/resources/icon")
+if(APPLE)
+    set(tssIconBig "${tssIconDir}/macos/TabScoreSync.iconset/icon_512x512@2x.png")
+    set(tssIconSmall "${tssIconDir}/macos/TabScoreSync.iconset/icon_32x32.png")
+else()
+    set(tssIconBig "${tssIconDir}/png/TabScoreSync-1024.png")
+    set(tssIconSmall "${tssIconDir}/png/TabScoreSync-32.png")
+endif()
+
 # NOTE: PLUGIN_MANUFACTURER_CODE and PLUGIN_CODE identify the plugin to hosts and saved projects.
 # They must never change after the first public release.
 juce_add_plugin(TabScoreSync
@@ -43,8 +55,40 @@ juce_add_plugin(TabScoreSync
     MICROPHONE_PERMISSION_TEXT "TabScoreSync does not record audio. macOS may ask because the selected audio device also has inputs."
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE
+    ICON_BIG "${tssIconBig}"
+    ICON_SMALL "${tssIconSmall}"
     ${tssCopyArgs}
 )
+
+# Replace the icon file that JUCE generated. JUCE only scales the two images above (Windows: 16/32/48/256 px;
+# macOS: 512/1024 px plus a 32 px PNG in the old "icp5" entry, which iconutil on macOS 26 decodes as noise).
+# Ours has the drawings without the letters at the small sizes. The generated file is what the bundles and resource scripts refer to
+# (Windows: the Standalone exe, the VST3 module and the VST3 bundle's Plugin.ico; macOS: Resources/AppIcon.icns
+# of the app, the AU and the VST3), and JUCE regenerates it on every configure, so it is replaced on every
+# configure too. Side effect: as the file is written twice per configure, a re-configure re-copies or recompiles
+# the icon and relinks the targets.
+get_target_property(tssGeneratedIcon TabScoreSync JUCE_ICON_FILE)
+if(WIN32 OR APPLE)
+    if(NOT tssGeneratedIcon)
+        message(FATAL_ERROR "JUCE did not generate an icon file for TabScoreSync (JUCE_ICON_FILE is not set)")
+    endif()
+endif()
+if(WIN32)
+    # The committed multi-size .ico. configure_file() also re-runs the configure step when it changes.
+    configure_file("${tssIconDir}/windows/TabScoreSync.ico" "${tssGeneratedIcon}" COPYONLY)
+elseif(APPLE)
+    # Built from the committed iconset with iconutil (part of macOS), as Apple's tools write it.
+    set(tssIconset "${tssIconDir}/macos/TabScoreSync.iconset")
+    file(GLOB tssIconsetFiles CONFIGURE_DEPENDS "${tssIconset}/*.png")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${tssIconsetFiles})
+    set(tssIcns "${CMAKE_CURRENT_BINARY_DIR}/TabScoreSync.icns")
+    execute_process(COMMAND iconutil --convert icns --output "${tssIcns}" "${tssIconset}"
+        RESULT_VARIABLE tssIconutilResult ERROR_VARIABLE tssIconutilError)
+    if(NOT tssIconutilResult EQUAL 0)
+        message(FATAL_ERROR "iconutil failed to build ${tssIcns}: ${tssIconutilError}")
+    endif()
+    configure_file("${tssIcns}" "${tssGeneratedIcon}" COPYONLY)
+endif()
 
 target_sources(TabScoreSync PRIVATE
     PluginProcessor.cpp

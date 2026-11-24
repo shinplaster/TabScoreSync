@@ -13,6 +13,8 @@
 
 # Common binaries
 *.png binary
+*.ico binary
+*.bmp binary
 *.otf binary
 *.ttf binary
 *.zip binary

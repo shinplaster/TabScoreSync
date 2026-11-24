@@ -4,6 +4,7 @@
 #include "core/layout/LayoutEngine.h"
 #include "core/layout/StaffSlots.h"
 #include "core/layout/TrackSelection.h"
+#include "core/state/PluginState.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -314,4 +315,37 @@ TEST_CASE("trackCountSuffix", "[track][shown]")
     CHECK(trackCountSuffix(2) == " +1");
     CHECK(trackCountSuffix(3) == " +2");
     CHECK(trackCountSuffix(kMaxShownTracks) == " +7");
+}
+
+// ---- A saved drum entry survives (PR #24 said that editing the track list dropped it; since Phase 6c it does not) ----
+
+TEST_CASE("a drum kit with a staff keeps its place in the shown tracks", "[track][shown][drums]")
+{
+    ScoreModel score;
+    score.tracks.push_back(makeTrack("Lead", InstrumentKind::Guitar, true));
+    auto drums = makeTrack("Drums", InstrumentKind::Drums, false);
+    drums.staves.resize(1); // Phase 6c: a drum kit has a (percussion) staff
+    score.tracks.push_back(drums);
+    score.tracks.push_back(makeTrack("Bass", InstrumentKind::Bass, true));
+    using V = std::vector<int>;
+    REQUIRE(isDrawableTrack(score.tracks[1]));
+
+    const std::vector<ShownTrack> saved{{0, "Lead"}, {1, "Drums"}};
+    CHECK(resolveShownTracks(score, saved, 0, "Lead") == V{0, 1});
+    // Editing the list (ticking a third track) keeps the drum kit.
+    CHECK(toggleShownTrack(score, {0, 1}, 2, true) == V{0, 1, 2});
+    CHECK(toggleShownTrack(score, {0, 1, 2}, 0, false) == V{1, 2});
+
+    // The saved state keeps the entry through the XML round trip.
+    PluginState state;
+    state.view.trackIndex = 0;
+    state.view.trackName = "Lead";
+    state.view.shownTracks = saved;
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto read = fromXml(*xml);
+    REQUIRE(read.has_value());
+    REQUIRE(read->view.shownTracks.size() == 2);
+    CHECK(read->view.shownTracks[1].trackName == "Drums");
+    CHECK(resolveShownTracks(score, read->view.shownTracks, read->view.trackIndex, read->view.trackName) == V{0, 1});
 }

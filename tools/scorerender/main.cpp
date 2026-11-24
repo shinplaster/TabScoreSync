@@ -8,6 +8,8 @@
 //   scorerender --toolbar <out.png> [width [network|save|mixed]]   (draws the toolbar, to check its layout)
 //   scorerender --toolbar-standalone <out.png> [width [click volume %]]   (the same for the row 2 of the standalone app)
 //   scorerender --track-rows <out.png> [capped]   (draws the rows of the track list; "capped" = 8 tracks shown)
+//   scorerender --info <out.png> [width]   (draws the info panel with sample rows)
+//   scorerender --about <out.png> [width [height]]   (draws the About box over an editor-coloured background)
 //   scorerender --statusbar <out.png> [width]   (draws the status bar with the "host is not processing" hint)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
@@ -37,7 +39,10 @@
 #include "core/layout/LayoutDump.h"
 #include "core/layout/LayoutEngine.h"
 #include "core/layout/NotationDefaults.h"
+#include "core/Version.h"
+#include "ui/AboutOverlay.h"
 #include "ui/ControlPanel.h"
+#include "ui/InfoPanel.h"
 #include "ui/ScoreCanvas.h"
 #include "ui/ScoreFonts.h"
 #include "ui/ScoreRenderer.h"
@@ -525,6 +530,65 @@ int main(int argc, char** argv)
         if (!stream.openedOk() || !png.writeImageToStream(background, stream))
             return 1;
         std::printf("%s: track rows %d x %d\n", argv[2], width, totalHeight);
+        return 0;
+    }
+
+    if (std::string(argv[1]) == "--info" || std::string(argv[1]) == "--about")
+    {
+        // Developer check of the info panel (--info <out.png> [width]) and of the About box over the editor
+        // (--about <out.png> [width [height]]) with sample content.
+        const bool about = std::string(argv[1]) == "--about";
+        const int width = argc > 3 ? std::atoi(argv[3]) : (about ? 900 : 1148);
+        const tss::ui::ScoreFonts panelFonts;
+        const auto buildLine = tss::core::formatBuildLine(tss::core::buildStamp());
+        juce::Image image;
+        if (!about)
+        {
+            using tss::ui::Tone;
+            tss::ui::InfoPanel panel(panelFonts);
+            const int height = tss::ui::InfoPanel::kFullHeight;
+            panel.setBounds(0, 0, width, height);
+            tss::ui::InfoModel rows{
+                {"Load", "OK"},
+                {"DAW position", "12.000 PPQ"},
+                {"Score position", "12.000 PPQ"},
+                {"DAW tempo", "120.0 BPM"},
+                {"DAW time sig", "4/4"},
+                {"Transport", "Playing, not looping"},
+                {"Anchor", "0.000 PPQ (DAW bar 1)"},
+                {"Display offset", "0 ms"},
+                {"Audio callbacks", "OK"},
+                {"Host", "Bitwig Studio (identified from BitwigPluginHost64.exe)"},
+                {"Plugin", "TabScoreSync " + tss::core::versionString() + " (VST3)"},
+                {"Build", buildLine},
+            };
+            panel.setModel(rows);
+            const auto snapshot = panel.createComponentSnapshot(panel.getLocalBounds(), false, 1.0f);
+            image = juce::Image(juce::Image::ARGB, width + 24, height + 16, true);
+            juce::Graphics g(image);
+            g.fillAll(juce::Colour(0xff1e1e24));
+            g.drawImageAt(snapshot, 12, 8);
+        }
+        else
+        {
+            const int height = argc > 4 ? std::atoi(argv[4]) : 520;
+            tss::ui::AboutOverlay overlay(panelFonts);
+            overlay.setProductInfo(tss::core::versionString(), buildLine);
+            overlay.setBounds(0, 0, width, height);
+            overlay.open(false);
+            const auto snapshot = overlay.createComponentSnapshot(overlay.getLocalBounds(), false, 1.0f);
+            image = juce::Image(juce::Image::ARGB, width, height, true);
+            juce::Graphics g(image);
+            g.fillAll(juce::Colour(0xff1e1e24));
+            g.drawImageAt(snapshot, 0, 0);
+        }
+        const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        juce::PNGImageFormat png;
+        if (!stream.openedOk() || !png.writeImageToStream(image, stream))
+            return 1;
+        std::printf("%s: %s %d x %d\n", argv[2], about ? "about box" : "info panel", image.getWidth(), image.getHeight());
         return 0;
     }
 

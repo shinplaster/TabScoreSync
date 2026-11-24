@@ -6,6 +6,8 @@
 # library and must be linked PRIVATE, see src/core/CMakeLists.txt).
 add_executable(scorerender
     main.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/AboutOverlay.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/InfoPanel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ControlPanel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreCanvas.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreFonts.cpp
@@ -15,9 +17,9 @@ add_executable(scorerender
 
 target_include_directories(scorerender PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
+tss_link_core(scorerender)
 target_link_libraries(scorerender
     PRIVATE
-        ScoreSyncCore
         TabScoreSyncFonts
         juce::juce_gui_basics
         juce::juce_recommended_config_flags

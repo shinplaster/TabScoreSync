@@ -50,6 +50,8 @@ add_executable(ScoreSyncTests
     NotationTextTests.cpp
     OutputLatencyTests.cpp
     PaintBudgetTests.cpp
+    CreditsTests.cpp
+    HostIdentityTests.cpp
     LoadedScoreTests.cpp
     PlaybackTimelineTests.cpp
     PluginStateTests.cpp
@@ -94,11 +96,12 @@ target_compile_definitions(ScoreSyncTests PRIVATE
     TSS_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures"
     TSS_FONTS_DIR="${PROJECT_SOURCE_DIR}/resources/fonts"
     TSS_TEST_EXPECTED_VERSION="${PROJECT_VERSION}"
+    TSS_NOTICES_FILE="${PROJECT_SOURCE_DIR}/packaging/THIRD_PARTY_NOTICES.txt"
 )
 
+tss_link_core(ScoreSyncTests)
 target_link_libraries(ScoreSyncTests
     PRIVATE
-        ScoreSyncCore
         juce::juce_core
         Catch2::Catch2WithMain
         juce::juce_recommended_config_flags

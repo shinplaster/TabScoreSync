@@ -65,6 +65,8 @@ struct InfoRow
     juce::String label;
     juce::String value;
     Tone tone = Tone::Neutral;
+    /** Personal data (a title, a file name, an error that may name a file): left out of "Copy diagnostics". */
+    bool personal = false;
 
     bool operator==(const InfoRow& other) const = default;
 };

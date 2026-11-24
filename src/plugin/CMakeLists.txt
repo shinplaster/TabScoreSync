@@ -52,6 +52,8 @@ target_sources(TabScoreSync PRIVATE
     OutputLatencySink.h
     ScoreLoadService.cpp
     ScoreLoadService.h
+    ${PROJECT_SOURCE_DIR}/src/ui/AboutOverlay.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/AboutOverlay.h
     ${PROJECT_SOURCE_DIR}/src/ui/ControlPanel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ControlPanel.h
     ${PROJECT_SOURCE_DIR}/src/ui/DisplayModel.h
@@ -103,9 +105,9 @@ target_compile_definitions(TabScoreSync PUBLIC
     JUCE_USE_WINDOWS_MEDIA_FORMAT=0
 )
 
+tss_link_core(TabScoreSync)
 target_link_libraries(TabScoreSync
     PRIVATE
-        ScoreSyncCore
         # The fonts are for the UI only; ScoreSyncCore must never link them.
         TabScoreSyncFonts
         juce::juce_audio_utils

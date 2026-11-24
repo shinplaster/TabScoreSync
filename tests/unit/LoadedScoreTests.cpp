@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Shin-plaster
 
 #include "TestSupport.h"
-#include "core/HostName.h"
 #include "core/score/LoadedScore.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -31,15 +30,6 @@ TEST_CASE("buildLoadedScore: a failed load yields nullptr", "[score][loaded]")
     CHECK(buildLoadedScore(juce::File("does-not-exist.gp"), std::move(result)) == nullptr);
 }
 
-TEST_CASE("describeHost", "[host]")
-{
-    CHECK(describeHost("Cakewalk Sonar", "C:\\Program Files\\Cakewalk\\Sonar.exe") == "Cakewalk Sonar");
-    CHECK(describeHost("Unknown", "C:\\Program Files\\LUNA\\LUNA.exe") == "Unknown (LUNA.exe)");
-    CHECK(describeHost("Unknown", "/Applications/Foo.app/Contents/MacOS/Foo") == "Unknown (Foo)");
-    CHECK(describeHost("Unknown", "Host.exe") == "Unknown (Host.exe)");
-    CHECK(describeHost("", "") == "Unknown");
-    CHECK(describeHost("Unknown", "C:\\dir\\") == "Unknown");
-}
 
 TEST_CASE("buildLoadedScore: builds a tempo map for each timeline", "[score][loaded][tempomap]")
 {

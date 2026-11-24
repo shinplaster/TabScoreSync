@@ -5,9 +5,9 @@
 # (ScoreSyncCore PRIVATE, see src/core/CMakeLists.txt).
 add_executable(gpdump main.cpp)
 
+tss_link_core(gpdump)
 target_link_libraries(gpdump
     PRIVATE
-        ScoreSyncCore
         juce::juce_core
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags

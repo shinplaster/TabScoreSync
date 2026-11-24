@@ -39,6 +39,7 @@
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 // clang-format on
 
+#include "core/Version.h"
 #include "core/state/StandaloneDeviceSetup.h"
 #include "core/sync/OutputLatency.h"
 #include "plugin/OutputLatencySink.h"
@@ -190,7 +191,7 @@ public:
         }
 
         return std::make_unique<juce::StandaloneFilterWindow>(
-            getApplicationName(),
+            getApplicationName() + " " + core::versionString(), // the title shows the version
             juce::LookAndFeel::getDefaultLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId),
             createPluginHolder());
     }

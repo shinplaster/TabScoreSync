@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/HostIdentity.h"
 #include "core/layout/EditorSize.h"
 #include "core/state/EmbedPolicy.h"
 #include "core/state/PluginState.h"
@@ -214,7 +215,10 @@ public:
     /** Loads the score named by getPendingNetworkPath() (an explicit user action). */
     void loadPendingNetworkScore();
 
-    /** Host name for diagnostics, e.g. "Cakewalk Sonar" or "Unknown (LUNA.exe)". */
+    /** Who hosts the plugin (see core::identifyHost). Computed once; first called from the constructor. */
+    static const core::HostIdentity& getHostIdentity();
+
+    /** Host text for the Info panel, e.g. "Cakewalk Sonar" or "Bitwig Studio (identified from BitwigPluginHost64.exe)". */
     static juce::String getHostDescription();
 
     /** Number of states that setStateInformation had to drop (busy slot or too large). */

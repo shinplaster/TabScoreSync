@@ -3,7 +3,7 @@
 
 #include "plugin/PluginProcessor.h"
 
-#include "core/HostName.h"
+#include "core/HostIdentity.h"
 #include "core/state/PluginStateBytes.h"
 #include "core/state/RestoreDecision.h"
 #include "core/state/RestorePathPolicy.h"
@@ -64,6 +64,7 @@ PluginProcessor::PluginProcessor()
     : AudioProcessor(makeBusesProperties())
     , isStandaloneWrapper(wrapperType == wrapperType_Standalone)
 {
+    getHostIdentity(); // resolve the host early (the function-local static is initialised once, thread-safely)
     metronome.setAudioRunning(false); // until the first prepareToPlay()
     loadService.addChangeListener(this);
     startTimerHz(kStatePickupHz);
@@ -955,11 +956,19 @@ juce::String PluginProcessor::getStatePath() const
     return currentState.filePath;
 }
 
+const core::HostIdentity& PluginProcessor::getHostIdentity()
+{
+    // Computed once: a function-local static is initialised thread-safely, whichever thread asks first.
+    // Hosts that JUCE does not know report "Unknown"; their executable name still identifies them.
+    static const core::HostIdentity identity = core::identifyHost(
+        juce::PluginHostType().getHostDescription(),
+        juce::File::getSpecialLocation(juce::File::hostApplicationPath).getFullPathName());
+    return identity;
+}
+
 juce::String PluginProcessor::getHostDescription()
 {
-    // Hosts that JUCE does not know report "Unknown"; their executable name still identifies them.
-    return core::describeHost(juce::PluginHostType().getHostDescription(),
-                              juce::File::getSpecialLocation(juce::File::hostApplicationPath).getFullPathName());
+    return core::describeHost(getHostIdentity());
 }
 
 } // namespace tss::plugin

@@ -17,6 +17,7 @@
 #include "core/sync/TransportState.h"
 #include "core/timeline/TempoMap.h"
 #include "ui/ControlPanel.h"
+#include "ui/AboutOverlay.h"
 #include "ui/InfoPanel.h"
 #include "ui/LayoutService.h"
 #include "ui/ScoreFonts.h"
@@ -164,6 +165,8 @@ private:
 
     PositionModel buildPositionModel(const std::optional<core::ScorePosition>& position) const;
     InfoModel buildInfoModel(const std::optional<core::ScorePosition>& position, std::int64_t nowNs);
+    /** The plain-text block that "Copy diagnostics" puts on the clipboard (English, no file paths). */
+    juce::String diagnosticsText() const;
 
     // ---- Standalone transport (see the class comment) ----
 
@@ -223,6 +226,7 @@ private:
 
     juce::String hostDescription;
     juce::String pluginDescription;
+    juce::String buildLine; // core::formatBuildLine of this build, made once
     const bool isStandalone;
 
     // Message-thread copies of what the processor owns.
@@ -302,6 +306,8 @@ private:
     ControlPanel controlPanel;
     StatusBar statusBar;
     InfoPanel infoPanel;
+    AboutOverlay aboutOverlay; // covers the editor while the About box is open; added last, so it is on top
+    InfoModel lastInfoModel;   // what the info panel shows now (for "Copy diagnostics")
 
     // Last: it must be destroyed first so that no frame runs on half-destroyed members.
     juce::VBlankAttachment vblank;

@@ -75,6 +75,11 @@ struct StaffBarOptions
     /** The most diamonds added in the bar, and the most notes with a curve (the rest are left out: the limits of a bar). */
     std::size_t extraNoteBudget = 0;
     std::size_t curveBudget = 0;
+    /**
+     * Notes under an octave line are drawn one or two octaves away from their written pitch (Phase 7a). Only the top staff of a
+     * track draws octave lines, so the staves under it leave their notes at the written pitch.
+     */
+    bool octaveLines = true;
 };
 
 /** The clef and the written key in force before a bar (those of the bar before it). */

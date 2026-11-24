@@ -116,6 +116,14 @@ inline constexpr std::uint32_t kGuitarGolpe = 0xE842;
 // Navigation symbols (Phase 7a). Values from Bravura.json bravura-1.482 and glyphnames.json.
 inline constexpr std::uint32_t kSegno = 0xE047;
 inline constexpr std::uint32_t kCoda = 0xE048;
+// Simile marks (Phase 7a). Values from Bravura.json bravura-1.482 and glyphnames.json.
+inline constexpr std::uint32_t kRepeat1Bar = 0xE500;
+inline constexpr std::uint32_t kRepeat2Bars = 0xE501;
+// Octave lines (Phase 7a).
+inline constexpr std::uint32_t kOttavaAlta = 0xE511;          // 8va
+inline constexpr std::uint32_t kQuindicesimaAlta = 0xE515;    // 15ma
+inline constexpr std::uint32_t kOttavaBassaVb = 0xE51C;       // 8vb
+inline constexpr std::uint32_t kQuindicesimaBassaMb = 0xE51D; // 15mb
 
 // ---- Glyph boxes ----
 inline constexpr GlyphBox kTab6StringClefBox{-0.012f, -2.992f, 1.632f, 3.056f, 1.636f};
@@ -301,6 +309,12 @@ inline constexpr GlyphBox kMetNote8thUpBox{0.0f, -0.564f, 2.132f, 2.784f, 2.136f
 inline constexpr GlyphBox kMetAugmentationDotBox{0.0f, -0.2f, 0.4f, 0.2f, 0.4f};
 inline constexpr GlyphBox kSegnoBox{0.016f, -0.108f, 2.2f, 3.036f, 2.228f};
 inline constexpr GlyphBox kCodaBox{-0.016f, -0.632f, 3.82f, 3.592f, 3.816f};
+inline constexpr GlyphBox kRepeat1BarBox{0.0f, -1.0f, 2.128f, 1.116f, 2.132f};
+inline constexpr GlyphBox kRepeat2BarsBox{0.0f, -1.0f, 3.048f, 1.116f, 3.044f};
+inline constexpr GlyphBox kOttavaAltaBox{0.0f, -0.04f, 3.54f, 1.852f, 3.54f};
+inline constexpr GlyphBox kQuindicesimaAltaBox{0.0f, -0.04f, 5.26f, 1.844f, 5.26f};
+inline constexpr GlyphBox kOttavaBassaVbBox{0.0f, -0.04f, 3.184f, 1.852f, 3.184f};
+inline constexpr GlyphBox kQuindicesimaBassaMbBox{0.0f, -0.04f, 4.928f, 1.844f, 4.924f};
 
 /**
  * Guitar vibrato strokes (the wiggle that repeats at the x advance; Bravura repeatOffset == advance).

@@ -77,6 +77,15 @@ constexpr double kFeelNoteSpace = 0.55; // a staff space of its small notes (u)
 constexpr double kFeelRowGap = 0.3;     // air above and below the mark in its row
 constexpr double kFeelBarPad = 0.1;     // from the bar line to the "("
 constexpr double kFeelFontSize = 1.5;   // "(", "=" and ")": about as tall as the small notes, as in Guitar Pro 8
+// The em size of a simile mark (Phase 7a): Guitar Pro 8 draws the sign about 2.4 staff spaces wide on both staves.
+constexpr double kSimileEm = 3.1;
+// Octave lines (Phase 7a, compared with Guitar Pro 8's ottava.gp): "8va" / "15ma" above the five-line staff, "8vb" / "15mb" below
+// it, close to the notes under them, then a dashed line to the end of the last note and a hook towards the staff.
+constexpr double kOttavaEm = 2.8;          // the label is about 1.9 staff spaces high, as in Guitar Pro 8
+constexpr double kOttavaRoom = 1.8;        // what the line takes above (or below) the ink of the notes (u)
+constexpr double kOttavaInkGap = 0.4;      // from the ink of the notes to the line
+constexpr double kOttavaHook = 0.6;
+constexpr double kOttavaLabelGap = 0.25;   // from the label to the dashes
 constexpr double kRowTempo = 1.7;
 constexpr double kRowCapo = 1.6; // "Capo 2": one line of text under the tempo marks, at the left edge of the staff
 constexpr double kRowEnding = 1.8;
@@ -93,6 +102,21 @@ constexpr double kIncomingLeadHalf = 1.2; // half width of the first onset of a 
 constexpr double kBarNumberRise = 0.7;   // baseline above the top line (the same in every bar)
 constexpr double kBarNumberHeight = 0.8; // from the baseline to the top of the digits, with a little air
 constexpr double kBarNumberGap = 0.3;    // air between the number and the ink of the first onset that was moved right
+
+/**
+ * The y (u above the top line) of the baseline of an "8va" / "15ma" label over notes whose ink reaches `inkAbove` above the staff:
+ * above the ink, and never lower than the bar numbers (which stand at a fixed height at the start of every bar).
+ */
+double octaveLabelRise(double inkAbove) noexcept
+{
+    return std::max(inkAbove + kOttavaInkGap, kBarNumberRise + kBarNumberHeight + kBarNumberGap);
+}
+
+/** What the five-line staff of a bar needs above its top line: its ink, and an octave line above it. */
+double octaveAboveNeed(double inkAbove, bool ottavaAbove) noexcept
+{
+    return ottavaAbove ? octaveLabelRise(inkAbove) + kOttavaRoom - kOttavaInkGap : inkAbove;
+}
 
 // ---- Both notations (Phase 4c): the five-line staff above the tab staff ----
 // The distance (u) from the bottom line of the five-line staff to the top line of the tab staff is at least this (Guitar Pro 8:
@@ -674,6 +698,10 @@ struct BarMeasure
     std::vector<std::string> directionTexts;
     /** Phase 7a, top track only: the triplet feel changes here (TripletFeel::None: it ends here). */
     std::optional<TripletFeel> feelMark;
+    /** Phase 7a, standard notation: the octave line of each onset (Ottava::None for none); empty when the bar has none. */
+    std::vector<Ottava> onsetOttava;
+    bool ottavaAbove = false; // an 8va or 15ma line in the bar
+    bool ottavaBelow = false; // an 8vb or 15mb line in the bar
 
     // What the bar asks of its system.
     BandHeights needs{};
@@ -1326,6 +1354,8 @@ private:
     void emitNoteMarks(SysCtx& ctx, std::size_t i);
     void emitSpans(SysCtx& ctx, std::size_t i);
     void emitStandardSystem(SysCtx& ctx);
+    /** The octave lines of the top five-line staff of a system (Phase 7a): a label, a dashed line and a hook per run. */
+    void emitOttavaLines(SysCtx& ctx, const StaffRow& row);
     void emitSymbolRows(SysCtx& ctx);
     void emitTechniqueRows(SysCtx& ctx);
     /** Fermatas and the marks rows (pick stroke, tap, slap, pop, the articulations of the tab alone). */
@@ -2857,6 +2887,33 @@ void TrackEngine::measureStandard(std::size_t barIndex, BarMeasure& out, std::si
     const auto barAt = [&](std::size_t index) -> const Bar*
     { return staff != nullptr && index < staff->bars.size() ? &staff->bars[index] : nullptr; };
 
+    // The octave lines of the top five-line staff (Phase 7a): the first one of the beats of an onset counts.
+    if (ordinal == 0)
+    {
+        out.onsetOttava.clear();
+        out.ottavaAbove = false;
+        out.ottavaBelow = false;
+        for (const Item& item : itemBuffer)
+        {
+            if (!item.assigned || item.staff != 0 || item.beat->effects.ottava == Ottava::None)
+                continue;
+            if (out.onsetOttava.empty())
+                out.onsetOttava.assign(onsets.size(), Ottava::None);
+            Ottava& slot = out.onsetOttava[item.onsetIndex];
+            if (slot == Ottava::None)
+                slot = item.beat->effects.ottava;
+            (ottavaDrawShift(slot) < 0 ? out.ottavaAbove : out.ottavaBelow) = true;
+        }
+        // (Each run that starts here: a label and its dashes.)
+        Ottava before = Ottava::None;
+        for (const Ottava kind : out.onsetOttava)
+        {
+            if (kind != Ottava::None && kind != before)
+                out.decorCandidates += 2;
+            before = kind;
+        }
+    }
+
     // What does not depend on the notation: the flags of the runs (palm mute, let ring, vibrato) and the text of the beats.
     for (const Item& item : itemBuffer)
     {
@@ -2912,6 +2969,7 @@ void TrackEngine::measureStandard(std::size_t barIndex, BarMeasure& out, std::si
     input.decorationsSoFar = out.decorCandidates;
     input.brushOnStaff = !both; // (next to the tab staff only the tab staff shows the arrow of a brush stroke)
     input.percussion = percussion;
+    input.octaveLines = ordinal == 0; // (the staves of a grand staff under the top one draw no octave lines: see emitOttavaLines)
     input.decorationBudget = limits.decorations;
     input.beatBudget = limits.stdBeats;
     input.noteBudget = limits.stdNotes;
@@ -2966,16 +3024,18 @@ void TrackEngine::measureStandard(std::size_t barIndex, BarMeasure& out, std::si
             out.rhythmDepth = std::max(kBelowBase, notation.inkBelow);
         return;
     }
+    // (An octave line takes room right above or below the ink of the notes.)
+    const double inkBelow = notation.inkBelow + (out.ottavaBelow ? kOttavaRoom : 0.0);
     if (both || multiStaff)
     {
-        out.stdBelow = notation.inkBelow; // (rhythmDepth stays what is below the tab staff, or below the lowest staff)
+        out.stdBelow = inkBelow; // (rhythmDepth stays what is below the tab staff, or below the lowest staff)
     }
     else
     {
-        out.rhythmDepth = std::max(kBelowBase, notation.inkBelow);
+        out.rhythmDepth = std::max(kBelowBase, inkBelow);
         out.stemExtent = 0.0;
     }
-    fillBandNeeds(out, notation.inkAbove);
+    fillBandNeeds(out, octaveAboveNeed(notation.inkAbove, out.ottavaAbove));
 }
 
 void TrackEngine::assignRuns()
@@ -3165,12 +3225,14 @@ void TrackEngine::finishMeasure(std::size_t barIndex)
                 if (span.destNextBar)
                     incoming += stdIncomingSpanCost(span.kind);
             stdAddIncomingInk(*bar.notation, *bars[barIndex - 1].notation);
-            bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] =
-                std::max(bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], bar.notation->inkAbove);
+            const double octaveAbove = bar.ottavaAbove ? kOttavaRoom : 0.0;
+            const double octaveBelow = bar.ottavaBelow ? kOttavaRoom : 0.0;
+            bar.needs[static_cast<std::size_t>(AboveBand::Overlay)] = std::max(
+                bar.needs[static_cast<std::size_t>(AboveBand::Overlay)], octaveAboveNeed(bar.notation->inkAbove, bar.ottavaAbove));
             if (multiStaff) // (the ink of the five-line staff reaches down towards the staff under it)
-                bar.stdBelow = std::max(bar.stdBelow, bar.notation->inkBelow);
+                bar.stdBelow = std::max(bar.stdBelow, bar.notation->inkBelow + octaveBelow);
             else
-                bar.rhythmDepth = std::max(bar.rhythmDepth, bar.notation->inkBelow);
+                bar.rhythmDepth = std::max(bar.rhythmDepth, bar.notation->inkBelow + octaveBelow);
             // The staves of a grand staff under the top one: the same for each (the room goes to the gap above it, or, for the
             // lowest staff, to what is below the system).
             for (std::size_t k = 0; k < bar.extraStaves.size() && k < bars[barIndex - 1].extraStaves.size(); ++k)
@@ -4231,6 +4293,31 @@ void TrackEngine::emitBarContent(SysCtx& ctx, std::size_t k)
         prims.emplace_back(Line{px(x), px(top), px(x), px(bottom), px(thickness)});
     };
 
+    // Simile marks (Phase 7a, as Guitar Pro 8 draws them in simile.gp): the one-bar sign in the middle of its (empty) bar, the
+    // two-bar sign on the bar line between its two bars; on every staff of the track that has the mark, centred on the staff.
+    for (const StaffRow& box : boxes)
+    {
+        const auto staffIndex = static_cast<std::size_t>(std::max(box.staffIndex, 0));
+        const auto barIndex = static_cast<std::size_t>(bar.masterBarIndex);
+        if (staffIndex >= track->staves.size() || barIndex >= track->staves[staffIndex].bars.size())
+            continue;
+        const SimileMark mark = track->staves[staffIndex].bars[barIndex].simile;
+        if (mark != SimileMark::Simple && mark != SimileMark::FirstOfDouble)
+            continue;
+        const bool one = mark == SimileMark::Simple;
+        const smufl::GlyphBox& box2 = one ? smufl::kRepeat1BarBox : smufl::kRepeat2BarsBox;
+        const double scale = kSimileEm / 4.0;
+        // (The two-bar sign of the last bar of a system stays inside the system.)
+        const double halfWidth = 0.5 * static_cast<double>(box2.width()) * scale;
+        const double centreX = one ? 0.5 * (x0 + x1) : std::min(x1, ctx.systemEnd - halfWidth);
+        Glyph sign;
+        sign.codepoint = one ? smufl::kRepeat1Bar : smufl::kRepeat2Bars;
+        sign.size = px(kSimileEm);
+        sign.x = px(centreX - static_cast<double>(box2.centreX()) * scale);
+        sign.y = px(box.centre + static_cast<double>(box2.centreY()) * scale);
+        prims.emplace_back(sign);
+    }
+
     // Bar number (the top track's).
     // (The number stands at a fixed height, right of the clef and the key signature that a change puts at its start; the ink of
     // the bar that would reach into it was moved right when the bar was measured (numberPad). In Both it is above the five-line
@@ -4762,6 +4849,106 @@ void TrackEngine::emitStandardSystem(SysCtx& ctx)
             emitStdIncomingSpans(target, view, budget);
         for (std::size_t k = 0; k < ctx.count; ++k)
             emitStdSpans(target, view, k, budget);
+        if (row.staffIndex == 0)
+            emitOttavaLines(ctx, row);
+    }
+}
+
+void TrackEngine::emitOttavaLines(SysCtx& ctx, const StaffRow& row)
+{
+    SystemLayout& sys = *ctx.sys;
+    const auto ottavaAt = [&](std::size_t bar, std::size_t onset)
+    {
+        const BarMeasure& measure = bars[ctx.first + bar];
+        return onset < measure.onsetOttava.size() ? measure.onsetOttava[onset] : Ottava::None;
+    };
+    // The onsets of the system one after the other (across bar lines).
+    const auto advance = [&](std::size_t& bar, std::size_t& onset)
+    {
+        if (++onset >= ctx.geoms[bar].onsetX.size())
+        {
+            onset = 0;
+            ++bar;
+        }
+    };
+    std::size_t k = 0;
+    std::size_t o = 0;
+    while (k < ctx.count)
+    {
+        if (ctx.geoms[k].onsetX.empty())
+        {
+            ++k;
+            o = 0;
+            continue;
+        }
+        const Ottava kind = ottavaAt(k, o);
+        if (kind == Ottava::None)
+        {
+            advance(k, o);
+            continue;
+        }
+        // A run: consecutive onsets with the same line.
+        const std::size_t firstBar = k;
+        const double startX = ctx.geoms[k].onsetX[o] - 0.6;
+        std::size_t lastBar = k;
+        std::size_t lastOnset = o;
+        while (k < ctx.count && !ctx.geoms[k].onsetX.empty() && ottavaAt(k, o) == kind)
+        {
+            lastBar = k;
+            lastOnset = o;
+            advance(k, o);
+        }
+        double inkAbove = 0.0;
+        double inkBelow = 0.0;
+        for (std::size_t b = firstBar; b <= lastBar; ++b)
+            if (const auto& notation = bars[ctx.first + b].notation)
+            {
+                inkAbove = std::max(inkAbove, notation->inkAbove);
+                inkBelow = std::max(inkBelow, notation->inkBelow);
+            }
+        // A run that goes on in the next system has no hook here (the next system starts it again with its label).
+        const bool continues = k >= ctx.count && ctx.first + ctx.count < bars.size() &&
+                               !bars[ctx.first + ctx.count].onsetOttava.empty() &&
+                               bars[ctx.first + ctx.count].onsetOttava.front() == kind;
+        const double endX = continues ? ctx.systemEnd : ctx.geoms[lastBar].onsetX[lastOnset] + 0.7;
+        if (!takeDecoration(ctx, firstBar, 2))
+            continue;
+
+        const bool above = ottavaDrawShift(kind) < 0;
+        std::uint32_t glyph = smufl::kOttavaAlta;
+        const smufl::GlyphBox* box = &smufl::kOttavaAltaBox;
+        if (kind == Ottava::Alta15)
+        {
+            glyph = smufl::kQuindicesimaAlta;
+            box = &smufl::kQuindicesimaAltaBox;
+        }
+        else if (kind == Ottava::Bassa8)
+        {
+            glyph = smufl::kOttavaBassaVb;
+            box = &smufl::kOttavaBassaVbBox;
+        }
+        else if (kind == Ottava::Bassa15)
+        {
+            glyph = smufl::kQuindicesimaBassaMb;
+            box = &smufl::kQuindicesimaBassaMbBox;
+        }
+        const double scale = kOttavaEm / 4.0;
+        const double labelHeight = static_cast<double>(box->neY) * scale;
+        // The baseline of the label: right above the ink of the notes (8va), or under it (8vb).
+        const double baseline =
+            above ? row.top - octaveLabelRise(inkAbove) : row.bottom + inkBelow + kOttavaInkGap + labelHeight;
+        addGlyph(sys, glyph, startX, baseline, kOttavaEm);
+        const double lineY = baseline - 0.5 * labelHeight;
+        const double dashStart = startX + static_cast<double>(box->advance) * scale + kOttavaLabelGap;
+        if (endX > dashStart)
+        {
+            Path dashes = makePath(kLineThickness, false, kDashOn, kDashOff);
+            moveTo(dashes, dashStart, lineY);
+            lineTo(dashes, endX, lineY);
+            if (!continues)
+                lineTo(dashes, endX, above ? lineY + kOttavaHook : lineY - kOttavaHook);
+            sys.primitives.emplace_back(std::move(dashes));
+        }
     }
 }
 

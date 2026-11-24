@@ -153,6 +153,48 @@ enum class FadeKind : std::uint8_t
     VolumeSwell
 };
 
+/**
+ * GPIF Beat/Ottavia (Phase 7a): the beat is written under an octave line. The written pitch (TransposedPitch) and the sound
+ * (Midi) do NOT include the shift (Guitar Pro 8, ottava.gp): the notes are drawn this many octaves lower (8va, 15ma) or
+ * higher (8vb, 15mb) than their written pitch.
+ */
+enum class Ottava : std::uint8_t
+{
+    None,
+    Alta8,   // 8va
+    Bassa8,  // 8vb
+    Alta15,  // 15ma
+    Bassa15  // 15mb
+};
+
+/** How many octaves the notes under an octave line are drawn above (+) or below (-) their written pitch. */
+constexpr int ottavaDrawShift(Ottava ottava) noexcept
+{
+    switch (ottava)
+    {
+    case Ottava::Alta8:
+        return -1;
+    case Ottava::Bassa8:
+        return 1;
+    case Ottava::Alta15:
+        return -2;
+    case Ottava::Bassa15:
+        return 2;
+    case Ottava::None:
+        break;
+    }
+    return 0;
+}
+
+/** GPIF Bar/SimileMark (Phase 7a): a repeat sign instead of the content (Guitar Pro 8 writes no voice in such a bar). */
+enum class SimileMark : std::uint8_t
+{
+    None,
+    Simple,         // the one-bar sign: repeat the bar before
+    FirstOfDouble,  // the first bar of the two-bar sign (repeat the two bars before)
+    SecondOfDouble  // its second bar (the sign stands on the bar line between the two)
+};
+
 /** GPIF Beat/TransposedPitchStemOrientation: the stem direction Guitar Pro wrote for the beat (kept for tests; the layout decides itself). */
 enum class StemHint : std::uint8_t
 {
@@ -554,6 +596,7 @@ struct BeatEffects
     bool deadSlapped = false; // GPIF Beat/DeadSlapped: a beat without notes that is a slap on the dead strings (drawn as an X)
     HairpinKind hairpin = HairpinKind::None;
     FadeKind fade = FadeKind::None;
+    Ottava ottava = Ottava::None; // Phase 7a
 };
 
 /** One articulation of a drum kit (GPIF InstrumentSet/Elements/Element/Articulations/Articulation). */
@@ -600,6 +643,7 @@ struct Voice
 struct Bar
 {
     Clef clef = Clef::G2;
+    SimileMark simile = SimileMark::None;
     /** Voice slots, trailing empty slots removed; an unused slot in the middle is an empty Voice. */
     std::vector<Voice> voices;
 };

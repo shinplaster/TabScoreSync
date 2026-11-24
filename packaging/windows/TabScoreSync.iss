@@ -80,6 +80,15 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 
+; App icon (resources/icon/README.md). SetupIconFile is the icon of the Setup and the uninstaller exe; the
+; Apps & Features entry shows the uninstaller's icon, which exists whichever components are installed.
+; The small wizard image is given in the sizes of the image area at 100/125/150/200 % DPI with the default
+; settings of Inno Setup 6.6 and later (Setup picks the closest one; older versions scale it). Relative
+; paths are relative to this script's directory.
+SetupIconFile=..\..\resources\icon\windows\TabScoreSync.ico
+UninstallDisplayIcon={uninstallexe}
+WizardSmallImageFile=..\..\resources\icon\windows\WizardSmallImage-58.bmp,..\..\resources\icon\windows\WizardSmallImage-77.bmp,..\..\resources\icon\windows\WizardSmallImage-97.bmp,..\..\resources\icon\windows\WizardSmallImage-124.bmp
+
 ; Phase 5c: add code signing here (SignTool= and SignedUninstaller=yes), with the tool defined by a
 ; /S switch of ISCC (see the -IsccArgs parameter of build-installer.ps1).
 

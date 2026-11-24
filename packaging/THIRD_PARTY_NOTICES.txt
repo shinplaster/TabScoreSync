@@ -7,6 +7,10 @@ installed next to this file.
 
 Copyright (C) 2026 Shin-plaster
 
+As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are granted for
+the name TabScoreSync, the "TSS" mark or the TabScoreSync logo and app icon. A modified version, or
+one that is distributed as someone else's product, must use a different name and a different icon.
+
 Source code
 -----------
 

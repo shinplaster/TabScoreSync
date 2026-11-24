@@ -41,6 +41,12 @@ set(TSS_VST3_COPY_DIR "" CACHE STRING
 # East Asian Windows locales).
 if(MSVC)
     add_compile_options(/utf-8)
+    # Function-level linking and string pooling in optimised builds, so that the linker can drop unreferenced
+    # functions and merge identical strings. CMake's default /O2 implies both, but juce_recommended_config_flags
+    # adds /Ox, and the Visual Studio generator maps the last optimisation flag to a single vcxproj setting
+    # (Optimization=Full), which loses them: the VS preset then produced a Release VST3 about 2.5 MB larger
+    # than the Ninja build of the CI, which passes both flags to cl. Stating them keeps every generator alike.
+    add_compile_options("$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:/Gy>" "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:/GF>")
 endif()
 
 include(FetchContent)
@@ -50,13 +56,27 @@ set(FETCHCONTENT_QUIET OFF)
 set(JUCE_BUILD_EXTRAS OFF CACHE BOOL "" FORCE)
 set(JUCE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 
+# Dependencies are pinned to a commit and verified by the SHA-256 of its source archive, so that a moved tag or a
+# tampered download cannot change what is built. To update one: change the commit (keep the tag in the comment),
+# download the archive and put its SHA-256 here.
+#
+# TSS_JUCE_VERSION is the release that the commit is tagged with. The packaging scripts read it (the committed
+# licence texts of the libraries bundled in JUCE must be for this version), and the check below makes sure that it
+# matches the JUCE that was fetched.
+set(TSS_JUCE_VERSION 9.0.5)
 FetchContent_Declare(
     JUCE
-    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG 9.0.5
-    GIT_SHALLOW TRUE
+    URL https://github.com/juce-framework/JUCE/archive/d60b7a78030661574a615b586d9325ba7a7fa7dd.tar.gz
+    URL_HASH SHA256=8237b2976871982eb9107fd67b576d95bf02355d99540a0127c4e7c001ecd9f5
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(JUCE)
+
+file(STRINGS "${juce_SOURCE_DIR}/CMakeLists.txt" tssJuceProjectLine REGEX "^project\\(JUCE VERSION ")
+if(NOT tssJuceProjectLine MATCHES "^project\\(JUCE VERSION ${TSS_JUCE_VERSION}[ )]")
+    message(FATAL_ERROR "The fetched JUCE is not version ${TSS_JUCE_VERSION} (found: '${tssJuceProjectLine}'). "
+                        "Update TSS_JUCE_VERSION together with the pinned commit.")
+endif()
 
 add_subdirectory(src/core)
 add_subdirectory(resources)
@@ -65,9 +85,10 @@ add_subdirectory(src/plugin)
 if(TSS_BUILD_TESTS)
     FetchContent_Declare(
         Catch2
-        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-        GIT_TAG v3.16.1
-        GIT_SHALLOW TRUE
+        # Tag v3.16.1 (pinned like JUCE above).
+        URL https://github.com/catchorg/Catch2/archive/08092139210881f01a34e60c5f2fd6afa0ea4024.tar.gz
+        URL_HASH SHA256=c66daf9f31712f673ebdffb074c90b5d7e61ea50adc6a1d2db95e798af027940
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(Catch2)
     list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)

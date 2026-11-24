@@ -32,6 +32,8 @@ ICO_SOURCES = {
 WEB_SIZES = (1024, 512, 256, 128)
 # Inno Setup's small wizard image area at 100/125/150/200 % DPI (it picks the closest file).
 WIZARD_SIZES = (58, 77, 97, 124)
+# The entries of a macOS .iconset: (size in points, scale).
+MACOS_ICONSET = [(p, s) for p in (16, 32, 128, 256, 512) for s in (1, 2)]
 
 
 def render(svg_name: str, size: int) -> Image.Image:
@@ -92,8 +94,13 @@ def main() -> None:
     for size in WEB_SIZES:
         save_png(render("TabScoreSync.svg", size), HERE / "png" / f"TabScoreSync-{size}.png")
     save_png(render("TabScoreSync-32.svg", 32), HERE / "png" / "TabScoreSync-32.png")
-    save_png(render("TabScoreSync-macOS.svg", 1024), HERE / "macos" / "TabScoreSync-macOS-1024.png")
-    save_png(render("TabScoreSync-macOS-notext.svg", 32), HERE / "macos" / "TabScoreSync-macOS-32.png")
+    # macOS: the iconset that iconutil turns into the .icns at configure time (src/plugin/CMakeLists.txt).
+    # Up to 32 pt (also at @2x) without the letters, from 128 pt with them.
+    for points, scale in MACOS_ICONSET:
+        px = points * scale
+        source = "TabScoreSync-macOS-notext.svg" if points <= 32 else "TabScoreSync-macOS.svg"
+        suffix = "" if scale == 1 else "@2x"
+        save_png(render(source, px), HERE / "macos" / "TabScoreSync.iconset" / f"icon_{points}x{points}{suffix}.png")
 
     # Windows: the application icon (standalone exe, VST3 bundle folder, installer and uninstaller).
     write_ico({size: render(name, size) for size, name in ICO_SOURCES.items()},

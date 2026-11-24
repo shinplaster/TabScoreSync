@@ -28,7 +28,7 @@ artwork.
 | `windows/TabScoreSync.ico` (16, 20, 24, 32, 40, 48, 64, 256 px) | Standalone exe and its window and taskbar icon, the VST3 module, the VST3 bundle's `Plugin.ico`, and the installer and uninstaller (`SetupIconFile` in `packaging/windows/TabScoreSync.iss`). `src/plugin/CMakeLists.txt` puts it in place of the icon that JUCE generates |
 | `windows/WizardSmallImage-*.bmp` | The small image at the top right of the installer wizard (`WizardSmallImageFile`) |
 | `png/TabScoreSync-1024.png`, `png/TabScoreSync-32.png` | `ICON_BIG` / `ICON_SMALL` of `juce_add_plugin` on Windows. JUCE needs them to generate its icon, which is then replaced by the `.ico` |
-| `macos/TabScoreSync-macOS-1024.png`, `macos/TabScoreSync-macOS-32.png` | `ICON_BIG` / `ICON_SMALL` on macOS. JUCE builds the `.icns` of the app and the plug-in bundles from them |
+| `macos/TabScoreSync.iconset/` (16 to 512 pt, @1x and @2x) | macOS: `src/plugin/CMakeLists.txt` runs `iconutil` on it at configure time and puts the `.icns` in place of the one JUCE generates (app, AU and VST3 bundles). Up to 32 pt (@2x included) without the letters, from 128 pt with them. Two of the images also serve as `ICON_BIG` / `ICON_SMALL` |
 | `png/TabScoreSync-{1024,512,256,128}.png` | The website, KVR, BOOTH and other store pages |
 
 ## Changing the icon

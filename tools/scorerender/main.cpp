@@ -11,6 +11,8 @@
 //   scorerender --info <out.png> [width]   (draws the info panel with sample rows)
 //   scorerender --about <out.png> [width [height]]   (draws the About box over an editor-coloured background)
 //   scorerender --statusbar <out.png> [width]   (draws the status bar with the "host is not processing" hint)
+//   scorerender --perf <file.gp | synth:KIND> [--runs N] [--notation tab|standard|both] [--horizontal] [--tracks all]
+//               [--width W] [--window H] [--scale S]   (times load, layout and first paint stage by stage)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
 //               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
 //               [--horizontal [--pin-header-at X] [--view-x X] [--window-width W]]
@@ -34,12 +36,14 @@
 // does when it is scrolled to X. In --canvas mode --view-x X (may be fractional: sub-pixel scrolling) and --window-width W
 // paint the part of the row that a window of that width shows when scrolled to X (the header pinned unless --no-pin).
 
+#include "core/gpif/ScoreFileLoader.h"
 #include "core/gpif/ScoreLoader.h"
 #include "core/layout/CursorMapping.h"
 #include "core/layout/LayoutDump.h"
 #include "core/layout/LayoutEngine.h"
 #include "core/layout/NotationDefaults.h"
 #include "core/Version.h"
+#include "core/score/LoadedScore.h"
 #include "ui/AboutOverlay.h"
 #include "ui/ControlPanel.h"
 #include "ui/InfoPanel.h"
@@ -403,6 +407,166 @@ std::optional<tss::core::ScoreModel> buildSynthScore(const std::string& spec)
     score.tracks.push_back(std::move(track));
     return score;
 }
+/**
+ * scorerender --perf FILE.gp|synth:KIND [--runs N] [--notation tab|standard|both] [--horizontal] [--tracks all]
+ *               [--width W] [--window H] [--scale S]
+ *
+ * Times "load and first display" stage by stage, as the plugin does it (ScoreLoadService::runRestore, then LayoutService, then the
+ * first paints of ScoreCanvas): read + hash + parse of the file (loadScoreFile, bytes kept like the plugin does), buildLoadedScore
+ * (both timelines, no tempo maps: the plugin build), layoutScore of the whole score, and the paints of a W x H window (default
+ * 876 x 450, the score area of the default editor) with a fresh canvas until nothing is pending. One line per run; "first paint" is
+ * the first pass, "display" all passes. The paints go into a software image (not createComponentSnapshot: that clears a native
+ * image, which on Windows with Direct2D can wait for the GPU for hundreds of milliseconds and says nothing about the plugin).
+ */
+int runPerf(int argc, char** argv)
+{
+    if (argc < 3)
+    {
+        std::fprintf(stderr, "usage: scorerender --perf <file.gp | synth:KIND> [options]\n");
+        return 2;
+    }
+    const std::string input = argv[2];
+    int runs = 5;
+    double width = 876.0;
+    double windowHeight = 450.0;
+    double scale = 1.0;
+    bool horizontal = false;
+    std::string tracksArg;
+    tss::core::NotationMode notation = tss::core::NotationMode::Tab;
+    for (int i = 3; i < argc; ++i)
+    {
+        std::string value;
+        if (takeValue(argc, argv, i, "--runs", value))
+            runs = std::max(1, std::atoi(value.c_str()));
+        else if (takeValue(argc, argv, i, "--width", value))
+            width = std::atof(value.c_str());
+        else if (takeValue(argc, argv, i, "--window", value))
+            windowHeight = std::atof(value.c_str());
+        else if (takeValue(argc, argv, i, "--scale", value))
+            scale = std::atof(value.c_str());
+        else if (takeValue(argc, argv, i, "--tracks", value))
+            tracksArg = value;
+        else if (takeValue(argc, argv, i, "--notation", value))
+            notation = value == "standard" ? tss::core::NotationMode::Standard
+                       : value == "both"   ? tss::core::NotationMode::Both
+                                           : tss::core::NotationMode::Tab;
+        else if (std::string(argv[i]) == "--horizontal")
+            horizontal = true;
+        else
+        {
+            std::fprintf(stderr, "unknown --perf argument: %s\n", argv[i]);
+            return 2;
+        }
+    }
+
+    auto stageStart = Clock::now();
+    const tss::ui::ScoreFonts fonts;
+    const tss::ui::ScoreRenderer renderer(fonts);
+    std::printf("fonts constructed: %.1f ms (once per process)\n", millisecondsSince(stageStart));
+    // The first native image of a process can take a long time (Direct2D device creation on Windows). It is timed apart and kept
+    // alive, so that the runs below measure the steady state (the plugin keeps images in its canvas cache the same way).
+    stageStart = Clock::now();
+    const juce::Image keepDeviceWarm(juce::Image::RGB, 64, 64, false);
+    std::printf("first native image: %.1f ms (once per process)\n", millisecondsSince(stageStart));
+
+    for (int run = 1; run <= runs; ++run)
+    {
+        const auto runStart = Clock::now();
+        // 1. File read, hash and parse.
+        stageStart = Clock::now();
+        tss::core::LoadResult loaded;
+        std::shared_ptr<const juce::MemoryBlock> bytes;
+        if (input.rfind("synth:", 0) == 0)
+            loaded.score = buildSynthScore(input.substr(6));
+        else
+        {
+            auto file = tss::core::loadScoreFile(juce::File::getCurrentWorkingDirectory().getChildFile(input), true);
+            loaded = std::move(file.load);
+            bytes = std::move(file.bytes);
+        }
+        if (!loaded.ok())
+        {
+            std::fprintf(stderr, "load failed: %s\n", loaded.message.c_str());
+            return 1;
+        }
+        const double parseMs = millisecondsSince(stageStart);
+
+        // 2. The LoadedScore (both timelines).
+        stageStart = Clock::now();
+        tss::core::ScoreSource source;
+        source.bytes = bytes;
+        const auto score = tss::core::buildLoadedScore(juce::File(), std::move(loaded), nullptr, false, std::move(source));
+        const double buildMs = millisecondsSince(stageStart);
+        if (score == nullptr)
+            return 1;
+
+        // 3. The layout of the whole score (what LayoutService runs on its thread).
+        tss::core::LayoutSettings settings;
+        settings.trackIndex = tss::core::firstTabTrackIndex(score->model);
+        settings.availableWidth = width;
+        settings.mode = horizontal ? tss::core::LayoutMode::Horizontal : tss::core::LayoutMode::Page;
+        settings.notation = notation;
+        if (tracksArg == "all")
+            for (std::size_t t = 0; t < score->model.tracks.size() && t < tss::core::kMaxShownTracks; ++t)
+                settings.tracks.push({static_cast<int>(t), notation});
+        settings = settings.normalized();
+        stageStart = Clock::now();
+        auto laidOut = tss::core::layoutScore(score->model, settings, fonts.metrics());
+        const double layoutMs = millisecondsSince(stageStart);
+        if (!laidOut || !laidOut->ok())
+        {
+            std::fprintf(stderr, "nothing to draw\n");
+            return 1;
+        }
+        // Moved into the shared pointer the way LayoutService publishes it (no copy).
+        const std::shared_ptr<const tss::core::LayoutResult> layout =
+            std::make_shared<const tss::core::LayoutResult>(std::move(*laidOut));
+
+        // 4. The paints of the first display (a fresh canvas: nothing cached).
+        stageStart = Clock::now();
+        tss::ui::ScoreCanvas canvas(renderer);
+        const int logicalWidth = static_cast<int>(std::ceil(layout->pageWidth));
+        const int logicalHeight = static_cast<int>(std::ceil(static_cast<double>(layout->totalHeight)));
+        canvas.setBounds(0, 0, logicalWidth, logicalHeight);
+        const auto area = juce::Rectangle<int>(0, 0, horizontal ? std::min(logicalWidth, static_cast<int>(width)) : logicalWidth,
+                                               std::min(logicalHeight, static_cast<int>(windowHeight)));
+        canvas.setVisibleArea(area);
+        canvas.setLayout(layout);
+        juce::Component holder;
+        holder.setBounds(area);
+        if (horizontal)
+        {
+            holder.addAndMakeVisible(canvas);
+            canvas.setTopLeftPosition(0, 0);
+        }
+        const int pixelWidth = static_cast<int>(std::ceil(area.getWidth() * scale));
+        const int pixelHeight = static_cast<int>(std::ceil(area.getHeight() * scale));
+        int passes = 0;
+        double firstPassMs = 0.0;
+        do
+        {
+            const auto passStart = Clock::now();
+            juce::Image target(juce::Image::RGB, pixelWidth, pixelHeight, false, juce::SoftwareImageType());
+            juce::Graphics g(target);
+            g.addTransform(juce::AffineTransform::scale(static_cast<float>(scale)));
+            if (horizontal)
+                holder.paintEntireComponent(g, true);
+            else
+                canvas.paintEntireComponent(g, true);
+            if (++passes == 1)
+                firstPassMs = millisecondsSince(passStart);
+            if (run == 1)
+                std::printf("  paint %d: %d rendered, %d left, canvas paint %.1f ms\n", passes, canvas.getLastPaintStats().rendered,
+                            canvas.getLastPaintStats().deferred, canvas.getLastPaintStats().milliseconds);
+        } while (canvas.hasPendingSystems() && passes < 100000);
+        const double paintMs = millisecondsSince(stageStart);
+        const double totalMs = millisecondsSince(runStart);
+        std::printf("run %d: parse %.1f | loaded %.1f | layout %.1f (%zu systems) | first paint %.1f, display %.1f (%d paints) | "
+                    "TOTAL %.1f ms\n",
+                    run, parseMs, buildMs, layoutMs, layout->systems.size(), firstPassMs, paintMs, passes, totalMs);
+    }
+    return 0;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -416,6 +580,9 @@ int main(int argc, char** argv)
     }
 
     const juce::ScopedJuceInitialiser_GUI juceInit;
+
+    if (std::string(argv[1]) == "--perf")
+        return runPerf(argc, argv);
 
     if (std::string(argv[1]) == "--toolbar" || std::string(argv[1]) == "--toolbar-standalone")
     {

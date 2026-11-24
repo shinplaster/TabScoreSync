@@ -5,6 +5,7 @@
 
 #include "core/gpif/PartConfiguration.h"
 
+#include <algorithm>
 #include <memory>
 #include <new>
 #include <utility>
@@ -152,6 +153,13 @@ ArchiveResult GpArchiveReader::readScoreXml(juce::ZipFile& zip, const Cancellati
     // The size in the header is not trusted: enforce the limit while reading.
     constexpr int kChunk = 64 * 1024;
     std::string buffer;
+    // Reserve once so that the loop below rarely reallocates. The declared size is only a hint (it is not trusted for
+    // correctness: the loop enforces the limit on what is really read), and the hint is capped well below the limit, so
+    // that a tiny file declaring a huge entry cannot make every load reserve (and keep) the full limit; a bigger real
+    // entry simply grows the buffer as before.
+    constexpr std::int64_t kMaxReserveBytes = 4 * 1024 * 1024;
+    if (entry->uncompressedSize > 0)
+        buffer.reserve(static_cast<std::size_t>(std::min<std::int64_t>(entry->uncompressedSize, kMaxReserveBytes)) + kChunk);
     std::int64_t total = 0;
     for (;;)
     {

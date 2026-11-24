@@ -159,6 +159,13 @@ std::string lowerAscii(std::string s)
     return s;
 }
 
+/** The tag name of an element as a view into the element's own string (no copy; valid while the element lives). */
+std::string_view tagOf(const juce::XmlElement& e)
+{
+    const juce::String& name = e.getTagName();
+    return std::string_view(name.toRawUTF8(), name.getNumBytesAsUTF8());
+}
+
 std::string textOf(const juce::XmlElement* e)
 {
     if (e == nullptr)
@@ -1075,7 +1082,7 @@ private:
             def.id = *id;
             for (const auto* child : e->getChildIterator())
             {
-                const std::string tag = child->getTagName().toStdString();
+                const std::string_view tag = tagOf(*child);
                 if (tag == "Properties")
                     readNoteProperties(*child, def);
                 else if (tag == "Tie")
@@ -1142,7 +1149,7 @@ private:
                     // Known, not needed.
                 }
                 else
-                    diag.unknown("note element", tag);
+                    diag.unknown("note element", std::string(tag));
             }
             insertUnique(notes, *id, std::move(def), "note");
         }
@@ -1211,7 +1218,7 @@ private:
             bool sawRhythm = false;
             for (const auto* child : e->getChildIterator())
             {
-                const std::string tag = child->getTagName().toStdString();
+                const std::string_view tag = tagOf(*child);
                 if (tag == "Rhythm")
                 {
                     sawRhythm = true;
@@ -1355,7 +1362,7 @@ private:
                     // Known, not needed.
                 }
                 else
-                    diag.unknown("beat element", tag);
+                    diag.unknown("beat element", std::string(tag));
             }
 
             if (!sawRhythm)
@@ -1870,7 +1877,7 @@ private:
 
         for (const auto* child : e.getChildIterator())
         {
-            const std::string tag = child->getTagName().toStdString();
+            const std::string_view tag = tagOf(*child);
             if (tag == "Time")
             {
                 const std::string text = textOf(child);
@@ -2013,7 +2020,7 @@ private:
                 // Known, not needed.
             }
             else
-                diag.unknown("master bar element", tag);
+                diag.unknown("master bar element", std::string(tag));
         }
 
         for (const auto& [offset, size] : groupSizes)

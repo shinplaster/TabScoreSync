@@ -3318,6 +3318,9 @@ TEST_CASE("Chords: a hammer-on into a chord lifts its arc over the ellipse at th
     const auto plain = build(4, false);
     const auto single = build(2, false);
     const auto chord = build(2, true);
+    // (start() below indexes the first arc: a missing one must be a failed check, not an out-of-range read.)
+    REQUIRE(arcsOf(plain).size() == 1);
+    REQUIRE(arcsOf(single).size() == 1);
     REQUIRE(arcsOf(chord).size() == 1);
     REQUIRE(ellipsesOf(chord).size() == 1);
 

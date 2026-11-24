@@ -350,3 +350,42 @@ TEST_CASE("drum kit: a kit with more articulations than the limit is cut, not cr
     // The note names an articulation beyond the kit: it falls back on its Midi property and carries its index as it is.
     CHECK(beatOf(*r.score, 0, 0, 0).notes.at(0).midiPitch == 38);
 }
+
+TEST_CASE("drum kit: OutputMidiNumber is clamped to a Midi note number", "[gpif][synthetic][drums]")
+{
+    GpifBuilder g;
+    g.tracks = kitTrack("<Articulation><OutputMidiNumber>300</OutputMidiNumber></Articulation>"
+                        "<Articulation><OutputMidiNumber>-5</OutputMidiNumber></Articulation>"
+                        "<Articulation><OutputMidiNumber>2147483647</OutputMidiNumber></Articulation>");
+    g.notes = "<Note id=\"0\"><InstrumentArticulation>0</InstrumentArticulation><Properties/></Note>";
+    const auto r = loadFromZip(g.str());
+    REQUIRE(r.ok());
+    const Track& track = r.score->tracks.at(0);
+    REQUIRE(track.drumKit.size() == 3);
+    CHECK(track.drumKit[0].outputMidi == 127);
+    CHECK(track.drumKit[1].outputMidi == 0);
+    CHECK(track.drumKit[2].outputMidi == 127);
+    CHECK(track.articulationMidi == std::vector<int>({127, 0, 127}));
+    CHECK(beatOf(*r.score, 0, 0, 0).notes.at(0).midiPitch == 127);
+}
+
+TEST_CASE("drum kit: hundreds of full kits are refused while they are read", "[gpif][synthetic][drums][robustness]")
+{
+    // 256 drum tracks of 4096 empty articulations (about 16 MB of XML): the kits are charged to the model budget as they are read,
+    // not only when they are copied into the model.
+    std::string kit;
+    for (int i = 0; i < 4096; ++i)
+        kit += "<Articulation/>";
+    std::string tracks;
+    for (int t = 0; t < 256; ++t)
+    {
+        std::string track = kitTrack(kit);
+        track.replace(track.find("id=\"0\""), 6, "id=\"" + std::to_string(t) + "\"");
+        tracks += track;
+    }
+    GpifBuilder g;
+    g.tracks = tracks;
+    const auto r = loadFromZip(g.str());
+    CHECK_FALSE(r.ok());
+    CHECK(r.error == LoadError::TooComplex);
+}

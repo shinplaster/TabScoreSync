@@ -37,6 +37,9 @@ add_executable(ScoreSyncTests
     StdVoicesSpansTests.cpp
     EffectsParseTests.cpp
     ExternalTextTests.cpp
+    FuzzRegressionTests.cpp
+    # The code path of the fuzz targets (tests/fuzz); the regression test replays committed findings through it.
+    ../fuzz/FuzzPipeline.cpp
     GpifFixtureTests.cpp
     GpifRobustnessTests.cpp
     GpifSyntheticTests.cpp
@@ -91,6 +94,8 @@ add_executable(ScoreSyncTests
     VersionTests.cpp
     ViewZoomTests.cpp
 )
+
+target_include_directories(ScoreSyncTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 
 target_compile_definitions(ScoreSyncTests PRIVATE
     TSS_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures"

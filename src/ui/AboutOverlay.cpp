@@ -25,6 +25,11 @@ const char* const kCopyright = "Copyright (C) 2026 Shin-plaster";
 const char* const kNotice =
     "This program comes with ABSOLUTELY NO WARRANTY. It is free software: you can redistribute it and/or modify it "
     "under the terms of the GNU Affero General Public License version 3. See https://www.gnu.org/licenses/agpl-3.0.html.";
+// The additional term of the AGPLv3 section 7(e), in the words of README.md ("Trademarks") and THIRD_PARTY_NOTICES.txt.
+const char* const kTrademarks =
+    "As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are granted for the name "
+    "TabScoreSync, the \"TSS\" mark or the TabScoreSync logo and app icon: a modified version must use a different name "
+    "and icon.";
 const char* const kSourceUrl = "https://github.com/shinplaster/TabScoreSync";
 
 
@@ -119,6 +124,7 @@ void AboutOverlay::layoutBlocks()
         add("Build: " + buildLine, fonts.regular(bodySize), kDimTextColour, kParagraphGap);
     add(kCopyright, fonts.regular(bodySize), kTextColour, kParagraphGap);
     add(kNotice, fonts.regular(bodySize), kTextColour, kParagraphGap);
+    add(kTrademarks, fonts.regular(bodySize), kTextColour, kParagraphGap);
     add(juce::String("Source code: ") + kSourceUrl +
             (buildLine.isNotEmpty() ? juce::String(" (commit ") + buildLine.upToFirstOccurrenceOf(" ", false, false) + ")"
                                     : juce::String()),

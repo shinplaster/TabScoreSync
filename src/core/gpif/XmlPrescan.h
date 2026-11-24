@@ -77,6 +77,17 @@ struct PrescanResult
  * are checked while they are scanned, so an oversize value is rejected without reading it to the
  * end. The text must not contain NUL bytes;
  * callers reject them beforehand.
+ *
+ * Character references (in attribute values AND in text; juce::XmlDocument decodes nothing else:
+ * comments, PIs and CDATA are skipped verbatim and names are not decoded) are accepted only in the
+ * forms `&amp;` `&lt;` `&gt;` `&quot;` `&apos;`, `&#[0-9]{1,7};` and `&#x[0-9A-Fa-f]{1,6};` (the
+ * `x` in lower case), and the number must be a Unicode scalar value (not 0, not a surrogate, at most
+ * 0x10FFFF). Anything else is MalformedXml. juce::XmlDocument::readEntity is lenient: after "&#x"
+ * and a non-hex character it skips that character (even a quote or '<'), "&#1" swallows up to 12
+ * characters, and "&name" swallows everything up to the next ';' and parses it as markup if it
+ * starts with '<'. Any such input makes the real parser's structure differ from the one seen here,
+ * which would bypass every limit above. For the accepted forms readEntity consumes exactly the
+ * bytes counted here and none of them contains '<', a quote or a second '&'.
  */
 PrescanResult prescanXml(std::string_view xml, const XmlLimits& limits = XmlLimits());
 

@@ -27,6 +27,21 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
         },
         {
+            "name": "windows-fuzz",
+            "displayName": "Windows fuzzing (libFuzzer + AddressSanitizer, Ninja)",
+            "description": "Fuzz-only tree (tests/fuzz). NEVER use it without overriding the build folder: cmake --preset windows-fuzz -B <folder on a big drive>. The default folder is on the system drive; tests/fuzz/run-fuzz.ps1 always passes -B. Requires cl and ninja on PATH (VS developer shell).",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/windows-fuzz-DO-NOT-USE-pass--B",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_C_COMPILER": "cl",
+                "CMAKE_CXX_COMPILER": "cl",
+                "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "ProgramDatabase",
+                "TSS_BUILD_FUZZERS": "ON"
+            },
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+        },
+        {
             "name": "macos",
             "displayName": "macOS (Ninja Multi-Config)",
             "generator": "Ninja Multi-Config",
@@ -41,6 +56,7 @@
         { "name": "windows-debug", "configurePreset": "windows", "configuration": "Debug" },
         { "name": "windows-release", "configurePreset": "windows", "configuration": "Release" },
         { "name": "windows-ci", "configurePreset": "windows-ci" },
+        { "name": "windows-fuzz", "configurePreset": "windows-fuzz" },
         { "name": "macos-debug", "configurePreset": "macos", "configuration": "Debug" },
         { "name": "macos-release", "configurePreset": "macos", "configuration": "Release" }
     ],

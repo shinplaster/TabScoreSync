@@ -1637,12 +1637,21 @@ private:
                     {
                         if (static_cast<int>(def.articulationMidi.size()) >= kMaxArticulations)
                             break;
-                        const int outputMidi = parseInt(childText(*a, "OutputMidiNumber")).value_or(0);
+                        // (a Midi note number: anything else is clamped, so a hostile value cannot reach the model)
+                        const int outputMidi = std::clamp(parseInt(childText(*a, "OutputMidiNumber")).value_or(0), 0, 127);
                         def.articulationMidi.push_back(outputMidi);
                         // (the staff line, the heads and the technique matter to a drum kit only: nothing is read, and nothing warned, for
                         // an instrument that merely lists articulations)
                         if (def.kind == InstrumentKind::Drums)
+                        {
+                            // The kit is held here, in the definitions, until buildTracks copies it into the model (which
+                            // charges the copy again): charge it as it is read, so that 256 tracks of 4096 articulations
+                            // cannot hold about 100 MB uncounted before the budget notices (with the copy, the peak would
+                            // otherwise reach well over the model budget).
+                            if (!charge(0, sizeof(DrumArticulation) + kMaxElementTypeBytes))
+                                return;
                             def.drumKit.push_back(readDrumArticulation(*a, elementType, outputMidi));
+                        }
                     }
                 }
             }
@@ -2232,7 +2241,7 @@ private:
             int midi = -1;
             const auto idx = static_cast<std::size_t>(def.articulation);
             if (idx < track.articulationMidi.size() && track.articulationMidi[idx] > 0)
-                midi = track.articulationMidi[idx];
+                midi = track.articulationMidi[idx]; // (clamped to 127 where it is read)
             else if (def.midi && *def.midi >= 0 && *def.midi <= 127)
                 midi = *def.midi;
             if (midi < 0)

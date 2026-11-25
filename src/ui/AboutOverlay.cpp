@@ -24,13 +24,20 @@ constexpr float kTitleSize = 20.0f;
 const char* const kCopyright = "Copyright (C) 2026 Shin-plaster";
 const char* const kNotice =
     "This program comes with ABSOLUTELY NO WARRANTY. It is free software: you can redistribute it and/or modify it "
-    "under the terms of the GNU Affero General Public License version 3. See https://www.gnu.org/licenses/agpl-3.0.html.";
+    "under the terms of the GNU Affero General Public License, version 3 or (at your option) any later version. See "
+    "https://www.gnu.org/licenses/agpl-3.0.html.";
 // The additional term of the AGPLv3 section 7(e), in the words of README.md ("Trademarks") and THIRD_PARTY_NOTICES.txt.
 const char* const kTrademarks =
     "As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are granted for the name "
-    "TabScoreSync, the \"TSS\" mark or the TabScoreSync logo and app icon: a modified version must use a different name "
-    "and icon.";
+    "TabScoreSync or the TabScoreSync logo and app icon (including the \"TSS\" lettering on the icon): a modified version "
+    "must use a different name and icon.";
+// Attribution of the third-party trademarks named by the product (as in THIRD_PARTY_NOTICES.txt). Steinberg's VST
+// usage guidelines ask for this sentence where the VST name is used.
+const char* const kOtherTrademarks = "VST is a registered trademark of Steinberg Media Technologies GmbH. Guitar Pro is a "
+                                     "trademark of Arobas Music. TabScoreSync is not affiliated with either company.";
 const char* const kSourceUrl = "https://github.com/shinplaster/TabScoreSync";
+// The only support channel (owner's decision, 2026-11-26): questions and bug reports go to GitHub Issues.
+const char* const kSupportUrl = "https://github.com/shinplaster/TabScoreSync/issues";
 
 
 const juce::Colour kCardColour(0xff2a2a33);
@@ -124,11 +131,13 @@ void AboutOverlay::layoutBlocks()
         add("Build: " + buildLine, fonts.regular(bodySize), kDimTextColour, kParagraphGap);
     add(kCopyright, fonts.regular(bodySize), kTextColour, kParagraphGap);
     add(kNotice, fonts.regular(bodySize), kTextColour, kParagraphGap);
-    add(kTrademarks, fonts.regular(bodySize), kTextColour, kParagraphGap);
+    add(kTrademarks, fonts.regular(bodySize), kTextColour, 2);
+    add(kOtherTrademarks, fonts.regular(bodySize), kDimTextColour, kParagraphGap);
     add(juce::String("Source code: ") + kSourceUrl +
             (buildLine.isNotEmpty() ? juce::String(" (commit ") + buildLine.upToFirstOccurrenceOf(" ", false, false) + ")"
                                     : juce::String()),
-        fonts.regular(bodySize), kTextColour, kParagraphGap);
+        fonts.regular(bodySize), kTextColour, 2);
+    add(juce::String("Support and bug reports: ") + kSupportUrl, fonts.regular(bodySize), kTextColour, kParagraphGap);
     add("Third-party software", fonts.bold(bodySize), kTextColour, 2);
     // The credits come from core::thirdPartyCredits() (checked against packaging/THIRD_PARTY_NOTICES.txt). The libraries
     // bundled in JUCE share one line.

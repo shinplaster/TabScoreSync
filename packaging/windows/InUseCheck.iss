@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
 // Pascal Script helper (included into the [Code] section) that tells whether a file is in use.
 //
 // A DLL that a DAW has loaded cannot be overwritten or deleted. This opens the file for writing with

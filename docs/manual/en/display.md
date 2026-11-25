@@ -1,0 +1,70 @@
+# Viewing the score
+
+[Back to contents](index.md)
+
+<!-- TODO(screenshot): the toolbar with its controls labelled -->
+
+## Notation: tablature, standard notation or both
+
+The two notation buttons in the toolbar switch the tablature and the standard notation of the shown
+track on and off; with both on, the standard notation is drawn above the tablature. A track without
+strings (for example a piano) is always shown in standard notation, and drums in drum notation.
+
+When several tracks are shown, the notation is set per track in the track list (the buttons then say
+"Mixed").
+
+## Layout: Page or Row
+
+- **Page** (View): the systems are wrapped to the width of the window, and the view scrolls
+  vertically.
+- **Row** (View): all bars in one line, scrolled horizontally. **Pin header** keeps the clef or TAB
+  sign, the tuning and the capo at the left edge while the bars scroll by.
+
+## Scrolling: Page or Smooth
+
+- **Page** (Scroll): when the cursor reaches the bottom (or right edge) of the view, the view jumps so
+  that the cursor's line is at the top. The music you are about to play stays still while you read it.
+- **Smooth** (Scroll): the view scrolls continuously and keeps the cursor's line near the middle.
+
+## Zoom
+
+Use the **−** and **+** buttons, choose a value from the zoom menu (the percentage between them), or
+hold **Ctrl** and turn the mouse wheel over the score.
+
+## Tracks
+
+Click the track button (it shows the name of the track, for example "Track: Guitar") to open the track
+list:
+
+- Tick the tracks to show. Several tracks are shown one above the other, in the order of the score.
+- Set the notation of each track (tablature, standard notation or both).
+- **Show only this track** switches back to a single track.
+- Tracks that TabScoreSync cannot draw are greyed out and marked "(not supported)".
+
+A piano part with two staves is shown as a grand staff (two staves joined by a brace). Drum tracks are
+shown in drum notation, with the noteheads and positions that Guitar Pro uses.
+
+## What is drawn
+
+TabScoreSync draws the score close to the way Guitar Pro shows it, including:
+
+- notes, rests, rhythms, tuplets, ties, beams and grace notes
+- key and time signatures, clefs, tuning and capo
+- repeat signs, 1st/2nd endings, D.C./D.S./Coda/Segno/Fine, simile marks, double bar lines
+- tempo marks, triplet feel, dynamics, hairpins, ottava lines
+- playing techniques: bends, slides, hammer-ons and pull-offs, harmonics, vibrato, whammy bar, trills,
+  palm muting, let ring, tapping, staccato, accents and many more
+
+Not drawn yet (planned for later versions): chord names and chord diagrams, lyrics, slurs, fingering,
+barre marks, and some rarer marks. See [Release notes](release-notes.md) for the current list.
+
+Very dense bars (thousands of notes or marks) are shortened to keep TabScoreSync responsive; the status
+bar then says "Dense bars were cut short (size limit)" or "Some marks of very dense bars were left out
+(size limit)".
+
+## The Info panel
+
+Click **Info** to show the diagnostics: the score and file, the playhead position in the DAW and in the
+score, the DAW's tempo and time signature, the anchor and the offset, the host, and the plug-in version
+and build. **Copy diagnostics** copies them for a support request (see [Getting help](support.md)), and
+**About** shows the version, the licence and the third-party software.

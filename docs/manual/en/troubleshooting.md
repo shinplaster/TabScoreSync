@@ -1,0 +1,69 @@
+# Troubleshooting
+
+[Back to contents](index.md)
+
+## The plug-in does not appear in my DAW
+
+- Check that the VST3 plug-in was selected in the installer and that
+  `C:\Program Files\Common Files\VST3\TabScoreSync.vst3` exists.
+- Let your DAW rescan its VST3 plug-ins. Some DAWs keep a list of plug-ins that failed once: reset or
+  re-enable TabScoreSync there.
+- TabScoreSync is 64-bit only.
+
+## The cursor does not move
+
+Look at the status bar at the bottom of the window:
+
+- **No host transport**: the DAW has not sent a playhead position yet. Start playback once.
+- **Host is not processing audio**: the DAW stopped running the plug-in, usually because the track is
+  silent or the transport is stopped. Insert TabScoreSync on a track with audio, or turn on input
+  monitoring for its track ([details](daws.md#the-cursor-stops-on-a-silent-track)).
+- **Follow paused**: turn **Follow** on.
+- **Waiting for bar 1 (before start)**: the playhead is before the anchor bar. Check the anchor.
+- **End of score**: the playhead is after the end of the score. Check the anchor.
+
+If the cursor moves but the view does not, you have scrolled the view yourself: click **Back to
+cursor**.
+
+## The cursor is in the wrong bar
+
+- Check the anchor ("score bar 1 = DAW bar N", see [Following the DAW](sync.md#the-anchor-where-the-score-starts)).
+- Check that the DAW's tempo map and time signatures match the song. TabScoreSync follows the DAW's
+  bars, so a song with a tempo change needs the same tempo change in the DAW project.
+- **The score has a pickup bar and everything is one bar off**: bar 1 is the first full bar, and the
+  pickup sits at the end of the DAW bar before the anchor bar
+  ([details](sync.md#scores-with-a-pickup-bar-anacrusis)).
+- Repeats: with **Expand repeats** on, the score is followed in Guitar Pro's playing order. If your DAW
+  arrangement plays the bars in another order, the cursor and the music part ways.
+- A warning "Time signature: DAW x/y, score x/y" means the bar lengths differ at the playhead.
+
+## The cursor is a little early or late
+
+Adjust the **Offset** in milliseconds: positive values move the cursor ahead, negative values behind
+([details](sync.md#display-offset)).
+
+## A file does not open
+
+The message in the status bar says why:
+
+| Message (end) | What to do |
+|---|---|
+| "this is not a supported .gp file (a GP7/GP8 file is required)" | The file is from an older Guitar Pro (`.gpx`, `.gp5`…) or another program. Open it in Guitar Pro 7/8 and save it as `.gp`. |
+| "the score data inside the file is not readable" | The file is damaged or not a Guitar Pro file. Save it again from Guitar Pro. |
+| "the file contains no bars" | The score is empty. |
+| "the file is too large or too complex" | The file exceeds TabScoreSync's safety limits (very large scores). Split the score, or remove tracks you do not need. |
+| "out of memory" | Close other programs, or open a smaller score. |
+| "Score file not found: …" | The file has been moved or deleted. Open it again, or use an embedded copy ([Embedding the score](embed.md)). |
+
+## The installer says the plug-in is in use
+
+A DAW that has loaded TabScoreSync is still running. Close it, then click **Back** and **Next** in the
+installer.
+
+## Windows warns about the installer
+
+The installer is not code-signed yet. See [Installing](install.md#the-installer-is-not-code-signed-yet).
+
+## Still stuck?
+
+See [Getting help](support.md).

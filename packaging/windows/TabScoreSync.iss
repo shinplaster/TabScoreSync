@@ -1,3 +1,6 @@
+; SPDX-License-Identifier: AGPL-3.0-or-later
+; Copyright (C) 2026 Shin-plaster
+
 ; Inno Setup 6 script for the TabScoreSync Windows installer (unsigned).
 ; Do not run ISCC on this file by hand: build-installer.ps1 supplies the /D defines below, stages the
 ; documents and finds the compiler.

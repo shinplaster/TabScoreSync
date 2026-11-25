@@ -46,8 +46,9 @@ artwork.
 ## Licence and trademark
 
 The icon is our own work, Copyright (C) 2026 Shin-plaster, and the files are under the project licence
-(AGPL-3.0-or-later). The logo, the "TSS" mark and the name TabScoreSync identify this product. As an
-additional term under section 7(e) of the AGPLv3, no rights under trademark law are granted for them. A
+(AGPL-3.0-or-later). The name TabScoreSync and the logo and app icon (including the "TSS" lettering on the
+icon) identify this product. As an additional term under section 7(e) of the AGPLv3, no rights under
+trademark law are granted for them. "TSS" is not used as a separate name or mark of the product. A
 modified version of TabScoreSync, or one that is distributed as someone else's product, must use a
 different name and must replace this icon with a different one. The same term is stated in the top-level
 `README.md` and in `packaging/THIRD_PARTY_NOTICES.txt`, which the installers install.

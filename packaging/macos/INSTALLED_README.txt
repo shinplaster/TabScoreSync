@@ -38,3 +38,9 @@ TabScoreSync is free software under the GNU Affero General Public License, versi
 see LICENSE.txt. Third-party software and fonts are listed in THIRD_PARTY_NOTICES.txt.
 
 Source code: https://github.com/shinplaster/TabScoreSync
+
+Support
+-------
+
+Questions and bug reports: https://github.com/shinplaster/TabScoreSync/issues
+Open the Info panel, press "Copy diagnostics" and paste the result into your report.

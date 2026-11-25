@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest something TabScoreSync could do or show.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like TabScoreSync to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: How would you use it?
+      description: Your DAW, your instrument, and how you practise or record with the score.
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: For notation, a screenshot of how Guitar Pro shows it, or a small .gp file you are allowed to share.

@@ -1,0 +1,49 @@
+name: Bug report
+description: Something does not work as expected (display, sync with the DAW, a file that does not open, a crash).
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. Security problems: please do not use this form, see SECURITY.md.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Open the Info panel, press "Copy diagnostics" and paste the result here (host, versions, build).
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Plug-in format
+      options:
+        - VST3 plug-in
+        - Standalone app
+        - Audio Unit (macOS)
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Insert TabScoreSync on an audio track
+        2. Open the attached .gp file and set the anchor to DAW bar 5
+        3. Start playback from bar 1
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files or screenshots
+      description: >
+        A small .gp file that shows the problem helps most. Please attach only files that you are allowed to
+        share (no copyrighted songs). Screenshots of the TabScoreSync window are welcome.

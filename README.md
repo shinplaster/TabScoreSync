@@ -1,6 +1,6 @@
 # TabScoreSync
 
-TabScoreSync is a score viewer for Guitar Pro 7/8 (`.gp`) files that runs as a VST3 plugin (and as a
+TabScoreSync is a score viewer for Guitar Pro 7/8 (`.gp`) files that runs as a VST® 3 plug-in (and as a
 standalone app) and follows the transport of your DAW. The goal is to show the current bar and beat of
 a tablature while you play or record, without leaving the DAW.
 
@@ -81,24 +81,34 @@ packaging/macos/build-pkg.sh
 The macOS package has no uninstaller; the installed `README.txt` lists the files to remove. CI builds
 both installers and keeps them as workflow artifacts. Code signing and notarization are not set up yet.
 
+## Support
+
+Questions, bug reports and feature requests go to
+[GitHub Issues](https://github.com/shinplaster/TabScoreSync/issues). When something does not follow your
+DAW as expected, open the Info panel, press **Copy diagnostics** and paste the result into the issue.
+Please do not attach copyrighted scores; a small `.gp` file that shows the problem is best.
+
+Security problems: please report them privately as described in [SECURITY.md](SECURITY.md).
+
 ## License
 
 TabScoreSync is licensed under the GNU Affero General Public License, version 3 or (at your option)
 any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE).
 
 Contributions are accepted under the same license: by submitting a contribution you agree that it is
-licensed under AGPL-3.0-or-later.
+licensed under AGPL-3.0-or-later. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 TabScoreSync is built with [JUCE](https://juce.com/), used under its AGPLv3 license option.
 
 ## Trademarks
 
-The name TabScoreSync, the "TSS" mark and the TabScoreSync logo and app icon (`resources/icon/`) identify
-this product. As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are
-granted for them. The icon files themselves are under AGPL-3.0-or-later like the rest of the code, but a
-modified version of TabScoreSync, or one that you distribute as your own product, must use a different
-name and must replace the icon.
+The name TabScoreSync and the TabScoreSync logo and app icon (`resources/icon/`, including the "TSS"
+lettering on the icon) identify this product. As an additional term under section 7(e) of the AGPLv3, no
+rights under trademark law are granted for them. The icon files themselves are under AGPL-3.0-or-later
+like the rest of the code, but a modified version of TabScoreSync, or one that you distribute as your own
+product, must use a different name and must replace the icon. "TSS" is not used as a separate name or
+mark of the product.
 
 Guitar Pro is a trademark of Arobas Music. This project is not affiliated with or endorsed by Arobas Music.
 
-VST is a trademark of Steinberg Media Technologies GmbH.
+VST® is a registered trademark of Steinberg Media Technologies GmbH.

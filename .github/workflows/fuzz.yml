@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Shin-plaster
+
 name: Fuzz
 
 # Manual only: a fuzz run takes a long time and its result does not gate anything. Never add push or pull_request here.

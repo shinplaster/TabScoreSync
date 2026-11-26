@@ -7,8 +7,11 @@
 Questions, bug reports and feature requests go to **GitHub Issues**:
 <https://github.com/shinplaster/TabScoreSync/issues>
 
-This is the only support channel. Before you open a new issue, please search the existing ones; your
-question may already have an answer.
+Before you open a new issue, please search the existing ones; your question may already have an answer.
+
+Licence and activation matters (moving to a new computer, offline activation, a key that did not arrive) go
+privately to the maker: by email to <tabscoresync@gmail.com>, or, if you bought on BOOTH, by a BOOTH message
+from your order page. Never post a license key or an order number on GitHub Issues, which is public.
 
 Security problems: please do not open a public issue. Report them privately as described in the
 [security policy](https://github.com/shinplaster/TabScoreSync/security/policy).

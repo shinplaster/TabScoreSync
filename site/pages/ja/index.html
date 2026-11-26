@@ -100,8 +100,10 @@ class: home
   <ul>
     <li><strong>BOOTH</strong>: ダウンロード商品は、BOOTH の仕組み上、購入後のキャンセル・返金ができません。重複して購入
       した場合などは、注文のページから BOOTH のメッセージでご相談ください。</li>
-    <li><strong>Polar</strong>: TabScoreSync が使えなかった場合は、購入から 30 日以内に返金を申し出てください（Polar の
-      領収メールへの返信か、メールにあるサポートのアドレスへ）。返金するとライセンスキーは無効になります。</li>
+    <li><strong>Polar</strong>: <!--if:polar_refund_days-->TabScoreSync が使えなかった場合は、購入から
+      {{polar_refund_days}} 日以内に返金を申し出てください<!--else-->返金のご相談はこちらへ<!--endif-->（メール
+      <a href="mailto:{{support_email}}">{{support_email}}</a>、または Polar の領収メールへの返信で）。返金すると
+      ライセンスキーは無効になります。</li>
   </ul>
 </section>
 
@@ -123,8 +125,8 @@ class: home
       書けます）。Info パネルの <strong>Copy diagnostics</strong> の内容を貼ってください（マニュアルの
       <a href="{{root}}manual/ja/support.html">サポート</a>）。</li>
     <li><strong>ライセンス・有効化のこと</strong>（PC の移動、オフラインでの有効化、キーが届かないなど）は非公開で:
-      BOOTH で購入した方は注文のページから BOOTH のメッセージで、Polar で購入した方は Polar の領収メールにあるサポートの
-      アドレスへ<!--if:support_email-->（<a href="mailto:{{support_email}}">{{support_email}}</a>）<!--endif-->。
+      メール <a href="mailto:{{support_email}}">{{support_email}}</a> へ。BOOTH で購入した方は、注文のページから
+      BOOTH のメッセージでも連絡できます。
       <strong>ライセンスキーや注文番号は GitHub Issues に書かないでください。</strong></li>
     <li><strong>セキュリティの問題</strong>: 公開の Issue にせず、<a href="{{security_url}}">セキュリティポリシー</a>の
       方法で非公開で報告してください。</li>

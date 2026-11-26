@@ -104,9 +104,10 @@ class: home
   Refunds: see <a href="#refunds">below</a>.</p>
   <h3 id="refunds">Refunds</h3>
   <ul>
-    <li><strong>Polar</strong>: if TabScoreSync does not work for you, ask for a refund within 30 days of the purchase
-      (reply to Polar's receipt email or write to the support address in it). A refund deactivates the license
-      key.</li>
+    <li><strong>Polar</strong>: <!--if:polar_refund_days-->if TabScoreSync does not work for you, ask for a refund
+      within {{polar_refund_days}} days of the purchase<!--else-->to ask for a refund, write<!--endif--> to
+      <a href="mailto:{{support_email}}">{{support_email}}</a> (or reply to Polar's receipt email). A refund
+      deactivates the license key.</li>
     <li><strong>BOOTH</strong>: BOOTH cannot cancel or refund download items. For a duplicate purchase or a similar
       problem, send a BOOTH message from your order page.</li>
   </ul>
@@ -129,9 +130,9 @@ class: home
     <li><strong>Questions, bug reports and feature requests</strong>: <a href="{{issues_url}}">GitHub Issues</a>
       (public; English or Japanese). Please paste <strong>Copy diagnostics</strong> from the Info panel – see
       <a href="{{root}}manual/en/support.html">Getting help</a>.</li>
-    <li><strong>License and activation</strong> (moving computers, offline activation, a missing key): privately –
-      BOOTH buyers by a BOOTH message from the order page; Polar buyers by email to the support address in Polar's
-      receipt<!--if:support_email--> (<a href="mailto:{{support_email}}">{{support_email}}</a>)<!--endif-->.
+    <li><strong>License and activation</strong> (moving computers, offline activation, a missing key): privately, by
+      email to <a href="mailto:{{support_email}}">{{support_email}}</a>, or, if you bought on BOOTH, by a BOOTH message
+      from the order page.
       <strong>Never post a license key or an order number on GitHub Issues.</strong></li>
     <li><strong>Security problems</strong>: report them privately as described in the
       <a href="{{security_url}}">security policy</a>.</li>

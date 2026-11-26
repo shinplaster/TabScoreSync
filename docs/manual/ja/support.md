@@ -7,8 +7,11 @@
 質問、不具合の報告、機能の要望は **GitHub Issues** にお願いします:
 <https://github.com/shinplaster/TabScoreSync/issues>
 
-問い合わせの窓口はここだけです（メールでの受け付けはしていません）。新しく書く前に、同じ内容がすでにないか
-検索してください。日本語で書いてかまいません。
+新しく書く前に、同じ内容がすでにないか検索してください。日本語で書いてかまいません。
+
+ライセンスと有効化のこと（新しい PC への移動、オフラインでの有効化、キーが届かないなど）は、製作者に非公開で
+連絡してください。メール <tabscoresync@gmail.com> か、BOOTH で買った方は注文のページから BOOTH のメッセージで。
+GitHub Issues は公開されているので、ライセンスキーや注文番号は書かないでください。
 
 セキュリティの問題は、公開の Issue に書かず、[セキュリティの方針](https://github.com/shinplaster/TabScoreSync/security/policy)
 のとおり非公開で報告してください。

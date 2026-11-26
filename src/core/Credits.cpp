@@ -23,6 +23,7 @@ const std::vector<Credit>& thirdPartyCredits()
         {"Apple AudioUnitSDK", "1.1.0", "Apache-2.0", "Audio Unit", false},
         {"Bravura music font", "1.482", "SIL Open Font License 1.1", {}, false},
         {"Noto Sans and Noto Serif", {}, "SIL Open Font License 1.1", {}, false},
+        {"Monocypher", "4.0.3", "CC0-1.0", {}, false},
         {"Unicode data tables", {}, "Unicode License v3", {}, false},
         {"zlib", "1.3.2", "zlib", {}, true},
         {"libpng", "1.6.58", "libpng-2.0", {}, true},

@@ -93,6 +93,11 @@ add_executable(ScoreSyncTests
     XmlPrescanTests.cpp
     VersionTests.cpp
     ViewZoomTests.cpp
+    license/LicenseInputTests.cpp
+    license/LicenseStorageTests.cpp
+    license/LicenseTokenTests.cpp
+    license/TrialEvaluatorTests.cpp
+    license/TrialLimitTests.cpp
 )
 
 target_include_directories(ScoreSyncTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
@@ -102,9 +107,12 @@ target_compile_definitions(ScoreSyncTests PRIVATE
     TSS_FONTS_DIR="${PROJECT_SOURCE_DIR}/resources/fonts"
     TSS_TEST_EXPECTED_VERSION="${PROJECT_VERSION}"
     TSS_NOTICES_FILE="${PROJECT_SOURCE_DIR}/packaging/THIRD_PARTY_NOTICES.txt"
+    TSS_LICENSE_VECTORS_FILE="${PROJECT_SOURCE_DIR}/tests/unit/license/token-vectors.json"
 )
 
 tss_link_core(ScoreSyncTests)
+# The platform side of the license (DPAPI, storage). The tests use a scratch folder and registry key only.
+tss_link_license(ScoreSyncTests)
 target_link_libraries(ScoreSyncTests
     PRIVATE
         juce::juce_core

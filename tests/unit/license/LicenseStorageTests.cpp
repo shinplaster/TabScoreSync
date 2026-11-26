@@ -348,7 +348,8 @@ private:
     std::shared_ptr<FakeSlotState> state;
 };
 
-/** Holds an inter-process lock on a thread of its own until release(). */
+#if JUCE_WINDOWS
+/** Holds an inter-process lock on a thread of its own until release() (see the lock test below). */
 class HeldLock
 {
 public:
@@ -384,6 +385,7 @@ private:
     std::atomic<bool> acquired{false};
     std::thread thread;
 };
+#endif
 
 struct FakeStorage
 {
@@ -469,10 +471,13 @@ TEST_CASE("License manager: blocking the records never starts a new trial", "[li
         CHECK(status.mode == LicenseMode::Limited);
         CHECK(status.trial.status == TrialStatus::StorageUnavailable);
     }
+#if JUCE_WINDOWS
+    // Simulated with another thread, which only works on Windows: there the lock is a named mutex (re-entrant only for
+    // the thread that owns it). On macOS JUCE uses a POSIX file lock, which belongs to the process, so a second thread
+    // of the same process is never blocked (the lock still serialises the plugin and the app, which are processes).
     SECTION("another process holds the lock")
     {
         FakeStorage storage;
-        // Held by another thread (a Windows mutex is re-entrant for the thread that owns it).
         HeldLock held(storage.lockName);
         auto env = storage.environment(&clock);
         env.lockTimeoutMs = 50;
@@ -484,6 +489,7 @@ TEST_CASE("License manager: blocking the records never starts a new trial", "[li
         held.release();
         CHECK(manager.evaluate().mode == LicenseMode::Trial);
     }
+#endif
 }
 
 TEST_CASE("License manager: a verified trial token is used even when it cannot be saved", "[license][storage]")

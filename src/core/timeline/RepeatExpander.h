@@ -48,8 +48,8 @@ inline constexpr std::size_t kCancelPollSteps = 1024;
  * into the order in which the bars are played. Never throws; problems are reported as warnings.
  *
  * Walk semantics (the orders of the repeats, alternate_endings, ds_al_coda and dc_al_fine fixtures were verified by
- * playing them in Guitar Pro 8; anacrusis, conv_repeat_after_jump, conv_ending_after_jump and conv_nested_repeats by the
- * MIDI files Guitar Pro 8 exported, 2026-11-24):
+ * playing them in Guitar Pro 8; anacrusis, conv_repeat_after_jump, conv_ending_after_jump and conv_nested_repeats by
+ * the MIDI files Guitar Pro 8 exported, 2026-11-24; repeat_endings by its MIDI export, 2026-11-26):
  *
  *  - State: bar index i and a stack of open repeat sections (start bar, pass), innermost last. Repeats NEST: a repeat
  *    start opens a section inside the open ones and a repeat end belongs to the innermost one (conv_nested_repeats:
@@ -60,15 +60,23 @@ inline constexpr std::size_t kCancelPollSteps = 1024;
  *    repeat end goes back to.
  *  - The pass of a bar is the pass of the innermost open section; outside every section it is the last pass of the
  *    section that closed last (the bars after a repeat carry it, so that the endings after it see the final pass).
- *  - A bar with a non-zero alternateEndingsMask is skipped entirely (no output; its jumps are not processed) when bit
- *    (pass - 1) of the mask is clear. Passes beyond 32 count as "not set". When the skipped bar has a repeat end, the
- *    innermost section is closed (its last pass goes on through the endings after it).
+ *  - Endings of a bar: its alternateEndingsMask. The bars without endings between an ending that has no repeat end and
+ *    the next ending bar belong to the first ending, up to the repeat end that closes it (repeat_endings: bar 15 after
+ *    "7." on bar 14 is played only on pass 7). The bars after the last ending have no endings, as before.
+ *  - Ending group: consecutive bars with endings (a repeat start begins a new group). A repeat end on a bar with
+ *    endings plays max(repeatEndCount, highest ending number of its group) passes: Guitar Pro 8 plays every ending even
+ *    when the repeat count is lower (repeat_endings: endings 1-8 after repeat ends that say 2x).
+ *  - A bar with endings is skipped entirely (no output; its jumps are not processed) when bit (pass - 1) of its endings
+ *    is clear. Passes beyond 32 count as "not set". When the skipped bar has a repeat end, the innermost section is
+ *    closed (its last pass goes on through the endings after it), unless it has passes left and a later ending of the
+ *    group is this pass's; such a section closes (its last pass going on, as above) when the walk goes past the last
+ *    bar of the group.
  *  - The bar is emitted as (i, pass).
  *  - Fine: a bar with the target Fine ends the walk (after it was emitted) once a jump "al Fine" has been taken.
- *  - Repeat end: while the pass of the innermost section is below repeatEndCount the walk goes back to its start with
- *    pass + 1; then the section closes. A repeat end without an open section goes back to the last repeat start reached
- *    (after a jump: the nearest repeat start at or before the target; the start of the score when there is none) with
- *    the pass the walk has.
+ *  - Repeat end: while the pass of the innermost section is below repeatEndCount (or the endings' count, see above) the
+ *    walk goes back to its start with pass + 1; then the section closes. A repeat end without an open section goes
+ *    back to the last repeat start reached (after a jump: the nearest repeat start at or before the target; the start
+ *    of the score when there is none) with the pass the walk has.
  *  - Jumps are evaluated when the repeat end does not repeat. "To Coda" / "To Double Coda" are only active after a jump
  *    "al Coda" / "al Double Coda" was taken and jump to the first bar with the target Coda / DoubleCoda. D.C. variants
  *    jump to the first bar, or to bar 2 when bar 1 is a pickup (Guitar Pro 8 does not play the pickup again: anacrusis),

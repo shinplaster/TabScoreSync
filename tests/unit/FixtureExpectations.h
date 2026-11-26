@@ -46,4 +46,11 @@ inline const std::vector<int> kConvEndingAfterJumpOrder = {1, 2, 3, 2, 4, 5, 6, 
 // conv_nested_repeats.gp: repeat starts on bars 1 and 2, repeat ends (2x) on bars 3 and 4: the repeats nest.
 inline const std::vector<int> kConvNestedRepeatsOrder = {1, 2, 3, 2, 3, 4, 1, 2, 3, 2, 3, 4, 5};
 
+// repeat_endings.gp (read from Guitar Pro 8's MIDI export, 2026-11-26): repeats on bars 2-3, 4-6 ("1." and "2."), 7-8
+// (3x); from bar 10 endings "1-3" (bar 11), "4-5" (bar 12), "6." (bar 13), "7." (bar 14, closed by the repeat end on
+// bar 15) and "8." (bar 16). Every repeat end there says 2x, yet all eight passes are played, and bar 15 only with the
+// "7.".
+inline const std::vector<int> kRepeatEndingsOrder = {1,  2,  3,  2,  3,  4,  5,  4,  6,  7,  8,  7,  8,  7,  8,  9, 10,
+                                                     11, 10, 11, 10, 11, 10, 12, 10, 12, 10, 13, 10, 14, 15, 10, 16};
+
 } // namespace tss::test::expectations

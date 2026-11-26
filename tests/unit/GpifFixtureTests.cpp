@@ -364,7 +364,7 @@ TEST_CASE("repeats.gp: repeat signs and alternate endings", "[gpif][fixture]")
 
 TEST_CASE("repeat_endings.gp: repeats with alternate endings saved by Guitar Pro 8", "[gpif][fixture]")
 {
-    // (Its playback order is not verified in Guitar Pro 8: this checks the signs and brackets only.)
+    // (Signs and brackets only; the playback order from Guitar Pro 8's MIDI export is tested in RepeatExpanderTests.)
     const auto result = loadFixture("repeat_endings");
     const auto& score = modelOf(result);
     REQUIRE(score.masterBars.size() == 16);

@@ -13,11 +13,12 @@ that are left ("Trial: 12 days left").
 After the trial TabScoreSync keeps working in a limited mode:
 
 - Scores open and display as before.
-- The cursor follows the DAW only through the **first 32 bars of each song** (bars 1 to 32 as Guitar Pro numbers
-  them; a pickup bar does not count). When playback reaches bar 33 the cursor stops at the end of bar 32 and a
-  notice appears over the score, with **Buy...** and **Enter license...**. Bars that a repeat or a D.S. plays again
-  later are not followed either.
-- In the standalone app, playback and the metronome stop at the end of bar 32.
+- The cursor follows the DAW only through the **first 32 bars played of each song**, counted in playback order:
+  a bar that a repeat, a D.S. or a D.C. plays again counts again (with **Expand repeats** on, this is the "Entry"
+  number in the status bar; a pickup bar does not count). When playback reaches the 33rd bar played, the cursor stops
+  at the end of the 32nd and a notice appears over the score, with **Buy...** and **Enter license...**. The rest of
+  the song is not followed, even where a repeat or a D.S. goes back to an earlier bar.
+- In the standalone app, playback and the metronome stop at the end of the 32nd bar played.
 - Your DAW projects are not affected: the license state is never saved in a project, so a project opens the same
   with or without a license, and sharing a project shares no license.
 

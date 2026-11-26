@@ -193,7 +193,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     addAndMakeVisible(scoreView);
     addAndMakeVisible(controlPanel);
     addAndMakeVisible(statusBar);
-    addChildComponent(trialNotice);  // shown while the limited mode holds the cursor at bar 32
+    addChildComponent(trialNotice);  // shown while the limited mode holds the cursor at the limit
     addChildComponent(licenseBadge); // shown during and after the trial (not when licensed)
     addChildComponent(infoPanel); // hidden until the Info button is pressed
     addChildComponent(aboutOverlay); // hidden until the About button is pressed; on top of everything
@@ -1360,7 +1360,7 @@ void PluginEditor::tickStandalone(std::int64_t nowNs)
         const auto live = mapStandalonePpq(liveScorePpq);
         if (live && live->status == core::SyncStatus::AfterEnd)
             stopAtEnd();
-        // The limited mode stops at the end of the free bars (bar 32), with the notice.
+        // The limited mode stops at the end of the free bars (32 played bars), with the notice.
         else if (const auto limit = trialLimitPpqNow(); limit && liveScorePpq >= *limit - kTrialLimitEpsilonPpq)
         {
             standaloneLimitHit = true;

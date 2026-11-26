@@ -47,7 +47,8 @@ void TrialNotice::paint(juce::Graphics& g)
     g.setFont(font);
     auto text = getLocalBounds().reduced(12, 0);
     text.setRight(buyButton.getX() - 8);
-    g.drawText(kTrialLimitNotice, text, juce::Justification::centredLeft, true);
+    // Two lines when the editor is too narrow for one (the minimum width leaves about 480 px for the text).
+    g.drawFittedText(kTrialLimitNotice, text, juce::Justification::centredLeft, 2, 1.0f);
 }
 
 } // namespace tss::ui

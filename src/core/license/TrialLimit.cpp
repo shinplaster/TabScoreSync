@@ -12,9 +12,14 @@ std::optional<std::size_t> trialLimitEntry(const PlaybackTimeline& timeline, con
                                            int freeBars) noexcept
 {
     const auto& entries = timeline.entries();
+    int counted = 0;
     for (std::size_t i = 0; i < entries.size(); ++i)
-        if (printedBarNumber(score, entries[i].masterBarIndex) > freeBars)
+    {
+        if (printedBarNumber(score, entries[i].masterBarIndex) == 0)
+            continue; // a pickup does not count
+        if (++counted > freeBars)
             return i;
+    }
     return std::nullopt;
 }
 
@@ -44,7 +49,7 @@ ScorePosition applyTrialLimit(const ScorePosition& mapped, const PlaybackTimelin
     ScorePosition held;
     if (limitEntry == 0)
     {
-        // Not reachable with Guitar Pro numbering (the first bar is 0 or 1), but stay defined: hold at the start.
+        // Only with no free bars (freeBars 0, not used by the app) and no pickup, but stay defined: hold at the start.
         held = mapper.map(entries.front().startPpq);
     }
     else

@@ -13,14 +13,19 @@
 namespace tss::core::license
 {
 
-/** After the trial, the cursor follows the host only through the first 32 bars of each song (printed bar numbers). */
+/**
+ * After the trial, the cursor follows the host only through the first 32 bars that are played: bar instances of the
+ * playback order, so a bar that a repeat or a jump plays again counts again (owner's decision, 2026-11-27).
+ */
 inline constexpr int kTrialFreeBars = 32;
 
 /**
- * The first entry of the playback order that the limited mode does not follow: the first bar instance whose printed
- * bar number (Guitar Pro's numbering; a pickup is bar 0 and does not count) is above `freeBars`. Everything from there
- * on stays limited, including bars 1 to 32 that a D.S. or D.C. plays again later (owner's decision, 2026-11-26).
- * std::nullopt when the whole order stays within the free bars (a short song).
+ * The first entry of the playback order that the limited mode does not follow: the entry after the first `freeBars`
+ * counted entries. Every entry counts (a bar that a repeat, a D.S. or a D.C. plays again counts each time it is played)
+ * except a pickup (printed bar 0), which is shorter than a bar: a song with a pickup gets `freeBars` full bars.
+ * Everything from that entry on stays limited (owner's decisions, 2026-11-26 and 2026-11-27). std::nullopt when the
+ * order has at most `freeBars` counted entries (a short song). With the repeats not expanded the order is the printed
+ * bars, so the limit is printed bar `freeBars` + 1.
  */
 std::optional<std::size_t> trialLimitEntry(const PlaybackTimeline& timeline, const ScoreModel& score,
                                            int freeBars = kTrialFreeBars) noexcept;

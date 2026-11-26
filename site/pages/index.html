@@ -1,0 +1,159 @@
+---
+title: TabScoreSync – your .gp score, following your DAW
+description: TabScoreSync is a VST3 plug-in and standalone app that shows Guitar Pro 7/8 files (.gp) as tablature and standard notation and follows your DAW's playback bar by bar and beat by beat.
+lang: en
+alt: ja/index.html
+class: home
+---
+<section class="hero">
+  <h1>Your <code>.gp</code> score, following your DAW</h1>
+  <p class="lead">TabScoreSync is a VST® 3 plug-in that shows Guitar Pro 7/8 files (<code>.gp</code>) as tablature and
+  standard notation inside your DAW, and moves the cursor bar by bar and beat by beat with the DAW's playback –
+  through tempo changes, repeats, endings and D.S./D.C./Coda jumps.</p>
+  <p class="actions">
+    <a class="button primary" href="#download">Download the free trial</a>
+    <a class="button" href="#buy">Buy – {{price_usd}} / {{price_jpy}}</a>
+  </p>
+  <p class="note">Windows 10 and 11 (64-bit). A macOS version is planned for a later release.</p>
+</section>
+
+<!--image:assets/images/screenshot-daw.png|TabScoreSync in a DAW: a score with tablature and standard notation, the cursor on the current beat|TabScoreSync inside the DAW. The cursor follows the playhead.-->
+
+<section id="features">
+  <h2>Features</h2>
+  <ul class="cards">
+    <li><h3>Follows the DAW</h3><p>Reads the playhead in bars and beats, not seconds, so the score keeps up with tempo
+      changes, loops and jumps of the playhead. Repeats, alternate endings, D.S., D.C., Coda and Fine are played in the
+      order Guitar Pro plays them.</p></li>
+    <li><h3>Tablature and notation</h3><p>Tablature, standard notation or both; several tracks at once, grand staff for
+      piano parts and drum notation. Page view or one long row, with page-turn or smooth scrolling.</p></li>
+    <li><h3>Playing techniques</h3><p>Bends, slides, hammer-ons and pull-offs, harmonics, vibrato, whammy bar, trills,
+      palm muting, let ring, tapping, dynamics, hairpins and many more marks, drawn close to the way Guitar Pro shows
+      them.</p></li>
+    <li><h3>Saved with the project</h3><p>Embed the score in the DAW project: open the project and the score is back,
+      even on another computer. Set where the score starts (the anchor), pickup bars and a display offset.</p></li>
+    <li><h3>Silent by design</h3><p>The plug-in only shows the score: it makes no sound and passes audio through
+      untouched.</p></li>
+    <li><h3>Standalone app</h3><p>Play a score through without a DAW, at the score's tempo or your own, at a slower
+      speed, with a metronome click.</p></li>
+  </ul>
+</section>
+
+<!--image:assets/images/screenshot-standalone.png|The TabScoreSync standalone app with its transport row and metronome|The standalone app, for practising without a DAW.-->
+
+<section id="requirements">
+  <h2>System requirements</h2>
+  <ul>
+    <li>Windows 10 or Windows 11, 64-bit</li>
+    <li>A DAW (host) that loads VST® 3 plug-ins – see <a href="{{root}}manual/en/daws.html">Setting up your DAW</a>
+      for the hosts that have been tested</li>
+    <li>Scores in the <code>.gp</code> format of Guitar Pro 7 or 8 (older formats such as <code>.gpx</code> and
+      <code>.gp5</code>: open them in Guitar Pro 7/8 and save them as <code>.gp</code>)</li>
+    <li>An internet connection once, to activate a license</li>
+  </ul>
+  <p>macOS (VST3 and Audio Unit) is planned for a later release; one license will cover both systems.</p>
+</section>
+
+<section id="trial">
+  <h2>Free trial</h2>
+  <p>The installer is the full product. For <strong>14 days</strong> from the first time you open TabScoreSync,
+  everything works. After that it keeps working in a limited mode: scores open and display as before, and the cursor
+  follows the DAW through the <strong>first 32 bars played of each song</strong> (a bar that a repeat or a jump plays
+  again counts again; a pickup bar does not count). Your DAW projects are never affected – the license state is not
+  saved in a project.</p>
+</section>
+
+<section id="download">
+  <h2>Download</h2>
+  <p>Download the Windows installer (VST3 plug-in and standalone app) from GitHub Releases. The same installer is the
+  trial and, once activated, the full version.</p>
+  <p class="actions"><a class="button primary" href="{{releases_url}}">Download from GitHub Releases</a></p>
+  <ul>
+    <li>The installer is not code-signed yet, so your browser and Windows SmartScreen warn about it. The
+      <a href="{{root}}manual/en/install.html#the-installer-is-not-code-signed-yet">installation guide</a> shows how
+      to get past the warnings and how to check the SHA-256 checksum that is listed on the release page.</li>
+    <li>Only download TabScoreSync from GitHub Releases or the links on this site.</li>
+  </ul>
+</section>
+
+<section id="buy" class="buy">
+  <h2>Buy</h2>
+  <p class="price"><strong>{{price_usd}}</strong> · {{price_eur}} · {{price_jpy}} <span class="note">one-time
+  purchase</span></p>
+  <ul>
+    <li>One license activates TabScoreSync on <strong>3 computers</strong> at a time (Windows and, later, Mac).</li>
+    <li>Updates within version 1.x are free.</li>
+    <li>Please try the free trial first, with your DAW and your scores.</li>
+  </ul>
+  <div class="stores">
+    <div class="store">
+      <h3>Polar</h3>
+      <p>Card, Apple Pay or Google Pay, in USD, EUR or JPY. You receive a license key at once, on the confirmation page
+      and by email. Polar is the merchant of record and handles the payment, sales tax and the receipt.</p>
+      <p><!--if:polar_checkout_url--><a class="button primary" href="{{polar_checkout_url}}">Buy with Polar – {{price_usd}}</a><!--else--><span class="button disabled">Polar checkout: link coming soon</span><!--endif--></p>
+    </div>
+    <div class="store">
+      <h3>BOOTH <span class="note">(Japan, in yen)</span></h3>
+      <p>BOOTH sells an activation for TabScoreSync for {{price_jpy}}. You activate with your BOOTH order number,
+      usually within 24 hours of the purchase (at the latest within 48 hours).</p>
+      <p><!--if:booth_url--><a class="button" href="{{booth_url}}">Buy on BOOTH – {{price_jpy}}</a><!--else--><span class="button disabled">BOOTH: link coming soon</span><!--endif--></p>
+    </div>
+  </div>
+  <p>After buying, paste the key (or the BOOTH order number) into <strong>License</strong> in TabScoreSync and click
+  <strong>Activate</strong>: see <a href="{{root}}manual/en/license.html#activating">Activating</a>.
+  Refunds: see <a href="#refunds">below</a>.</p>
+  <h3 id="refunds">Refunds</h3>
+  <ul>
+    <li><strong>Polar</strong>: if TabScoreSync does not work for you, ask for a refund within 30 days of the purchase
+      (reply to Polar's receipt email or write to the support address in it). A refund deactivates the license
+      key.</li>
+    <li><strong>BOOTH</strong>: BOOTH cannot cancel or refund download items. For a duplicate purchase or a similar
+      problem, send a BOOTH message from your order page.</li>
+  </ul>
+</section>
+
+<section id="manual">
+  <h2>Manual</h2>
+  <ul class="links">
+    <li><a href="{{root}}manual/en/index.html">User manual (contents)</a></li>
+    <li><a href="{{root}}manual/en/install.html">Installing</a> · <a href="{{root}}manual/en/quick-start.html">Quick
+      start</a> · <a href="{{root}}manual/en/sync.html">Following the DAW</a> ·
+      <a href="{{root}}manual/en/license.html">Licence, trial and purchase</a></li>
+    <li><a href="{{root}}manual/ja/index.html" hreflang="ja" lang="ja">日本語のマニュアル</a></li>
+  </ul>
+</section>
+
+<section id="support">
+  <h2>Support</h2>
+  <ul>
+    <li><strong>Questions, bug reports and feature requests</strong>: <a href="{{issues_url}}">GitHub Issues</a>
+      (public; English or Japanese). Please paste <strong>Copy diagnostics</strong> from the Info panel – see
+      <a href="{{root}}manual/en/support.html">Getting help</a>.</li>
+    <li><strong>License and activation</strong> (moving computers, offline activation, a missing key): privately –
+      BOOTH buyers by a BOOTH message from the order page; Polar buyers by email to the support address in Polar's
+      receipt<!--if:support_email--> (<a href="mailto:{{support_email}}">{{support_email}}</a>)<!--endif-->.
+      <strong>Never post a license key or an order number on GitHub Issues.</strong></li>
+    <li><strong>Security problems</strong>: report them privately as described in the
+      <a href="{{security_url}}">security policy</a>.</li>
+  </ul>
+</section>
+
+<section id="legal">
+  <h2>Licence and trademarks</h2>
+  <p>TabScoreSync is free software: you can redistribute it and/or modify it under the terms of the GNU Affero
+  General Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). It comes with
+  ABSOLUTELY NO WARRANTY. The complete source code is at <a href="{{repo_url}}">{{repo_url}}</a>; each release is
+  tagged with its version. What you pay for is the ready-built, tested installer, the activation service and the work
+  that goes into the project. Please do not share your license key or order number: that is a condition of using the
+  activation service, not a limit on the software.</p>
+  <p>As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are granted for the name
+  TabScoreSync or the TabScoreSync logo and app icon (including the "TSS" lettering on the icon). A modified version,
+  or one that is distributed as someone else's product, must use a different name and a different icon.</p>
+  <p>VST® is a registered trademark of Steinberg Media Technologies GmbH. Guitar Pro is a trademark of Arobas Music.
+  TabScoreSync is not affiliated with or endorsed by either company. Other product names are trademarks of their
+  owners.</p>
+  <p>TabScoreSync is built with JUCE (used under the AGPLv3) and contains the VST 3 SDK (MIT), Monocypher (CC0), the
+  Bravura music font and the Noto Sans and Noto Serif fonts (SIL Open Font License 1.1). The full list with the
+  licence texts is installed with TabScoreSync and shown in its About box.</p>
+  <p>See also the <a href="{{root}}privacy.html">privacy policy</a>.</p>
+</section>

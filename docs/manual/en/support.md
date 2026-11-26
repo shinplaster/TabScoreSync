@@ -27,6 +27,7 @@ Security problems: please do not open a public issue. Report them privately as d
 
 ## Official download pages
 
-<!-- TODO(sales design): list the official pages (own site, Polar, BOOTH) once they are decided. -->
-
+- Product site: <https://shinplaster.github.io/TabScoreSync/>. The buttons for Polar and BOOTH are in its
+  [Buy](https://shinplaster.github.io/TabScoreSync/#buy) section.
+- Installer downloads: <https://github.com/shinplaster/TabScoreSync/releases>
 - Source code: <https://github.com/shinplaster/TabScoreSync>

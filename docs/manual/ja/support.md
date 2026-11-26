@@ -25,6 +25,7 @@
 
 ## 公式のダウンロードのページ
 
-<!-- TODO(sales design): 公式のページ（自前のサイト、Polar、BOOTH）が決まったら載せる。 -->
-
+- 製品のサイト: <https://shinplaster.github.io/TabScoreSync/ja/>。Polar と BOOTH のボタンはその
+  [購入](https://shinplaster.github.io/TabScoreSync/ja/#buy)の節にあります。
+- インストーラーのダウンロード: <https://github.com/shinplaster/TabScoreSync/releases>
 - ソースコード: <https://github.com/shinplaster/TabScoreSync>

@@ -1,0 +1,88 @@
+---
+title: Privacy policy – TabScoreSync
+description: What TabScoreSync, its license server and this web site collect and store.
+lang: en
+alt: ja/privacy.html
+class: page prose
+---
+<h1>Privacy policy</h1>
+<p class="note">Last updated: {{privacy_updated}}</p>
+
+<p>TabScoreSync is made by Shin-plaster, an individual developer ("I" below). This policy explains what the
+TabScoreSync app, its license server and this web site send, receive and store. In short: the app sends nothing about
+your scores or how you use it; the license server stores only what it needs to run the trial and to limit a license to
+3 computers, and it does not store IP addresses.</p>
+
+<h2 id="app">The app</h2>
+<ul>
+  <li>TabScoreSync does not send your scores, file names, DAW projects or usage statistics anywhere. There is no
+    analytics or crash reporting.</li>
+  <li><strong>Copy diagnostics</strong> (Info panel) only copies text to your clipboard. It contains the host, the
+    versions, the operating system and the playback settings, not the title or file name of your score and not your
+    license key. You decide whether to paste it anywhere.</li>
+  <li>The trial and license records are stored on your computer (in your user profile, in the shared application data
+    folder and in the registry), protected by Windows.</li>
+</ul>
+
+<h2 id="license-server">The license server</h2>
+<p>The license server (<code>{{license_server}}</code>) runs on Cloudflare Workers and is operated by me. The app
+contacts it only in these cases:</p>
+<ul>
+  <li><strong>During the trial</strong>, each time the plug-in window or the standalone app is opened: to record the
+    first day of the trial for the computer.</li>
+  <li><strong>When you activate</strong> (or deactivate) a license, and <strong>about once every 30 days</strong> after
+    that, when the app can reach the server, to check that the license is still valid (for example not refunded).</li>
+</ul>
+<p>What it receives:</p>
+<ul>
+  <li>An <strong>identifier of the computer</strong>: a value derived from the computer's hardware ID (or Windows'
+    machine ID) for TabScoreSync only. It stays the same for the same computer; the hardware ID itself is not sent.
+    Like any identifier of a device, it is personal data: on some computers the hardware ID could be guessed and
+    matched to it.</li>
+  <li>When you activate: the <strong>license key or BOOTH order number</strong> that you enter.</li>
+  <li>Your IP address, as part of every internet connection.</li>
+</ul>
+<p>What it stores:</p>
+<ul>
+  <li>The license key or order number only as a keyed hash (it cannot be turned back into the key), plus a short
+    masked part for display, such as <code>Polar ****-E304DA</code> or <code>BOOTH 1234****</code>.</li>
+  <li>The computer identifiers that use a license, and the dates of activation and deactivation.</li>
+  <li>For the trial: the computer identifier and the first day the server saw it.</li>
+  <li>It does <strong>not</strong> store IP addresses and keeps no request logs. To limit abuse, it counts requests
+    under a hash of the IP address with a salt that changes every day; these counters are deleted within 2 days.</li>
+</ul>
+<p>The records of a license are kept while the license exists, because they are needed to limit it to 3 computers and
+to let you move to a new computer. Trial records are kept so that a trial cannot be restarted.</p>
+
+<h2 id="stores">Purchases: Polar and BOOTH</h2>
+<ul>
+  <li><strong>Polar</strong> (polar.sh) sells TabScoreSync as the merchant of record and processes your payment and
+    your purchase data under its own privacy policy. When you activate a Polar license key, the license server sends the
+    key and the first 8 characters of the computer identifier to Polar, which records the activation (you can see and
+    remove it in Polar's customer portal).</li>
+  <li><strong>BOOTH</strong> (booth.pm, by pixiv) processes your purchase under its own privacy policy. I download the
+    order list from BOOTH and send only the order numbers of paid orders to the license server; your BOOTH user code and
+    other buyer data are never sent to the server, and the downloaded list is deleted after the import.</li>
+  <li>If you contact me (BOOTH message, email or GitHub), I use what you send only to answer you.</li>
+</ul>
+
+<h2 id="site">This web site</h2>
+<p>This site is a set of static pages hosted on GitHub Pages. It uses no cookies, no analytics and no scripts or fonts
+from other sites. GitHub may log visitors' IP addresses to run and secure the service; see the GitHub Privacy
+Statement. Links to Polar, BOOTH and GitHub take you to those services, which have their own policies.</p>
+
+<h2 id="rights">Your choices and rights</h2>
+<ul>
+  <li>You can use the trial and the limited mode without ever activating. Blocking the license server does not stop
+    TabScoreSync from working; it only means the trial or license cannot be checked.</li>
+  <li>To deactivate a computer, use <strong>License &gt; Deactivate this computer</strong> in the app, or the Polar
+    customer portal.</li>
+  <li>To ask what is stored about your license or to have it deleted, contact me privately (below). Deleting the records
+    of a license ends that license on its computers.</li>
+</ul>
+
+<h2 id="contact">Contact</h2>
+<p>Email: <a href="mailto:{{support_email}}">{{support_email}}</a>. BOOTH buyers can also send a BOOTH message from
+the order page. Please do not post license keys or order numbers on GitHub Issues,
+which are public.</p>
+<p>If this policy changes, the new version is published on this page with a new date.</p>

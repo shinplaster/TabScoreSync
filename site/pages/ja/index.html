@@ -1,0 +1,149 @@
+---
+title: TabScoreSync – DAW の再生に .gp の楽譜が追従する VST3 プラグイン
+description: TabScoreSync は、Guitar Pro 7/8 形式（.gp）の楽譜をタブ譜・五線譜で表示し、DAW の再生に合わせて小節と拍を追いかける VST3 プラグインとスタンドアロン版です。
+lang: ja
+alt: index.html
+class: home
+---
+<section class="hero">
+  <h1>DAW の再生に、<code>.gp</code> の楽譜がついてくる</h1>
+  <p class="lead">TabScoreSync は、Guitar Pro 7/8 形式（<code>.gp</code>）の楽譜を DAW の中にタブ譜・五線譜で表示し、DAW
+  の再生に合わせてカーソルが小節と拍を追いかける VST® 3 プラグインです。テンポの変化、リピート、エンディング、D.S. /
+  D.C. / Coda にも追従します。</p>
+  <p class="actions">
+    <a class="button primary" href="#download">無料の体験版をダウンロード</a>
+    <a class="button" href="#buy">購入（{{price_jpy}} / {{price_usd}}）</a>
+  </p>
+  <p class="note">Windows 10 / 11（64 bit）。macOS 版は後のリリースで予定しています。</p>
+</section>
+
+<!--image:assets/images/screenshot-daw.png|DAW の中の TabScoreSync。タブ譜と五線譜の楽譜と、いまの拍にあるカーソル|DAW の中の TabScoreSync。カーソルが再生位置を追いかけます。-->
+
+<section id="features">
+  <h2>特長</h2>
+  <ul class="cards">
+    <li><h3>DAW に追従</h3><p>再生位置を秒ではなく小節と拍で読むので、テンポの変化やループ、再生位置のジャンプにもついて
+      いきます。リピート、エンディング、D.S.、D.C.、Coda、Fine は Guitar Pro と同じ順序で進みます。</p></li>
+    <li><h3>タブ譜と五線譜</h3><p>タブ譜、五線譜、または両方。複数のトラックを同時に、ピアノは大譜表、ドラムはドラム譜で。
+      ページ表示と横一列の表示、ページめくりとなめらかなスクロール。</p></li>
+    <li><h3>奏法記号</h3><p>チョーキング、スライド、ハンマリング・プリング、ハーモニクス、ビブラート、アーム、トリル、
+      ブリッジミュート、レットリング、タッピング、強弱、クレッシェンドなど、Guitar Pro に近い形で描きます。</p></li>
+    <li><h3>プロジェクトに保存</h3><p>楽譜を DAW のプロジェクトに埋め込めば、プロジェクトを開くだけで楽譜も戻ります（別の
+      PC でも）。楽譜の始まる位置（基準点）、弱起、表示のオフセットも設定できます。</p></li>
+    <li><h3>音は出しません</h3><p>プラグインは楽譜を表示するだけで、音は出さず、音声はそのまま通します。</p></li>
+    <li><h3>スタンドアロン版</h3><p>DAW なしで楽譜を再生できます。楽譜のテンポか好きなテンポで、速度を落として、
+      メトロノーム付きで練習できます。</p></li>
+  </ul>
+</section>
+
+<!--image:assets/images/screenshot-standalone.png|トランスポートとメトロノームのある TabScoreSync のスタンドアロン版|DAW なしで練習できるスタンドアロン版。-->
+
+<section id="requirements">
+  <h2>動作環境</h2>
+  <ul>
+    <li>Windows 10 / Windows 11（64 bit）</li>
+    <li>VST® 3 プラグインを読み込める DAW（確認した DAW は <a href="{{root}}manual/ja/daws.html">DAW の設定</a>）</li>
+    <li>Guitar Pro 7 / 8 の <code>.gp</code> 形式の楽譜（<code>.gpx</code>、<code>.gp5</code> などの古い形式は、Guitar Pro
+      7/8 で開いて <code>.gp</code> として保存し直してください）</li>
+    <li>有効化のときに 1 回だけインターネット接続</li>
+  </ul>
+  <p>macOS 版（VST3 と Audio Unit）は後のリリースで予定しています。1 つのライセンスで両方に使えるようにする予定です。</p>
+</section>
+
+<section id="trial">
+  <h2>無料の体験版</h2>
+  <p>インストーラーは製品そのものです。初めて TabScoreSync を開いた日から <strong>14 日間</strong>は、すべての機能が使え
+  ます。その後も制限つきで使い続けられます。楽譜は今までどおり開いて表示でき、DAW に追従するのは<strong>各曲の再生順で
+  最初の 32 小節</strong>までになります（リピートやジャンプでくり返す小節も数えます。弱起の小節は数えません）。DAW の
+  プロジェクトには影響しません。ライセンスの状態はプロジェクトに保存されません。</p>
+</section>
+
+<section id="download">
+  <h2>ダウンロード</h2>
+  <p>Windows のインストーラー（VST3 プラグインとスタンドアロン版）は GitHub Releases からダウンロードできます。体験版と
+  製品版は同じインストーラーで、有効化すると製品版になります。</p>
+  <p class="actions"><a class="button primary" href="{{releases_url}}">GitHub Releases からダウンロード</a></p>
+  <ul>
+    <li>インストーラーにはまだコード署名がないため、ブラウザーと Windows の SmartScreen が警告を出します。通し方と、
+      リリースのページにある SHA-256 のチェックサムの確かめ方は
+      <a href="{{root}}manual/ja/install.html#インストーラにはまだコード署名がありません">インストールの説明</a>にあります。</li>
+    <li>TabScoreSync は GitHub Releases とこのサイトのリンクからだけダウンロードしてください。</li>
+  </ul>
+</section>
+
+<section id="buy" class="buy">
+  <h2>購入</h2>
+  <p class="price"><strong>{{price_jpy}}</strong> · {{price_usd}} · {{price_eur}} <span class="note">買い切り</span></p>
+  <ul>
+    <li>1 つのライセンスで、<strong>同時に 3 台</strong>の PC で有効にできます（Windows と、将来の Mac を合わせて）。</li>
+    <li>バージョン 1.x の間のアップデートは無料です。</li>
+    <li>まず無料の体験版で、お使いの DAW と楽譜で動くことを確かめてください。</li>
+  </ul>
+  <div class="stores">
+    <div class="store">
+      <h3>BOOTH <span class="note">（円）</span></h3>
+      <p>BOOTH では TabScoreSync のアクティベーションキー（体験版の制限の解除）を {{price_jpy}} で販売しています。BOOTH の
+      注文番号でそのまま有効化できます（通常はお支払いから 24 時間以内、遅くとも 48 時間以内に登録されます）。</p>
+      <p><!--if:booth_url--><a class="button primary" href="{{booth_url}}">BOOTH で購入（{{price_jpy}}）</a><!--else--><span class="button disabled">BOOTH: リンクは準備中です</span><!--endif--></p>
+    </div>
+    <div class="store">
+      <h3>Polar</h3>
+      <p>カード、Apple Pay、Google Pay で、円・ドル・ユーロで購入できます。ライセンスキーは確認のページとメールですぐに
+      届きます（Polar のメールは英語です）。Polar が販売者（Merchant of Record）として支払い、税、領収書を扱います。</p>
+      <p><!--if:polar_checkout_url--><a class="button" href="{{polar_checkout_url}}">Polar で購入（{{price_jpy}} / {{price_usd}}）</a><!--else--><span class="button disabled">Polar: リンクは準備中です</span><!--endif--></p>
+    </div>
+  </div>
+  <p>購入したら、TabScoreSync の <strong>License</strong> にキー（または BOOTH の注文番号）を入れて <strong>Activate</strong>
+  を押します。詳しくはマニュアルの<a href="{{root}}manual/ja/license.html#有効化">有効化</a>を見てください。返金については
+  <a href="#refunds">下</a>を見てください。</p>
+  <h3 id="refunds">返金</h3>
+  <p>Polar・BOOTH とも、購入後の返金はできません。お使いの DAW と楽譜で動くことを、必ず無料の体験版で確かめてから
+  ご購入ください。重複して購入した場合などは、メール <a href="mailto:{{support_email}}">{{support_email}}</a>（BOOTH で
+  購入した方は注文のページからの BOOTH のメッセージでも）でご相談ください。個別に対応します。返金した購入のライセンスは
+  無効になります。</p>
+</section>
+
+<section id="manual">
+  <h2>マニュアル</h2>
+  <ul class="links">
+    <li><a href="{{root}}manual/ja/index.html">ユーザーマニュアル（目次）</a></li>
+    <li><a href="{{root}}manual/ja/install.html">インストール</a> · <a href="{{root}}manual/ja/quick-start.html">クイック
+      スタート</a> · <a href="{{root}}manual/ja/sync.html">DAW への追従</a> ·
+      <a href="{{root}}manual/ja/license.html">ライセンス、体験版、購入</a></li>
+    <li><a href="{{root}}manual/en/index.html" hreflang="en" lang="en">Manual in English</a></li>
+  </ul>
+</section>
+
+<section id="support">
+  <h2>サポート</h2>
+  <ul>
+    <li><strong>使い方の質問、不具合の報告、機能の要望</strong>: <a href="{{issues_url}}">GitHub Issues</a>（公開。日本語で
+      書けます）。Info パネルの <strong>Copy diagnostics</strong> の内容を貼ってください（マニュアルの
+      <a href="{{root}}manual/ja/support.html">サポート</a>）。</li>
+    <li><strong>ライセンス・有効化のこと</strong>（PC の移動、オフラインでの有効化、キーが届かないなど）は非公開で:
+      メール <a href="mailto:{{support_email}}">{{support_email}}</a> へ。BOOTH で購入した方は、注文のページから
+      BOOTH のメッセージでも連絡できます。
+      <strong>ライセンスキーや注文番号は GitHub Issues に書かないでください。</strong></li>
+    <li><strong>セキュリティの問題</strong>: 公開の Issue にせず、<a href="{{security_url}}">セキュリティポリシー</a>の
+      方法で非公開で報告してください。</li>
+  </ul>
+</section>
+
+<section id="legal">
+  <h2>ライセンスと商標</h2>
+  <p>TabScoreSync は、GNU Affero General Public License 第 3 版、または（選択により）それ以降の版（AGPL-3.0-or-later）の
+  もとで公開しているフリーソフトウェアです。AGPL の条件に従って、自由に再配布・改変できます。TabScoreSync は無保証です。
+  ソースコードの全体は <a href="{{repo_url}}">{{repo_url}}</a> にあり、各リリースに版のタグが付いています。購入して
+  いただくのは、ビルド済みで確認済みのインストーラーを有効化して使う権利と、このプロジェクトを続けるための支援です。
+  ライセンスキーと注文番号を他の人と共有しないでください。これは有効化のサービスを使うための条件で、ソフトウェアの
+  再配布を制限するものではありません。</p>
+  <p>AGPLv3 第 7 条 (e) の追加の条項として、TabScoreSync の名前とロゴ・アプリのアイコン（アイコンの「TSS」の文字を含む）
+  について、商標法上の権利は与えていません。改変版や、他の人の製品として配布するものには、別の名前と別のアイコンを使って
+  ください。</p>
+  <p>VST® は Steinberg Media Technologies GmbH の登録商標です。Guitar Pro は Arobas Music の商標です。TabScoreSync は
+  どちらの会社とも関係がなく、承認も受けていません。その他の製品名は各社の商標です。</p>
+  <p>TabScoreSync は JUCE（AGPLv3 で利用）でできていて、VST 3 SDK（MIT）、Monocypher（CC0）、Bravura（楽譜のフォント）と
+  Noto Sans・Noto Serif（SIL Open Font License 1.1）を含みます。ライセンスの全文つきの一覧は TabScoreSync と一緒に
+  インストールされ、About にも出ます。</p>
+  <p><a href="{{root}}ja/privacy.html">プライバシーポリシー</a>もご覧ください。</p>
+</section>

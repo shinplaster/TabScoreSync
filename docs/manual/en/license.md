@@ -63,7 +63,7 @@ license on that computer.
 ### A computer without internet access
 
 **License** shows a **Copy computer ID** button. Send that ID with your license key or order number to the maker
-**privately** (BOOTH buyers: a BOOTH message; Polar buyers: the support address in Polar's email) – never post a
+**privately** (by email to <tabscoresync@gmail.com>, or a BOOTH message for BOOTH buyers) – never post a
 license key or an order number on GitHub Issues, which is public. You receive an activation code to paste into the
 same field; it works offline.
 

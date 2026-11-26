@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Shin-plaster
+
+name: Pages
+
+# Builds the public site (site/ and the manual in docs/manual/) with site/build.py and deploys it to GitHub Pages
+# (https://shinplaster.github.io/TabScoreSync/). Only the build output is published, never the rest of the repository.
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - docs/manual/**
+      - resources/icon/svg/**
+      - .github/workflows/pages.yml
+  pull_request:
+    paths:
+      - site/**
+      - docs/manual/**
+      - resources/icon/svg/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+# One deployment at a time; a newer push waits instead of cancelling a deployment in progress.
+concurrency:
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# Actions are pinned to full commit SHAs (the release tag is in the comment), as in ci.yml.
+
+jobs:
+  build:
+    name: Build the site
+    # GitHub Pages needs a public repository on the free plan, and Linux runners would use the paid minutes of a
+    # private one, so nothing runs while the repository is private (the jobs show as skipped, which is not a failure).
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Markdown renderer
+        # Versions and hashes are fixed in site/requirements.txt.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes --only-binary :all: --no-deps -r site/requirements.txt
+
+      - name: Build
+        run: '"$RUNNER_TEMP/venv/bin/python" site/build.py --out "$RUNNER_TEMP/site"'
+
+      - name: Upload the Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: ${{ !github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

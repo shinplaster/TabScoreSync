@@ -374,3 +374,17 @@ TEST_CASE("License token: a label of exactly 64 bytes is kept", "[license][token
     REQUIRE(check.claims.has_value());
     CHECK(check.claims->label == claims.label);
 }
+
+TEST_CASE("Public keys: degenerate keys are never usable", "[license][ed25519]")
+{
+    CHECK(isUsablePublicKey(trustedVectorKey().key));
+    Ed25519PublicKey zero{};
+    CHECK_FALSE(isUsablePublicKey(zero));
+    Ed25519PublicKey identity{};
+    identity[0] = 1; // the neutral element
+    CHECK_FALSE(isUsablePublicKey(identity));
+    identity[31] = 0x80; // the same with the sign bit
+    CHECK_FALSE(isUsablePublicKey(identity));
+    const auto order8 = hexArray<32>("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a");
+    CHECK_FALSE(isUsablePublicKey(order8));
+}

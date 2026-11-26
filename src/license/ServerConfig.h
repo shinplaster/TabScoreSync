@@ -17,11 +17,15 @@ namespace tss::license
 inline constexpr const char* kLicenseServerUrl = "https://api.tabscoresync.workers.dev";
 
 /**
+ * The server this build talks to: kLicenseServerUrl, or a local development server (`wrangler dev`) in a build
+ * configured with -DTSS_LICENSE_SERVER=dev, or the staging server with -DTSS_LICENSE_SERVER=staging. The dev build
+ * trusts only the development key, so neither build accepts the other's tokens. There is no switch at run time.
+ */
+const char* licenseServerUrl() noexcept;
+
+/**
  * The public keys whose signatures the app accepts, by key id. The private keys exist only on the license server
  * (and in the maker's offline backup). A new key is added here with a new id; a retired key is removed.
- *
- * TODO(license PR 2): add the production key (id 1) when the server's key pair is generated. Until then no license or
- * trial token verifies, and the app runs on the local trial records alone.
  */
 std::vector<core::license::TrustedKey> productTrustedKeys();
 

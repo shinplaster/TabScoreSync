@@ -95,6 +95,7 @@ add_executable(ScoreSyncTests
     ViewZoomTests.cpp
     license/LicenseInputTests.cpp
     license/LicenseStorageTests.cpp
+    license/LicenseSyncTests.cpp
     license/LicenseTokenTests.cpp
     license/TrialEvaluatorTests.cpp
     license/TrialLimitTests.cpp

@@ -14,10 +14,14 @@
 add_library(ScoreSyncLicense INTERFACE)
 
 target_sources(ScoreSyncLicense INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/LicenseClient.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/LicenseClient.h
     ${CMAKE_CURRENT_SOURCE_DIR}/LicenseManager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LicenseManager.h
     ${CMAKE_CURRENT_SOURCE_DIR}/LicenseStorage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LicenseStorage.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/LicenseSync.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/LicenseSync.h
     ${CMAKE_CURRENT_SOURCE_DIR}/MachineIdentity.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/MachineIdentity.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ProtectedData.cpp
@@ -28,6 +32,18 @@ target_sources(ScoreSyncLicense INTERFACE
 
 if(WIN32)
     target_link_libraries(ScoreSyncLicense INTERFACE crypt32)
+endif()
+
+# Development builds: a local license server (dev: wrangler dev on 127.0.0.1:8787) or the staging server (staging:
+# api-staging, Polar sandbox). Both trust the development key only and keep their records apart. Never for a release.
+if(TSS_LICENSE_SERVER STREQUAL "dev")
+    message(WARNING "TSS_LICENSE_SERVER=dev: this build talks to a local license server and trusts the development key only")
+    target_compile_definitions(ScoreSyncLicense INTERFACE TSS_LICENSE_DEV_SERVER=1)
+elseif(TSS_LICENSE_SERVER STREQUAL "staging")
+    message(WARNING "TSS_LICENSE_SERVER=staging: this build talks to the staging license server and trusts the development key only")
+    target_compile_definitions(ScoreSyncLicense INTERFACE TSS_LICENSE_DEV_SERVER=1 TSS_LICENSE_STAGING_SERVER=1)
+elseif(NOT TSS_LICENSE_SERVER STREQUAL "production")
+    message(FATAL_ERROR "TSS_LICENSE_SERVER must be production, staging or dev")
 endif()
 
 function(tss_link_license target)

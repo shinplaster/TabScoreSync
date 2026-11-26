@@ -26,6 +26,13 @@ bool verifyEd25519(const Ed25519PublicKey& publicKey, std::span<const std::uint8
                    const Ed25519Signature& signature) noexcept;
 
 /**
+ * False for a public key that must never be trusted: one of the 8 small-order points of the curve (in any of their
+ * encodings, including all zero bytes), with which a signature check without the cofactor would accept forged
+ * signatures. Used for the keys built into the app.
+ */
+bool isUsablePublicKey(const Ed25519PublicKey& publicKey) noexcept;
+
+/**
  * Test and tooling helpers: derive the key pair of a 32-byte seed and sign with it. The app never signs anything (the
  * private keys live only on the license server); the unit tests use these to make tokens with throw-away test keys.
  */

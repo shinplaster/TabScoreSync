@@ -24,9 +24,11 @@ InfoPanel::InfoPanel(const ScoreFonts& fonts)
     makeNonFocusable(*this);
     makeNonFocusable(copyButton);
     makeNonFocusable(aboutButton);
+    makeNonFocusable(licenseButton);
     copyButton.setTooltip("Copy the version, build, host and status lines to the clipboard, for a support request");
     addAndMakeVisible(copyButton);
     addAndMakeVisible(aboutButton);
+    addAndMakeVisible(licenseButton);
     copyButton.onClick = [this]
     {
         releaseKeyboardFocus(); // end the editing of the bar number field: the host gets its keys back (NFR-8)
@@ -42,6 +44,12 @@ InfoPanel::InfoPanel(const ScoreFonts& fonts)
         if (onAbout)
             onAbout();
     };
+    licenseButton.onClick = [this]
+    {
+        releaseKeyboardFocus(); // as above
+        if (onLicense)
+            onLicense();
+    };
 }
 
 void InfoPanel::timerCallback()
@@ -56,6 +64,7 @@ void InfoPanel::resized()
     const int top = (kMaxRows / 2) * kRowHeight + 4;
     copyButton.setBounds(0, top, 140, kButtonStripHeight - 8);
     aboutButton.setBounds(148, top, 80, kButtonStripHeight - 8);
+    licenseButton.setBounds(236, top, 80, kButtonStripHeight - 8);
 }
 
 void InfoPanel::mouseDown(const juce::MouseEvent&)

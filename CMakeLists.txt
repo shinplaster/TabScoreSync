@@ -36,6 +36,9 @@ option(TSS_BUILD_TESTS "Build the unit tests (fetches Catch2)" ON)
 option(TSS_BUILD_TOOLS "Build developer tools such as gpdump" ON)
 option(TSS_BUILD_PLUGIN "Build the VST3 / Standalone plugin (needs the GUI JUCE modules)" ON)
 option(TSS_BUILD_FUZZERS "Build the libFuzzer targets of tests/fuzz INSTEAD of the product (MSVC, AddressSanitizer; see tests/fuzz/README.md)" OFF)
+set(TSS_LICENSE_SERVER "production" CACHE STRING
+    "License server: production; dev (local wrangler dev) or staging (api-staging) for development builds only")
+set_property(CACHE TSS_LICENSE_SERVER PROPERTY STRINGS production staging dev)
 set(TSS_VST3_COPY_DIR "" CACHE STRING
     "If non-empty, copy the built VST3 bundle into this directory after every build")
 

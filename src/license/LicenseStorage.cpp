@@ -184,25 +184,30 @@ std::unique_ptr<StorageSlot> makeRegistrySlot([[maybe_unused]] const juce::Strin
 
 StorageLayout productStorageLayout(const std::optional<MachineHash>& machine)
 {
+#if TSS_LICENSE_DEV_SERVER
+    // A development build (local license server) keeps its records apart, so that testing never touches the trial or
+    // the license of the product on the same computer.
+    constexpr const char* kFolder = "TabScoreSync-dev";
+#else
+    constexpr const char* kFolder = "TabScoreSync";
+#endif
     Places places;
 #if JUCE_WINDOWS
-    places.primary =
-        juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("TabScoreSync");
-    places.secondary = juce::File::getSpecialLocation(juce::File::windowsLocalAppData).getChildFile("TabScoreSync");
+    places.primary = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile(kFolder);
+    places.secondary = juce::File::getSpecialLocation(juce::File::windowsLocalAppData).getChildFile(kFolder);
     places.machineWide =
-        juce::File::getSpecialLocation(juce::File::commonApplicationDataDirectory).getChildFile("TabScoreSync");
-    places.registryKey = "HKEY_CURRENT_USER\\Software\\Shin-plaster\\TabScoreSync\\";
+        juce::File::getSpecialLocation(juce::File::commonApplicationDataDirectory).getChildFile(kFolder);
+    places.registryKey = juce::String("HKEY_CURRENT_USER\\Software\\Shin-plaster\\") + kFolder + "\\";
 #elif JUCE_MAC
     const auto library = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory); // ~/Library
-    places.primary = library.getChildFile("Application Support/TabScoreSync");
-    places.secondary = library.getChildFile("Caches/TabScoreSync");
+    places.primary = library.getChildFile(juce::String("Application Support/") + kFolder);
+    places.secondary = library.getChildFile(juce::String("Caches/") + kFolder);
 #else
-    places.primary =
-        juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("TabScoreSync");
+    places.primary = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile(kFolder);
     places.secondary =
-        juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".cache/TabScoreSync");
+        juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(juce::String(".cache/") + kFolder);
 #endif
-    return makeLayout(places, idOf(machine), "TabScoreSync-license-records");
+    return makeLayout(places, idOf(machine), juce::String(kFolder) + "-license-records");
 }
 
 StorageLayout storageLayoutForTests(const juce::File& folder, const juce::String& registryKey)

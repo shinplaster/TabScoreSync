@@ -12,7 +12,7 @@ namespace tss::ui
 {
 
 /**
- * A strip over the top of the score, shown while the limited mode holds the cursor at the end of bar 32 (or the
+ * A strip over the top of the score, shown while the limited mode holds the cursor at the end of the free bars (or the
  * standalone transport refused to play past it): the notice and the buttons "Buy..." and "Enter license...". The score
  * stays visible below it. Never takes the keyboard focus.
  */

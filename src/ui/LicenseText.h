@@ -31,9 +31,9 @@ juce::String licenseMode(const core::license::LicenseStatus& status);
 /** The explanation at the top of the license panel. */
 juce::String licenseExplanation(const core::license::LicenseStatus& status);
 
-/** The notice over the score when the cursor is held at bar 32. */
+/** The notice over the score when the cursor is held at the end of the free bars (32 played bars). */
 inline constexpr const char* kTrialLimitNotice =
-    "The trial has ended: the cursor follows the first 32 bars of each song.";
+    "The trial has ended: the cursor follows the first 32 bars played (repeats count as played bars).";
 
 /** The result of an activation or a deactivation, for the license panel. */
 juce::String licenseActionMessage(const license::LicenseSync::ActionResult& result, bool deactivation);

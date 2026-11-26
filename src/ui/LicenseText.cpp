@@ -102,8 +102,8 @@ juce::String licenseExplanation(const LicenseStatus& status)
         return "This computer is licensed. Thank you for buying TabScoreSync!";
     case LicenseMode::Trial:
         return "Trial: " + daysText(status.trial.daysLeft) +
-               " left with every feature. After the trial the cursor follows the DAW for the first 32 bars of each "
-               "song. Buy a license to keep using all of it.";
+               " left with every feature. After the trial the cursor follows the DAW for the first 32 bars played "
+               "of each song (repeats count as played bars). Buy a license to keep using all of it.";
     case LicenseMode::Limited:
         break;
     }
@@ -111,17 +111,18 @@ juce::String licenseExplanation(const LicenseStatus& status)
     {
     case TrialStatus::ClockSetBack:
         return "The computer's clock is earlier than a time TabScoreSync has already seen. Please check the date and "
-               "time. Until then the cursor follows the first 32 bars of each song.";
+               "time. Until then the cursor follows the first 32 bars played of each song (repeats "
+               "count as played bars).";
     case TrialStatus::StorageUnavailable:
         return "TabScoreSync could not read or save its license records (another program may be holding them). The "
-               "cursor follows the first 32 bars of each song for now; restart the app or the DAW to try again.";
+               "cursor follows the first 32 bars played of each song (repeats count as played bars) for now; restart "
+               "the app or the DAW to try again.";
     case TrialStatus::Tampered:
-        return "The trial has ended (its records were changed or damaged). The cursor follows the first 32 bars of "
-               "each "
-               "song. Buy a license to use all of it.";
+        return "The trial has ended (its records were changed or damaged). The cursor follows the first 32 bars "
+               "played of each song (repeats count as played bars). Buy a license to use all of it.";
     default:
-        return "The trial has ended. The cursor follows the first 32 bars of each song. Buy a license to use all of "
-               "it.";
+        return "The trial has ended. The cursor follows the first 32 bars played of each song (repeats count as played "
+               "bars). Buy a license to use all of it.";
     }
 }
 

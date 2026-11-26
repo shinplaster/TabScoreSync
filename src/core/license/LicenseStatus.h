@@ -15,7 +15,7 @@ enum class LicenseMode
 {
     Licensed, // a valid license token for this computer
     Trial,    // inside the 14 days
-    Limited   // after the trial (or with a broken trial record or a clock set back): the first 32 bars only
+    Limited   // after the trial (or with a broken trial record or a clock set back): the first 32 played bars only
 };
 
 /** The license state of this computer as the UI sees it. Never part of the plugin state saved in projects. */

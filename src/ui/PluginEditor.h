@@ -214,7 +214,7 @@ private:
     void openPurchasePage();
     /** Where the limited mode stops following (timeline PPQ), or empty when it does not apply now. */
     std::optional<double> trialLimitPpqNow() const;
-    /** Holds a position at the end of bar 32 in the limited mode. */
+    /** Holds a position at the end of the free bars (32 played bars) in the limited mode. */
     void applyTrialLimitTo(std::optional<core::ScorePosition>& position) const;
     /** One frame of the standalone transport: reads the snapshot, smooths it, stops at the end. */
     void tickStandalone(std::int64_t nowNs);
@@ -322,7 +322,7 @@ private:
     ControlPanel controlPanel;
     StatusBar statusBar;
     InfoPanel infoPanel;
-    TrialNotice trialNotice;   // over the top of the score while the cursor is held at bar 32
+    TrialNotice trialNotice;   // over the top of the score while the cursor is held at the limit
     juce::TextButton licenseBadge; // right end of the status bar: "Trial: 12 days left", "Trial ended"
     LicensePanel licensePanel; // covers the editor while open
     AboutOverlay aboutOverlay; // covers the editor while the About box is open (only the license panel is above it)

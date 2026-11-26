@@ -90,7 +90,19 @@ if(NOT tssJuceProjectLine MATCHES "^project\\(JUCE VERSION ${TSS_JUCE_VERSION}[ 
                         "Update TSS_JUCE_VERSION together with the pinned commit.")
 endif()
 
+# Monocypher (dual-licensed CC0-1.0 / BSD-2-Clause; used under CC0): the Ed25519 signature checks of the license
+# tokens. It is a plain C library without a CMake project; src/core/CMakeLists.txt builds the files that are needed.
+FetchContent_Declare(
+    Monocypher
+    # Tag 4.0.3 (pinned like JUCE above).
+    URL https://github.com/LoupVaillant/Monocypher/archive/ab2b16dd619ad5f6979a4fbe69cfa324a6fcc35f.tar.gz
+    URL_HASH SHA256=60dda1114a817826a0c753275190968e1b4a2d9f7e31e3d6daa09272c4746f5f
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(Monocypher)
+
 add_subdirectory(src/core)
+add_subdirectory(src/license)
 if(TSS_BUILD_PLUGIN)
     add_subdirectory(resources)
     add_subdirectory(src/plugin)

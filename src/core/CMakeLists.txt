@@ -54,6 +54,24 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/XmlPrescan.h
     ${CMAKE_CURRENT_SOURCE_DIR}/hash/Sha256.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/hash/Sha256.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/ByteCodec.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/ByteCodec.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/Ed25519.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/Ed25519.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/LicenseInput.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/LicenseInput.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/LicenseStatus.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/LicenseStatus.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/LicenseToken.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/LicenseToken.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/MachineHash.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/MachineHash.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/StoredRecords.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/StoredRecords.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/TrialEvaluator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/TrialEvaluator.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/TrialLimit.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/TrialLimit.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/BarHitTest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/BarHitTest.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/BandAllocation.cpp
@@ -216,7 +234,19 @@ target_compile_options(ScoreSyncCore INTERFACE
     $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang,GNU>:-ffp-contract=off>
 )
 
-target_link_libraries(ScoreSyncCore INTERFACE juce::juce_core juce::juce_cryptography)
+# Monocypher (fetched in the top-level CMakeLists.txt): the core of the library and its optional Ed25519 (SHA-512)
+# variant, as a small static library. It is plain C and depends on nothing.
+add_library(tss_monocypher STATIC
+    ${monocypher_SOURCE_DIR}/src/monocypher.c
+    ${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c
+)
+target_include_directories(tss_monocypher SYSTEM PUBLIC
+    ${monocypher_SOURCE_DIR}/src
+    ${monocypher_SOURCE_DIR}/src/optional
+)
+set_target_properties(tss_monocypher PROPERTIES FOLDER "third_party" POSITION_INDEPENDENT_CODE ON)
+
+target_link_libraries(ScoreSyncCore INTERFACE juce::juce_core juce::juce_cryptography tss_monocypher)
 
 # Build stamp (commit, uncommitted changes, date, CI or local). A custom target runs BuildStamp.cmake on EVERY build;
 # the script rewrites the generated source only when its content changes, so nothing recompiles otherwise. The

@@ -32,6 +32,7 @@ struct ScorePosition
     int beatIndex = 0;          // 0-based; a beat is 4 / denominator quarter notes of the SCORE bar (a pickup counts from its full bar)
     double beatFraction = 0.0;  // 0..1 inside the beat
     TimeSignature timeSig;      // time signature of the score bar
+    bool trialLimited = false;  // held at the end of the free bars of the limited mode (license/TrialLimit.h)
 };
 
 /**

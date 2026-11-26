@@ -65,5 +65,10 @@ Software that is part of the plug-in and the standalone app
 
 The fonts are embedded in the plug-in and the app; they are not installed as system fonts.
 
+5. Monocypher 4.0.3 (https://monocypher.org/)
+   Used under CC0 1.0 Universal (public domain dedication); it is also available under the
+   2-clause BSD licence. Checks the signatures of license tokens (Ed25519).
+   Copyright (c) 2017-2023 Loup Vaillant, Michael Savage and Fabio Scotoni.
+
 Catch2 (BSL-1.0) is used only to run the unit tests of the source code. It is not part of the
 installed software.

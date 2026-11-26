@@ -1,0 +1,10 @@
+{
+  "seed": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "publicKey": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+  "keyId": 7,
+  "vectors": [
+    {"name": "polar", "claims": {"kind": "license", "machine": "101112131415161718191a1b1c1d1e1f", "issuedAt": "1795000000", "licenseId": "42", "activationId": "4242", "source": 1, "product": 1, "majorVersion": 1, "flags": 0, "label": "Polar ****-E304DA"}, "token": "VFNTVAEHAQAQERITFBUWFxgZGhscHR4fwIb9agAAAAAqAAAAAAAAAJIQAAAAAAAAAQEBABFQb2xhciAqKioqLUUzMDREQTxXzYqoR1FVTVQ8riKRhJRTX6rx-8yVEVlUB1oubuTU45tUslrstbrQp1z7WhGWZkbzKvMt-VJ_XjVeKshkygo"},
+    {"name": "booth-nfr-utf8-large-id", "claims": {"kind": "license", "machine": "101112131415161718191a1b1c1d1e1f", "issuedAt": "1795000000", "licenseId": "9007199254740993", "activationId": "1", "source": 2, "product": 1, "majorVersion": 1, "flags": 1, "label": "BOOTH 注文 1234****"}, "token": "VFNTVAEHAQAQERITFBUWFxgZGhscHR4fwIb9agAAAAABAAAAAAAgAAEAAAAAAAAAAgEBARVCT09USCDms6jmlocgMTIzNCoqKiqtTEUCzlZ8ofrYcSNkuhtZ0hyaBrX5P5gPH3eZiV3tALxwrrhLxmMMavQJuCYbW_NRNY26Bo4uT8BJhuvYfsEF"},
+    {"name": "trial", "claims": {"kind": "trial", "machine": "f0efeeedecebeae9e8e7e6e5e4e3e2e1", "trialStart": "1795000000", "issuedAt": "1795003600"}, "token": "VFNTVAEHAgDw7-7t7Ovq6ejn5uXk4-LhwIb9agAAAADQlP1qAAAAAOIOKmrH7bAJWes9j-fBxaZg1tvwk0AWjozuKPcZ9eJug2BErTNRwBlOIoDqxxOMHg-zrOaxNj72-3XQrgkpgwI"}
+  ]
+}

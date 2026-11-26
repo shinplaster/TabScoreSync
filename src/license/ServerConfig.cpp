@@ -61,9 +61,9 @@ std::vector<core::license::TrustedKey> productTrustedKeys()
     // Development key (id 0) of the local license server; its private key is on the maker's computer only.
     return keys({keyFromHex(0, "afd5d199842a2adbca8342edbe75489abf31f2c876bcac673c2842a0d4656013")});
 #else
-    // TODO(license deploy): add the production key (id 1) when the server's key pair is generated. Until then no
-    // license or trial token verifies, and the app runs on the local trial records alone.
-    return {};
+    // Production key (id 1) of the license server (generated 2026-11-26; the private key is a Cloudflare secret and
+    // in the maker's password manager only).
+    return keys({keyFromHex(1, "1af997883c3789d8a61c5cd9ee436afe9884c2ebad2e1089bc8bb8e58925a362")});
 #endif
 }
 

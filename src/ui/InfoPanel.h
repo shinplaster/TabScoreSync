@@ -30,9 +30,10 @@ public:
 
     explicit InfoPanel(const ScoreFonts& fonts);
 
-    /** Set by the editor: the "Copy diagnostics" and "About" buttons. */
+    /** Set by the editor: the "Copy diagnostics", "About" and "License" buttons. */
     std::function<void()> onCopyDiagnostics;
     std::function<void()> onAbout;
+    std::function<void()> onLicense;
 
     /** Repaints only the rows that differ from the current ones (everything if the row count changed). */
     void setModel(const InfoModel& newModel);
@@ -52,6 +53,7 @@ private:
 
     juce::TextButton copyButton{"Copy diagnostics"};
     juce::TextButton aboutButton{"About"};
+    juce::TextButton licenseButton{"License"};
     InfoModel model;
     juce::Font font; // the embedded sans serif: see StatusBar
 

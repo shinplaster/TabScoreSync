@@ -10,6 +10,7 @@
 #include "core/layout/StaffSlots.h"
 #include "core/layout/TrackSelection.h"
 #include "core/layout/ViewZoom.h"
+#include "core/license/TrialLimit.h"
 #include "core/state/NotationOverrides.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/OutputLatency.h"
@@ -19,6 +20,7 @@
 #include "core/text/ExternalText.h"
 #include "core/timeline/BarSeek.h"
 #include "plugin/PluginProcessor.h"
+#include "ui/LicenseText.h"
 
 #include <algorithm>
 #include <chrono>
@@ -61,6 +63,14 @@ double steadySeconds()
 
 /** No processBlock call for this long: the host is not processing audio (same clock as the audio thread). */
 constexpr double kStaleAfterSeconds = static_cast<double>(core::CursorEstimator::kStaleAfterNs) / 1.0e9;
+
+/**
+ * Standalone: positions this close below the trial limit count as at the limit (more than the 4 * kBoundaryEpsilonPpq
+ * that applyTrialLimit steps back from it). The transport stops kTrialStopBackPpq before the limit, inside this range,
+ * so that a stopped transport counts as at the limit and Play is refused there.
+ */
+constexpr double kTrialLimitEpsilonPpq = 1.0e-5;
+constexpr double kTrialStopBackPpq = 6.0e-6;
 
 /** The info rows with fast-changing PPQ values are refreshed at this interval while playing. */
 constexpr std::int64_t kPositionTextIntervalNs = 100'000'000;
@@ -161,6 +171,8 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     , controlPanel(fonts, isStandalone)
     , statusBar(fonts)
     , infoPanel(fonts)
+    , trialNotice(fonts)
+    , licensePanel(fonts)
     , aboutOverlay(fonts)
     , vblank(this, [this] { tick(); })
 {
@@ -181,8 +193,51 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     addAndMakeVisible(scoreView);
     addAndMakeVisible(controlPanel);
     addAndMakeVisible(statusBar);
+    addChildComponent(trialNotice);  // shown while the limited mode holds the cursor at bar 32
+    addChildComponent(licenseBadge); // shown during and after the trial (not when licensed)
     addChildComponent(infoPanel); // hidden until the Info button is pressed
     addChildComponent(aboutOverlay); // hidden until the About button is pressed; on top of everything
+    addChildComponent(licensePanel); // hidden until opened from the badge, the notice or the Info panel
+
+    // License: the badge, the notice over the score and the panel. The service evaluates on its own thread and tells
+    // the editor when the state changed; until then the editor behaves as unlimited.
+    makeNonFocusable(licenseBadge);
+    licenseBadge.setTooltip("Trial and license");
+    licenseBadge.onClick = [this] { openLicensePanel(); };
+    trialNotice.onBuy = [this] { openPurchasePage(); };
+    trialNotice.onEnterLicense = [this] { openLicensePanel(); };
+    infoPanel.onLicense = [this] { openLicensePanel(); };
+    licensePanel.onBuy = [this] { openPurchasePage(); };
+    licensePanel.onActivate = [this](const juce::String& input)
+    {
+        licenseMessage = {};
+        licenseService->activate(input,
+                                 [safe = juce::Component::SafePointer<PluginEditor>(this)](const auto& result)
+                                 {
+                                     if (safe == nullptr)
+                                         return;
+                                     safe->licenseMessage = licenseActionMessage(result, false);
+                                     safe->licenseMessageTone = licenseActionTone(result);
+                                     safe->refreshLicense();
+                                 });
+        refreshLicense();
+    };
+    licensePanel.onDeactivate = [this]
+    {
+        licenseMessage = {};
+        licenseService->deactivate(
+            [safe = juce::Component::SafePointer<PluginEditor>(this)](const auto& result)
+            {
+                if (safe == nullptr)
+                    return;
+                safe->licenseMessage = licenseActionMessage(result, true);
+                safe->licenseMessageTone = licenseActionTone(result);
+                safe->refreshLicense();
+            });
+        refreshLicense();
+    };
+    licenseService->addChangeListener(this);
+    licenseService->start(); // the first editor of the process evaluates the records (not a mere scan of the plugin)
 
     buildLine = core::formatBuildLine(core::buildStamp());
     aboutOverlay.setProductInfo(core::versionString(), buildLine);
@@ -310,6 +365,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         processor.setForcedEditorHeights(forcedHeights);
     previousWidth = getWidth();
 
+    refreshLicense();
     tick();
 }
 
@@ -317,6 +373,7 @@ PluginEditor::~PluginEditor()
 {
     if (keyboardFocusHome().getComponent() == this)
         keyboardFocusHome() = nullptr;
+    licenseService->removeChangeListener(this);
     layoutService.removeChangeListener(this);
     processor.removeChangeListener(this);
 }
@@ -354,7 +411,10 @@ void PluginEditor::resized()
         infoPanel.setBounds(area.removeFromBottom(height).reduced(kMargin, kInfoPadding));
     }
     scoreView.setBounds(area);
+    trialNotice.setBounds(area.withHeight(juce::jmin(TrialNotice::kHeight, area.getHeight())));
     aboutOverlay.setBounds(getLocalBounds());
+    licensePanel.setBounds(getLocalBounds());
+    layoutLicenseBadge();
 
     if (internalResizeDepth == 0)
         saveEditorSize(); // a resize from outside (the user, the host)
@@ -408,6 +468,13 @@ bool PluginEditor::keyPressed(const juce::KeyPress& key)
     // Only the standalone app has the focus here; a plugin editor never does, so the host keeps every key.
     if (!isStandalone)
         return false;
+    if (licensePanel.isOpen())
+    {
+        if (key == juce::KeyPress::escapeKey)
+            licensePanel.close();
+        return true; // nothing plays behind the license panel
+    }
+
     if (key == juce::KeyPress::spaceKey)
     {
         // Holding Space repeats the key press: toggle once per press (keyStateChanged sees the release).
@@ -432,7 +499,8 @@ bool PluginEditor::keyPressed(const juce::KeyPress& key)
 
 bool PluginEditor::isInterestedInFileDrag(const juce::StringArray& files)
 {
-    return !aboutOverlay.isOpen() && files.size() == 1 && files[0].endsWithIgnoreCase(".gp"); // not behind the About box
+    // Not behind the About box or the license panel.
+    return !aboutOverlay.isOpen() && !licensePanel.isOpen() && files.size() == 1 && files[0].endsWithIgnoreCase(".gp");
 }
 
 void PluginEditor::filesDropped(const juce::StringArray& files, int, int)
@@ -463,6 +531,8 @@ void PluginEditor::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
     if (source == &layoutService)
         applyLayout();
+    else if (source == &licenseService.getObject())
+        refreshLicense();
     else
         refreshFromProcessor();
 }
@@ -530,6 +600,7 @@ void PluginEditor::refreshFromProcessor()
     {
         // A different score: whatever is on screen belongs to the old one.
         score = newScore;
+        standaloneLimitHit = false; // another score: another limit
         scoreTitleText.clear();
         scoreFileNameText.clear();
         if (score != nullptr)
@@ -1051,6 +1122,14 @@ void PluginEditor::publishMetronome(bool seekFollows)
         source.owner = score; // keeps the array alive; the metronome retires it safely when it is replaced
         source.data = schedule.clicks.data();
         source.size = schedule.clicks.size();
+        // The limited mode: no clicks from the end of the free bars on.
+        if (const auto limit = trialLimitPpqNow())
+        {
+            const auto end = std::lower_bound(schedule.clicks.begin(), schedule.clicks.end(),
+                                              *limit - kTrialLimitEpsilonPpq,
+                                              [](const core::ClickPoint& click, double ppq) { return click.ppq < ppq; });
+            source.size = static_cast<std::size_t>(end - schedule.clicks.begin());
+        }
     }
     processor.getStandaloneMetronome().setSchedule(std::move(source),
                                                    standaloneSettings.tempoMode == core::TempoMode::Manual,
@@ -1099,9 +1178,18 @@ void PluginEditor::togglePlayPause()
 
     const auto position = mapStandalonePpq(currentScorePpq());
     if (position && position->status == core::SyncStatus::AfterEnd)
+    {
         seekToPpq(0.0, true); // play again from the start when the score has run out
-    else
-        transportControl.setPlaying(true);
+        return;
+    }
+    // The limited mode plays the free bars only: from the limit on, the notice instead of playing.
+    if (const auto limit = trialLimitPpqNow(); limit && currentScorePpq() >= *limit - kTrialLimitEpsilonPpq)
+    {
+        standaloneLimitHit = true;
+        return;
+    }
+    standaloneLimitHit = false;
+    transportControl.setPlaying(true);
 }
 
 void PluginEditor::returnToStart()
@@ -1109,6 +1197,7 @@ void PluginEditor::returnToStart()
     if (!isStandalone)
         return;
     seekToPpq(0.0); // the play state stays
+    standaloneLimitHit = false;
     displayPpq = 0.0;
     haveDisplayPpq = true;
     scoreView.resumeAutoScroll(true); // the start is usually off screen
@@ -1121,8 +1210,15 @@ void PluginEditor::seekToBar(int masterBarIndex)
     const auto start = core::firstOccurrenceStartPpq(score->timeline(settings.expandRepeats), masterBarIndex);
     if (!start)
         return;
+    // The limited mode: a bar after the limit can be looked at (scrolled to) but the transport does not go there.
+    if (const auto limit = trialLimitPpqNow(); limit && *start >= *limit - kTrialLimitEpsilonPpq)
+    {
+        standaloneLimitHit = true;
+        return;
+    }
 
     seekToPpq(*start); // the play state stays: playing goes on from there, paused stays paused
+    standaloneLimitHit = false;
     // The click is an explicit request to look there, so the cursor goes there even while Follow is off (it then
     // stays on that bar).
     displayPpq = *start;
@@ -1136,6 +1232,87 @@ void PluginEditor::stopAtEnd()
     if (score == nullptr)
         return;
     seekToPpq(score->timeline(settings.expandRepeats).totalLengthPpq(), false);
+}
+
+// ------------------------------------------------------------------------------------------------
+// License (the limited mode after the trial)
+// ------------------------------------------------------------------------------------------------
+
+void PluginEditor::refreshLicense()
+{
+    const auto snapshot = licenseService->snapshot();
+    const bool wasLimited = licenseLimited;
+    licenseLimited = snapshot.evaluated && !snapshot.status.unlimited();
+
+    const auto badge = snapshot.evaluated ? licenseBadgeText(snapshot.status) : juce::String();
+    licenseBadge.setButtonText(badge);
+    licenseBadge.setColour(juce::TextButton::textColourOffId, toneColour(licenseBadgeTone(snapshot.status)));
+    licenseBadge.setVisible(badge.isNotEmpty());
+
+    LicensePanelModel model;
+    model.evaluated = snapshot.evaluated;
+    model.status = snapshot.status;
+    model.busy = snapshot.busy;
+    model.machineId = snapshot.machineId;
+    model.message = licenseMessage;
+    model.messageTone = licenseMessageTone;
+    licensePanel.setModel(model);
+
+    aboutOverlay.setStatusLine(snapshot.evaluated ? "License: " + licenseSummary(snapshot.status) : juce::String());
+
+    if (wasLimited != licenseLimited)
+    {
+        standaloneLimitHit = false;
+        publishMetronome(false); // the click range of the standalone app follows the mode
+    }
+    layoutLicenseBadge();
+}
+
+void PluginEditor::layoutLicenseBadge()
+{
+    // The badge covers the right end of the status bar, which leaves that width free. Measured with the font that the
+    // button draws with.
+    int badgeWidth = 0;
+    if (licenseBadge.isVisible())
+    {
+        const auto font = getLookAndFeel().getTextButtonFont(licenseBadge, StatusBar::kHeight - 8);
+        badgeWidth = juce::jmin(statusBar.getWidth() / 3,
+                                juce::GlyphArrangement::getStringWidthInt(font, licenseBadge.getButtonText()) + 24);
+    }
+    licenseBadge.setBounds(statusBar.getBounds().removeFromRight(badgeWidth).reduced(2, 4));
+    statusBar.setRightInset(badgeWidth);
+}
+
+void PluginEditor::openLicensePanel()
+{
+    licenseMessage = {};
+    refreshLicense();
+    licensePanel.open(isStandalone);
+}
+
+void PluginEditor::openPurchasePage()
+{
+    juce::URL(kPurchaseUrl).launchInDefaultBrowser();
+}
+
+std::optional<double> PluginEditor::trialLimitPpqNow() const
+{
+    if (!licenseLimited || score == nullptr)
+        return std::nullopt;
+    const auto& timeline = score->timeline(settings.expandRepeats);
+    const auto limit = core::license::trialLimitEntry(timeline, score->model);
+    if (!limit)
+        return std::nullopt;
+    return core::license::trialLimitPpq(timeline, *limit);
+}
+
+void PluginEditor::applyTrialLimitTo(std::optional<core::ScorePosition>& position) const
+{
+    if (!licenseLimited || !position || score == nullptr)
+        return;
+    const auto& timeline = score->timeline(settings.expandRepeats);
+    if (const auto limit = core::license::trialLimitEntry(timeline, score->model))
+        position = core::license::applyTrialLimit(*position, timeline, score->model, *limit);
 }
 
 void PluginEditor::tickStandalone(std::int64_t nowNs)
@@ -1183,6 +1360,12 @@ void PluginEditor::tickStandalone(std::int64_t nowNs)
         const auto live = mapStandalonePpq(liveScorePpq);
         if (live && live->status == core::SyncStatus::AfterEnd)
             stopAtEnd();
+        // The limited mode stops at the end of the free bars (bar 32), with the notice.
+        else if (const auto limit = trialLimitPpqNow(); limit && liveScorePpq >= *limit - kTrialLimitEpsilonPpq)
+        {
+            standaloneLimitHit = true;
+            seekToPpq(*limit - kTrialStopBackPpq, false);
+        }
     }
 
     controlPanel.setPlaying(processor.getStandaloneTransport().command().playing);
@@ -1321,6 +1504,19 @@ void PluginEditor::tick()
             if (mapped.status != core::SyncStatus::NoScore)
                 position = mapped;
         }
+    }
+
+    applyTrialLimitTo(position);
+    {
+        // Standalone: the notice stays after a refused play until the position is back inside the free bars.
+        const auto limit = trialLimitPpqNow();
+        // The notice of a refused play or bar click stays until the user moves the transport (returnToStart, a bar
+        // inside the free bars) or the limit goes away; it is a latch, not a function of the position.
+        if (standaloneLimitHit && !limit)
+            standaloneLimitHit = false;
+        const bool showNotice = licenseLimited && ((position && position->trialLimited) || standaloneLimitHit);
+        if (trialNotice.isVisible() != showNotice)
+            trialNotice.setVisible(showNotice);
     }
 
     updateTimeSigMismatch(hasHostPosition, position, nowNs);
@@ -1741,6 +1937,9 @@ juce::String PluginEditor::diagnosticsText() const
     for (const auto& row : lastInfoModel)
         if (!row.personal)
             lines.add(row.label + ": " + row.value);
+    // The mode only: no key, order number or computer ID.
+    const auto license = licenseService->snapshot();
+    lines.add("License: " + (license.evaluated ? licenseMode(license.status) : juce::String("not checked yet")));
     return lines.joinIntoString("\n") + "\n";
 }
 

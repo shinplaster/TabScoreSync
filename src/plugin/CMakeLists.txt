@@ -91,6 +91,8 @@ elseif(APPLE)
 endif()
 
 target_sources(TabScoreSync PRIVATE
+    LicenseService.cpp
+    LicenseService.h
     PluginProcessor.cpp
     PluginProcessor.h
     OutputLatencySink.h
@@ -105,6 +107,10 @@ target_sources(TabScoreSync PRIVATE
     ${PROJECT_SOURCE_DIR}/src/ui/InfoPanel.h
     ${PROJECT_SOURCE_DIR}/src/ui/LayoutService.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/LayoutService.h
+    ${PROJECT_SOURCE_DIR}/src/ui/LicensePanel.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/LicensePanel.h
+    ${PROJECT_SOURCE_DIR}/src/ui/LicenseText.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/LicenseText.h
     ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.h
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreCanvas.cpp
@@ -119,6 +125,8 @@ target_sources(TabScoreSync PRIVATE
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreViewport.h
     ${PROJECT_SOURCE_DIR}/src/ui/StatusBar.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/StatusBar.h
+    ${PROJECT_SOURCE_DIR}/src/ui/TrialNotice.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/TrialNotice.h
 )
 
 # The Standalone app: our own application class instead of JUCE's StandaloneFilterApp (it keeps an audio input
@@ -150,6 +158,7 @@ target_compile_definitions(TabScoreSync PUBLIC
 )
 
 tss_link_core(TabScoreSync)
+tss_link_license(TabScoreSync)
 target_link_libraries(TabScoreSync
     PRIVATE
         # The fonts are for the UI only; ScoreSyncCore must never link them.

@@ -2,11 +2,13 @@
 // Copyright (C) 2026 Shin-plaster
 
 #include "LicenseTestKeys.h"
+#include "LicenseTestStorage.h"
 
 #include "license/LicenseManager.h"
 #include "license/LicenseStorage.h"
 #include "license/MachineIdentity.h"
 #include "license/ProtectedData.h"
+#include "license/ServerConfig.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -303,130 +305,6 @@ TEST_CASE("Print this computer's machine hash", "[.machineid]")
               << " source: " << (identity->source == MachineIdSource::DeviceId ? "device" : "machineguid") << '\n';
 }
 
-namespace
-{
-
-/** A slot in memory whose reads and writes the test controls. */
-struct FakeSlotState
-{
-    std::optional<juce::MemoryBlock> bytes;
-    bool unreadable = false;
-    bool failWrites = false;
-};
-
-class FakeSlot final : public StorageSlot
-{
-public:
-    explicit FakeSlot(std::shared_ptr<FakeSlotState> s)
-        : state(std::move(s))
-    {
-    }
-    SlotData read() const override
-    {
-        if (state->unreadable)
-            return {SlotData::State::Unreadable, {}};
-        if (!state->bytes)
-            return {};
-        return {SlotData::State::Present, *state->bytes};
-    }
-    bool write(const juce::MemoryBlock& data) override
-    {
-        if (state->failWrites)
-            return false;
-        state->bytes = data;
-        return true;
-    }
-    bool erase() override
-    {
-        if (state->failWrites)
-            return false;
-        state->bytes.reset();
-        return true;
-    }
-
-private:
-    std::shared_ptr<FakeSlotState> state;
-};
-
-#if JUCE_WINDOWS
-/** Holds an inter-process lock on a thread of its own until release() (see the lock test below). */
-class HeldLock
-{
-public:
-    explicit HeldLock(const juce::String& name)
-        : thread(
-              [this, name]
-              {
-                  juce::InterProcessLock lock(name);
-                  acquired = lock.enter(1000);
-                  ready.signal();
-                  done.wait(-1);
-                  if (acquired)
-                      lock.exit();
-              })
-    {
-        ready.wait(-1);
-        REQUIRE(acquired);
-    }
-    ~HeldLock()
-    {
-        release();
-    }
-    void release()
-    {
-        done.signal();
-        if (thread.joinable())
-            thread.join();
-    }
-
-private:
-    juce::WaitableEvent ready;
-    juce::WaitableEvent done;
-    std::atomic<bool> acquired{false};
-    std::thread thread;
-};
-#endif
-
-struct FakeStorage
-{
-    std::vector<std::shared_ptr<FakeSlotState>> trial{
-        std::make_shared<FakeSlotState>(), std::make_shared<FakeSlotState>(), std::make_shared<FakeSlotState>()};
-    std::vector<std::shared_ptr<FakeSlotState>> activation{std::make_shared<FakeSlotState>(),
-                                                           std::make_shared<FakeSlotState>()};
-    juce::String lockName =
-        "TabScoreSync-license-fake-" + juce::String::toHexString(juce::Random::getSystemRandom().nextInt64());
-
-    LicenseEnvironment environment(std::int64_t* clock) const
-    {
-        LicenseEnvironment env;
-        for (const auto& s : trial)
-            env.storage.trialSlots.push_back(std::make_unique<FakeSlot>(s));
-        for (const auto& s : activation)
-            env.storage.activationSlots.push_back(std::make_unique<FakeSlot>(s));
-        env.storage.lockName = lockName;
-        env.machine = machineA();
-        env.trustedKeys = {trustedVectorKey()};
-        env.now = [clock] { return *clock; };
-        return env;
-    }
-
-    void setAll(bool unreadable, bool failWrites)
-    {
-        for (auto& s : trial)
-        {
-            s->unreadable = unreadable;
-            s->failWrites = failWrites;
-        }
-        for (auto& s : activation)
-        {
-            s->unreadable = unreadable;
-            s->failWrites = failWrites;
-        }
-    }
-};
-
-} // namespace
-
 TEST_CASE("License manager: a briefly unreadable copy does not end the trial", "[license][storage]")
 {
     FakeStorage storage;
@@ -574,4 +452,10 @@ TEST_CASE("License manager: an unreadable activation record is not overwritten",
         s->unreadable = false;
     CHECK(storage.activation[0]->bytes == before);
     CHECK(manager.evaluate().mode == LicenseMode::Licensed);
+}
+
+TEST_CASE("The keys built into this build are usable", "[license][ed25519]")
+{
+    for (const auto& key : productTrustedKeys())
+        CHECK(isUsablePublicKey(key.key));
 }

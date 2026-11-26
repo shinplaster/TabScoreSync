@@ -15,6 +15,7 @@
 #include "core/sync/StandaloneTransport.h"
 #include "core/sync/SyncSettings.h"
 #include "core/sync/TransportSnapshot.h"
+#include "plugin/LicenseService.h"
 #include "plugin/OutputLatencySink.h"
 #include "plugin/ScoreLoadService.h"
 
@@ -234,6 +235,12 @@ public:
     }
 
 private:
+    // Keeps the license state of the process alive while a plugin instance exists (an editor that is closed and
+    // opened again finds it evaluated). Constructing it only reads the computer's identity and starts an idle thread;
+    // the first editor starts the evaluation (LicenseService).
+    // It never touches the audio thread, and the plugin state saved in projects knows nothing of it.
+    juce::SharedResourcePointer<LicenseService> licenseService;
+
     // Room for a state without an embedded file (a few hundred bytes); never allocated again. A state that embeds a
     // score (up to core::kMaxStateBlockBytes) makes StateHandoff::offer allocate once (the documented exception).
     static constexpr std::size_t kStateHandoffCapacity = 64 * 1024;

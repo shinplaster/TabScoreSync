@@ -4,11 +4,96 @@
 
 ## Trial and purchase
 
-<!-- TODO(sales design): trial (14 days with all features, then limited), purchase (own site, Polar,
-     BOOTH), activating a licence key in the standalone app, using the plug-in offline, and moving to a
-     new computer. Written once the licensing design is settled. -->
+### The trial
 
-*This section will describe the trial, how to buy TabScoreSync and how to activate it.*
+The installer on the download page is the full product. For **14 days from the first time you open
+TabScoreSync** (the plug-in window or the standalone app) every feature works. The status bar shows the days
+that are left ("Trial: 12 days left").
+
+After the trial TabScoreSync keeps working in a limited mode:
+
+- Scores open and display as before.
+- The cursor follows the DAW only through the **first 32 bars of each song** (bars 1 to 32 as Guitar Pro numbers
+  them; a pickup bar does not count). When playback reaches bar 33 the cursor stops at the end of bar 32 and a
+  notice appears over the score, with **Buy...** and **Enter license...**. Bars that a repeat or a D.S. plays again
+  later are not followed either.
+- In the standalone app, playback and the metronome stop at the end of bar 32.
+- Your DAW projects are not affected: the license state is never saved in a project, so a project opens the same
+  with or without a license, and sharing a project shares no license.
+
+During the trial TabScoreSync sends a short check to the license server each time it starts (only an anonymous
+identifier of the computer, see "Privacy" below); if there is no internet connection it simply works offline.
+
+### Buying
+
+Buy TabScoreSync from the product site (**Buy...** in the app opens it):
+
+- **Polar** (card, Apple Pay, Google Pay; USD, EUR or JPY). You get a **license key** at once, on the confirmation
+  page and by email (Polar's emails are in English). It looks like `TSS-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX`.
+- **BOOTH** (for buyers in Japan, in yen). BOOTH sells an activation for TabScoreSync. After the purchase you
+  activate with your **BOOTH order number** (注文番号); orders are registered with the license server usually within
+  24 hours of the purchase. If you need it sooner, send the maker a BOOTH message (from your order page) and you receive a license key.
+
+One license can be active on **3 computers** at a time (Windows and Mac count alike).
+
+### Activating
+
+1. Open **License**: click the trial badge at the right end of the status bar, or **Info > License**, or
+   **Enter license...** on the notice.
+2. Paste the license key (Polar), the BOOTH order number, or a license key you received by hand into the field and
+   click **Activate**. The computer needs an internet connection for this one step.
+3. "Activated. Thank you!" – the trial badge disappears. The plug-in and the standalone app share the license, and
+   both work offline from now on.
+
+TabScoreSync checks the license with the server about once every 30 days when it can. If the server cannot be
+reached nothing changes; only a refund, a blocked license or a computer that was removed from the license ends the
+license on that computer.
+
+### Moving to a new computer
+
+- On the old computer: **License > Deactivate this computer** (click twice) frees one of the 3 places. A computer
+  activated with an activation code (below) is only removed locally; ask the maker to free its place.
+- If the old computer is gone: for a Polar key, remove it in the Polar customer portal (the link is in Polar's
+  email); for BOOTH, send the maker a BOOTH message and the computers of your order are reset.
+- Reinstalling Windows or the app, or changing disks, keeps the same computer on most PCs: activating again does not
+  use another place. Replacing the motherboard makes it a new computer, and so does reinstalling Windows on the few
+  PCs whose firmware reports no hardware ID.
+
+### A computer without internet access
+
+**License** shows a **Copy computer ID** button. Send that ID with your license key or order number to the maker
+**privately** (BOOTH buyers: a BOOTH message; Polar buyers: the support address in Polar's email) – never post a
+license key or an order number on GitHub Issues, which is public. You receive an activation code to paste into the
+same field; it works offline.
+
+### Messages
+
+| Message | What to do |
+|---|---|
+| The BOOTH order number is not registered yet | Try again later (usually within 24 hours of the purchase). |
+| Already active on 3 computers | Deactivate an old computer, or see "Moving to a new computer". |
+| Could not reach the license server | Check the internet connection and try again. Nothing was changed. |
+| Too many attempts | Try again in an hour. A license can be deactivated 6 times in 30 days. |
+| The computer's clock is earlier than a time TabScoreSync has already seen | Set the correct date and time. The limited mode applies until the clock is right. |
+| The license records could not be read or saved | Another program (a backup or security tool) may be holding them. Restart the app or the DAW. |
+
+The trial records are protected by Windows (the Mac version will use the Keychain), and the license server remembers the first day of each computer:
+changing the records by hand ends the trial, and deleting them does not start a new one once TabScoreSync has been
+online.
+
+### Privacy
+
+The license server receives the license key or order number you enter and an identifier of the computer, derived
+from its hardware ID for TabScoreSync only (it stays the same for the same computer; the hardware ID itself is not
+sent). It stores the key and order number only in a hashed
+form (plus a short masked part for display, such as `Polar ****-E304DA` or `BOOTH 1234****`), the identifier,
+dates and the number of computers. It does not store IP addresses and keeps no request logs.
+Polar receives the key and part of the identifier when a Polar key is activated.
+
+### Building from source
+
+TabScoreSync is free software (below): you may build it yourself from the source, and you may change it. The
+license check is part of the source like everything else.
 
 ## Free software
 

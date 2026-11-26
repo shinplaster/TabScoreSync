@@ -20,10 +20,13 @@
 #include "ui/AboutOverlay.h"
 #include "ui/InfoPanel.h"
 #include "ui/LayoutService.h"
+#include "ui/LicensePanel.h"
+#include "plugin/LicenseService.h"
 #include "ui/ScoreFonts.h"
 #include "ui/ScoreRenderer.h"
 #include "ui/ScoreView.h"
 #include "ui/StatusBar.h"
+#include "ui/TrialNotice.h"
 
 #include <cstdint>
 #include <functional>
@@ -200,6 +203,19 @@ private:
     void seekToBar(int masterBarIndex);
     /** Stops at the end of the score (called when playback runs past the last bar). */
     void stopAtEnd();
+
+    // ---- License (the limited mode after the trial) ----
+    /** Takes over the state of the license service: badge, panel, About line, metronome range. */
+    void refreshLicense();
+    void openLicensePanel();
+    /** Places the license badge over the right end of the status bar (only the badge: no resize of the editor). */
+    void layoutLicenseBadge();
+    /** Opens the purchase page in the browser. */
+    void openPurchasePage();
+    /** Where the limited mode stops following (timeline PPQ), or empty when it does not apply now. */
+    std::optional<double> trialLimitPpqNow() const;
+    /** Holds a position at the end of bar 32 in the limited mode. */
+    void applyTrialLimitTo(std::optional<core::ScorePosition>& position) const;
     /** One frame of the standalone transport: reads the snapshot, smooths it, stops at the end. */
     void tickStandalone(std::int64_t nowNs);
     /**
@@ -306,7 +322,16 @@ private:
     ControlPanel controlPanel;
     StatusBar statusBar;
     InfoPanel infoPanel;
-    AboutOverlay aboutOverlay; // covers the editor while the About box is open; added last, so it is on top
+    TrialNotice trialNotice;   // over the top of the score while the cursor is held at bar 32
+    juce::TextButton licenseBadge; // right end of the status bar: "Trial: 12 days left", "Trial ended"
+    LicensePanel licensePanel; // covers the editor while open
+    AboutOverlay aboutOverlay; // covers the editor while the About box is open (only the license panel is above it)
+    // The license state of this process (shared by every editor and the processor, see LicenseService).
+    juce::SharedResourcePointer<plugin::LicenseService> licenseService;
+    bool licenseLimited = false;      // the limited mode applies now (cached from licenseService on every change)
+    bool standaloneLimitHit = false;  // standalone: play stopped or refused at the limit (shows the notice)
+    juce::String licenseMessage;      // the result of the last activation or deactivation
+    Tone licenseMessageTone = Tone::Neutral;
     InfoModel lastInfoModel;   // what the info panel shows now (for "Copy diagnostics")
 
     // Last: it must be destroyed first so that no frame runs on half-destroyed members.

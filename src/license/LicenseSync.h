@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#pragma once
+
+#include "license/LicenseClient.h"
+#include "license/LicenseManager.h"
+
+#include <cstdint>
+#include <functional>
+#include <string>
+
+namespace tss::license
+{
+
+/** A license token is re-checked with the server when its last check is older than this (30 days). */
+inline constexpr std::int64_t kRefreshIntervalSeconds = 30 * 24 * 60 * 60;
+
+/**
+ * What the app does with the license server, on top of LicenseManager. Blocking calls: run them on a background
+ * thread (see plugin/LicenseService).
+ *
+ * Automatic traffic (decided 2026-11-26): during the trial, one trial check per start (the server's signed first day
+ * and its clock pin the trial; restoring old records and setting the clock back then shows up); with a license, one
+ * re-check every 30 days. Nothing after the trial without a license. Every failure to reach the server is ignored.
+ */
+class LicenseSync
+{
+public:
+    LicenseSync(LicenseManager& manager, LicenseTransport& transport, std::function<std::int64_t()> now);
+
+    /**
+     * Evaluates the local records, then does the automatic traffic described above. `evaluated` (optional) is called
+     * with the local result before any request, so that the UI does not wait for the network.
+     */
+    core::license::LicenseStatus
+    startup(const std::function<void(const core::license::LicenseStatus&)>& evaluated = {});
+
+    enum class ActionError
+    {
+        None,
+        InvalidInput, // not a key, an order number or a token
+        NotFound,     // unknown key or order (a BOOTH order may not be registered yet)
+        LimitReached, // already on the maximum number of computers
+        Revoked,
+        RateLimited,
+        Unavailable, // the server could not be reached
+        Rejected,    // the server's token did not verify for this computer (should not happen)
+        StorageFailed,
+        NoMachineIdentity
+    };
+
+    struct ActionResult
+    {
+        ActionError error = ActionError::None;
+        core::license::LicenseInputKind kind = core::license::LicenseInputKind::Invalid;
+        core::license::LicenseStatus status;
+    };
+
+    /**
+     * Activates this computer with what the user entered: a Polar key, an issued key or a BOOTH order number (checked
+     * with the server), or a license token that the maker made for a computer without internet access (verified here).
+     */
+    ActionResult activate(const std::string& input);
+
+    /** Removes the license of this computer, on the server first (frees one of the computers of the license). */
+    ActionResult deactivate();
+
+private:
+    juce::var request(std::initializer_list<std::pair<const char*, juce::var>> fields) const;
+    ActionError fromServerError(const juce::String& code) const;
+    ActionError fromStoreResult(LicenseManager::StoreResult result) const;
+
+    LicenseManager& manager;
+    LicenseTransport& transport;
+    std::function<std::int64_t()> now;
+};
+
+} // namespace tss::license

@@ -48,6 +48,14 @@ void StatusBar::setModel(const PositionModel& newModel)
     repaint();
 }
 
+void StatusBar::setRightInset(int width)
+{
+    if (width == rightInset)
+        return;
+    rightInset = width;
+    repaint();
+}
+
 void StatusBar::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff2a2a33));
@@ -63,6 +71,7 @@ void StatusBar::paint(juce::Graphics& g)
     }
 
     auto area = getLocalBounds().withTrimmedTop(kProgressHeight).reduced(kPadding, 0);
+    area.removeFromRight(rightInset);
 
     const auto& bold = boldFont;
     const auto& plain = plainFont;

@@ -34,11 +34,15 @@ public:
 
     void paint(juce::Graphics& g) override;
 
+    /** Width at the right edge that the editor covers with the license badge (nothing is drawn there). */
+    void setRightInset(int width);
+
     /** A click ends editing of the bar number field, so the host gets its keys back (NFR-8). */
     void mouseDown(const juce::MouseEvent& event) override;
 
 private:
     PositionModel model;
+    int rightInset = 0;
     // Fonts are made once, not in every paint.
     juce::Font boldFont;
     juce::Font plainFont;

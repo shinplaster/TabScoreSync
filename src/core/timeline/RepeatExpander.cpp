@@ -24,6 +24,15 @@ bool isMaskBitSet(std::uint32_t mask, int pass)
     return pass >= 1 && pass <= kMaskBits && ((mask >> (pass - 1)) & 1u) != 0;
 }
 
+/** The highest pass whose bit is set (0 for an empty mask). */
+int highestPass(std::uint32_t mask)
+{
+    int pass = 0;
+    for (; mask != 0; mask >>= 1)
+        ++pass;
+    return pass;
+}
+
 enum class JumpTarget
 {
     ScoreStart,
@@ -180,6 +189,10 @@ public:
             const auto idx = static_cast<std::size_t>(i);
             const MasterBar& bar = bars[idx];
 
+            // A section kept open for a later ending of its group closes once the walk has left the group.
+            while (!sections.empty() && sections.back().endingGroupEnd >= 0 && i > sections.back().endingGroupEnd)
+                closeSection();
+
             // A repeat start that is reached sequentially or by a jump opens a section (nested in the open ones); one that
             // is reached by its own repeat-back keeps its pass.
             if (bar.repeatStart && !viaRepeatBack)
@@ -192,12 +205,18 @@ public:
             viaRepeatBack = false;
 
             const int pass = currentPass();
-            if (bar.alternateEndingsMask != 0 && !isMaskBitSet(bar.alternateEndingsMask, pass))
+            const std::uint32_t endingMask = endingMasks[idx];
+            if (endingMask != 0 && !isMaskBitSet(endingMask, pass))
             {
                 // Not this pass's ending. When the bar would close the section, the section is over (its last pass
-                // goes on through the endings after it).
+                // goes on through the endings after it), unless a later ending of the group is this pass's.
                 if (bar.repeatEndCount > 0 && !sections.empty())
-                    closeSection();
+                {
+                    if (pass < repeatLimit(idx) && isMaskBitSet(laterEndings[idx], pass))
+                        sections.back().endingGroupEnd = groupEnds[idx];
+                    else
+                        closeSection();
+                }
                 ++i;
                 continue;
             }
@@ -216,7 +235,7 @@ public:
                     sections.push_back(Section{lastSectionStart, outerPass});
                 }
                 Section& section = sections.back();
-                if (section.pass < bar.repeatEndCount)
+                if (section.pass < repeatLimit(idx))
                 {
                     ++section.pass;
                     i = section.start;
@@ -253,6 +272,8 @@ private:
     {
         int start = 0;
         int pass = 1;
+        // When a skipped ending bar kept the section open for a later ending of its group: the last bar of that group.
+        int endingGroupEnd = -1;
     };
     // The open sections, innermost last (repeats nest, as Guitar Pro 8 plays them).
     std::vector<Section> sections;
@@ -269,6 +290,15 @@ private:
     // again after a D.C.).
     int scoreStart = 0;
     std::vector<std::uint16_t> takenJumps; // bit = DirectionJump value, per bar
+    // Per bar: the alternate endings it belongs to. Bars without endings of their own between an ending without a
+    // repeat end and the next ending belong to the first one, up to the repeat end that closes it (Guitar Pro 8 skips
+    // them on the other passes: repeat_endings bars 14-15).
+    std::vector<std::uint32_t> endingMasks;
+    // Per bar with endings: the passes of all the endings of its group (the consecutive ending bars around it; a
+    // repeat start begins a new group), the passes of the ones after it, and the last bar of the group.
+    std::vector<std::uint32_t> groupEndings;
+    std::vector<std::uint32_t> laterEndings;
+    std::vector<int> groupEnds;
     int segnoBar = -1;
     int segnoSegnoBar = -1;
     int codaBar = -1;
@@ -304,10 +334,74 @@ private:
             }
         }
 
+        prepareEndings();
+
         segnoBar = findTarget(bars, DirectionTarget::Segno);
         segnoSegnoBar = findTarget(bars, DirectionTarget::SegnoSegno);
         codaBar = findTarget(bars, DirectionTarget::Coda);
         doubleCodaBar = findTarget(bars, DirectionTarget::DoubleCoda);
+    }
+
+    void prepareEndings()
+    {
+        const auto n = static_cast<std::size_t>(barCount);
+        endingMasks.assign(n, 0);
+        for (std::size_t i = 0; i < n; ++i)
+            endingMasks[i] = bars[i].alternateEndingsMask;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            if (bars[i].alternateEndingsMask == 0 || bars[i].repeatEndCount > 0)
+                continue;
+            // (Each scan stops at the next ending bar, so the scans together look at every bar at most once.)
+            for (std::size_t j = i + 1; j < n && bars[j].alternateEndingsMask == 0 && !bars[j].repeatStart; ++j)
+            {
+                if (bars[j].repeatEndCount > 0)
+                {
+                    // Only between two endings: the bars after the last ending are played on every pass.
+                    const bool endingFollows =
+                        j + 1 < n && bars[j + 1].alternateEndingsMask != 0 && !bars[j + 1].repeatStart;
+                    if (endingFollows)
+                    {
+                        for (std::size_t k = i + 1; k <= j; ++k)
+                            endingMasks[k] = bars[i].alternateEndingsMask;
+                    }
+                    break;
+                }
+            }
+        }
+
+        groupEndings.assign(n, 0);
+        laterEndings.assign(n, 0);
+        groupEnds.assign(n, -1);
+        std::size_t groupBegin = 0;
+        for (std::size_t i = 0; i <= n; ++i)
+        {
+            const bool inGroup = i < n && endingMasks[i] != 0 && !(bars[i].repeatStart && i > groupBegin);
+            if (inGroup && (i == groupBegin || endingMasks[i - 1] != 0))
+                continue;
+            // The group [groupBegin, i) ends here.
+            std::uint32_t after = 0;
+            for (std::size_t k = i; k > groupBegin; --k)
+            {
+                laterEndings[k - 1] = after;
+                after |= endingMasks[k - 1];
+            }
+            for (std::size_t k = groupBegin; k < i; ++k)
+            {
+                groupEndings[k] = after;
+                groupEnds[k] = static_cast<int>(i) - 1;
+            }
+            groupBegin = (i < n && endingMasks[i] != 0) ? i : i + 1;
+        }
+    }
+
+    /**
+     * The number of passes a repeat end on `bar` plays: its count, or more when the endings of its group go further
+     * (Guitar Pro 8 plays every ending: repeat_endings plays 8 passes although its repeat ends say 2).
+     */
+    int repeatLimit(std::size_t bar) const
+    {
+        return std::max(bars[bar].repeatEndCount, highestPass(groupEndings[bar]));
     }
 
     /** Opens the section of the repeat start at `bar` (a start that is open already is reopened: its pass starts again). */

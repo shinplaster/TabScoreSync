@@ -237,6 +237,92 @@ TEST_CASE("Alternate endings", "[timeline][repeat]")
         score.masterBars[1].alternateEndingsMask = 0b100;
         CHECK(numbers(expandRepeats(score)) == Order{1, 3});
     }
+    SECTION("endings numbered beyond the repeat count are all played")
+    {
+        // "1." with a repeat end (2x) on bar 2, "2." with a repeat end (2x) on bar 3, "3." on bar 4.
+        auto score = makeScore(5);
+        score.masterBars[0].repeatStart = true;
+        score.masterBars[1].alternateEndingsMask = 0b1;
+        score.masterBars[1].repeatEndCount = 2;
+        score.masterBars[2].alternateEndingsMask = 0b10;
+        score.masterBars[2].repeatEndCount = 2;
+        score.masterBars[3].alternateEndingsMask = 0b100;
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 3, 1, 4, 5});
+        CHECK(passes(expandRepeats(score)) == Order{1, 1, 2, 2, 3, 3, 3});
+    }
+    SECTION("a repeat count beyond the endings ends with the last ending, as before")
+    {
+        // "1." with a repeat end (3x) on bar 2, "2." on bar 3: pass 2 goes on through "2." (it has no repeat end), so
+        // there is no third pass. (Not verified in Guitar Pro 8.)
+        auto score = makeScore(4);
+        score.masterBars[0].repeatStart = true;
+        score.masterBars[1].alternateEndingsMask = 0b1;
+        score.masterBars[1].repeatEndCount = 3;
+        score.masterBars[2].alternateEndingsMask = 0b10;
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 3, 4});
+        CHECK(passes(expandRepeats(score)) == Order{1, 1, 2, 2, 2});
+    }
+    SECTION("a section kept open for a later ending is forgotten after a D.C.")
+    {
+        // "1." (3x) on bar 2, "2." on bar 3, D.C. on bar 4: after the jump the repeat and its endings play again.
+        auto score = makeScore(4);
+        score.masterBars[0].repeatStart = true;
+        score.masterBars[1].alternateEndingsMask = 0b1;
+        score.masterBars[1].repeatEndCount = 3;
+        score.masterBars[2].alternateEndingsMask = 0b10;
+        score.masterBars[3].jumps = {DirectionJump::DaCapo};
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 3, 4, 1, 2, 1, 3, 4});
+        CHECK(passes(expandRepeats(score)) == Order{1, 1, 2, 2, 2, 1, 1, 2, 2, 2});
+    }
+    SECTION("a section kept open for a later ending closes after its endings")
+    {
+        // As above, then a second repeat (bars 5-7, 3x) and "3." on bar 8: the second repeat's last pass reaches bar 8.
+        auto score = makeScore(8);
+        score.masterBars[0].repeatStart = true;
+        score.masterBars[1].alternateEndingsMask = 0b1;
+        score.masterBars[1].repeatEndCount = 3;
+        score.masterBars[2].alternateEndingsMask = 0b10;
+        score.masterBars[4].repeatStart = true;
+        score.masterBars[6].repeatEndCount = 3;
+        score.masterBars[7].alternateEndingsMask = 0b100;
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 3, 4, 5, 6, 7, 5, 6, 7, 5, 6, 7, 8});
+        CHECK(passes(expandRepeats(score)) == Order{1, 1, 2, 2, 2, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3});
+    }
+    SECTION("a repeat start begins a new group of endings")
+    {
+        // "1." (2x) on bar 2, "2." on bar 3; bar 4 starts a repeat with "3." that bar 5 closes (2x): the second group
+        // does not lengthen the first repeat to 3 passes (bar 4 itself is never played: no pass 3 in its repeat).
+        auto score = makeScore(6);
+        score.masterBars[0].repeatStart = true;
+        score.masterBars[1].alternateEndingsMask = 0b1;
+        score.masterBars[1].repeatEndCount = 2;
+        score.masterBars[2].alternateEndingsMask = 0b10;
+        score.masterBars[3].repeatStart = true;
+        score.masterBars[3].alternateEndingsMask = 0b100;
+        score.masterBars[4].repeatEndCount = 2;
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 1, 3, 5, 5, 6});
+        CHECK(passes(expandRepeats(score)) == Order{1, 1, 2, 2, 1, 2, 2});
+    }
+    SECTION("the bars between an ending and the next one belong to the first")
+    {
+        // "1." on bar 2, bar 3 without endings closes it (2x), "2." on bar 4: bar 3 is not played on pass 2.
+        auto score = makeScore(5);
+        score.masterBars[0].repeatStart = true;
+        score.masterBars[1].alternateEndingsMask = 0b1;
+        score.masterBars[2].repeatEndCount = 2;
+        score.masterBars[3].alternateEndingsMask = 0b10;
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 3, 1, 4, 5});
+        CHECK(passes(expandRepeats(score)) == Order{1, 1, 1, 2, 2, 2});
+    }
+    SECTION("the bars after the last ending are played on every pass")
+    {
+        // "1." on bar 2, bar 3 without endings closes the repeat (2x), nothing follows: bar 3 is played twice.
+        auto score = makeScore(4);
+        score.masterBars[0].repeatStart = true;
+        score.masterBars[1].alternateEndingsMask = 0b1;
+        score.masterBars[2].repeatEndCount = 2;
+        CHECK(numbers(expandRepeats(score)) == Order{1, 2, 3, 1, 3, 4});
+    }
 }
 
 TEST_CASE("Jumps", "[timeline][repeat]")
@@ -372,6 +458,7 @@ TEST_CASE("Fixtures expand to the order of Guitar Pro 8's MIDI export (Phase 7a)
         {"conv_repeat_after_jump", &expectations::kConvRepeatAfterJumpOrder},
         {"conv_ending_after_jump", &expectations::kConvEndingAfterJumpOrder},
         {"conv_nested_repeats", &expectations::kConvNestedRepeatsOrder},
+        {"repeat_endings", &expectations::kRepeatEndingsOrder},
     };
     for (const auto& [name, order] : cases)
     {
@@ -383,6 +470,9 @@ TEST_CASE("Fixtures expand to the order of Guitar Pro 8's MIDI export (Phase 7a)
     }
     // The endings after the D.S. carry their passes again.
     CHECK(passes(expandFixture("conv_ending_after_jump")) == Order{1, 1, 1, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2});
+    // Eight passes for the endings 1-8 on bars 10-16 although the repeat ends there say 2x.
+    CHECK(passes(expandFixture("repeat_endings")) ==
+          Order{1, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, 3, 3, 3, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 7, 8, 8});
 }
 
 TEST_CASE("After a D.C./D.S. jump the repeats and endings are played again", "[timeline][repeat]")

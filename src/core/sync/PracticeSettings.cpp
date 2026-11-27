@@ -11,6 +11,7 @@ namespace tss::core
 
 PracticeSettings sanitizedPractice(PracticeSettings settings) noexcept
 {
+    settings.countInBars = std::clamp(settings.countInBars, kMinCountInBars, kMaxCountInBars);
     if (!settings.hasBars)
     {
         settings.rangeMode = RepeatRangeMode::WholeSong;

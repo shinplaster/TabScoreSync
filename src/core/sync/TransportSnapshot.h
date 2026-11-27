@@ -54,6 +54,9 @@ public:
         rateBits.store(std::bit_cast<std::uint64_t>(state.rate), std::memory_order_relaxed);
         seekGen.store(state.seekGeneration, std::memory_order_relaxed);
         wraps.store(state.wrapCount, std::memory_order_relaxed);
+        countInBeatBits.store(std::bit_cast<std::uint64_t>(state.countInBeat), std::memory_order_relaxed);
+        countInShape.store(packTimeSig(state.countInBeats, state.countInBeatsPerBar), std::memory_order_relaxed);
+        countInSecondsBits.store(std::bit_cast<std::uint64_t>(state.countInSecondsPerBeat), std::memory_order_relaxed);
 
         sequence.store(seq + 2, std::memory_order_release); // even: consistent
     }
@@ -86,6 +89,11 @@ public:
             copy.rate = std::bit_cast<double>(rateBits.load(std::memory_order_relaxed));
             copy.seekGeneration = seekGen.load(std::memory_order_relaxed);
             copy.wrapCount = wraps.load(std::memory_order_relaxed);
+            copy.countInBeat = std::bit_cast<double>(countInBeatBits.load(std::memory_order_relaxed));
+            const auto shape = countInShape.load(std::memory_order_relaxed);
+            copy.countInBeats = static_cast<int>(static_cast<std::uint32_t>(shape >> 32));
+            copy.countInBeatsPerBar = static_cast<int>(static_cast<std::uint32_t>(shape & 0xFFFFFFFFu));
+            copy.countInSecondsPerBeat = std::bit_cast<double>(countInSecondsBits.load(std::memory_order_relaxed));
 
             std::atomic_thread_fence(std::memory_order_acquire);
             if (sequence.load(std::memory_order_relaxed) == before)
@@ -114,6 +122,7 @@ private:
     static constexpr std::uint64_t kHasPositionBit = 1u << 2;
     static constexpr std::uint64_t kHasLastBarStartBit = 1u << 3;
     static constexpr std::uint64_t kHasSecondsBit = 1u << 4;
+    static constexpr std::uint64_t kCountingInBit = 1u << 5;
 
     static std::uint64_t packTimeSig(int num, int den) noexcept
     {
@@ -131,7 +140,7 @@ private:
     {
         return (state.isPlaying ? kPlayingBit : 0u) | (state.isLooping ? kLoopingBit : 0u) |
                (state.hasPosition ? kHasPositionBit : 0u) | (state.hasLastBarStart ? kHasLastBarStartBit : 0u) |
-               (state.hasSeconds ? kHasSecondsBit : 0u);
+               (state.hasSeconds ? kHasSecondsBit : 0u) | (state.countingIn ? kCountingInBit : 0u);
     }
 
     static void unpackFlags(std::uint64_t packed, TransportState& state) noexcept
@@ -141,6 +150,7 @@ private:
         state.hasPosition = (packed & kHasPositionBit) != 0;
         state.hasLastBarStart = (packed & kHasLastBarStartBit) != 0;
         state.hasSeconds = (packed & kHasSecondsBit) != 0;
+        state.countingIn = (packed & kCountingInBit) != 0;
     }
 
     std::atomic<std::uint64_t> sequence{0};
@@ -156,6 +166,9 @@ private:
     std::atomic<std::uint64_t> rateBits{0};
     std::atomic<std::uint64_t> seekGen{0};
     std::atomic<std::uint64_t> wraps{0};
+    std::atomic<std::uint64_t> countInBeatBits{0};
+    std::atomic<std::uint64_t> countInShape{0};
+    std::atomic<std::uint64_t> countInSecondsBits{0};
 };
 
 } // namespace tss::core

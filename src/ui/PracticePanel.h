@@ -36,7 +36,8 @@ private:
  * gradient at the bottom shows that more is below).
  *
  * The Repeat section: the repeat switch (L), the range (Whole song, or Bars [from] - [to] with the two buttons that put
- * the cursor bar at the start or the end, [ and ]), and a line that explains the mouse. The bar numbers are the
+ * the cursor bar at the start or the end, [ and ]), and a line that explains the mouse. The Count-in section: the
+ * switch, Bars [n] with a menu of 1 / 2 / 4, and "Before every pass". The bar numbers are the
  * printed ones. The fields take the keyboard focus while the user types and give it back on Return, Escape or a click
  * elsewhere, like the number fields of the toolbar (NFR-8); a field commits on Return and when it loses the focus.
  *
@@ -58,6 +59,10 @@ public:
     std::function<void(int fromBar, int toBar)> onBarsTyped;
     std::function<void()> onSetStartAtCursor;
     std::function<void()> onSetEndAtCursor;
+    /** The Count-in section: the switch, the number of bars (1-8, typed or chosen from 1 / 2 / 4), "Before every pass". */
+    std::function<void(bool)> onCountInToggled;
+    std::function<void(int)> onCountInBarsChosen;
+    std::function<void(bool)> onCountInEveryPassToggled;
 
     /**
      * Shows the settings. `hasScore` false disables the range controls. `rangeTooltip` describes the range in the
@@ -74,6 +79,7 @@ private:
     class Content;
 
     void commitBars();
+    void commitCountInBars();
     /** The bottom gradient follows the scroll position. */
     void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
 

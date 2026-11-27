@@ -191,23 +191,54 @@ void StandaloneMetronome::process(const MetronomeBlock& block, float* const* cha
     int position = 0;
     Record record;
     const int segmentCount = std::clamp(block.segmentCount, 0, kMaxBlockSegments);
-    const bool moves = std::any_of(block.segments.begin(), block.segments.begin() + segmentCount,
-                                   [](const TransportSegment& segment) { return segment.endSeconds > segment.startSeconds; });
-    const bool canClick = block.playing && block.rate > 0.0 && std::isfinite(block.rate) && moves &&
-                          readRecord(record) && record.enabled && record.gain > 0.0f && record.data != nullptr &&
-                          record.size > 0 && block.appliedSeekGeneration >= record.validFromSeekGeneration;
-    if (canClick)
+    const bool active = block.playing && block.rate > 0.0 && std::isfinite(block.rate);
+    const bool haveRecord = active && readRecord(record) && record.gain > 0.0f;
+    // The clicks of the score: only while the metronome is on and its schedule is valid.
+    const bool scoreClicks = haveRecord && record.enabled && record.data != nullptr && record.size > 0 &&
+                             block.appliedSeekGeneration >= record.validFromSeekGeneration;
+    if (haveRecord)
     {
         const auto timeOf = [&record](const ClickPoint& click)
         { return record.manualTempo ? click.ppq * record.secondsPerPpq : click.seconds; };
         const ClickPoint* const begin = record.data;
-        const ClickPoint* const end = record.data + record.size;
+        const ClickPoint* const end = record.data != nullptr ? record.data + record.size : nullptr;
+        const auto clickAt = [&](double offsetSamples, bool accent)
+        {
+            const double rounded = std::round(offsetSamples);
+            const int offset = !(rounded > 0.0)                                 ? 0
+                               : rounded >= static_cast<double>(numSamples - 1) ? numSamples - 1
+                                                                                : static_cast<int>(rounded);
+            // The sound of the click that is sounding goes on up to where the next one starts.
+            const int from = std::max(position, 0);
+            renderVoice(channels, numChannels, from, std::max(from, offset));
+            position = std::max(from, offset);
+            startVoice(accent, record.gain, sampleRate);
+        };
 
         int started = 0;
         for (int s = 0; s < segmentCount && started < kMaxClicksPerBlock; ++s)
         {
             const TransportSegment& segment = block.segments[static_cast<std::size_t>(s)];
-            if (!(segment.endSeconds > segment.startSeconds))
+            if (segment.countIn)
+            {
+                // A count-in plays its clicks whether the metronome is on or not, at the volume of the metronome.
+                if (!(segment.samplesPerBeat > 0.0) || !std::isfinite(segment.samplesPerBeat) ||
+                    !(segment.countInEndBeat > segment.countInStartBeat))
+                    continue;
+                const double firstBeat = std::ceil(segment.countInStartBeat - kToleranceBeats);
+                for (double beat = std::max(firstBeat, 0.0);
+                     beat < segment.countInEndBeat - kToleranceBeats &&
+                     beat < static_cast<double>(segment.countInBeats) && started < kMaxClicksPerBlock;
+                     beat += 1.0, ++started)
+                {
+                    const auto index = static_cast<long long>(beat);
+                    const bool accent = segment.beatsPerBar > 0 && index % segment.beatsPerBar == 0;
+                    clickAt(segment.startSample + (beat - segment.countInStartBeat) * segment.samplesPerBeat, accent);
+                    countInClicks.fetch_add(1, std::memory_order_relaxed);
+                }
+                continue;
+            }
+            if (!scoreClicks || !(segment.endSeconds > segment.startSeconds))
                 continue;
             const double windowStart = segment.startSeconds - kToleranceSeconds;
             const double windowEnd = segment.endSeconds - kToleranceSeconds;
@@ -220,16 +251,7 @@ void StandaloneMetronome::process(const MetronomeBlock& block, float* const* cha
                 const double time = timeOf(*it);
                 if (!(time < windowEnd))
                     break;
-                const double offsetSamples =
-                    std::round(segment.startSample + (time - segment.startSeconds) / block.rate * sampleRate);
-                const int offset = !(offsetSamples > 0.0)                                 ? 0
-                                   : offsetSamples >= static_cast<double>(numSamples - 1) ? numSamples - 1
-                                                                                          : static_cast<int>(offsetSamples);
-                // The sound of the click that is sounding goes on up to where the next one starts.
-                const int from = std::max(position, 0);
-                renderVoice(channels, numChannels, from, std::max(from, offset));
-                position = std::max(from, offset);
-                startVoice(it->accent, record.gain, sampleRate);
+                clickAt(segment.startSample + (time - segment.startSeconds) / block.rate * sampleRate, it->accent);
             }
         }
     }

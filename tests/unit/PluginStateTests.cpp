@@ -1031,7 +1031,8 @@ TEST_CASE("A state of one track keeps its one-track form: no <Shown> element", "
     const auto before = toXml(state);
     REQUIRE(before != nullptr);
     // What the serializer writes for this state, on one line (no line wrapping to get in the way): the form of before
-    // Phase 6b (no <Shown>), plus the <Metronome> element that Phase 6d always writes.
+    // Phase 6b (no <Shown>), plus the <Metronome> element that Phase 6d always writes and the <Practice> element of the
+    // practice features.
     const std::string expected =
         "<TabScoreSyncState version=\"2\">"
         "<Embed enabled=\"1\"/>"
@@ -1043,6 +1044,7 @@ TEST_CASE("A state of one track keeps its one-track form: no <Shown> element", "
         "</View>"
         "<Transport mode=\"score\" bpm=\"120.000000000000\" rate=\"1.000000000000\"/>"
         "<Metronome enabled=\"0\" volume=\"0.700000000000\"/>"
+        "<Practice repeat=\"0\"/>"
         "</TabScoreSyncState>";
     CHECK(before->toString(plainFormat).toStdString() == expected);
 
@@ -1258,5 +1260,45 @@ TEST_CASE("PluginState: the metronome is validated when read", "[state][metronom
         REQUIRE(state.has_value());
         CHECK_FALSE(state->metronome.enabled);
         CHECK(state->metronome.volume == kDefaultMetronomeVolume);
+    }
+}
+
+TEST_CASE("PluginState: the practice settings default, round-trip and read tolerantly", "[state][practice]")
+{
+    const PluginState defaults;
+    CHECK_FALSE(defaults.practice.repeat);
+
+    // Without a <Practice> element (an older state) repeat stays off.
+    const auto older = parseText("<TabScoreSyncState version=\"2\"><Sync anchorPpq=\"4\"/></TabScoreSyncState>");
+    REQUIRE(older.has_value());
+    CHECK(older->practice == PracticeSettings{});
+
+    PluginState state;
+    state.practice.repeat = true;
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* element = xml->getChildByName("Practice");
+    REQUIRE(element != nullptr);
+    CHECK(element->getStringAttribute("repeat") == "1");
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->practice.repeat);
+
+    // The state of the plugin build carries the element too (read and written, never used there).
+    CHECK(toXml(PluginState{}, StateWriteOptions{{}, false})->getChildByName("Practice") != nullptr);
+
+    const auto parse = [](const std::string& attributes)
+    { return parseText("<TabScoreSyncState version=\"2\"><Practice " + attributes + "/></TabScoreSyncState>"); };
+    for (const char* text : {"1", "true", "TRUE", " 1 "})
+    {
+        const auto on = parse(std::string("repeat=\"") + text + "\"");
+        REQUIRE(on.has_value());
+        CHECK(on->practice.repeat);
+    }
+    for (const char* attributes : {"repeat=\"0\"", "repeat=\"maybe\"", "repeat=\"\"", "", "unknown=\"1\""})
+    {
+        const auto off = parse(attributes);
+        REQUIRE(off.has_value());
+        CHECK_FALSE(off->practice.repeat);
     }
 }

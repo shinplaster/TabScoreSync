@@ -261,11 +261,14 @@ void TransportIconButton::setIcon(Icon newIcon)
 void TransportIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
                                       bool shouldDrawButtonAsDown)
 {
-    getLookAndFeel().drawButtonBackground(g, *this, findColour(juce::TextButton::buttonColourId),
-                                          shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+    const bool on = getToggleState();
+    getLookAndFeel().drawButtonBackground(
+        g, *this, findColour(on ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId),
+        shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
 
     const auto area = getLocalBounds().toFloat().withSizeKeepingCentre(14.0f, 14.0f);
-    g.setColour(findColour(juce::TextButton::textColourOffId).withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f));
+    g.setColour((on ? juce::Colours::white : findColour(juce::TextButton::textColourOffId))
+                    .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f));
 
     juce::Path path;
     switch (icon)
@@ -282,6 +285,15 @@ void TransportIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAs
         path.addRectangle(area.getX() + 1.0f, area.getY(), 2.5f, area.getHeight());
         path.addTriangle(area.getRight() - 1.0f, area.getY(), area.getRight() - 1.0f, area.getBottom(),
                          area.getX() + 4.5f, area.getCentreY());
+        break;
+    case Icon::Repeat:
+        // Icon 1 of the practice design (01-repeat-14x14.svg, approved 2026-11-27): two arrows that form a loop, in a
+        // 14 x 14 box. The path data is the SVG's, parsed in code (no image file).
+        path = juce::Drawable::parseSVGPath("M 1 6.5 L 1 4.5 A 2.5 2.5 0 0 1 3.5 2 L 9.5 2 L 9.5 0.5 L 13.5 3 L 9.5 5.5 "
+                                            "L 9.5 4 L 3.5 4 A 0.5 0.5 0 0 0 3 4.5 L 3 6.5 Z M 13 7.5 L 13 9.5 "
+                                            "A 2.5 2.5 0 0 1 10.5 12 L 4.5 12 L 4.5 13.5 L 0.5 11 L 4.5 8.5 L 4.5 10 "
+                                            "L 10.5 10 A 0.5 0.5 0 0 0 11 9.5 L 11 7.5 Z");
+        path.applyTransform(juce::AffineTransform::translation(area.getX(), area.getY()));
         break;
     }
     g.fillPath(path);
@@ -387,9 +399,10 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
 
     for (juce::Component* component :
          {static_cast<juce::Component*>(&startButton), static_cast<juce::Component*>(&playPauseButton),
-          static_cast<juce::Component*>(&tempoLabel), static_cast<juce::Component*>(&scoreTempoButton),
-          static_cast<juce::Component*>(&manualTempoButton), static_cast<juce::Component*>(&bpmUnitLabel),
-          static_cast<juce::Component*>(&rateLabel), static_cast<juce::Component*>(&rateMenuButton)})
+          static_cast<juce::Component*>(&repeatButton), static_cast<juce::Component*>(&tempoLabel),
+          static_cast<juce::Component*>(&scoreTempoButton), static_cast<juce::Component*>(&manualTempoButton),
+          static_cast<juce::Component*>(&bpmUnitLabel), static_cast<juce::Component*>(&rateLabel),
+          static_cast<juce::Component*>(&rateMenuButton)})
     {
         makeNonFocusable(*component);
         addAndMakeVisible(*component);
@@ -563,6 +576,9 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
 
     startButton.setTooltip("Back to the start (Home)");
     playPauseButton.setTooltip("Play or pause (Space)");
+    repeatButton.setClickingTogglesState(true);
+    repeatButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
+    repeatButton.setTooltip("Repeat: at the end, play on from the start (L)");
     for (auto* button : {&scoreTempoButton, &manualTempoButton})
     {
         button->setRadioGroupId(kTempoRadioGroup);
@@ -673,6 +689,12 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
         releaseKeyboardFocus();
         if (onPlayPauseRequested)
             onPlayPauseRequested();
+    };
+    repeatButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onRepeatToggled)
+            onRepeatToggled(repeatButton.getToggleState());
     };
     scoreTempoButton.onClick = [this]
     {
@@ -824,8 +846,9 @@ void ControlPanel::updateRowVisibility()
 
     for (juce::Component* component :
          {static_cast<juce::Component*>(&startButton), static_cast<juce::Component*>(&playPauseButton),
-          static_cast<juce::Component*>(&tempoLabel), static_cast<juce::Component*>(&scoreTempoButton),
-          static_cast<juce::Component*>(&manualTempoButton), static_cast<juce::Component*>(&bpmField),
+          static_cast<juce::Component*>(&repeatButton), static_cast<juce::Component*>(&tempoLabel),
+          static_cast<juce::Component*>(&scoreTempoButton), static_cast<juce::Component*>(&manualTempoButton),
+          static_cast<juce::Component*>(&bpmField),
           static_cast<juce::Component*>(&bpmUnitLabel), static_cast<juce::Component*>(&rateLabel),
           static_cast<juce::Component*>(&rateField), static_cast<juce::Component*>(&rateMenuButton),
           static_cast<juce::Component*>(&metronomeButton), static_cast<juce::Component*>(&volumeIcon),
@@ -836,6 +859,11 @@ void ControlPanel::updateRowVisibility()
 void ControlPanel::setPlaying(bool playing)
 {
     playPauseButton.setIcon(playing ? TransportIconButton::Icon::Pause : TransportIconButton::Icon::Play);
+}
+
+void ControlPanel::setRepeat(bool enabled)
+{
+    repeatButton.setToggleState(enabled, juce::dontSendNotification);
 }
 
 void ControlPanel::setStandaloneSettings(const core::StandaloneSettings& settings)
@@ -1618,6 +1646,8 @@ void ControlPanel::resized()
         startButton.setBounds(row2.removeFromLeft(CP::kStartWidth));
         row2.removeFromLeft(4);
         playPauseButton.setBounds(row2.removeFromLeft(CP::kPlayWidth));
+        row2.removeFromLeft(4);
+        repeatButton.setBounds(row2.removeFromLeft(CP::kRepeatWidth));
         row2.removeFromLeft(kGap);
         tempoLabel.setBounds(row2.removeFromLeft(CP::kTempoLabelWidth));
         scoreTempoButton.setBounds(row2.removeFromLeft(CP::kTempoScoreWidth));

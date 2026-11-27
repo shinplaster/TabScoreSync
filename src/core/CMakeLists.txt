@@ -187,7 +187,12 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/MetronomeSettings.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/OutputLatency.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/OutputLatency.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/PracticeSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/RepeatRange.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/RepeatRange.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneMetronome.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneLoop.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneLoop.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneMetronome.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandalonePosition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandalonePosition.h

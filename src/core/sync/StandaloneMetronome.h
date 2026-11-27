@@ -5,7 +5,9 @@
 
 #include "core/sync/ClickSchedule.h"
 #include "core/sync/MetronomeSettings.h"
+#include "core/sync/StandaloneTransport.h"
 
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cstddef>
@@ -42,14 +44,41 @@ inline std::uint64_t scheduleValidFromGeneration(bool seekFollows, std::uint64_t
 /** One block of the standalone transport, as StandaloneTransport::advanceBlock() reports it. */
 struct MetronomeBlock
 {
-    /** Score seconds at the start and at the end of the block: the half-open range [startSeconds, endSeconds). */
-    double startSeconds = 0.0;
-    double endSeconds = 0.0;
     /** Score seconds per second of audio (the playback rate). */
     double rate = 1.0;
     bool playing = false;
     /** The number of the last seek that the transport has applied (TransportState::seekGeneration). */
     std::uint64_t appliedSeekGeneration = 0;
+    /**
+     * The stretches of score seconds that the block played, in order (see StandaloneBlock): one without a wrap of the
+     * repeat range, one more for every wrap. Each is half-open, [startSeconds, endSeconds).
+     */
+    int segmentCount = 1;
+    std::array<TransportSegment, kMaxBlockSegments> segments{};
+
+    /** A block without a wrap: the score seconds [startSeconds, endSeconds) from the first sample on. */
+    static MetronomeBlock continuous(double startSeconds, double endSeconds, double blockRate, bool isPlaying,
+                                     std::uint64_t seekGeneration) noexcept
+    {
+        MetronomeBlock block;
+        block.rate = blockRate;
+        block.playing = isPlaying;
+        block.appliedSeekGeneration = seekGeneration;
+        block.segments[0] = TransportSegment{startSeconds, endSeconds, 0.0};
+        return block;
+    }
+
+    /** The block that the transport has just advanced. */
+    static MetronomeBlock fromTransport(const StandaloneBlock& advanced) noexcept
+    {
+        MetronomeBlock block;
+        block.rate = advanced.state.rate;
+        block.playing = advanced.state.isPlaying;
+        block.appliedSeekGeneration = advanced.state.seekGeneration;
+        block.segmentCount = advanced.segmentCount;
+        block.segments = advanced.segments;
+        return block;
+    }
 };
 
 /**
@@ -97,10 +126,12 @@ struct MetronomeBlock
  * click until the transport reports an applied generation that is at least that, so a block that mixes the old
  * position with the new array can never produce a misplaced click.
  *
- * Block boundaries. A block covers the half-open range [startSeconds, endSeconds) and the next block starts at the
- * very double that this one ended at (StandaloneTransport::advanceBlock()), so a click is picked by exactly one block.
- * Both ends are moved down by kToleranceSeconds, which keeps that property and also catches a click that a seek lands
- * on with a rounding error (a position computed by another route, 1e-12 s short).
+ * Block boundaries. A block covers the half-open range [startSeconds, endSeconds) of each of its segments, and the
+ * next block starts at the very double that this one ended at (StandaloneTransport::advanceBlock()), so a click is
+ * picked by exactly one block. Both ends are moved down by kToleranceSeconds, which keeps that property and also
+ * catches a click that a seek lands on with a rounding error (a position computed by another route, 1e-12 s short).
+ * A wrap of the repeat range splits the block into segments [s0, loopEnd) and [loopStart, ...): the click at the end
+ * of the range (the first beat of the bar after it) is not played, the one at its start is, in the sample of the wrap.
  *
  * Threads. setSchedule, setSettings, collectRetired and the getters are for the MESSAGE thread only (a single
  * writer); process() is for the AUDIO thread only. It never allocates, locks, logs or does I/O.

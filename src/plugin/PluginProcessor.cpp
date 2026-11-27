@@ -185,12 +185,7 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
 
 void PluginProcessor::addMetronome(juce::AudioBuffer<float>& buffer) noexcept
 {
-    core::MetronomeBlock block;
-    block.startSeconds = standaloneBlock.state.seconds;
-    block.endSeconds = standaloneBlock.endSeconds;
-    block.rate = standaloneBlock.state.rate;
-    block.playing = standaloneBlock.state.isPlaying;
-    block.appliedSeekGeneration = standaloneBlock.state.seekGeneration;
+    const auto block = core::MetronomeBlock::fromTransport(standaloneBlock);
     // getArrayOfWritePointers() only hands out the pointers that the buffer already has (no allocation).
     metronome.process(block, buffer.getArrayOfWritePointers(),
                       std::min(buffer.getNumChannels(), getTotalNumOutputChannels()), buffer.getNumSamples(),
@@ -852,6 +847,25 @@ void PluginProcessor::setStandaloneSettings(const core::StandaloneSettings& sett
         if (currentState.standalone == clean)
             return;
         currentState.standalone = clean;
+    }
+
+    sendChangeMessage();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+core::PracticeSettings PluginProcessor::getPracticeSettings() const
+{
+    const juce::ScopedLock lock(stateLock);
+    return currentState.practice;
+}
+
+void PluginProcessor::setPracticeSettings(const core::PracticeSettings& settings)
+{
+    {
+        const juce::ScopedLock lock(stateLock);
+        if (currentState.practice == settings)
+            return;
+        currentState.practice = settings;
     }
 
     sendChangeMessage();

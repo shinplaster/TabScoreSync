@@ -239,6 +239,9 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
         auto* metronomeElement = root->createNewChildElement("Metronome");
         metronomeElement->setAttribute("enabled", metronome.enabled ? 1 : 0);
         metronomeElement->setAttribute("volume", formatDouble(metronome.volume));
+
+        auto* practiceElement = root->createNewChildElement("Practice");
+        practiceElement->setAttribute("repeat", state.practice.repeat ? 1 : 0);
         return root;
     }
     catch (...)
@@ -361,6 +364,9 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::Stri
             parsed.volume = readDouble(*metronome, "volume", kDefaultMetronomeVolume, 0.0, 1.0, true);
             state.metronome = sanitizedMetronome(parsed);
         }
+
+        if (const auto* practice = xml.getChildByName("Practice"))
+            state.practice.repeat = readBool(*practice, "repeat", false);
 
         return state;
     }

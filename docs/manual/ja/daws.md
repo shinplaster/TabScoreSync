@@ -10,8 +10,8 @@
 | DAW | 状態 | メモ |
 |---|---|---|
 | Cakewalk Sonar | 確認済み | 下を参照 |
+| Universal Audio LUNA | 確認済み | トラックのインプットモニターをオンにする（下を参照） |
 | *（ほかの DAW）* | *確認後に追加* | |
-| Avid LUNA | **非対応** | 停止中や音のないトラックでプラグインの処理が呼ばれないため、追従できません |
 
 一覧にない DAW でも動くことがあります（TabScoreSync は VST3 の標準の再生位置の情報だけを使います）。
 結果を教えていただけると助かります（[問い合わせ](support.md)）。
@@ -55,6 +55,12 @@ TabScoreSync の窓をクリックしてもキーボードのフォーカスを�
 1. オーディオトラックの FX ラックに TabScoreSync を挿します（FX ラックを右クリック > Insert Audio FX >
    VST3 > Shin-plaster > TabScoreSync）。
 2. .gp ファイルを開き、基準点を合わせて（[DAW への追従](sync.md)）、再生します。
+
+## Universal Audio LUNA
+
+1. オーディオトラックのインサートに TabScoreSync を挿します。
+2. そのトラックの **インプットモニター（Input Monitoring）** をオンにします（LUNA では音のないトラックでプラグインの処理が止まるため、インプットモニターをオンにすることで再生位置に追従します）。
+3. .gp ファイルを開き、基準点を合わせて（[DAW への追従](sync.md)）、再生します。
 
 ## ほかの DAW
 

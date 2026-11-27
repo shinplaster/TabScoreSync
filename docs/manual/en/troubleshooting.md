@@ -33,7 +33,7 @@ cursor**.
 - **The score has a pickup bar and everything is one bar off**: bar 1 is the first full bar, and the
   pickup sits at the end of the DAW bar before the anchor bar
   ([details](sync.md#scores-with-a-pickup-bar-anacrusis)).
-- Repeats: with **Expand repeats** on, the score is followed in Guitar Pro's playing order. If your DAW
+- Repeats: with **Expand repeats** on, the score is followed in its expanded playback order. If your DAW
   arrangement plays the bars in another order, the cursor and the music part ways.
 - A warning "Time signature: DAW x/y, score x/y" means the bar lengths differ at the playhead.
 

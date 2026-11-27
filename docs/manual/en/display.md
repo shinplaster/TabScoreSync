@@ -42,11 +42,11 @@ list:
 - Tracks that TabScoreSync cannot draw are greyed out and marked "(not supported)".
 
 A piano part with two staves is shown as a grand staff (two staves joined by a brace). Drum tracks are
-shown in drum notation, with the noteheads and positions that Guitar Pro uses.
+shown in standard drum notation with the appropriate noteheads and staff positions.
 
 ## What is drawn
 
-TabScoreSync draws the score close to the way Guitar Pro shows it, including:
+TabScoreSync renders the score with its notation and markings, including:
 
 - notes, rests, rhythms, tuplets, ties, beams and grace notes
 - key and time signatures, clefs, tuning and capo

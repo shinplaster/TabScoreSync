@@ -10,8 +10,8 @@
 | Host | Status | Notes |
 |---|---|---|
 | Cakewalk Sonar | Tested | See below |
+| Universal Audio LUNA | Tested | Turn on Input Monitoring on the track (see below) |
 | *(other hosts)* | *to be added after testing* | |
-| Avid LUNA | **Not supported** | LUNA does not run plug-ins on stopped or silent tracks, so the cursor cannot follow |
 
 If your DAW is not listed, it may still work: TabScoreSync uses only the standard VST3 transport
 information. Please tell us how it goes (see [Getting help](support.md)).
@@ -57,6 +57,13 @@ the keyboard while you type in them; press Enter or Esc to give it back.
 1. Insert TabScoreSync in the FX rack of an audio track (right-click the FX rack > Insert Audio FX >
    VST3 > Shin-plaster > TabScoreSync).
 2. Open a `.gp` file, set the anchor (see [Following the DAW](sync.md)), and press play.
+
+## Universal Audio LUNA
+
+1. Insert TabScoreSync as an insert effect on an audio track.
+2. Turn on **Input Monitoring** for that track (LUNA otherwise stops running plug-ins on silent tracks;
+   turning on Input Monitoring lets TabScoreSync follow playback).
+3. Open a `.gp` file, set the anchor (see [Following the DAW](sync.md)), and press play.
 
 ## Other hosts
 

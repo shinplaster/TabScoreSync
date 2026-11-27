@@ -13,8 +13,8 @@ shows the matching bar and beat of the score. This means:
 - Tempo changes, loops and jumps of the DAW's playhead are followed exactly, because the position is
   counted in bars and beats.
 - **Repeats, alternate endings and jumps in the score** (repeat signs, 1st/2nd endings, D.C., D.S.,
-  To Coda, Fine) are played out in the order Guitar Pro plays them, so a song with a repeated chorus
-  takes as many DAW bars as when Guitar Pro plays it.
+  To Coda, Fine) are expanded in the score's playback order, so a song with a repeated chorus spans the
+  expanded number of DAW bars.
 
 If the DAW's time signature and the score's time signature give bars of different lengths, the status
 bar shows a warning such as "Time signature: DAW 3/4, score 4/4". (6/8 against 3/4, or 2/2 against
@@ -38,8 +38,8 @@ score it shows "End of score".
 
 ### Scores with a pickup bar (anacrusis)
 
-Many songs start with a pickup: a few notes before the first full bar. TabScoreSync numbers bars like
-Guitar Pro does:
+Many songs start with a pickup: a few notes before the first full bar. TabScoreSync numbers bars as
+follows:
 
 - The pickup bar has no number (the Info panel shows it as bar 0).
 - **Bar 1 is the first full bar.**

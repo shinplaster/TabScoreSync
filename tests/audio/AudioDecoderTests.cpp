@@ -175,6 +175,37 @@ TEST_CASE("decodeEmbeddedAudio converts to the device's rate without moving the 
     }
 }
 
+TEST_CASE("decodeEmbeddedAudio: the end of a converted file is complete and in time", "[audiodecoder]")
+{
+    // A burst 10 ms before the end: the flush at the end of the source pushes it out at the right place.
+    const double from = 44100.0, to = 48000.0;
+    const int frames = 44100;
+    const auto r = decode(makeWav(from, 2, 16, frames,
+                                  [&](int, int n)
+                                  {
+                                      const double t = (n - (frames - 441)) / from * 2000.0;
+                                      return static_cast<float>(0.8 * std::exp(-t * t));
+                                  }),
+                          to);
+    REQUIRE(r.status == audio::DecodeStatus::Ok);
+    CHECK(r.audio->frames == 48000);
+    CHECK(std::abs(static_cast<double>(peakFrame(*r.audio)) - (48000 - 480)) <= 1.0);
+}
+
+TEST_CASE("decodeEmbeddedAudio: data that only looks like MP3 frames lasts no longer than its bytes allow",
+          "[audiodecoder][robustness]")
+{
+    // MPEG-1 layer III frame headers followed by 0xFF: the decoder finds "frames" everywhere. Whatever it finds, the
+    // result is at most the length of the bytes at 8 kbit/s.
+    std::string data;
+    while (data.size() < 20000)
+        data += std::string("\xFF\xFB\x10\xC4", 4) + std::string(200, '\xFF');
+    juce::MemoryBlock block(data.data(), data.size());
+    const auto r = decode(block, 48000.0);
+    if (r.status == audio::DecodeStatus::Ok)
+        CHECK(r.audio->durationSeconds <= data.size() * 8.0 / 8000.0 + 0.1);
+}
+
 TEST_CASE("decodeEmbeddedAudio enforces the limits", "[audiodecoder][robustness]")
 {
     const auto silence = [](int, int) { return 0.0f; };
@@ -236,9 +267,12 @@ TEST_CASE("decodeEmbeddedAudio: a WAV whose header promises more than the file h
     bytes[data + 5] = 0xFF;
     bytes[data + 6] = 0xFF;
     bytes[data + 7] = 0x7F;
+    // (JUCE's reader refuses a data chunk that runs past the file; a reader that took it would be cut at the file.)
     const auto claimed = decode(wav, 8000.0);
     if (claimed.status == audio::DecodeStatus::Ok)
         CHECK(claimed.audio->frames <= 8000 + header / 2);
+    else
+        CHECK((claimed.status == audio::DecodeStatus::OutOfRange || claimed.status == audio::DecodeStatus::Unreadable));
 
     // A file cut in the middle of its data: refused or read up to the cut, never more.
     juce::MemoryBlock cut(makeWav(8000.0, 1, 16, 8000, [](int, int) { return 0.25f; }).getData(), header + 2000);
@@ -309,3 +343,4 @@ TEST_CASE("decodeEmbeddedAudio reads the audio of the Guitar Pro 8 fixtures", "[
         }
     }
 }
+

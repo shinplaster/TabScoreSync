@@ -386,6 +386,7 @@ TEST_CASE("StandaloneAudioTrack: the audio thread reads only live buffers while 
     track.setAudioRunning(true);
     track.setMapping(mappingOf());
     std::atomic<bool> stop{false};
+    std::atomic<bool> bad{false};
     std::thread audio(
         [&]
         {
@@ -393,23 +394,80 @@ TEST_CASE("StandaloneAudioTrack: the audio thread reads only live buffers while 
             Output out(64);
             while (!stop.load())
             {
+                std::fill(out.left.begin(), out.left.end(), 0.0f);
                 track.process(playing(t, 64), out.pointers(), 2, 64, kRate);
-                t += 64 / kRate;
+                t = std::fmod(t + 64 / kRate, 0.9); // jumps back now and then: crossfades with tails
                 for (float v : out.left)
-                    REQUIRE(std::isfinite(v));
+                    if (!std::isfinite(v) || std::abs(v) > 2.0f)
+                        bad.store(true);
             }
         });
     for (int i = 0; i < 400; ++i)
     {
-        track.setBuffer(bufferOf(std::make_shared<const Pcm>(2000 + i)));
+        track.setBuffer(bufferOf(std::make_shared<const Pcm>(48000 + i)));
         track.collectRetired();
         std::this_thread::yield();
     }
     stop.store(true);
     audio.join();
+    CHECK_FALSE(bad.load());
     track.setAudioRunning(false);
     track.collectRetired();
     CHECK(track.retiredCount() == 0);
+}
+
+TEST_CASE("StandaloneAudioTrack: a new run of the device forgets the positions of the last one", "[audiotrack]")
+{
+    // A buffer that is released while the device is stopped must never be read again (a fading tail of the last block).
+    auto pcm = std::make_shared<Pcm>(48000);
+    std::weak_ptr<Pcm> watch = pcm;
+    StandaloneAudioTrack track;
+    track.setAudioRunning(true);
+    track.setBuffer(bufferOf(pcm));
+    track.setMapping(mappingOf());
+    pcm.reset();
+    run(track, 0.0, 4); // playing: the last block leaves a read position on the buffer
+
+    track.setAudioRunning(false); // the device stops
+    track.setBuffer({});          // another score while it is stopped: released at once
+    track.collectRetired();
+    REQUIRE(watch.expired());
+
+    track.setAudioRunning(true); // the device starts again
+    Output out(512);
+    track.process(playing(1024 / kRate, 512), out.pointers(), 2, 512, kRate);
+    CHECK(std::all_of(out.left.begin(), out.left.end(), [](float v) { return v == 0.0f; }));
+    CHECK_FALSE(track.isSounding());
+}
+
+TEST_CASE("StandaloneAudioTrack: a block without samples ends what was playing", "[audiotrack]")
+{
+    auto pcm = std::make_shared<const Pcm>(48000);
+    StandaloneAudioTrack track;
+    track.setBuffer(bufferOf(pcm));
+    track.setMapping(mappingOf());
+    run(track, 0.0, 4);
+    track.process(playing(1024 / kRate, 0), nullptr, 2, 0, kRate);
+    CHECK_FALSE(track.isSounding());
+    // The next block starts afresh (a fade-in from silence, no tail of the old position).
+    Output out(512);
+    track.process(playing(1024 / kRate, 512), out.pointers(), 2, 512, kRate);
+    CHECK(out.left[0] == 0.0f);
+    CHECK(frameFromSample(out.left[kFade + 5]) == at(1024 + kFade + 5));
+}
+
+TEST_CASE("StandaloneAudioTrack: silent from the end of the free bars on", "[audiotrack]")
+{
+    auto pcm = std::make_shared<const Pcm>(48000);
+    StandaloneAudioTrack track;
+    track.setBuffer(bufferOf(pcm));
+    auto mapping = mappingOf(0.25);
+    mapping.endSeconds = 0.02; // score seconds: frame 960 of the score, 12960 of the audio
+    track.setMapping(mapping);
+    const auto left = run(track, 0.0, 8);
+    CHECK(frameFromSample(left[500]) == at(12500));
+    for (std::size_t i = 960; i < left.size(); ++i)
+        REQUIRE(left[i] == 0.0f);
 }
 
 TEST_CASE("Audio track settings and gain", "[audiotrack]")

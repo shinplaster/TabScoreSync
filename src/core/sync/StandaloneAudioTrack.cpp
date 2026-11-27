@@ -70,6 +70,8 @@ void StandaloneAudioTrack::setMapping(const AudioTrackMapping& mapping)
     currentMapping = mapping;
     if (!std::isfinite(currentMapping.offsetSeconds))
         currentMapping.playable = false;
+    if (std::isnan(currentMapping.endSeconds))
+        currentMapping.endSeconds = std::numeric_limits<double>::infinity();
     if (!std::isfinite(currentMapping.gain) || currentMapping.gain < 0.0f)
         currentMapping.gain = 0.0f;
     currentMapping.gain = std::min(currentMapping.gain, 1.0f);
@@ -105,6 +107,7 @@ void StandaloneAudioTrack::publish() noexcept
     gainBits.store(std::bit_cast<std::uint64_t>(static_cast<double>(currentMapping.gain)), std::memory_order_relaxed);
     mappingTokenValue.store(static_cast<std::uint64_t>(currentMapping.scoreToken), std::memory_order_relaxed);
     validFromValue.store(currentMapping.validFromSeekGeneration, std::memory_order_relaxed);
+    endBits.store(std::bit_cast<std::uint64_t>(currentMapping.endSeconds), std::memory_order_relaxed);
 
     sequence.store(seq + 2, std::memory_order_seq_cst); // even: consistent
 }
@@ -133,6 +136,7 @@ bool StandaloneAudioTrack::readRecord(Record& out) const noexcept
         copy.gain = static_cast<float>(std::bit_cast<double>(gainBits.load(std::memory_order_relaxed)));
         copy.mappingToken = static_cast<std::uintptr_t>(mappingTokenValue.load(std::memory_order_relaxed));
         copy.validFromSeekGeneration = validFromValue.load(std::memory_order_relaxed);
+        copy.endSeconds = std::bit_cast<double>(endBits.load(std::memory_order_relaxed));
 
         std::atomic_thread_fence(std::memory_order_acquire);
         if (sequence.load(std::memory_order_relaxed) == before)
@@ -144,12 +148,20 @@ bool StandaloneAudioTrack::readRecord(Record& out) const noexcept
     return false;
 }
 
+void StandaloneAudioTrack::forgetPositions() noexcept
+{
+    main.active = false;
+    tail.active = false;
+    previousBlockSamples = nullptr;
+}
+
 void StandaloneAudioTrack::render(Reader& reader, float* const* channels, int numChannels, int from, int to,
-                                  float gainFrom, float gainTo, int blockSamples) noexcept
+                                  float gainFrom, float gainTo, int blockSamples, std::int64_t endFrame) noexcept
 {
     if (!reader.active || from >= to)
         return;
-    const auto frames = static_cast<std::int64_t>(reader.frames);
+    // Frames at or past endFrame (the end of the free bars) are silent, like those past the end of the audio.
+    const auto frames = std::min(static_cast<std::int64_t>(reader.frames), endFrame);
     const float gainStep = blockSamples > 0 ? (gainTo - gainFrom) / static_cast<float>(blockSamples) : 0.0f;
     for (int i = from; i < to; ++i)
     {
@@ -187,8 +199,18 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
                                    double sampleRate) noexcept
 {
     blockCounter.fetch_add(1, std::memory_order_seq_cst);
+    // A new run of the device: the positions of the last run may point into buffers released while it was stopped.
+    if (const auto epoch = runEpoch.load(std::memory_order_seq_cst); epoch != seenEpoch)
+    {
+        seenEpoch = epoch;
+        forgetPositions();
+    }
     if (numSamples <= 0 || channels == nullptr || !(sampleRate > 0.0))
+    {
+        forgetPositions(); // this block reads nothing, so the next one may not rely on it
+        sounding.store(false, std::memory_order_relaxed);
         return;
+    }
 
     Record record;
     const bool haveRecord = readRecord(record);
@@ -243,6 +265,11 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
     // A change of the volume ramps over the block; from silence the fade-in does that already.
     const float gainFrom = (main.active || tail.active) ? lastGain : gainTo;
 
+    // The end of the free bars as a frame of the audio (the offset is the same for every segment).
+    std::int64_t endFrame = std::numeric_limits<std::int64_t>::max();
+    if (haveRecord && std::isfinite(record.endSeconds) && std::isfinite(record.offsetSeconds) && record.bufferRate > 0.0)
+        endFrame = frameOf((record.endSeconds + record.offsetSeconds) * record.bufferRate);
+
     const int segmentCount = std::clamp(block.segmentCount, 1, kMaxBlockSegments);
     int position = 0;
     for (int s = 0; s < segmentCount; ++s)
@@ -272,8 +299,8 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
         if (main.active && !held(main.samples))
             main.active = false;
 
-        render(main, channels, numChannels, from, to, gainFrom, gainTo, numSamples);
-        render(tail, channels, numChannels, from, to, gainFrom, gainTo, numSamples);
+        render(main, channels, numChannels, from, to, gainFrom, gainTo, numSamples, endFrame);
+        render(tail, channels, numChannels, from, to, gainFrom, gainTo, numSamples, endFrame);
         position = to;
     }
 

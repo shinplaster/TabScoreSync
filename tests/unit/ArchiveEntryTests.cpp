@@ -52,14 +52,37 @@ TEST_CASE("readEntry reports what is wrong", "[archive][audiotrack][robustness]"
           LoadError::FileNotFound);
 }
 
-TEST_CASE("readEntry: the declared size is not trusted (a highly compressible entry over the limit)",
+TEST_CASE("readEntry: the declared size is not trusted (an entry that inflates past what it declares)",
           "[archive][audiotrack][robustness]")
 {
     // 8 MiB of zeros compress to a few kilobytes: the limit applies to what comes out.
-    const auto zip = makeZip({{"Content/Assets/a.wav", std::string(8u << 20, '\0')}}, 9);
+    auto zip = makeZip({{"Content/Assets/a.wav", std::string(8u << 20, '\0')}}, 9);
     CHECK(zip.getSize() < (1u << 20));
     CHECK(GpArchiveReader::readEntry(zip.getData(), zip.getSize(), "Content/Assets/a.wav", 1 << 20).error ==
           LoadError::TooLarge);
+
+    // The same entry declaring 100 bytes (in the central directory, which juce::ZipFile reads, and in the local header):
+    // the check while reading must catch it.
+    auto* bytes = static_cast<unsigned char*>(zip.getData());
+    int patched = 0;
+    for (std::size_t i = 0; i + 30 <= zip.getSize(); ++i)
+    {
+        const bool central = bytes[i] == 'P' && bytes[i + 1] == 'K' && bytes[i + 2] == 1 && bytes[i + 3] == 2;
+        const bool local = bytes[i] == 'P' && bytes[i + 1] == 'K' && bytes[i + 2] == 3 && bytes[i + 3] == 4;
+        if (!central && !local)
+            continue;
+        const std::size_t field = i + (central ? 24 : 22); // uncompressed size
+        bytes[field] = 100;
+        bytes[field + 1] = bytes[field + 2] = bytes[field + 3] = 0;
+        ++patched;
+    }
+    REQUIRE(patched == 2);
+    // Either the inflation is cut at the declared size or the check while reading refuses it: never more than the limit.
+    const auto lying = GpArchiveReader::readEntry(zip.getData(), zip.getSize(), "Content/Assets/a.wav", 1 << 20);
+    if (lying.ok())
+        CHECK(lying.bytes->getSize() <= (1u << 20));
+    else
+        CHECK(lying.error == LoadError::TooLarge);
 }
 
 TEST_CASE("readEntry reads the audio of the fixtures from their files", "[archive][audiotrack][fixture]")

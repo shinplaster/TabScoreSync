@@ -1331,4 +1331,5 @@ TEST_CASE("PluginState: the audio track settings", "[state][audiotrack]")
     const auto clamped = fromXml(odd, {});
     REQUIRE(clamped.has_value());
     CHECK(clamped->audioTrack.volume == 1.0);
+    CHECK(clamped->audioTrack.enabled); // an unreadable switch keeps the default
 }

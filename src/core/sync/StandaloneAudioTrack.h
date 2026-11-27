@@ -10,6 +10,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -48,6 +49,11 @@ struct AudioTrackMapping
     std::uintptr_t scoreToken = 0;
     /** Silent until the transport has applied this seek (see scheduleValidFromGeneration). */
     std::uint64_t validFromSeekGeneration = 0;
+    /**
+     * Score seconds from which the audio is silent (the end of the free bars in the limited mode, where the transport
+     * stops; it stops a little late, from the editor's tick). Infinity: no limit.
+     */
+    double endSeconds = std::numeric_limits<double>::infinity();
 };
 
 /**
@@ -60,7 +66,11 @@ struct AudioTrackMapping
  * nothing new (only the fade-out of what it played before, see below). The buffer belongs to an owner that the message
  * thread keeps; a replaced owner goes into a retire list and is released in collectRetired() once the block counter
  * shows that the audio thread cannot be using it any more (at the counter value read after the publication + 2), or
- * at once while the audio is stopped (setAudioRunning(false); the same reasoning as in StandaloneMetronome).
+ * at once while the audio is stopped (setAudioRunning(false); the same reasoning as in StandaloneMetronome). Unlike the
+ * metronome, the audio thread keeps read positions (and their buffer pointers) from block to block, so every new run
+ * (setAudioRunning(true)) starts a new epoch, and the first block of an epoch forgets every position before it reads: a
+ * buffer released while the audio was stopped is never read again. A block of no samples forgets them, too (it does not
+ * count as the "previous block" a fading tail may rely on).
  *
  * Playing. The audio plays when the mapping is playable, the buffer belongs to the same score (scoreToken), its sample
  * rate is the device's, the transport plays at rate 1 and has applied the seek the record waits for. For every segment
@@ -109,6 +119,8 @@ public:
     /** See StandaloneMetronome::setAudioRunning (any thread). */
     void setAudioRunning(bool running) noexcept
     {
+        if (running)
+            runEpoch.fetch_add(1, std::memory_order_seq_cst); // before the flag: the first block of the run sees it
         audioStopped.store(!running, std::memory_order_seq_cst);
     }
 
@@ -146,6 +158,7 @@ private:
         float gain = 0.0f;
         std::uintptr_t mappingToken = 0;
         std::uint64_t validFromSeekGeneration = 0;
+        double endSeconds = 0.0;
     };
 
     struct Retired
@@ -172,7 +185,9 @@ private:
     bool readRecord(Record& out) const noexcept;
     /** Adds samples [from, to) of `reader` (moving it on) at `gain`, with its fade. Ends a reader that faded to 0. */
     static void render(Reader& reader, float* const* channels, int numChannels, int from, int to, float gainFrom,
-                       float gainTo, int blockSamples) noexcept;
+                       float gainTo, int blockSamples, std::int64_t endFrame) noexcept;
+    /** Forgets every read position (a new run of the device, or a block without samples). */
+    void forgetPositions() noexcept;
 
     // ---- Message thread only ----
     AudioTrackBuffer currentBuffer;
@@ -190,9 +205,12 @@ private:
     std::atomic<std::uint64_t> gainBits{0};
     std::atomic<std::uint64_t> mappingTokenValue{0};
     std::atomic<std::uint64_t> validFromValue{0};
+    std::atomic<std::uint64_t> endBits{0};
 
     std::atomic<std::uint64_t> blockCounter{0};
     std::atomic<bool> audioStopped{false};
+    // Incremented by setAudioRunning(true); the audio thread forgets its read positions when it changes.
+    std::atomic<std::uint64_t> runEpoch{0};
     std::atomic<bool> sounding{false};
 
     // ---- Audio thread only ----
@@ -201,6 +219,7 @@ private:
     float lastGain = 0.0f;
     /** The buffer the previous block read (a tail may use it in the very next block, see the class comment). */
     const std::int16_t* previousBlockSamples = nullptr;
+    std::uint64_t seenEpoch = 0;
 };
 
 } // namespace tss::core

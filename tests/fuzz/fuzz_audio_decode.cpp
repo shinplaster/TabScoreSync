@@ -15,11 +15,12 @@
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
 {
     const double rate = (size % 2 == 0) ? 48000.0 : 44100.0;
-    const auto result = tss::audio::decodeEmbeddedAudio(data, size, rate);
+    tss::audio::DecodeLimits limits;
+    limits.maxSeconds = 10.0;
+    const auto result = tss::audio::decodeEmbeddedAudio(data, size, rate, nullptr, limits);
     if (result.status == tss::audio::DecodeStatus::Ok)
     {
         const auto& audio = result.audio;
-        const tss::audio::DecodeLimits limits;
         if (audio == nullptr || audio->samples.size() != audio->frames * 2 || audio->sampleRate != rate ||
             static_cast<double>(audio->frames) > limits.maxSeconds * rate + 1.0)
         {

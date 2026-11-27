@@ -1204,6 +1204,9 @@ void PluginEditor::publishAudio(bool seekFollows)
         // The audio thread itself keeps it silent at another speed than 100 %, so a change of the rate needs no new
         // mapping.
         mapping.playable = core::audioBlocker(audioConditions(true)) == core::AudioBlocker::None;
+        // The limited mode: no audio from the end of the free bars on (the transport stops there, a tick late).
+        if (const auto limit = trialLimitPpqNow())
+            mapping.endSeconds = score->tempoMap(true).ppqToSeconds(*limit);
     }
     processor.getAudioTrack().setMapping(mapping);
 }

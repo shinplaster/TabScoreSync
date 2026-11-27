@@ -65,6 +65,8 @@ private:
     std::shared_ptr<const core::LoadedScore> requestedScore;
     double requestedRate = 0.0;
     core::AudioLoadStatus currentStatus;
+    // The status of the buffer that was last published (shown again when that buffer is kept for a rate).
+    core::AudioLoadStatus readyStatus;
     std::shared_ptr<std::atomic<std::uint64_t>> latestGeneration = std::make_shared<std::atomic<std::uint64_t>>(0);
     std::shared_ptr<core::CancellationToken> runningToken;
 

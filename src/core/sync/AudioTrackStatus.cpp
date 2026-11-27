@@ -48,7 +48,7 @@ std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker,
     case AudioLoadState::NotLocal:
         return "This audio track is not an embedded file (not supported)";
     case AudioLoadState::Loading:
-        return "Loading the audio track\xE2\x80\xA6";
+        return status.detail.empty() ? std::string("Loading the audio track\xE2\x80\xA6") : status.detail;
     case AudioLoadState::Failed:
         return status.detail.empty() ? std::string("The audio track cannot be read") : status.detail;
     case AudioLoadState::Ready:

@@ -21,6 +21,10 @@ namespace
 constexpr int kChunkFrames = 32768;
 /** Highest device rate a buffer is made for. */
 constexpr double kMaxTargetRate = 384000.0;
+/** The lowest MP3 bitrate (MPEG-2.5 layer III, bits per second): an MP3 cannot last longer than its bytes at this rate. */
+constexpr double kMinMp3BitsPerSecond = 8000.0;
+/** The output is reserved up front only up to this many samples (64 MiB); a longer one grows as it is decoded. */
+constexpr std::size_t kMaxReservedSamples = 32u * 1024u * 1024u;
 
 bool startsWith(const unsigned char* data, std::size_t size, std::size_t offset, const char* text) noexcept
 {
@@ -123,6 +127,12 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
         return failure(DecodeStatus::OutOfRange, kind, "The sample rate of the audio track is not supported.");
     if (channels < 1 || channels > limits.maxChannels)
         return failure(DecodeStatus::OutOfRange, kind, "The audio track has an unsupported number of channels.");
+    // An MP3 length comes from its headers (a Xing header or the frames found): never trust more than its bytes can hold.
+    if (kind == AudioFileKind::Mp3 && sourceRate > 0.0)
+    {
+        const double maxSeconds = static_cast<double>(size) * 8.0 / kMinMp3BitsPerSecond;
+        length = std::min<juce::int64>(length, static_cast<juce::int64>(std::ceil(maxSeconds * sourceRate)));
+    }
     if (length <= 0)
         return failure(DecodeStatus::OutOfRange, kind, "The audio track is empty.");
     if (static_cast<double>(length) > limits.maxSeconds * sourceRate)
@@ -136,9 +146,10 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
 
     const bool convert = std::abs(sourceRate - targetRate) > 1.0e-6;
     const double ratio = sourceRate / targetRate; // input samples per output sample
-    // The result has exactly as many frames as the source lasts at the target rate.
-    const auto expectedFrames = static_cast<std::size_t>(std::llround(static_cast<double>(length) / ratio));
-    out->samples.reserve(expectedFrames * 2);
+    // The result has exactly as many frames as the source lasts at the target rate (fewer when the source ends early).
+    auto expectedFrames = static_cast<std::size_t>(std::llround(static_cast<double>(length) / ratio));
+    out->samples.reserve(std::min(expectedFrames * 2, kMaxReservedSamples));
+    const bool mono = channels == 1;
 
     juce::AudioBuffer<float> chunk(channels, kChunkFrames);
     // Input waiting for the interpolator (left, right) and its output.
@@ -166,7 +177,12 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
         {
             const auto want = static_cast<int>(std::min<std::int64_t>(kChunkFrames, length - readPosition));
             if (want <= 0 || !reader->read(&chunk, 0, want, readPosition, true, true))
+            {
                 sourceDone = true;
+                // A source that ends before its declared length: the result ends where the source did.
+                expectedFrames = std::min(expectedFrames,
+                                          static_cast<std::size_t>(std::llround(static_cast<double>(readPosition) / ratio)));
+            }
             else
             {
                 got = want;
@@ -176,6 +192,8 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
 
         const float* left = chunk.getReadPointer(0);
         const float* right = chunk.getReadPointer(channels > 1 ? 1 : 0);
+        if (out->frames >= expectedFrames)
+            break;
         if (!convert)
         {
             if (got == 0)
@@ -189,7 +207,8 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
         for (int i = 0; i < add; ++i)
         {
             inLeft[static_cast<std::size_t>(pending + i)] = got > 0 ? left[i] : 0.0f;
-            inRight[static_cast<std::size_t>(pending + i)] = got > 0 ? right[i] : 0.0f;
+            if (!mono)
+                inRight[static_cast<std::size_t>(pending + i)] = got > 0 ? right[i] : 0.0f;
         }
         const int available = pending + add;
         // Ask only for what the available input surely covers (a small margin), so the interpolator never runs dry.
@@ -197,26 +216,35 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
         int used = 0;
         if (produce > 0)
         {
+            // Both interpolators see the same input lengths and ratio, so they use the same number of samples. Mono is
+            // converted once.
             used = interpolatorLeft.process(ratio, inLeft.data(), outLeft.data(), produce, available, 0);
-            const int usedRight =
-                interpolatorRight.process(ratio, inRight.data(), outRight.data(), produce, available, 0);
-            used = std::min(std::max(used, usedRight), available);
+            if (!mono)
+            {
+                const int usedRight =
+                    interpolatorRight.process(ratio, inRight.data(), outRight.data(), produce, available, 0);
+                used = std::max(used, usedRight);
+            }
+            used = std::clamp(used, 0, available);
         }
-        std::move(inLeft.begin() + used, inLeft.begin() + available, inLeft.begin());
-        std::move(inRight.begin() + used, inRight.begin() + available, inRight.begin());
+        if (used > 0)
+        {
+            std::move(inLeft.begin() + used, inLeft.begin() + available, inLeft.begin());
+            if (!mono)
+                std::move(inRight.begin() + used, inRight.begin() + available, inRight.begin());
+        }
         pending = available - used;
 
         int skip = static_cast<int>(std::min<std::int64_t>(dropFrames, produce));
         dropFrames -= skip;
-        appendFrames(*out, outLeft.data() + skip, outRight.data() + skip, produce - skip, expectedFrames);
+        appendFrames(*out, outLeft.data() + skip, (mono ? outLeft.data() : outRight.data()) + skip, produce - skip,
+                     expectedFrames);
         if (sourceDone && produce == 0)
             break; // nothing more can come out (cannot happen with the silence above; a guard against a stall)
     }
 
     if (out->frames == 0)
         return failure(DecodeStatus::Unreadable, kind, "The audio track cannot be read (no audio was decoded).");
-    // A source that ended early (a damaged file or an estimated MP3 length) is shorter than declared: keep what was
-    // read.
     out->samples.resize(out->frames * 2);
     out->samples.shrink_to_fit();
     out->durationSeconds = static_cast<double>(out->frames) / targetRate;

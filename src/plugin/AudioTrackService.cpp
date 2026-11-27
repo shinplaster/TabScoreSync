@@ -118,6 +118,19 @@ void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, 
     if (score == requestedScore && rate == requestedRate)
         return;
     const bool scoreChanges = score != requestedScore;
+    // Back to the rate the published buffer already has (the device went to another rate and back before the job for it
+    // finished, or a rate of 0 while the device restarted): keep it, nothing to decode.
+    const auto& published = track.buffer();
+    if (!scoreChanges && score != nullptr && rate > 0.0 && published.samples != nullptr &&
+        published.scoreToken == reinterpret_cast<std::uintptr_t>(score.get()) && published.sampleRate == rate)
+    {
+        latestGeneration->fetch_add(1);
+        cancelRunningJob();
+        requestedRate = rate;
+        if (currentStatus.state == core::AudioLoadState::Loading)
+            setStatus(readyStatus);
+        return;
+    }
     requestedScore = score;
     requestedRate = rate;
 
@@ -149,7 +162,7 @@ void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, 
     if (rate <= 0.0)
     {
         // No device yet: decode as soon as its rate is known (request() again).
-        setStatus({core::AudioLoadState::Loading, {}});
+        setStatus({core::AudioLoadState::Loading, "Waiting for the audio device"});
         return;
     }
 
@@ -191,6 +204,8 @@ void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, 
                         if (self == nullptr || self->latestGeneration->load() != generation)
                             return;
                         self->runningToken.reset();
+                        if (outcome->status.state == core::AudioLoadState::Ready)
+                            self->readyStatus = outcome->status;
                         if (outcome->audio != nullptr)
                         {
                             core::AudioTrackBuffer buffer;

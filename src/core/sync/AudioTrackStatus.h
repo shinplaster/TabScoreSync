@@ -26,7 +26,8 @@ enum class AudioLoadState
 struct AudioLoadStatus
 {
     AudioLoadState state = AudioLoadState::NoTrack;
-    /** Ready: what it is ("WAV · 48 kHz · 3:58"); Failed: why (a short English sentence). Empty otherwise. */
+    /** Ready: what it is ("WAV · 48 kHz · 3:58"); Failed: why (a short English sentence); Loading: what it waits for
+        (empty while decoding). Empty otherwise. */
     std::string detail;
 
     bool operator==(const AudioLoadStatus& other) const noexcept = default;

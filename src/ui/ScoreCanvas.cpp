@@ -58,6 +58,11 @@ void ScoreCanvas::setLayout(std::shared_ptr<const core::LayoutResult> next)
     headerFailed = false;
     cacheBytes = 0;
     cursorPlace.reset();
+    if (hoverMarker != Marker::None)
+    {
+        hoverMarker = Marker::None; // the markers are elsewhere on the new page
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+    }
 }
 
 void ScoreCanvas::setSubPixelOffset(float fraction)
@@ -198,8 +203,8 @@ juce::Rectangle<float> ScoreCanvas::markerRect(const RangeBand& band, Marker mar
 
 ScoreCanvas::Marker ScoreCanvas::markerAt(juce::Point<float> position) const
 {
-    if (!rangeBand || !rangeEditing)
-        return Marker::None;
+    if (!rangeBand || !rangeEditing || pinnedHeaderRect().contains(position))
+        return Marker::None; // the pinned header covers what is under it
     for (const auto marker : {Marker::Start, Marker::End})
         if (markerRect(*rangeBand, marker).expanded(3.0f).contains(position))
             return marker;
@@ -238,6 +243,8 @@ void ScoreCanvas::mouseDrag(const juce::MouseEvent& event)
     if (!leftButtonPressed || layout == nullptr || !rangeEditing)
         return;
     const auto point = pagePoint(event.position);
+    if (draggedMarker == Marker::None && !pressedBar)
+        return; // the press was not on a bar or a marker: nothing to drag
     if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
     {
         // Near an edge of the view the page scrolls along, so that a range can reach bars off screen.

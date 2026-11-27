@@ -354,6 +354,7 @@ private:
     // A relayout requested while this is set starts at once (the practice panel changes the width: design 6.3).
     bool layoutImmediate = false;
     bool spaceHeld = false; // Space is down: its auto-repeat must not toggle again
+    bool homeHeld = false;  // Home is down: its auto-repeat must not alternate between the range start and the song start
     double liveSeconds = 0.0; // smoothed position of the internal transport, in score seconds
     bool haveLiveSeconds = false;
     double liveScorePpq = 0.0; // the same in quarter notes (after the tempo map)

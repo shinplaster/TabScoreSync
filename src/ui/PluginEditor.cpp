@@ -509,12 +509,15 @@ bool PluginEditor::keyStateChanged(bool)
 {
     if (isStandalone && spaceHeld && !juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
         spaceHeld = false;
+    if (isStandalone && homeHeld && !juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::homeKey))
+        homeHeld = false;
     return false;
 }
 
 void PluginEditor::focusLost(FocusChangeType)
 {
     spaceHeld = false; // the release may go to another component
+    homeHeld = false;
 }
 
 void PluginEditor::mouseDown(const juce::MouseEvent&)
@@ -547,14 +550,19 @@ bool PluginEditor::keyPressed(const juce::KeyPress& key)
     }
     if (key == juce::KeyPress::homeKey)
     {
-        returnToStart();
+        // Once per press: a second press goes on from the range start to the song start (see returnToStart).
+        if (!homeHeld)
+        {
+            homeHeld = true;
+            returnToStart();
+        }
         return true;
     }
     const auto modifiers = key.getModifiers();
     // [ and ] by the character they type: they sit on other keys on other keyboard layouts, some behind AltGr (which
     // Windows reports as Ctrl + Alt). A shortcut with Ctrl alone is not ours.
-    if ((key.getTextCharacter() == '[' || key.getTextCharacter() == ']') &&
-        !(modifiers.isCtrlDown() && !modifiers.isAltDown()))
+    const bool shortcutModifier = (modifiers.isCtrlDown() || modifiers.isCommandDown()) && !modifiers.isAltDown();
+    if ((key.getTextCharacter() == '[' || key.getTextCharacter() == ']') && !shortcutModifier)
     {
         setRangeEdgeAtCursor(key.getTextCharacter() == '[');
         return true;
@@ -964,6 +972,9 @@ void PluginEditor::applyLayout()
         layout.reset();
     }
     scoreView.setLayout(layout);
+    // A keep-place request of the practice panel that no new page answered (the layout failed, or was the one shown).
+    if (!layoutService.isBusy())
+        scoreView.cancelKeepPlace();
     updatePlaceholder();
     updateSizeLimits();
 }

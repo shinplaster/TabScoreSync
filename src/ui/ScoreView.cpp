@@ -297,9 +297,16 @@ void ScoreView::setLayout(std::shared_ptr<const core::LayoutResult> next)
             }
             else
             {
-                const double top = static_cast<double>(placement->systemBounds.y) - (keepHeight ? anchorOffset : 0.0);
-                const int maxY = std::max(0, canvas->getHeight() - viewport->getViewHeight());
-                newY = std::clamp(snapScroll(std::floor(top)), 0, maxY);
+                if (keepHeight)
+                {
+                    const double top = static_cast<double>(placement->systemBounds.y) - anchorOffset;
+                    const int maxY = std::max(0, canvas->getHeight() - viewport->getViewHeight());
+                    newY = std::clamp(snapScroll(std::floor(top)), 0, maxY);
+                }
+                else
+                {
+                    newY = snapScroll(std::floor(placement->systemBounds.y));
+                }
             }
         }
         else if (!layout->systems.empty())

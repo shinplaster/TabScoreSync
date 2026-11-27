@@ -515,3 +515,19 @@ TEST_CASE("audioBlocker and audioStatusLine", "[audiotrack]")
     CHECK(formatAudioDuration(-1.0) == "0:00");
     CHECK(formatAudioDuration(std::numeric_limits<double>::infinity()) == "0:00");
 }
+
+TEST_CASE("StandaloneAudioTrack: an unusable end of the free bars keeps the audio silent", "[audiotrack]")
+{
+    auto pcm = std::make_shared<const Pcm>(48000);
+    for (const double end : {std::numeric_limits<double>::quiet_NaN(), -std::numeric_limits<double>::infinity()})
+    {
+        StandaloneAudioTrack track;
+        track.setBuffer(bufferOf(pcm));
+        auto mapping = mappingOf();
+        mapping.endSeconds = end;
+        track.setMapping(mapping);
+        CHECK_FALSE(track.mapping().playable);
+        const auto left = run(track, 0.0, 4);
+        CHECK(std::all_of(left.begin(), left.end(), [](float v) { return v == 0.0f; }));
+    }
+}

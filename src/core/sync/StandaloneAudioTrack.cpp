@@ -70,8 +70,9 @@ void StandaloneAudioTrack::setMapping(const AudioTrackMapping& mapping)
     currentMapping = mapping;
     if (!std::isfinite(currentMapping.offsetSeconds))
         currentMapping.playable = false;
-    if (std::isnan(currentMapping.endSeconds))
-        currentMapping.endSeconds = std::numeric_limits<double>::infinity();
+    // The end of the free bars fails closed: anything but a number or +infinity (no limit) keeps the audio silent.
+    if (std::isnan(currentMapping.endSeconds) || currentMapping.endSeconds == -std::numeric_limits<double>::infinity())
+        currentMapping.playable = false;
     if (!std::isfinite(currentMapping.gain) || currentMapping.gain < 0.0f)
         currentMapping.gain = 0.0f;
     currentMapping.gain = std::min(currentMapping.gain, 1.0f);

@@ -51,7 +51,7 @@ struct AudioTrackMapping
     std::uint64_t validFromSeekGeneration = 0;
     /**
      * Score seconds from which the audio is silent (the end of the free bars in the limited mode, where the transport
-     * stops; it stops a little late, from the editor's tick). Infinity: no limit.
+     * stops; it stops a little late, from the editor's tick). +Infinity: no limit; NaN or -infinity keep it silent.
      */
     double endSeconds = std::numeric_limits<double>::infinity();
 };

@@ -26,6 +26,9 @@ constexpr double kMaxTargetRate = 384000.0;
 constexpr double kMinMp3BitsPerSecond = 8000.0;
 /** The output is reserved up front only up to this many samples (64 MiB); a longer one grows as it is decoded. */
 constexpr std::size_t kMaxReservedSamples = 32u * 1024u * 1024u;
+/** Largest decoded result (16-bit stereo): 1 GiB, about 93 minutes at 48 kHz (30 minutes at 384 kHz, a device extreme).
+ */
+constexpr double kMaxOutputBytes = 1024.0 * 1024.0 * 1024.0;
 
 bool startsWith(const unsigned char* data, std::size_t size, std::size_t offset, const char* text) noexcept
 {
@@ -68,10 +71,14 @@ std::int64_t mp3GaplessSkip(const unsigned char* data, std::size_t size) noexcep
     }
     if (pos + 4 > size || !isMpegFrameHeader(data + pos, size - pos))
         return 0;
-    // The tag sits after the side information of the first frame (its size depends on the version and the channels).
+    if (((data[pos + 1] >> 1) & 3) != 1)
+        return 0; // not layer III: no LAME tag
+    // The tag sits after the side information of the first frame (its size depends on the version and the channels),
+    // and after the 2 bytes of a CRC when the frame has one (protection bit 0).
     const bool mpeg1 = ((data[pos + 1] >> 3) & 3) == 3;
     const bool mono = ((data[pos + 3] >> 6) & 3) == 3;
-    const std::size_t xing = pos + 4 + (mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+    const std::size_t crc = (data[pos + 1] & 1) == 0 ? 2 : 0;
+    const std::size_t xing = pos + 4 + crc + (mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
     if (xing + 8 > size || !(startsWith(data, size, xing, "Xing") || startsWith(data, size, xing, "Info")))
         return 0;
     const unsigned flags = (static_cast<unsigned>(data[xing + 4]) << 24) |
@@ -210,6 +217,9 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
 
     // The result has exactly as many frames as the source lasts at the target rate (fewer when the source ends early).
     auto expectedFrames = static_cast<std::size_t>(std::llround(static_cast<double>(length - readPosition) / ratio));
+    if (static_cast<double>(expectedFrames) * 4.0 > kMaxOutputBytes)
+        return failure(DecodeStatus::TooLong, kind,
+                       "The audio track is too long for the sample rate of the audio device.");
     out->samples.reserve(std::min(expectedFrames * 2, kMaxReservedSamples));
     const bool mono = channels == 1;
 

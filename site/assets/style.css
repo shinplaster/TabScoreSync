@@ -668,27 +668,27 @@ section, [id] {
 }
 
 /* Download studio panel */
-#download {
+#download .download-card {
   background:
     radial-gradient(36rem 18rem at 92% 0%, var(--glow-indigo), transparent 70%),
     var(--bg-elev);
   border: 1px solid var(--border-hi);
   border-radius: var(--radius-lg);
-  padding: 2rem;
+  padding: 1.85rem 2rem;
   box-shadow: var(--shadow-sm);
 }
 
-#download > p:first-of-type {
+#download .download-card > p:first-of-type {
   margin: 0;
   color: var(--fg-muted);
   max-width: 48rem;
 }
 
-#download .actions {
+#download .download-card .actions {
   margin: 1.35rem 0 0;
 }
 
-#download ul {
+#download .download-card ul {
   margin: 1.5rem 0 0;
   padding: 1.15rem 0 0 1.25rem;
   border-top: 1px solid var(--border);
@@ -893,27 +893,23 @@ a.booth-banner:hover {
 }
 
 /* Manual section */
-#manual {
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 1.75rem 2rem;
-  box-shadow: var(--shadow-sm);
-}
-
 #manual .links {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  gap: 0.7rem;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 
 #manual .links li {
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius-sm);
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
+  padding: 1rem 1.5rem;
+}
+
+#manual .links li + li {
+  border-top: 1px solid var(--border);
 }
 
 #manual .links a {
@@ -1192,7 +1188,8 @@ a.booth-banner:hover {
   .store .store-cta .button { width: auto; max-width: 100%; }
 
   .home main > section:not(.hero) { margin-top: 2.5rem; }
-  #requirements, #trial, #download, #manual, #legal, .store { padding: 1.35rem 1.25rem; }
+  #requirements, #trial, #download .download-card, #legal, .store { padding: 1.35rem 1.25rem; }
+  #manual .links li { padding: 0.9rem 1.25rem; }
   .buy .price { padding: 1.25rem 1.25rem 1rem; }
   .buy > ul { padding: 1rem 1.25rem 1.25rem; }
   #refunds { padding: 1.1rem 1.25rem 0.35rem; }

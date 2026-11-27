@@ -47,6 +47,11 @@ struct TransportState
     double rate = 1.0;
     /** Number of the last seek command the audio thread has applied (0: none yet). Only when hasSeconds. */
     std::uint64_t seekGeneration = 0;
+    /**
+     * Number of times the play head has wrapped at the end of the repeat range since the transport was created (never
+     * reset; see "Repeat" in StandaloneTransport), counted up to the start of this block. Only when hasSeconds.
+     */
+    std::uint64_t wrapCount = 0;
 };
 
 } // namespace tss::core

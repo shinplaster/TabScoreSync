@@ -53,6 +53,7 @@ public:
         secondsBits.store(std::bit_cast<std::uint64_t>(state.seconds), std::memory_order_relaxed);
         rateBits.store(std::bit_cast<std::uint64_t>(state.rate), std::memory_order_relaxed);
         seekGen.store(state.seekGeneration, std::memory_order_relaxed);
+        wraps.store(state.wrapCount, std::memory_order_relaxed);
 
         sequence.store(seq + 2, std::memory_order_release); // even: consistent
     }
@@ -84,6 +85,7 @@ public:
             copy.seconds = std::bit_cast<double>(secondsBits.load(std::memory_order_relaxed));
             copy.rate = std::bit_cast<double>(rateBits.load(std::memory_order_relaxed));
             copy.seekGeneration = seekGen.load(std::memory_order_relaxed);
+            copy.wrapCount = wraps.load(std::memory_order_relaxed);
 
             std::atomic_thread_fence(std::memory_order_acquire);
             if (sequence.load(std::memory_order_relaxed) == before)
@@ -153,6 +155,7 @@ private:
     std::atomic<std::uint64_t> secondsBits{0};
     std::atomic<std::uint64_t> rateBits{0};
     std::atomic<std::uint64_t> seekGen{0};
+    std::atomic<std::uint64_t> wraps{0};
 };
 
 } // namespace tss::core

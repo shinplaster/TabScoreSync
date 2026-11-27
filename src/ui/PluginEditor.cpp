@@ -14,6 +14,7 @@
 #include "core/state/NotationOverrides.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/OutputLatency.h"
+#include "core/sync/RepeatRange.h"
 #include "core/sync/StandaloneTransport.h"
 #include "core/sync/SyncAnchor.h"
 #include "core/sync/TimeSigMismatch.h"
@@ -301,6 +302,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     scoreView.onBarClicked = [this](int masterBarIndex) { seekToBar(masterBarIndex); };
     controlPanel.onStartRequested = [this] { returnToStart(); };
     controlPanel.onPlayPauseRequested = [this] { togglePlayPause(); };
+    controlPanel.onRepeatToggled = [this](bool enabled) { setRepeatEnabled(enabled); };
     controlPanel.onTempoModeChanged = [this](core::TempoMode mode)
     {
         auto next = standaloneSettings;
@@ -490,6 +492,13 @@ bool PluginEditor::keyPressed(const juce::KeyPress& key)
         returnToStart();
         return true;
     }
+    const auto modifiers = key.getModifiers();
+    if ((key.getKeyCode() == 'L' || key.getKeyCode() == 'l') && !modifiers.isCommandDown() && !modifiers.isCtrlDown() &&
+        !modifiers.isAltDown())
+    {
+        setRepeatEnabled(!practice.repeat);
+        return true;
+    }
     return false;
 }
 
@@ -550,6 +559,13 @@ void PluginEditor::refreshFromProcessor()
         if (newStandalone != standaloneSettings)
             applyStandaloneSettings(newStandalone, false);
         controlPanel.setMetronomeSettings(processor.getMetronomeSettings());
+        const auto newPractice = processor.getPracticeSettings();
+        if (newPractice != practice)
+        {
+            practice = newPractice; // a restored state
+            publishLoop(false);
+        }
+        controlPanel.setRepeat(practice.repeat);
     }
     const auto newScore = processor.getScore();
     loading = processor.isLoadingScore();
@@ -624,8 +640,9 @@ void PluginEditor::refreshFromProcessor()
 
         if (isStandalone)
         {
-            // A new score (or none): stop and return to the start. The clicks of the new score wait for that seek.
-            publishMetronome(true);
+            // A new score (or none): stop and return to the start. The clicks and the repeat range of the new score
+            // wait for that seek.
+            publishSchedule(true);
             seekToPpq(0.0, false);
             displayPpq = 0.0;
             haveDisplayPpq = true;
@@ -1102,8 +1119,9 @@ void PluginEditor::rebaseStandalone(const std::function<void()>& change, bool ti
         target = core::rebaseTargetPpq(*origin, timelineChanges, newTimeline);
     }
 
-    // The metronome gets the clicks of the new playback order or tempo base first, and waits for the seek below.
-    publishMetronome(target.has_value());
+    // The metronome gets the clicks of the new playback order or tempo base first (the transport its repeat range),
+    // and waits for the seek below.
+    publishSchedule(target.has_value());
     if (target)
         seekToPpq(*target);
 }
@@ -1134,6 +1152,44 @@ void PluginEditor::publishMetronome(bool seekFollows)
     processor.getStandaloneMetronome().setSchedule(std::move(source),
                                                    standaloneSettings.tempoMode == core::TempoMode::Manual,
                                                    standaloneSettings.manualBpm, validFrom);
+}
+
+void PluginEditor::publishLoop(bool seekFollows)
+{
+    if (!isStandalone)
+        return;
+    auto& transportControl = processor.getStandaloneTransport();
+    const auto validFrom = core::scheduleValidFromGeneration(seekFollows, transportControl.command().seekGeneration);
+
+    std::optional<core::RepeatRangePpq> range;
+    if (practice.repeat && score != nullptr)
+    {
+        // The whole song. The limited mode decides by position: a range past the free bars does not repeat (the
+        // transport stops at the limit with the notice, as without repeat).
+        if (const auto whole = core::wholeSongRepeatRange(score->timeline(settings.expandRepeats)))
+            range = core::repeatRangeWithinLimit(*whole, trialLimitPpqNow());
+    }
+    sentLoop = core::loopForRange(range, activeTempoMap(), validFrom);
+    transportControl.setLoop(sentLoop);
+}
+
+void PluginEditor::publishSchedule(bool seekFollows)
+{
+    publishMetronome(seekFollows);
+    publishLoop(seekFollows);
+}
+
+void PluginEditor::setRepeatEnabled(bool enabled)
+{
+    if (!isStandalone)
+        return;
+    if (practice.repeat != enabled)
+    {
+        practice.repeat = enabled;
+        publishLoop(false); // takes effect at once, also while playing
+        processor.setPracticeSettings(practice);
+    }
+    controlPanel.setRepeat(practice.repeat);
 }
 
 void PluginEditor::applyStandaloneSettings(const core::StandaloneSettings& requested, bool store)
@@ -1263,7 +1319,7 @@ void PluginEditor::refreshLicense()
     if (wasLimited != licenseLimited)
     {
         standaloneLimitHit = false;
-        publishMetronome(false); // the click range of the standalone app follows the mode
+        publishSchedule(false); // the click range and the repeat range of the standalone app follow the mode
     }
     layoutLicenseBadge();
 }
@@ -1321,14 +1377,32 @@ void PluginEditor::tickStandalone(std::int64_t nowNs)
     if (pendingSeek && haveTransport && transport.hasSeconds && core::isSeekApplied(*pendingSeek, transport.seekGeneration))
         pendingSeek.reset();
 
+    // The repeat range that the audio thread applies now (it waits for the seek that a new range was tagged with).
+    const bool haveSeconds = haveTransport && transport.hasSeconds;
+    const auto activeLoop = haveSeconds && transport.seekGeneration >= sentLoop.validFromSeekGeneration
+                                ? sentLoop
+                                : core::StandaloneLoop{};
+    // The transport reported a position inside the range: it wraps at the end of the range instead of running out.
+    const bool loopHolds = core::isUsableLoop(activeLoop, core::kMaxStandaloneSeconds) &&
+                           transport.seconds >= activeLoop.startSeconds && transport.seconds < activeLoop.endSeconds;
+    if (haveSeconds && transport.wrapCount != seenWrapCount)
+    {
+        seenWrapCount = transport.wrapCount;
+        wrapLoop = activeLoop;
+    }
+
+    bool folded = false;
     if (pendingSeek)
     {
         liveSeconds = pendingSeek->seconds;
         haveLiveSeconds = true;
     }
-    else if (haveTransport && transport.hasSeconds)
+    else if (haveSeconds)
     {
-        liveSeconds = estimator.update(core::secondsEstimatorInput(transport), nowNs);
+        const double estimate = estimator.update(core::secondsEstimatorInput(transport), nowNs);
+        // An estimate that ran past the end of the repeat range goes on at its start, where the audio thread wraps.
+        liveSeconds = core::foldIntoLoop(estimate, transport.seconds, activeLoop);
+        folded = liveSeconds != estimate;
         haveLiveSeconds = true;
     }
 
@@ -1339,9 +1413,19 @@ void PluginEditor::tickStandalone(std::int64_t nowNs)
     const bool playingNow = !pendingSeek && haveTransport && transport.hasSeconds && transport.isPlaying;
     if (!playingNow)
         playStartSeconds = liveSeconds; // the last seek target, or where it is paused
+    else if (!playingBefore)
+        playStartWrapCount = transport.wrapCount; // taken when the playing starts: wraps before a seek do not count
+    playingBefore = playingNow;
+    // Once the range has wrapped, the floor at the start of the playing no longer applies, and the sound of the end of
+    // the range that is still on its way is drawn there (core::compensatedLoopSeconds).
+    const bool wrappedSinceStart = playingNow && (folded || transport.wrapCount != playStartWrapCount);
     const double shownSeconds =
-        core::compensatedSeconds(liveSeconds, processor.getOutputLatencySeconds(), playingNow ? transport.rate : 1.0,
-                                 playingNow, pendingSeek.has_value(), playStartSeconds);
+        wrappedSinceStart
+            ? core::compensatedLoopSeconds(liveSeconds, processor.getOutputLatencySeconds(), transport.rate,
+                                           folded ? activeLoop : wrapLoop, core::kMaxStandaloneSeconds)
+            : core::compensatedSeconds(liveSeconds, processor.getOutputLatencySeconds(),
+                                       playingNow ? transport.rate : 1.0, playingNow, pendingSeek.has_value(),
+                                       playStartSeconds);
 
     if (haveLiveSeconds)
     {
@@ -1354,8 +1438,10 @@ void PluginEditor::tickStandalone(std::int64_t nowNs)
         }
     }
 
-    // Stop at the end of the score. (Not while a seek is pending: the position is not the playing one then.)
-    if (score != nullptr && haveLivePpq && !pendingSeek && processor.getStandaloneTransport().command().playing)
+    // Stop at the end of the score. (Not while a seek is pending: the position is not the playing one then. Not while
+    // the repeat range holds: the audio thread wraps at its end, which lies within the score and the free bars.)
+    if (score != nullptr && haveLivePpq && !pendingSeek && !loopHolds &&
+        processor.getStandaloneTransport().command().playing)
     {
         const auto live = mapStandalonePpq(liveScorePpq);
         if (live && live->status == core::SyncStatus::AfterEnd)
@@ -1825,6 +1911,14 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             add("Transport", juce::String(processor.getStandaloneTransport().command().playing ? "Playing" : "Paused") +
                                  ", internal");
         add("Rate", juce::String(standaloneSettings.rate * 100.0, 1) + " %");
+        if (!practice.repeat)
+            add("Repeat", "Off");
+        else if (sentLoop.enabled)
+            add("Repeat", "Whole song");
+        else if (score != nullptr && licenseLimited)
+            add("Repeat", "Whole song: stops at the end of the free bars", Tone::Warning);
+        else
+            add("Repeat", "On");
         add("Output latency",
             juce::String(processor.getOutputLatencySeconds() * 1000.0, 1) + " ms (cursor delayed by it)");
     }

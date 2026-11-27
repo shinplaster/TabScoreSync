@@ -126,7 +126,11 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GlyphToggleButton)
 };
 
-/** A button that draws a transport symbol (skip to start, play, pause) itself, so that no font needs these glyphs. */
+/**
+ * A button that draws a transport symbol (skip to start, play, pause, repeat) itself, so that no font needs these
+ * glyphs. As a toggle (setClickingTogglesState) it shows the on state with the "on" colour of a text button behind a
+ * white symbol; the symbol itself does not change.
+ */
 class TransportIconButton final : public juce::Button
 {
 public:
@@ -134,7 +138,8 @@ public:
     {
         Start,
         Play,
-        Pause
+        Pause,
+        Repeat
     };
 
     explicit TransportIconButton(Icon initialIcon);
@@ -204,7 +209,7 @@ private:
  * the other rows are disabled; tracks that cannot be drawn are listed and disabled.
  *
  * The standalone app (`standaloneMode`) has a different row 2, because it has no host transport and no anchor:
- * [Start] [Play/Pause] Tempo: [Score|Manual] [BPM] x[rate field and list], then Expand repeats, Follow and the
+ * [Start] [Play/Pause] [Repeat] Tempo: [Score|Manual] [BPM] x[rate field and list], then Expand repeats, Follow and the
  * message. The anchor controls, the display offset (no host latency to make up for) and "Load from network" are
  * hidden. The BPM and rate fields take the keyboard focus while the user types, like the bar number field, and
  * give it back on Return, Escape or a click elsewhere.
@@ -255,6 +260,7 @@ public:
     // The standalone row 2.
     static constexpr int kStartWidth = 34;
     static constexpr int kPlayWidth = 40;
+    static constexpr int kRepeatWidth = 34; // the repeat toggle (an icon, like Start)
     static constexpr int kTempoLabelWidth = 48;
     static constexpr int kTempoScoreWidth = 54;
     static constexpr int kTempoManualWidth = 64;
@@ -286,7 +292,7 @@ public:
                   "each of the buttons that take the message's slot must fit the slot at the minimum width");
     static constexpr int kStandaloneMessageMinWidth = 150;
     static constexpr int kStandaloneRow2Width =
-        kStartWidth + 4 + kPlayWidth + kGap + kTempoLabelWidth + kTempoScoreWidth + kTempoManualWidth + kGap +
+        kStartWidth + 4 + kPlayWidth + 4 + kRepeatWidth + kGap + kTempoLabelWidth + kTempoScoreWidth + kTempoManualWidth + kGap +
         kBpmFieldWidth + kBpmUnitWidth + kGap + kRateLabelWidth + kRateFieldWidth + kRateMenuWidth + kGap +
         kClickWidth + 4 + kVolumeIconWidth + kVolumeWidth + kVolumeValueWidth + kGap + kExpandWidth + kFollowWidth + kGap + kStandaloneMessageMinWidth;
     /** The narrowest width at which both rows fit (the standalone row 2 is narrower than the plugin one). */
@@ -349,6 +355,8 @@ public:
     // Standalone only.
     std::function<void()> onStartRequested;
     std::function<void()> onPlayPauseRequested;
+    /** The user switched repeat playback with the toolbar toggle (the new state). */
+    std::function<void(bool)> onRepeatToggled;
     std::function<void(core::TempoMode)> onTempoModeChanged;
     /** A manual tempo that the user typed (already forced into [kMinManualBpm, kMaxManualBpm]). */
     std::function<void(double)> onManualBpmApplied;
@@ -397,6 +405,8 @@ public:
     void setBarNumberText(const juce::String& text);
     /** Standalone: shows the play button as "pause" while playing. */
     void setPlaying(bool playing);
+    /** Standalone: shows whether repeat playback is on. */
+    void setRepeat(bool enabled);
     /** Standalone: shows the tempo mode, manual tempo and rate (a field that the user is editing is left alone). */
     void setStandaloneSettings(const core::StandaloneSettings& settings);
     /** Standalone: shows the metronome switch and volume (the slider is left alone while the user drags it). */
@@ -480,6 +490,7 @@ private:
     // Standalone row 2.
     TransportIconButton startButton{TransportIconButton::Icon::Start};
     TransportIconButton playPauseButton{TransportIconButton::Icon::Play};
+    TransportIconButton repeatButton{TransportIconButton::Icon::Repeat};
     juce::Label tempoLabel;
     juce::TextButton scoreTempoButton{"Score"};
     juce::TextButton manualTempoButton{"Manual"};

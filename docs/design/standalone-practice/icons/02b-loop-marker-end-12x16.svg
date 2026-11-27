@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 16" width="12" height="16">
+  <!-- Anchor (12, 16) sits on end barline top; body extends left (inward) -->
+  <!-- Compound single-color path (outer pennant CCW/CW + two vertical grip slits) -->
+  <path fill="currentColor" fill-rule="evenodd" d="M 12 1.5 Q 12 0 10.5 0 L 2 0 Q 0 0 0 2 L 0 8.2 Q 0 9.4 1.1 10.1 L 12 16 Z M 4 3 L 4 8 L 5 8 L 5 3 Z M 7 3 L 7 8 L 8 8 L 8 3 Z"/>
+</svg>

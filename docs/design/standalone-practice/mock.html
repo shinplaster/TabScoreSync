@@ -1,60 +1,76 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Practice panel mock</title>
+<!-- Design mock for docs/design/standalone-practice.md. Fret numbers are made up. Icons: approved set in icons/. -->
 <style>
-:root{--bg:#1e1f26;--bar:#2a2b33;--btn:#3b3e46;--btnb:#7d808a;--on:#4a74b4;--txt:#e8e8ea;--dim:#9a9ca4;--accent:#f0a030;--loop:rgba(74,116,180,.16);--loopb:#4a74b4}
+:root{--bg:#1e1f26;--bar:#2a2b33;--btn:#3b3e46;--btnb:#7d808a;--on:#3d6fb5;--txt:#c8c8d0;--hi:#e8e8ea;--dim:#9a9ca4;--accent:#f0a030;--paper:#fbfaf4;--cursor:#e8590c}
 *{box-sizing:border-box}
 body{margin:0;background:#111;font:13px "Segoe UI",sans-serif;color:var(--txt)}
-.win{width:1200px;background:var(--bg);border:1px solid #444}
-.title{height:30px;display:flex;align-items:center;justify-content:center;position:relative;background:#26272e;font-size:14px}
+.win{background:var(--bg);border:1px solid #444}
+.title{height:30px;display:flex;align-items:center;justify-content:center;position:relative;background:#26272e;font-size:14px;color:var(--hi)}
 .title .opt{position:absolute;left:8px;top:5px;padding:2px 10px;border:1px solid var(--btnb);border-radius:10px;font-size:11px}
 .tb{padding:6px 10px;background:var(--bar)}
 .row{display:flex;align-items:center;gap:8px;height:28px;margin:4px 0}
-.b{height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0 10px;border:1px solid var(--btnb);border-radius:4px;background:var(--btn);white-space:nowrap}
-.b.on{background:var(--on);border-color:#86a5d6}
+.b{height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0 10px;border:1px solid var(--btnb);border-radius:4px;background:var(--btn);white-space:nowrap;color:var(--hi)}
+.b.on{background:var(--on);border-color:#86a5d6;color:#fff}
 .b.new{outline:2px dashed var(--accent);outline-offset:2px}
+.b svg{fill:currentColor}
 .grp{display:inline-flex}.grp .b{border-radius:0}.grp .b:first-child{border-radius:4px 0 0 4px}.grp .b:last-child{border-radius:0 4px 4px 0}
 .lbl{color:var(--dim)}
-.fld{height:24px;min-width:46px;padding:0 6px;display:inline-flex;align-items:center;justify-content:flex-end;background:#15161b;border:1px solid #555;border-radius:3px}
-.fld.ro{color:#b9c9e6;border-color:#4a74b4}
+.fld{height:24px;min-width:46px;padding:0 6px;display:inline-flex;align-items:center;justify-content:flex-end;background:#15161b;border:1px solid #555;border-radius:3px;color:var(--hi)}
+.fld.ro{color:#b9c9e6;border-color:var(--on)}
 .chk{display:inline-flex;align-items:center;gap:5px}.chk i{width:14px;height:14px;border:1px solid #bbb;border-radius:3px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px}
-.slider{width:80px;height:4px;background:#556;border-radius:2px;position:relative}.slider:after{content:"";position:absolute;left:var(--p);top:-5px;width:12px;height:12px;border-radius:50%;background:#ddd}
+.slider{width:110px;height:4px;background:#556;border-radius:2px;position:relative}.slider:after{content:"";position:absolute;left:var(--p);top:-5px;width:12px;height:12px;border-radius:50%;background:#ddd}
 .spacer{flex:1}
 .main{display:flex}
-.score{flex:1;background:#fbfbf8;color:#222;position:relative;overflow:hidden}
-.sys{position:relative;height:118px;margin:14px 20px 0 20px}
+.left{flex:1;display:flex;flex-direction:column;min-width:0}
+.score{flex:1;background:var(--paper);color:#222;position:relative;overflow:hidden}
+.sys{position:relative;height:118px;margin:16px 20px 0 20px}
 .staff{position:absolute;left:0;right:0;top:20px;height:75px}
 .staff div{position:absolute;left:0;right:0;height:1px;background:#888}
 .barl{position:absolute;top:20px;height:75px;width:1px;background:#444}
-.bn{position:absolute;top:4px;font-size:10px;color:#a33}
-.fn{position:absolute;font:11px Arial;background:#fbfbf8;padding:0 1px;line-height:11px}
-.loopband{position:absolute;top:0;height:108px;background:var(--loop);border-top:3px solid var(--loopb)}
-.mk{position:absolute;top:-6px;width:14px;height:18px;background:var(--loopb);color:#fff;font:bold 10px Arial;display:flex;align-items:center;justify-content:center;border-radius:2px}
-.cursor{position:absolute;top:14px;width:2px;height:86px;background:#e04040}
+.bn{position:absolute;top:4px;font-size:10px;color:#777}
+.fn{position:absolute;font:11px Arial;background:var(--paper);padding:0 1px;line-height:11px}
+.band{position:absolute;top:2px;height:104px;background:rgba(61,111,181,.12);border-top:2px solid #3d6fb5}
+.mk{position:absolute;top:-14px;width:12px;height:16px;fill:#3d6fb5}
+.cursor{position:absolute;top:14px;width:2px;height:86px;background:var(--cursor)}
+.barhi{position:absolute;top:20px;height:75px;background:rgba(232,89,12,.19)}
 .status{height:24px;display:flex;align-items:center;padding:0 10px;background:#26272e;font-size:12px;gap:16px}
 .status .r{margin-left:auto;color:#b9c9e6}
-.drawer{background:#24252c;border-top:1px solid #555;padding:8px 12px 10px}
-.dhead{display:flex;align-items:center;gap:10px;margin-bottom:6px;color:var(--dim);font-size:12px}
-.dhead .t{color:var(--txt);font-weight:600;font-size:13px}
-.cols{display:grid;grid-template-columns:1.25fr .8fr 1.25fr 1fr;gap:10px}
-.sec{border:1px solid #444;border-radius:6px;padding:7px 9px;background:#2a2b33}
-.sec h4{margin:0 0 6px;font-size:12px;display:flex;align-items:center;gap:6px}
+.side{width:300px;flex:none;background:#24252c;border-left:1px solid #555;padding:8px 10px;position:relative;overflow:hidden}
+.side .hd{display:flex;align-items:center;margin:0 0 6px;color:var(--hi);font-weight:600}
+.side .hd .k{margin-left:auto;font-weight:400;color:var(--dim);font-size:11px}
+.sec{border:1px solid #444;border-radius:6px;padding:7px 9px;background:#2a2b33;margin-bottom:8px}
+.sec h4{margin:0 0 4px;font-size:12px;display:flex;align-items:center;gap:6px;color:var(--hi)}
 .sec .row{height:24px;margin:3px 0;gap:6px;font-size:12px}
 .sec .b{height:22px;padding:0 7px;font-size:12px}
-.note{font-size:11px;color:var(--dim)}
+.sec .ib{width:28px;padding:0}
+.note{font-size:11px;color:var(--dim);line-height:14px}
 .warn{font-size:11px;color:#e8c060}
-.prog{display:flex;gap:2px}.prog span{width:13px;height:8px;background:#555;border-radius:1px}.prog span.f{background:var(--on)}
-.side{width:300px;background:#24252c;border-left:1px solid #555;padding:8px 10px}
-.side .sec{margin-bottom:8px}
-.overlay{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);background:rgba(30,31,38,.88);color:#fff;border-radius:14px;padding:14px 30px;text-align:center}
+.prog{display:flex;gap:2px}.prog span{width:10px;height:8px;background:#555;border-radius:1px}.prog span.f{background:var(--on)}
+.scrollbar{position:absolute;right:2px;top:40px;width:4px;height:120px;border-radius:2px;background:#666}
+.info{height:150px;background:#24252c;border-top:1px solid #555;padding:8px 12px;font-size:12px;display:grid;grid-template-columns:1fr 1fr;column-gap:24px;row-gap:2px;align-content:start}
+.info span{display:flex;justify-content:space-between;border-bottom:1px solid #33343c;height:20px;align-items:center}
+.info span b{font-weight:400;color:var(--dim)}
+.overlay{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);background:rgba(30,31,38,.88);color:#fff;border-radius:14px;padding:14px 30px;text-align:center}
 .overlay .big{font:bold 64px "Segoe UI";line-height:70px}
 .overlay .sm{font-size:13px;color:#ccd}
-.tag{position:absolute;background:var(--accent);color:#111;font:bold 11px "Segoe UI";padding:1px 6px;border-radius:8px}
-.icon{font-family:"Segoe UI Symbol","Segoe UI";}
+.ghost{position:absolute;inset:0;background:repeating-linear-gradient(135deg,rgba(0,0,0,.035) 0 8px,transparent 8px 16px)}
+.cap{position:absolute;right:12px;bottom:10px;background:#333a;color:#fff;font-size:11px;padding:3px 8px;border-radius:8px}
 </style></head>
 <body>
 <div class="win" id="win"></div>
 <script>
-const variant = (location.hash||'#bottom').slice(1);
+const P = {
+ repeat:'M 1 6.5 L 1 4.5 A 2.5 2.5 0 0 1 3.5 2 L 9.5 2 L 9.5 0.5 L 13.5 3 L 9.5 5.5 L 9.5 4 L 3.5 4 A 0.5 0.5 0 0 0 3 4.5 L 3 6.5 Z M 13 7.5 L 13 9.5 A 2.5 2.5 0 0 1 10.5 12 L 4.5 12 L 4.5 13.5 L 0.5 11 L 4.5 8.5 L 4.5 10 L 10.5 10 A 0.5 0.5 0 0 0 11 9.5 L 11 7.5 Z',
+ mkA:'M 0 1.5 Q 0 0 1.5 0 L 10 0 Q 12 0 12 2 L 12 8.2 Q 12 9.4 10.9 10.1 L 0 16 Z M 4 3 L 4 8 L 5 8 L 5 3 Z M 7 3 L 7 8 L 8 8 L 8 3 Z',
+ mkB:'M 12 1.5 Q 12 0 10.5 0 L 2 0 Q 0 0 0 2 L 0 8.2 Q 0 9.4 1.1 10.1 L 12 16 Z M 4 3 L 4 8 L 5 8 L 5 3 Z M 7 3 L 7 8 L 8 8 L 8 3 Z',
+ wave:'M 3 7 A 1 1 0 0 1 4 8 L 4 10 A 1 1 0 0 1 2 10 L 2 8 A 1 1 0 0 1 3 7 Z M 6 4 A 1 1 0 0 1 7 5 L 7 13 A 1 1 0 0 1 5 13 L 5 5 A 1 1 0 0 1 6 4 Z M 9 2 A 1 1 0 0 1 10 3 L 10 15 A 1 1 0 0 1 8 15 L 8 3 A 1 1 0 0 1 9 2 Z M 12 5 A 1 1 0 0 1 13 6 L 13 12 A 1 1 0 0 1 11 12 L 11 6 A 1 1 0 0 1 12 5 Z M 15 6 A 1 1 0 0 1 16 7 L 16 11 A 1 1 0 0 1 14 11 L 14 7 A 1 1 0 0 1 15 6 Z',
+ setA:'M 1 1 L 5 1 L 5 2.6 L 2.6 2.6 L 2.6 9.4 L 5 9.4 L 5 11 L 1 11 Z M 6.5 1 L 11.5 1 L 11.5 2.7 L 9.8 4.6 L 9.8 11 L 8.2 11 L 8.2 4.6 L 6.5 2.7 Z',
+ setB:'M 0.5 1 L 5.5 1 L 5.5 2.7 L 3.8 4.6 L 3.8 11 L 2.2 11 L 2.2 4.6 L 0.5 2.7 Z M 11 1 L 7 1 L 7 2.6 L 9.4 2.6 L 9.4 9.4 L 7 9.4 L 7 11 L 11 11 Z'
+};
+const svg=(d,w,h,cls='')=>`<svg class="${cls}" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><path fill-rule="evenodd" d="${d}"/></svg>`;
+const variant=(location.hash||'#panel').slice(1);
+const W=1148;
 function toolbar(){
  return `<div class="title"><span class="opt">Options</span>TabScoreSync</div>
  <div class="tb">
@@ -63,74 +79,79 @@ function toolbar(){
    <span class="grp"><span class="b">-</span><span class="b">100%</span><span class="b">+</span></span>
    <span class="lbl">View</span><span class="grp"><span class="b on">Page</span><span class="b">Row</span></span>
    <span class="lbl">Scroll</span><span class="grp"><span class="b on">Page</span><span class="b">Smooth</span></span>
-   <span class="spacer"></span><span class="b on new">Practice</span><span class="b">Info</span></div>
-  <div class="row"><span class="b icon">⏮</span><span class="b icon">${variant==='overlay'?'⏸':'⏸'}</span><span class="b on new icon" title="Repeat">⟲</span>
+   <span class="spacer"></span><span class="b on new">Practice</span><span class="b ${variant==='info'?'on':''}">Info</span></div>
+  <div class="row"><span class="b" style="width:34px">⏮</span><span class="b" style="width:40px">⏸</span><span class="b on new" style="width:34px;padding:0">${svg(P.repeat,14,14)}</span>
    <span class="lbl">Tempo</span><span class="grp"><span class="b on">Score</span><span class="b">Manual</span></span>
    <span class="fld" style="width:54px">120</span><span class="lbl">BPM</span>
    <span class="lbl">x</span><span class="fld ro" style="width:56px">70%</span><span class="lbl">▼</span>
-   <span class="b on">Click</span><span class="icon">🔈</span><span class="slider" style="--p:50px"></span><span>70%</span>
+   <span class="b on">Click</span><span>🔈</span><span class="slider" style="--p:50px;width:80px"></span><span>70%</span>
    <span class="chk"><i>✓</i>Expand repeats</span><span class="chk"><i>✓</i>Follow</span></div>
  </div>`;
 }
-function score(withLoop, overlay){
- let h='';
+function score(width, nb, overlay){
  const frets=[[0,3],[2,5],[1,7],[3,5],[2,3],[4,0],[1,2],[3,4]];
- for(let s=0;s<(variant==='side'?3:3);s++){
-  h+=`<div class="sys">`;
-  h+=`<div class="staff">${[0,15,30,45,60,75].map(t=>`<div style="top:${t}px"></div>`).join('')}</div>`;
-  const nb=4, W=(variant==='side'?840:1160)-40, bw=W/nb;
+ const inner=width-40, bw=inner/nb; let h='';
+ // loop = bars 5..10; cursor in bar 7 (or at bar 5 during the count-in)
+ for(let s=0;s<4;s++){
+  h+=`<div class="sys"><div class="staff">${[0,15,30,45,60,75].map(t=>`<div style="top:${t}px"></div>`).join('')}</div>`;
   for(let b=0;b<=nb;b++) h+=`<div class="barl" style="left:${b*bw}px"></div>`;
+  let first=-1,last=-1;
   for(let b=0;b<nb;b++){
    const no=s*nb+b+1;
+   if(no>=5&&no<=10){ if(first<0)first=b; last=b; }
    h+=`<div class="bn" style="left:${b*bw+3}px">${no}</div>`;
-   for(let k=0;k<8;k++){const f=frets[(k+no*3)%8]; h+=`<div class="fn" style="left:${b*bw+14+k*bw/8.6}px;top:${20+f[0]*15-6}px">${(f[1]+no)%12}</div>`;}
+   for(let k=0;k<8;k++){const f=frets[(k+no*3)%8]; h+=`<div class="fn" style="left:${b*bw+12+k*bw/8.6}px;top:${20+f[0]*15-6}px">${(f[1]+no)%12}</div>`;}
+   const cb = overlay?5:7;
+   if(no===cb){ if(!overlay) h+=`<div class="barhi" style="left:${b*bw}px;width:${bw}px"></div>`; h+=`<div class="cursor" style="left:${b*bw+(overlay?2:bw*0.42)}px"></div>`; }
   }
-  if(withLoop){
-   // loop over bars 5..10 (system 1 bars 1-4 = 5..8, system 2 bars 9..10)
-   if(s===1) h+=`<div class="loopband" style="left:0;width:${W}px"></div><div class="mk" style="left:-2px">A</div>`;
-   if(s===2) h+=`<div class="loopband" style="left:0;width:${2*bw}px"></div><div class="mk" style="left:${2*bw-12}px">B</div>`;
-   if(s===1) h+=`<div class="cursor" style="left:${overlay?2:2*bw+bw*0.4}px"></div>`;
+  if(first>=0){
+   h+=`<div class="band" style="left:${first*bw}px;width:${(last-first+1)*bw}px"></div>`;
+   const startNo=s*nb+first+1, endNo=s*nb+last+1;
+   if(startNo===5) h+=svg(P.mkA,12,16,'mk').replace('class="mk"',`class="mk" style="left:${first*bw}px"`);
+   if(endNo===10) h+=svg(P.mkB,12,16,'mk').replace('class="mk"',`class="mk" style="left:${(last+1)*bw-12}px"`);
   }
   h+=`</div>`;
  }
  if(overlay) h+=`<div class="overlay"><div class="sm">Count-in</div><div class="big">3</div><div class="sm">Bar 5 · 4/4 · 84 BPM (70%)</div></div>`;
  return h;
 }
-function sections(compact){
- const loop=`<div class="sec"><h4><span class="chk"><i>✓</i></span>Repeat <span class="note">(L)</span></h4>
+function panel(){
+ return `<div class="side"><div class="hd">Practice<span class="k">P to show / hide</span></div>
+ <div class="sec"><h4><span class="chk"><i>✓</i></span>Repeat <span class="note">(L)</span></h4>
    <div class="row"><span class="chk"><i style="border-radius:50%"></i>Whole song</span></div>
    <div class="row"><span class="chk"><i style="border-radius:50%">●</i>Bars</span><span class="fld" style="min-width:38px">5</span>–<span class="fld" style="min-width:38px">10</span>
-     <span class="b" title="Set start to the cursor bar">[ cursor</span><span class="b" title="Set end to the cursor bar">cursor ]</span></div>
-   <div class="note">Drag across bars in the score, or Shift+click to extend. [ and ] set the start / end at the cursor.</div></div>`;
- const ci=`<div class="sec"><h4><span class="chk"><i>✓</i></span>Count-in</h4>
-   <div class="row"><span class="lbl">Bars</span><span class="fld" style="min-width:34px">1</span><span class="b">▾</span></div>
-   <div class="row"><span class="chk"><i></i>Before every pass</span></div>
-   <div class="note">Clicks at the tempo and time signature of the start bar.</div></div>`;
- const tr=`<div class="sec"><h4><span class="chk"><i>✓</i></span>Speed trainer</h4>
-   <div class="row"><span class="lbl">From</span><span class="fld">60%</span><span class="lbl">to</span><span class="fld">100%</span><span class="lbl">step</span><span class="fld" style="min-width:38px">5%</span><span class="b">▾</span></div>
-   <div class="row"><span class="lbl">Raise every</span><span class="fld" style="min-width:30px">1</span><span class="lbl">pass · at the end</span><span class="grp"><span class="b on">Keep</span><span class="b">Stop</span></span></div>
-   <div class="row"><span>Pass 3 · <b>70%</b></span><span class="prog">${[1,1,1,0,0,0,0,0,0].map(f=>`<span class="${f?'f':''}"></span>`).join('')}</span><span class="b">Restart</span></div></div>`;
- const au=`<div class="sec"><h4><span class="chk"><i>✓</i></span>Audio track</h4>
-   <div class="row"><span class="icon" title="audio icon (placeholder)">〰</span><span class="slider" style="--p:62px"></span><span>80%</span></div>
+     <span class="b ib" title="Start at the cursor bar ([)">${svg(P.setA,12,12)}</span><span class="b ib" title="End at the cursor bar (])">${svg(P.setB,12,12)}</span></div>
+   <div class="note">Drag across bars in the score or Shift+click to choose bars. [ and ] use the cursor bar.</div></div>
+ <div class="sec"><h4><span class="chk"><i>✓</i></span>Count-in</h4>
+   <div class="row"><span class="lbl">Bars</span><span class="fld" style="min-width:34px">1</span><span class="b">▾</span><span style="width:6px"></span><span class="chk"><i></i>Before every pass</span></div></div>
+ <div class="sec"><h4><span class="chk"><i>✓</i></span>Speed trainer</h4>
+   <div class="row"><span class="lbl">From</span><span class="fld">60%</span><span class="lbl">to</span><span class="fld">100%</span></div>
+   <div class="row"><span class="lbl">Step</span><span class="fld" style="min-width:38px">5%</span><span class="b">▾</span><span class="lbl">every</span><span class="fld" style="min-width:28px">1</span><span class="lbl">pass</span></div>
+   <div class="row"><span class="lbl">At the end</span><span class="grp"><span class="b on">Keep</span><span class="b">Stop</span></span></div>
+   <div class="row"><span style="color:var(--hi)">Pass ${variant==='countin'?4:3} · <b>${variant==='countin'?75:70}%</b></span><span class="prog">${[1,1,1,variant==='countin'?1:0,0,0,0,0,0].map(f=>`<span class="${f?'f':''}"></span>`).join('')}</span><span class="spacer"></span><span class="b">Restart</span></div></div>
+ <div class="sec"><h4><span class="chk"><i>✓</i></span>Audio track</h4>
+   <div class="row"><span style="fill:var(--txt);display:inline-flex">${svg(P.wave,18,18)}</span><span class="slider" style="--p:86px"></span><span>80%</span></div>
    <div class="note">WAV · 48 kHz · 3:58 · 14 sync points</div>
-   <div class="warn">Time-stretched to 70% (pitch kept)</div></div>`;
- return [loop,ci,tr,au];
+   <div class="warn">${variant==='countin'?'Count-in: clicks only':'Time-stretched to 70% (pitch kept)'}</div></div>
+ </div>`;
 }
-function drawer(){
- const s=sections();
- return `<div class="drawer"><div class="dhead"><span class="t">Practice</span><span>Repeat, count-in, speed trainer and the audio track of the file (standalone app only)</span></div>
-  <div class="cols">${s.join('')}</div></div>`;
+function info(){
+ const rows=[['Host','Standalone'],['Score','song.gp'],['Tempo','Score (sync points)'],['Output latency','12.0 ms'],['Entry','7 of 64'],['Audio','WAV 48 kHz'],['Build','1.0.0'],['License','Trial: 9 days']];
+ return `<div class="info">${rows.map(r=>`<span><b>${r[0]}</b>${r[1]}</span>`).join('')}</div>`;
 }
-const win=document.getElementById('win');
-if(variant==='bottom'){
- win.innerHTML = toolbar()+`<div class="main"><div class="score" style="height:420px">${score(true,false)}</div></div>`+drawer()+
-  `<div class="status"><span>Bar 6 · Entry 6 · 4/4 · ♩ = 84</span><span class="r">Repeat bars 5–10 · Pass 3 · 70%</span></div>`;
-} else if(variant==='side'){
- const s=sections();
- win.innerHTML = toolbar()+`<div class="main"><div class="score" style="height:620px">${score(true,false)}</div><div class="side"><div class="dhead"><span class="t">Practice</span></div>${s.join('')}</div></div>`+
-  `<div class="status"><span>Bar 6 · Entry 6 · 4/4 · ♩ = 84</span><span class="r">Repeat bars 5–10 · Pass 3 · 70%</span></div>`;
-} else if(variant==='overlay'){
- win.innerHTML = toolbar()+`<div class="main"><div class="score" style="height:420px">${score(true,true)}</div></div>`+drawer()+
+const win=document.getElementById('win'); win.style.width=W+'px';
+const leftW=W-2-300;
+if(variant==='panel'){
+ win.innerHTML=toolbar()+`<div class="main" style="height:640px"><div class="left"><div class="score">${score(leftW,3,false)}</div></div>${panel()}</div>`+
+  `<div class="status"><span>Bar 7 · Entry 7 · 4/4 · ♩ = 84</span><span class="r">Repeat bars 5–10 · Pass 3 · 70%</span></div>`;
+} else if(variant==='closed'){
+ win.innerHTML=toolbar().replace('b on new">Practice','b new">Practice')+`<div class="main" style="height:640px"><div class="left"><div class="score">${score(W-2,4,false)}</div></div></div>`+
+  `<div class="status"><span>Bar 7 · Entry 7 · 4/4 · ♩ = 84</span><span class="r">Repeat bars 5–10 · Pass 3 · 70%</span></div>`;
+} else if(variant==='info'){
+ win.innerHTML=toolbar()+`<div class="main" style="height:640px"><div class="left"><div class="score">${score(leftW,3,false)}</div>${info()}</div>${panel()}</div>`+
+  `<div class="status"><span>Bar 7 · Entry 7 · 4/4 · ♩ = 84</span><span class="r">Repeat bars 5–10 · Pass 3 · 70%</span></div>`;
+} else if(variant==='countin'){
+ win.innerHTML=toolbar()+`<div class="main" style="height:640px"><div class="left"><div class="score">${score(leftW,3,true)}</div></div>${panel()}</div>`+
   `<div class="status"><span>Count-in 3 of 4 · Bar 5</span><span class="r">Repeat bars 5–10 · Pass 4 · 75%</span></div>`;
 }
 </script>

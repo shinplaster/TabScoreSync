@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12">
+  <!-- Set loop end to current cursor position ("cursor ]") -->
+  <path fill="currentColor" d="M 0.5 1 L 5.5 1 L 5.5 2.7 L 3.8 4.6 L 3.8 11 L 2.2 11 L 2.2 4.6 L 0.5 2.7 Z M 11 1 L 7 1 L 7 2.6 L 9.4 2.6 L 9.4 9.4 L 7 9.4 L 7 11 L 11 11 Z"/>
+</svg>

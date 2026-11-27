@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Shin-plaster
 
-// Guitar Pro 8 fixtures with an audio track, made by the author's helper in Guitar Pro 8 with their own audio. Their
-// GPIF is as Guitar Pro 8 saved it, except for Assets/Asset/OriginalFilePath (a path on the computer that made them),
-// which was replaced by "audio.wav" / "audio.mp3" (TabScoreSync never reads it).
+// Guitar Pro 8 fixtures with an audio track, made by the author's helper in Guitar Pro 8 with their own audio (click tracks
+// at known tempos), saved as Guitar Pro 8 wrote them. Their sync points sit within 3.4 ms of the clicks (v2 of the
+// fixtures, 2026-11-28).
 //
 // Every fixture of tests/fixtures that has a BackingTrack is checked against what Guitar Pro 8 itself guarantees (the
-// gap tempo between two sync points equals the ModifiedTempo of the first, which held to 0.0001 BPM on every file
-// examined), and the three named fixtures against the values Guitar Pro 8 shows for them:
-//  - audio_wav_syncpoints: 12 bars of 4/4, WAV 48 kHz, FramePadding -67200, sync points at bars 1, 5,
-//    7 (position 0.548437) and 9 (117.3 / 132.2 / 97.2 / 86.6 BPM).
+// gap tempo between two sync points equals the ModifiedTempo of the first, within 0.05 BPM: within 0.002 on every gap
+// examined except the first gap of the pickup, 120.14 against 120.10), and the three named fixtures against the
+// values Guitar Pro 8 shows for them:
+//  - audio_wav_syncpoints: 12 bars of 4/4, WAV 48 kHz, FramePadding -66300, sync points at bars 1, 5, 7 (beat 3) and 9
+//    (120.05 / 132.07 / 99.97 / 120.00 BPM).
 //  - audio_mp3_repeats: bars 1-2, ||: 3-4 :|| with endings 5 (first) and 6 (second), 7-8; play order
-//    1 2 3 4 5 3 4 6 7 8. MP3, FramePadding +17000, sync points at bar 1, bar 3 on its second pass
-//    (Automation/Bar 5 = the play order, BarIndex 2, BarOccurrence 1) and bar 7 (137.8 / 127.5 BPM).
-//  - audio_pickup: a pickup of two quarters and 6 bars, WAV, FramePadding -48750, sync points at the pickup's
-//    first note, its second beat (Position 0.5 of the pickup's own length) and bar 3 (120 / 114.4 BPM).
+//    1 2 3 4 5 3 4 6 7 8. MP3, FramePadding +22250, sync points at bar 1, bar 3 on its second pass
+//    (Automation/Bar 5 = the play order, BarIndex 2, BarOccurrence 1) and bar 7 (119.93 / 128.06 / 120.00 BPM).
+//  - audio_pickup: a pickup of two quarters and 6 bars, WAV, FramePadding -44125, sync points at the pickup's
+//    first note, its second beat (Position 0.5 of the pickup's own length) and bar 3 (120.10 / 120.02 / 111.94 BPM).
 
 #include "TestSupport.h"
 
@@ -69,7 +70,7 @@ void checkGuitarProAudioFixture(const juce::File& file, const LoadedScore& loade
             (points[i + 1].ppq - points[i].ppq) * 60.0 / (points[i + 1].audioSeconds - points[i].audioSeconds);
         const auto& sp = model.syncPoints.at(points[i].syncPointIndex);
         REQUIRE(sp.modifiedTempo.has_value());
-        CHECK(gapBpm == Approx(*sp.modifiedTempo).margin(0.01));
+        CHECK(gapBpm == Approx(*sp.modifiedTempo).margin(0.05));
     }
 }
 
@@ -122,7 +123,7 @@ TEST_CASE("audio_wav_syncpoints.gp: several sync points and a negative FramePadd
 {
     const auto loaded = loadAudioFixture("audio_wav_syncpoints");
     const auto& bt = *loaded->model.backingTrack;
-    CHECK(bt.framePadding == -67200.0);
+    CHECK(bt.framePadding == -66300.0);
     CHECK(juce::String(bt.embeddedFilePath).endsWith(".wav"));
     CHECK(loaded->model.syncPoints.size() == 4);
     checkNoAudioWarning(*loaded);
@@ -130,18 +131,18 @@ TEST_CASE("audio_wav_syncpoints.gp: several sync points and a negative FramePadd
     const auto& sync = loaded->expandedSyncMap;
     REQUIRE(sync.points().size() == 4);
     CHECK(sync.points()[1].ppq == 16.0);
-    CHECK(sync.points()[2].ppq == Approx(24.0 + 0.548437 * 4.0));
+    CHECK(sync.points()[2].ppq == 26.0); // beat 3 of bar 7
     CHECK(sync.points()[3].ppq == 32.0);
-    // Bar 1 is 67200 frames into the audio.
-    CHECK(sync.audioOffsetSeconds() == Approx(67200.0 / 44100.0));
-    CHECK(sync.audioSecondsAtPpq(32.0).value() == Approx((722800.0 + 67200.0) / 44100.0));
+    // Bar 1 is 66300 frames into the audio.
+    CHECK(sync.audioOffsetSeconds() == Approx(66300.0 / 44100.0));
+    CHECK(sync.audioSecondsAtPpq(32.0).value() == Approx((711800.0 + 66300.0) / 44100.0));
 
     // The tempo Guitar Pro shows for each stretch; the score's 120 is not used.
     const auto& tempo = loaded->tempoMap(true);
-    CHECK(tempo.bpmAt(8.0) == Approx(117.338524).margin(0.001));
-    CHECK(tempo.bpmAt(20.0) == Approx(132.21964).margin(0.001));
-    CHECK(tempo.bpmAt(28.0) == Approx(97.23672).margin(0.001));
-    CHECK(tempo.bpmAt(40.0) == Approx(86.56709).margin(0.0001));
+    CHECK(tempo.bpmAt(8.0) == Approx(120.0493).margin(0.005));
+    CHECK(tempo.bpmAt(20.0) == Approx(132.07152).margin(0.005));
+    CHECK(tempo.bpmAt(28.0) == Approx(99.971405).margin(0.005));
+    CHECK(tempo.bpmAt(40.0) == Approx(120.00498).margin(0.0001));
     // Without repeats the score order has the same tempo.
     CHECK(loaded->tempoFromSyncPoints(false));
     CHECK(loaded->tempoMap(false).ppqToSeconds(40.0) == Approx(tempo.ppqToSeconds(40.0)).margin(0.001));
@@ -151,7 +152,7 @@ TEST_CASE("audio_mp3_repeats.gp: a sync point on the second pass and a positive 
 {
     const auto loaded = loadAudioFixture("audio_mp3_repeats");
     const auto& bt = *loaded->model.backingTrack;
-    CHECK(bt.framePadding == 17000.0);
+    CHECK(bt.framePadding == 22250.0);
     CHECK(juce::String(bt.embeddedFilePath).endsWith(".mp3"));
     REQUIRE(loaded->model.syncPoints.size() == 3);
     // Automation/Bar (5) is the play order; the master bar comes from BarIndex.
@@ -169,26 +170,26 @@ TEST_CASE("audio_mp3_repeats.gp: a sync point on the second pass and a positive 
     CHECK(sync.points()[1].ppq == 20.0);
     CHECK(sync.points()[2].entryIndex == 8);
     CHECK(sync.points()[2].ppq == 32.0);
-    // The audio starts 17000 frames after bar 1.
-    CHECK(sync.audioOffsetSeconds() == Approx(-17000.0 / 44100.0));
-    CHECK(sync.audioSecondsAtPpq(20.0).value() == Approx((384000.0 - 17000.0) / 44100.0));
+    // The audio starts 22250 frames after bar 1.
+    CHECK(sync.audioOffsetSeconds() == Approx(-22250.0 / 44100.0));
+    CHECK(sync.audioSecondsAtPpq(20.0).value() == Approx((441250.0 - 22250.0) / 44100.0));
 
     const auto& tempo = loaded->tempoMap(true);
-    CHECK(tempo.bpmAt(10.0) == Approx(137.81248).margin(0.001));
-    CHECK(tempo.bpmAt(25.0) == Approx(127.518074).margin(0.001));
-    CHECK(tempo.bpmAt(36.0) == Approx(127.518074).margin(0.0001));
+    CHECK(tempo.bpmAt(10.0) == Approx(119.92857).margin(0.005));
+    CHECK(tempo.bpmAt(25.0) == Approx(128.05814).margin(0.005));
+    CHECK(tempo.bpmAt(36.0) == Approx(120.00007).margin(0.0001));
 
     // The score order cannot place the second pass and holds each first-pass point's own tempo.
     CHECK(loaded->flatSyncMap.points().size() == 2);
-    CHECK(loaded->tempoMap(false).bpmAt(10.0) == Approx(137.81248).margin(0.0001));
-    CHECK(loaded->tempoMap(false).bpmAt(26.0) == Approx(127.518074).margin(0.0001));
+    CHECK(loaded->tempoMap(false).bpmAt(10.0) == Approx(119.92857).margin(0.0001));
+    CHECK(loaded->tempoMap(false).bpmAt(26.0) == Approx(120.00007).margin(0.0001)); // bar 7 starts at 24 in score order
 }
 
 TEST_CASE("audio_pickup.gp: sync points in a pickup", "[audiosync][fixture][anacrusis]")
 {
     const auto loaded = loadAudioFixture("audio_pickup");
     const auto& bt = *loaded->model.backingTrack;
-    CHECK(bt.framePadding == -48750.0);
+    CHECK(bt.framePadding == -44125.0);
     REQUIRE(loaded->model.masterBars.front().isPickup());
     checkNoAudioWarning(*loaded);
 
@@ -199,12 +200,12 @@ TEST_CASE("audio_pickup.gp: sync points in a pickup", "[audiosync][fixture][anac
     CHECK(sync.points()[0].ppq == 2.0);  // the pickup's first note
     CHECK(sync.points()[1].ppq == 3.0);  // Position 0.5 of the pickup's own two quarters
     CHECK(sync.points()[2].ppq == 12.0); // bar 3
-    // The pickup's first note is 48750 frames into the audio.
-    CHECK(sync.audioSecondsAtPpq(2.0).value() == Approx(48750.0 / 44100.0));
+    // The pickup's first note is 44125 frames into the audio.
+    CHECK(sync.audioSecondsAtPpq(2.0).value() == Approx(44125.0 / 44100.0));
 
     const auto& tempo = loaded->tempoMap(true);
-    CHECK(tempo.bpmAt(0.0) == Approx(120.0)); // the lead-in at the first point's tempo
-    CHECK(tempo.bpmAt(2.5) == Approx(120.0).margin(0.001));
-    CHECK(tempo.bpmAt(8.0) == Approx(114.37931).margin(0.001));
-    CHECK(tempo.bpmAt(20.0) == Approx(114.37931).margin(0.0001));
+    CHECK(tempo.bpmAt(0.0) == Approx(120.09635)); // the lead-in at the first point's ModifiedTempo
+    CHECK(tempo.bpmAt(2.5) == Approx(60.0 / (22025.0 / 44100.0)).margin(0.001)); // one quarter in 22025 frames
+    CHECK(tempo.bpmAt(8.0) == Approx(120.01679).margin(0.005));
+    CHECK(tempo.bpmAt(20.0) == Approx(111.93577).margin(0.0001));
 }

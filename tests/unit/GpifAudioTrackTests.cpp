@@ -261,7 +261,8 @@ TEST_CASE("GPIF sync points: unusable ones are skipped with a warning", "[gpif][
         replaced(good, "<BarOccurrence>0", "<BarOccurrence>-1") +                                // negative occurrence
         replaced(good, "<FrameOffset>44100", "<FrameOffset>abc") +                               // no frame
         replaced(replaced(good, "<Bar>1</Bar>", "<Bar>9</Bar>"), "<BarIndex>1", "<BarIndex>9") + // outside
-        replaced(good, "<BarIndex>1</BarIndex>", "") +                     // BarIndex missing: Bar is used
+        replaced(good, "<BarIndex>1</BarIndex>", "") +                     // BarIndex missing: skipped
+        replaced(good, "<BarIndex>1", "<BarIndex>x") +                     // BarIndex unreadable: skipped
         replaced(good, "<Bar>1</Bar>", "<Bar>3</Bar>") +                   // Bar is the play order: BarIndex is used
         replaced(good, "<ModifiedTempo>120.000000", "<ModifiedTempo>-3") + // unusable tempo: kept without it
         replaced(good, "<Position>0.250000", "<Position>7") +              // clamped to 1
@@ -271,15 +272,15 @@ TEST_CASE("GPIF sync points: unusable ones are skipped with a warning", "[gpif][
     const auto r = loadFromZip(g.str());
     REQUIRE(r.ok());
     const auto& sps = r.score->syncPoints;
-    REQUIRE(sps.size() == 7);
-    CHECK(sps[5].positionRatio == 0.0);
-    CHECK(sps[6].barOccurrence == 0);
+    REQUIRE(sps.size() == 6);
+    CHECK(sps[4].positionRatio == 0.0);
+    CHECK(sps[5].barOccurrence == 0);
     CHECK(anyWarningContains(r.warnings, "invalid position"));
     for (const auto& sp : sps)
         CHECK(sp.barIndex == 1);
-    CHECK_FALSE(sps[3].modifiedTempo.has_value());
-    CHECK(sps[3].originalTempo == Approx(120.0));
-    CHECK(sps[4].positionRatio == 1.0);
+    CHECK_FALSE(sps[2].modifiedTempo.has_value());
+    CHECK(sps[2].originalTempo == Approx(120.0));
+    CHECK(sps[3].positionRatio == 1.0);
     CHECK(anyWarningContains(r.warnings, "Sync point without a value"));
     CHECK(anyWarningContains(r.warnings, "bar occurrence or frame offset"));
     CHECK(anyWarningContains(r.warnings, "outside the score"));

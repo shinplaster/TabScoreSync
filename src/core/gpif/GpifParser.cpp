@@ -2411,10 +2411,9 @@ private:
         }
         // Guitar Pro 8 writes the master bar in Value/BarIndex, and in Automation/Bar the index of the bar in the play order
         // (repeats expanded; confirmed with a fixture: Bar 5 = BarIndex 2, BarOccurrence 1). The play-order index depends on
-        // how Guitar Pro expands the repeats, so it is used only when BarIndex is missing (then the two are equal when the
-        // score has no repeats).
-        const auto barIndex = parseInt(childText(*value, "BarIndex"));
-        const std::optional<int> bar = barIndex ? barIndex : parseInt(childText(a, "Bar"));
+        // how Guitar Pro expands the repeats and would put the point on a wrong bar of a score with repeats, so a point
+        // without a readable BarIndex is skipped.
+        const auto bar = parseInt(childText(*value, "BarIndex"));
         const auto frame = parseNumber(childText(*value, "FrameOffset"));
         // A missing BarOccurrence means the first pass; one that is there but unreadable or negative would put the
         // point on a wrong pass, so the point is skipped.
@@ -2422,7 +2421,7 @@ private:
         const auto occurrence = occurrenceElement != nullptr ? parseInt(textOf(occurrenceElement)) : std::optional<int>(0);
         if (!bar || !frame || !occurrence || *occurrence < 0)
         {
-            diag.warn("Sync point without a valid bar, bar occurrence or frame offset was skipped");
+            diag.warn("Sync point without a valid bar index, bar occurrence or frame offset was skipped");
             return;
         }
 

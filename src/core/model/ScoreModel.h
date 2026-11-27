@@ -754,7 +754,7 @@ struct BackingTrack
  */
 struct SyncPoint
 {
-    /** 0-based master bar index (Value/BarIndex; Automation/Bar is the index in the play order). */
+    /** 0-based master bar index (Value/BarIndex; Automation/Bar is the index in the play order and is not used). */
     int barIndex = 0;
     /** 0..1 within the bar (Automation/Position); for a pickup, of the pickup's own length (confirmed with a fixture). */
     double positionRatio = 0.0;

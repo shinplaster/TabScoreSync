@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Shin-plaster
 
-// Guitar Pro 8 fixtures with an audio track, made by the author's helper in Guitar Pro 8 with their own audio (the GPIF
-// was not edited by hand). Every fixture of tests/fixtures that has a BackingTrack is checked against what Guitar Pro 8
-// itself guarantees (the gap tempo between two sync points equals the ModifiedTempo of the first, which held to 0.0001
-// BPM on every file examined), and the three named fixtures against the values Guitar Pro 8 shows for them:
-//  - audio_wav_syncpoints: 12 bars of 4/4, WAV 48 kHz, FramePadding -67200, sync points at bars 1, 5, 7 (position
-//  0.548437)
-//    and 9 (117.3 / 132.2 / 97.2 / 86.6 BPM).
-//  - audio_mp3_repeats: bars 1-2, ||: 3-4 :|| with endings 5 (first) and 6 (second), 7-8; play order 1 2 3 4 5 3 4 6
-//  7 8.
-//    MP3, FramePadding +17000, sync points at bar 1, bar 3 on its second pass (Automation/Bar 5 = the play order,
-//    BarIndex 2, BarOccurrence 1) and bar 7 (137.8 / 127.5 BPM).
-//  - audio_pickup: a pickup of two quarters and 6 bars, WAV, FramePadding -48750, sync points at the pickup's first
-//  note, its
-//    second beat (Position 0.5 of the pickup's own length) and bar 3 (120 / 114.4 BPM).
+// Guitar Pro 8 fixtures with an audio track, made by the author's helper in Guitar Pro 8 with their own audio. Their
+// GPIF is as Guitar Pro 8 saved it, except for Assets/Asset/OriginalFilePath (a path on the computer that made them),
+// which was replaced by "audio.wav" / "audio.mp3" (TabScoreSync never reads it).
+//
+// Every fixture of tests/fixtures that has a BackingTrack is checked against what Guitar Pro 8 itself guarantees (the
+// gap tempo between two sync points equals the ModifiedTempo of the first, which held to 0.0001 BPM on every file
+// examined), and the three named fixtures against the values Guitar Pro 8 shows for them:
+//  - audio_wav_syncpoints: 12 bars of 4/4, WAV 48 kHz, FramePadding -67200, sync points at bars 1, 5,
+//    7 (position 0.548437) and 9 (117.3 / 132.2 / 97.2 / 86.6 BPM).
+//  - audio_mp3_repeats: bars 1-2, ||: 3-4 :|| with endings 5 (first) and 6 (second), 7-8; play order
+//    1 2 3 4 5 3 4 6 7 8. MP3, FramePadding +17000, sync points at bar 1, bar 3 on its second pass
+//    (Automation/Bar 5 = the play order, BarIndex 2, BarOccurrence 1) and bar 7 (137.8 / 127.5 BPM).
+//  - audio_pickup: a pickup of two quarters and 6 bars, WAV, FramePadding -48750, sync points at the pickup's
+//    first note, its second beat (Position 0.5 of the pickup's own length) and bar 3 (120 / 114.4 BPM).
 
 #include "TestSupport.h"
 
@@ -97,16 +97,15 @@ TEST_CASE("audio fixtures: every fixture with an audio track follows Guitar Pro'
 namespace
 {
 
-/** No warning about the audio track (the fixtures carry an unrelated one: ShowStringNumber, from their MusicXML origin). */
+/** The only warning the fixtures carry is an unrelated one from their MusicXML origin (ShowStringNumber). */
 void checkNoAudioWarning(const LoadedScore& loaded)
 {
-    for (const auto* list : {&loaded.parserWarnings, &loaded.expansionWarnings})
-        for (const auto& w : *list)
-        {
-            CAPTURE(w);
-            CHECK(w.find("ync point") == std::string::npos);
-            CHECK(w.find("audio") == std::string::npos);
-        }
+    CHECK(loaded.expansionWarnings.empty());
+    for (const auto& w : loaded.parserWarnings)
+    {
+        CAPTURE(w);
+        CHECK(w.find("ShowStringNumber") != std::string::npos);
+    }
 }
 
 std::shared_ptr<const LoadedScore> loadAudioFixture(const std::string& name)

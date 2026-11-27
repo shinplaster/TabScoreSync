@@ -17,10 +17,14 @@ namespace tss::core
  * interface; the implementation (Signalsmith Stretch) lives in src/audio, so the core keeps its dependencies.
  *
  * Time. The stretcher has a "processing time" in input samples. Audio given to process() is `inputLatency()` input
- * samples ahead of it, and the output that process() returns is `outputLatency()` output samples behind it. After
- * seek() with input that ends at input position E, the processing time is E - inputLatency().
+ * samples ahead of it, and the output that process() returns is `outputLatency()` output samples behind it.
  *
- * Real time. seek() and process() are called on the audio thread: they must not allocate, lock or do I/O (an
+ * Starting. start() forgets everything (no audio of an earlier position can come out afterwards) and takes the input
+ * from the new position on, startLength(rate) samples of it; it computes the stretcher's pre-roll at once, so the next
+ * sample that process() returns is the audio at the start of that input. The input that follows continues after it.
+ * This costs about outputLatency() samples of processing in one call (measured in the CPU test).
+ *
+ * Real time. start() and process() are called on the audio thread: they must not allocate, lock or do I/O (an
  * implementation reserves everything when it is made, on the message thread). Everything is single-threaded: an
  * instance is used by one thread at a time (handed over by StandaloneAudioTrack's SeqLock record).
  */
@@ -31,14 +35,15 @@ public:
 
     virtual int inputLatency() const noexcept = 0;
     virtual int outputLatency() const noexcept = 0;
-    /** How much input seek() wants: the stretcher's block plus one interval. */
-    virtual int seekLength() const noexcept = 0;
 
-    /**
-     * Restarts the stretcher on the given input (seekLength() samples are best): afterwards its processing time is the
-     * end of the input minus inputLatency(). `rate` is the playback rate that follows (a hint).
-     */
-    virtual void seek(const float* const* input, int inputSamples, double rate) noexcept = 0;
+    /** The input start() takes at `rate`: inputLatency() + rate * outputLatency() (truncated). */
+    int startLength(double rate) const noexcept
+    {
+        return inputLatency() + static_cast<int>(rate * outputLatency());
+    }
+
+    /** Restarts on `inputSamples` (= startLength(rate)) samples from the new position (see above). */
+    virtual void start(const float* const* input, int inputSamples) noexcept = 0;
 
     /** Consumes `inputSamples` of input and produces `outputSamples` of output (their ratio is the speed). */
     virtual void process(const float* const* input, int inputSamples, float* const* output,
@@ -59,7 +64,7 @@ struct AudioStretchKit
     static constexpr double kMaxRate = 2.0;
 
     std::array<std::unique_ptr<TimeStretcher>, 2> stretchers;
-    /** Input room per channel: enough for seek() and for one chunk at kMaxRate with catch-up. */
+    /** Input room per channel: enough for start() at kMaxRate and for one chunk at kMaxRate with catch-up. */
     int inputCapacity = 0;
     std::array<std::vector<float>, 2> input;
     std::array<std::vector<float>, 2> output;
@@ -71,7 +76,7 @@ struct AudioStretchKit
             return false;
         int need = static_cast<int>(kChunkSamples * kMaxRate) * 4;
         for (const auto& s : stretchers)
-            need = std::max(need, s->seekLength() + 64);
+            need = std::max(need, s->startLength(kMaxRate) + 64);
         inputCapacity = need;
         for (auto& channel : input)
             channel.assign(static_cast<std::size_t>(inputCapacity), 0.0f);

@@ -82,7 +82,7 @@ The fonts are embedded in the plug-in and the app; they are not installed as sys
 
 7. Signalsmith Stretch 1.4.0 (https://github.com/Signalsmith-Audio/signalsmith-stretch)
    Changes the speed of the audio track of the Standalone app without changing its pitch.
-   Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd. MIT licence (text below).
+   Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd. MIT licence (the same text as item 8).
 
 8. Signalsmith Linear 0.6.4 (https://github.com/Signalsmith-Audio/linear)
    The FFT that Signalsmith Stretch uses. Copyright (c) 2025 Signalsmith Audio. MIT licence:

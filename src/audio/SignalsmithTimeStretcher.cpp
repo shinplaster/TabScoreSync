@@ -46,14 +46,12 @@ int SignalsmithTimeStretcher::outputLatency() const noexcept
     return impl->stretch.outputLatency();
 }
 
-int SignalsmithTimeStretcher::seekLength() const noexcept
+void SignalsmithTimeStretcher::start(const float* const* input, int inputSamples) noexcept
 {
-    return impl->stretch.seekLength();
-}
-
-void SignalsmithTimeStretcher::seek(const float* const* input, int inputSamples, double rate) noexcept
-{
-    impl->stretch.seek(input, inputSamples, rate);
+    // outputSeek() resets the stretcher (nothing of an earlier position remains), seeks to the start of the input and
+    // computes the pre-roll from the rest of it, so the next output is the audio at the start. It infers the rate from
+    // the length (inputLatency + rate * outputLatency, see TimeStretcher::startLength).
+    impl->stretch.outputSeek(input, inputSamples);
 }
 
 void SignalsmithTimeStretcher::process(const float* const* input, int inputSamples, float* const* output,

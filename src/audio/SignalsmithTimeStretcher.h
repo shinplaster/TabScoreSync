@@ -14,7 +14,7 @@ namespace tss::audio
  * core::TimeStretcher with Signalsmith Stretch (MIT; https://github.com/Signalsmith-Audio/signalsmith-stretch, pinned
  * in the top-level CMakeLists.txt): two channels, its default preset (blocks of 120 ms every 30 ms) with the
  * computation split over the intervals (one interval more latency, half the worst block; see the CPU test) for the
- * given sample rate. The constructor allocates everything (message thread); seek() and process() then work in the room
+ * given sample rate. The constructor allocates everything (message thread); start() and process() then work in the room
  * it reserved (checked by a test that counts allocations). The output is fixed to a time-stretch: no pitch or formant
  * change.
  */
@@ -27,8 +27,7 @@ public:
 
     int inputLatency() const noexcept override;
     int outputLatency() const noexcept override;
-    int seekLength() const noexcept override;
-    void seek(const float* const* input, int inputSamples, double rate) noexcept override;
+    void start(const float* const* input, int inputSamples) noexcept override;
     void process(const float* const* input, int inputSamples, float* const* output,
                  int outputSamples) noexcept override;
 

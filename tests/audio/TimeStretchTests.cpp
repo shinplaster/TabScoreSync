@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -127,7 +128,7 @@ std::vector<std::size_t> onsets(const std::vector<float>& x, float threshold, st
 
 } // namespace
 
-TEST_CASE("Signalsmith stretcher: seek and process never allocate", "[stretch][realtime]")
+TEST_CASE("Signalsmith stretcher: start and process never allocate", "[stretch][realtime]")
 {
     auto kit = audio::makeStretchKit(kRate);
     REQUIRE(kit != nullptr);
@@ -147,7 +148,7 @@ TEST_CASE("Signalsmith stretcher: seek and process never allocate", "[stretch][r
     tss::test::ScopedAllocationCount allocations;
     for (int round = 0; round < 3; ++round)
     {
-        stretcher.seek(in, stretcher.seekLength(), 0.5 + round * 0.4);
+        stretcher.start(in, std::min(kit->inputCapacity, stretcher.startLength(0.5 + round * 0.7)));
         for (int i = 0; i < 400; ++i)
         {
             const int n = 1 + (i * 37) % core::AudioStretchKit::kChunkSamples;
@@ -168,18 +169,21 @@ TEST_CASE("StandaloneAudioTrack with Signalsmith: the audio thread path never al
 
     std::vector<float> left(50 * 256), right(50 * 256); // the test's own buffers, before counting
     tss::test::ScopedAllocationCount allocations;
-    t.playInto(left, right, 0.02, 50, 0.6);     // into stretching (a crossfade from the direct reading)
-    t.playInto(left, right, 5.0, 50, 0.6);      // a seek while stretched (the other stretcher)
-    t.playInto(left, right, 5.6, 50, 1.4);      // a faster rate
-    t.playInto(left, right, 10.0, 50, 1.0);     // back to direct
-    t.playInto(left, right, 0.5, 50, 0.25, 64); // small blocks, slow
+    t.playInto(left, right, 0.02, 50, 0.6); // into stretching (a crossfade from the direct reading)
+    t.playInto(left, right, 5.0, 50, 0.6);  // a seek while stretched (the other stretcher)
+    t.playInto(left, right, 5.0 + 50 * 256 * 0.6 / kRate, 50, 1.4); // another rate: a jump onto the first again
+    t.playInto(left, right, 10.0, 50, 1.0);                         // back to direct
+    t.playInto(left, right, 0.5, 50, 0.25, 64);                     // small blocks, slow
     CHECK(allocations.count() == 0);
 }
 
 namespace
 {
 
-/** Every onset lies within 10 ms of a multiple of `period` output samples (the click times at the transport position).
+/**
+ * Every onset lies within 5 ms of a multiple of `period` output samples (the click times at the transport position).
+ * The onset is where the level first crosses a threshold: the stretcher smears a click a few ms ahead of itself
+ * (about 3.7 ms at 50 %), so this is a little early by nature.
  */
 void checkOnGrid(const std::vector<std::size_t>& found, double period)
 {
@@ -188,7 +192,7 @@ void checkOnGrid(const std::vector<std::size_t>& found, double period)
     {
         const double nearest = std::round(static_cast<double>(onset) / period) * period;
         CAPTURE(onset, nearest);
-        CHECK(std::abs(static_cast<double>(onset) - nearest) < 0.010 * kRate);
+        CHECK(std::abs(static_cast<double>(onset) - nearest) < 0.005 * kRate); // within 5 ms
     }
 }
 
@@ -215,6 +219,41 @@ TEST_CASE("Stretched audio lines up with the transport (latency taken out)", "[s
         if (onset + static_cast<std::size_t>(0.2 * kRate) < left3.size())
             shifted.push_back(onset + static_cast<std::size_t>(0.2 * kRate)); // 0.1 s of audio = 0.2 s of output
     checkOnGrid(shifted, 0.25 / 0.5 * kRate);
+}
+
+TEST_CASE("Stretched audio: the first click after a jump is there, in time", "[stretch]")
+{
+    // A click at the very position the transport jumps to (the start of a repeat range, a resume): it must not be lost
+    // or late (the stretcher computes its pre-roll when it starts).
+    for (const double rate : {0.5, 0.75, 1.5})
+    {
+        CAPTURE(rate);
+        Track t(clickTrack(20.0, 0.25));
+        t.play(0.0, 20, rate);                   // playing somewhere
+        const auto left = t.play(2.0, 40, rate); // a jump to audio 2.0 s, a click
+        const auto found = onsets(left, 0.1f, static_cast<std::size_t>(0.05 * kRate));
+        REQUIRE_FALSE(found.empty());
+        CHECK(found.front() < static_cast<std::size_t>(0.003 * kRate)); // the click of the jump's position, at once
+        if (found.size() >= 5)
+            checkOnGrid(found, 0.25 / rate * kRate);
+    }
+}
+
+TEST_CASE("Stretched audio: a stretcher that starts again keeps nothing of where it was", "[stretch]")
+{
+    // A tone, then two jumps into silence: the second jump starts the first stretcher again, which held the tone.
+    const auto frames = static_cast<std::size_t>(20 * kRate);
+    Track t(makePcm(
+        frames, [&](std::size_t n)
+        { return n < frames / 2 ? 0.5f * std::sin(2.0f * std::numbers::pi_v<float> * 440.0f * n / 48000.0f) : 0.0f; }));
+    t.play(1.0, 40, 0.6);                    // the tone (first stretcher)
+    t.play(15.0, 40, 0.6);                   // silence (second stretcher; the first fades out)
+    const auto left = t.play(17.0, 40, 0.6); // silence again: the first stretcher, started again
+    double energy = 0.0;
+    for (std::size_t i = static_cast<std::size_t>(0.006 * kRate); i < left.size(); ++i)
+        energy += left[i] * left[i];
+    const double rms = std::sqrt(energy / static_cast<double>(left.size()));
+    CHECK(rms < 1.0e-4);
 }
 
 TEST_CASE("Stretched audio keeps its pitch", "[stretch]")
@@ -250,11 +289,22 @@ TEST_CASE("Signalsmith stretcher: CPU per block (prints a table)", "[.perf]")
                 t.playInto(left, right, position, 1, rate, block);
                 const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
                 total += seconds;
-                worst = std::max(worst, seconds);
+                if (b > 0) // the first block starts the stretcher (a jump, measured below)
+                    worst = std::max(worst, seconds);
                 position += block * rate / kRate;
             }
+            // A block with a jump (the stretcher starts again and computes its pre-roll, the old position fades out).
+            double worstJump = 0.0;
+            for (int j = 0; j < 20; ++j)
+            {
+                const auto start = std::chrono::steady_clock::now();
+                t.playInto(left, right, 2.0 + j * 1.3, 1, rate, block);
+                worstJump = std::max(worstJump,
+                                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+            }
             const double blockSeconds = block / kRate;
-            WARN("block " << block << ", rate " << rate << ": average " << total / 20.0 * 100.0 << " %, worst block "
-                          << worst / blockSeconds * 100.0 << " % of its real time");
+            WARN("block " << block << ", rate " << rate << ": average " << total / 20.0 * 100.0 << "%, worst "
+                          << worst / blockSeconds * 100.0 << "%, jump " << worstJump / blockSeconds * 100.0
+                          << "% of real time");
         }
 }

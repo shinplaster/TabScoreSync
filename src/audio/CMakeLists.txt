@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Shin-plaster
 
-# TabScoreSyncAudio: decoding the audio embedded in a .gp file (embedded audio, PR 6) and time-stretching it (PR 7). Kept out of ScoreSyncCore, which
+# TabScoreSyncAudio: decoding the audio embedded in a .gp file (embedded audio, PR 6) and time-stretching it
+# (PR 7). Kept out of ScoreSyncCore, which
 # may use juce_core and juce_cryptography only: decoding needs juce_audio_formats (WAV and MP3, both JUCE's own code).
 # The playback on the audio thread and everything about time stays in the core (core::StandaloneAudioTrack,
 # core::AudioSyncMap), where it is unit tested.

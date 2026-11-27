@@ -42,9 +42,8 @@ struct AudioTrackBuffer
 struct AudioTrackMapping
 {
     /**
-     * True when the audio may play: the audio track is switched on, the tempo comes from the sync points of the play
-     * order (Tempo: Score, Expand repeats on, AudioSyncMap::audioAligned()), and the speed is 100 % (time-stretching
-     * comes later). False keeps it silent.
+     * True when the audio may play: the audio track is switched on and the tempo comes from the sync points of the play
+     * order (Tempo: Score, Expand repeats on, AudioSyncMap::audioAligned()). False keeps it silent.
      */
     bool playable = false;
     /** Audio seconds = score seconds + offsetSeconds (AudioSyncMap::audioOffsetSeconds()). */
@@ -85,11 +84,12 @@ struct AudioTrackMapping
  * (before its start, after its end, after the end of the free bars) are silence.
  *  - At rate 1 the audio is read directly, one frame per sample.
  *  - At any other rate it goes through a TimeStretcher of the buffer's AudioStretchKit (pitch kept), in chunks of
- *    AudioStretchKit::kChunkSamples. Its latencies are taken out: after a jump to position P the stretcher is seek()ed
- * so that its processing time is P + outputLatency * rate (the output that comes out now belongs to P), and every chunk
- *    feeds it the input up to (position at the end of the chunk) + outputLatency * rate + inputLatency, so a change of
- *    the rate does not drift. A buffer without a kit is silent at other rates.
- *  - Going from rate 1 to another rate (or back) is a jump, with the crossfade below.
+ *    AudioStretchKit::kChunkSamples. Its latencies are taken out: after a jump to position P the stretcher is start()ed
+ *    on the audio from P (it forgets what it had and computes its pre-roll, so its next output is the audio at P), and
+ *    every chunk feeds it the input up to (position at the end of the chunk) + outputLatency * rate + inputLatency.
+ *    A buffer without a kit is silent at other rates.
+ *  - Going from rate 1 to another rate (or back), and from one stretched rate to another, is a jump, with the
+ *    crossfade below (the latency taken out depends on the rate).
  *
  * Without clicks. Every jump of the read position (start, seek, a wrap of the repeat range, a new buffer, a change
  * between direct and stretched reading) fades the new position in over kFadeSeconds, and the old position, if it was
@@ -194,6 +194,8 @@ private:
            input frame to feed. */
         double position = 0.0;
         std::int64_t inputFrame = 0;
+        /** Stretched reading: the rate it was started with (another rate starts it again). */
+        double rate = 1.0;
         AudioStretchKit* kit = nullptr;
         TimeStretcher* stretcher = nullptr;
         /** Fade: the gain goes from fadeStart to fadeEnd over fadeLength samples (fadePosition counts up). */
@@ -208,7 +210,7 @@ private:
     bool readRecord(Record& out) const noexcept;
     /** Adds samples [from, to) of `reader` (moving it on) at `gain`, with its fade. Ends a reader that faded to 0. */
     static void render(Reader& reader, float* const* channels, int numChannels, int from, int to, float gainFrom,
-                       float gainTo, int blockSamples, std::int64_t endFrame, double rate) noexcept;
+                       float gainTo, int blockSamples, std::int64_t endFrame) noexcept;
     /** Copies `count` frames from `firstFrame` on into the kit's input room (silence outside [0, endFrame)). */
     static void fillInput(const Reader& reader, std::int64_t firstFrame, int count, std::int64_t endFrame) noexcept;
     /** Forgets every read position (a new run of the device, or a block without samples). */

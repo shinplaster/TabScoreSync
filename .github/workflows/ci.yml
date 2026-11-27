@@ -137,8 +137,11 @@ jobs:
           Get-Command cl, link | Format-Table Name, Source
 
       - name: Download sccache
+        # Unpacked into a folder of its own for every run: on the self-hosted runner the sccache server of the job
+        # before can still hold its sccache.exe for a moment after it was stopped, and unpacking over that file fails.
         run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'sccache.zip'
+          $runTag = "$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $zip = Join-Path $env:RUNNER_TEMP "sccache-$runTag.zip"
           $name = "sccache-$env:SCCACHE_VERSION-x86_64-pc-windows-msvc"
           $url = "https://github.com/mozilla/sccache/releases/download/$env:SCCACHE_VERSION/$name.zip"
           Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 10
@@ -146,7 +149,7 @@ jobs:
           if ($actual -ne $env:SCCACHE_WINDOWS_SHA256.ToUpperInvariant()) {
             throw "sccache checksum mismatch: $actual"
           }
-          $dest = Join-Path $env:RUNNER_TEMP 'sccache-bin'
+          $dest = Join-Path $env:RUNNER_TEMP "sccache-bin-$runTag"
           Expand-Archive -Path $zip -DestinationPath $dest -Force
           (Join-Path $dest $name) | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
           # Local-disk cache. GitHub-hosted: persisted by actions/cache below. Self-hosted: kept in
@@ -189,11 +192,25 @@ jobs:
         run: ctest --preset windows-ci --rerun-failed --output-on-failure -V
 
       - name: sccache statistics
-        # Stopping the server flushes the cache directory before the cache is saved.
+        # Stopping the server flushes the cache directory before the cache is saved. The server can take a moment to
+        # exit after --stop-server: wait for it (up to 30 s), so that the runner can clean up RUNNER_TEMP and the next
+        # job on the self-hosted runner does not meet a sccache.exe that is still in use.
         if: always()
         run: |
+          if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
+            Write-Host 'sccache is not on PATH (an earlier step failed); nothing to report'
+            exit 0
+          }
           sccache --show-stats
           sccache --stop-server
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Get-Process sccache -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+          }
+          if (Get-Process sccache -ErrorAction SilentlyContinue) {
+            Write-Host '::warning::the sccache server is still running 30 s after --stop-server'
+          }
+          exit 0
 
       - name: Save sccache cache
         if: always() && runner.environment == 'github-hosted' && steps.sccache-restore.outcome == 'success' && steps.sccache-restore.outputs.cache-hit != 'true'

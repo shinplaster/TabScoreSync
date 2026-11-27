@@ -3,21 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f8f9fd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c0d16" media="(prefers-color-scheme: dark)">
 <title>{{title}}</title>
 <meta name="description" content="{{description}}">
 <link rel="stylesheet" href="{{root}}assets/style.css">
-<link rel="icon" href="{{root}}assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="{{root}}assets/brand/tabscoresync-icon-24.svg" type="image/svg+xml">
 </head>
 <body class="{{body_class}}">
 <a class="skip" href="#main">{{t.skip}}</a>
 <header class="site-header">
   <div class="wrap">
-    <a class="brand" href="{{root}}{{t.home_path}}"><img src="{{root}}assets/favicon.svg" alt="" width="28" height="28"><span>TabScoreSync</span></a>
+    <a class="brand" href="{{root}}{{t.home_path}}" aria-label="TabScoreSync">
+      <picture>
+        <source srcset="{{root}}assets/brand/tabscoresync-logo-dark.svg" media="(prefers-color-scheme: dark)">
+        <img src="{{root}}assets/brand/tabscoresync-logo-light.svg" alt="TabScoreSync" width="210" height="42">
+      </picture>
+    </a>
     <nav aria-label="{{t.nav_label}}">
       <a href="{{root}}{{t.home_path}}#features">{{t.nav_features}}</a>
       <a href="{{root}}{{t.home_path}}#download">{{t.nav_download}}</a>
       <a href="{{root}}{{t.home_path}}#buy">{{t.nav_buy}}</a>
-      <a href="{{root}}{{t.manual_path}}">{{t.nav_manual}}</a>
+      <a href="{{root}}{{t.home_path}}#manual">{{t.nav_manual}}</a>
       <a href="{{root}}{{t.home_path}}#support">{{t.nav_support}}</a>
       <a class="lang" href="{{alt_href}}" hreflang="{{t.alt_lang}}" lang="{{t.alt_lang}}">{{t.alt_label}}</a>
     </nav>
@@ -28,17 +36,27 @@
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <p class="footer-links">
-      <a href="{{root}}{{t.home_path}}">TabScoreSync</a> ·
-      <a href="{{root}}{{t.manual_path}}">{{t.nav_manual}}</a> ·
-      <a href="{{root}}{{t.privacy_path}}">{{t.nav_privacy}}</a> ·
-      <a href="{{root}}{{t.home_path}}#legal">{{t.nav_legal}}</a> ·
-      <a href="{{repo_url}}">{{t.nav_source}}</a>
-    </p>
+    <div class="footer-top">
+      <a class="footer-brand" href="{{root}}{{t.home_path}}" aria-label="TabScoreSync">
+        <picture>
+          <source srcset="{{root}}assets/brand/tabscoresync-logo-dark.svg" media="(prefers-color-scheme: dark)">
+          <img src="{{root}}assets/brand/tabscoresync-logo-light.svg" alt="TabScoreSync" height="32">
+        </picture>
+      </a>
+      <nav class="footer-links" aria-label="{{t.nav_label}}">
+        <a href="{{root}}{{t.home_path}}">TabScoreSync</a>
+        <a href="{{root}}{{t.manual_path}}">{{t.nav_manual}}</a>
+        <a href="{{root}}{{t.privacy_path}}">{{t.nav_privacy}}</a>
+        <a href="{{root}}{{t.home_path}}#legal">{{t.nav_legal}}</a>
+        <a href="{{repo_url}}">{{t.nav_source}}</a>
+      </nav>
+    </div>
     {{vst_logo}}
-    <p class="fine">{{t.footer_license}}</p>
-    <p class="fine">{{t.footer_trademarks}}</p>
-    <p class="fine">© 2026 Shin-plaster</p>
+    <div class="footer-legal">
+      <p class="fine">{{t.footer_license}}</p>
+      <p class="fine">{{t.footer_trademarks}}</p>
+      <p class="fine">© 2026 Shin-plaster</p>
+    </div>
   </div>
 </footer>
 </body>

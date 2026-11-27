@@ -10,7 +10,7 @@ The installer on the download page is the full product. For **14 days from the f
 TabScoreSync** (the plug-in window or the standalone app) every feature works. The status bar shows the days
 that are left ("Trial: 12 days left").
 
-After the trial TabScoreSync keeps working in a limited mode:
+After the trial, TabScoreSync continues to work with the following limitations:
 
 - Scores open and display as before.
 - The cursor follows the DAW only through the **first 32 bars played of each song**, counted in playback order:
@@ -106,7 +106,7 @@ TabScoreSync comes with ABSOLUTELY NO WARRANTY. The full licence text is install
   tagged with its version (for example `v1.0.0`), and the **About** box shows the exact commit that
   your copy was built from.
 - You may build TabScoreSync yourself from the source; the README explains how.
-- What you pay for is the ready-built, tested installer and the work that goes into the project.
+- What you purchase is the right to activate and use the ready-built, tested installer, which also supports the author's ongoing development of the project.
 
 ## Trademarks
 

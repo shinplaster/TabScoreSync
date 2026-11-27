@@ -14,7 +14,7 @@ transport, so you can play a score through, practise at a slower speed and use a
 - **Jump to a bar**: click the bar in the score.
 - The standalone app has no anchor, offset or embedding: the score simply starts at the start of the
   transport.
-- Repeats and jumps are played in the order Guitar Pro plays them (turn off **Expand repeats** to go
+- Repeats and jumps are played in the score's playback order (turn off **Expand repeats** to go
   through the bars as printed).
 - A score with a pickup bar starts with the missing beats of the pickup bar as a rest, then the pickup
   notes.

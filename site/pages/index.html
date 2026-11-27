@@ -1,12 +1,12 @@
 ---
-title: TabScoreSync – your .gp score, following your DAW
+title: TabScoreSync – A score viewer synced to DAW playback
 description: TabScoreSync is a VST3 plug-in and standalone app that shows Guitar Pro 7/8 files (.gp) as tablature and standard notation and follows your DAW's playback bar by bar and beat by beat.
 lang: en
 alt: ja/index.html
 class: home
 ---
 <section class="hero">
-  <h1>Your <code>.gp</code> score, following your DAW</h1>
+  <h1>A score viewer synced to DAW playback</h1>
   <p class="lead">TabScoreSync is a VST® 3 plug-in that shows Guitar Pro 7/8 files (<code>.gp</code>) as tablature and
   standard notation inside your DAW, and moves the cursor bar by bar and beat by beat with the DAW's playback –
   through tempo changes, repeats, endings and D.S./D.C./Coda jumps.</p>
@@ -49,7 +49,7 @@ class: home
       for the hosts that have been tested</li>
     <li>Scores in the <code>.gp</code> format of Guitar Pro 7 or 8 (older formats such as <code>.gpx</code> and
       <code>.gp5</code>: open them in Guitar Pro 7/8 and save them as <code>.gp</code>)</li>
-    <li>An internet connection once, to activate a license</li>
+    <li>An internet connection to activate the full version</li>
   </ul>
   <p>macOS (VST3 and Audio Unit) is planned for a later release; one license will cover both systems.</p>
 </section>
@@ -57,10 +57,13 @@ class: home
 <section id="trial">
   <h2>Free trial</h2>
   <p>The installer is the full product. For <strong>14 days</strong> from the first time you open TabScoreSync,
-  everything works. After that it keeps working in a limited mode: scores open and display as before, and the cursor
-  follows the DAW through the <strong>first 32 bars played of each song</strong> (a bar that a repeat or a jump plays
-  again counts again; a pickup bar does not count). Your DAW projects are never affected – the license state is not
-  saved in a project.</p>
+  everything works. After that, TabScoreSync continues to work with the following limitations:</p>
+  <ul>
+    <li>Scores open and display as before.</li>
+    <li>The cursor follows the DAW only through the <strong>first 32 bars played of each song</strong> (a bar that a
+      repeat or a jump plays again counts again; a pickup bar does not count).</li>
+    <li>Your DAW projects are never affected – the license state is not saved in a project.</li>
+  </ul>
 </section>
 
 <section id="download">
@@ -90,23 +93,23 @@ class: home
       <h3>Polar</h3>
       <p>Card, Apple Pay or Google Pay, in USD, EUR or JPY. You receive a license key at once, on the confirmation page
       and by email. Polar is the merchant of record and handles the payment, sales tax and the receipt.</p>
-      <p><!--if:polar_checkout_url--><a class="button primary" href="{{polar_checkout_url}}">Buy with Polar – {{price_usd}}</a><!--else--><span class="button disabled">Polar checkout: link coming soon</span><!--endif--></p>
+      <p class="store-cta"><!--if:polar_checkout_url--><a class="button primary" href="{{polar_checkout_url}}">Buy with Polar – {{price_usd}}</a><!--else--><span class="button disabled">Polar checkout: link coming soon</span><!--endif--></p>
     </div>
     <div class="store">
       <h3>BOOTH <span class="note">(Japan, in yen)</span></h3>
       <p>BOOTH sells an activation for TabScoreSync for {{price_jpy}}. You activate with your BOOTH order number,
       usually within 24 hours of the purchase (at the latest within 48 hours).</p>
-      <p><!--if:booth_url--><a class="button" href="{{booth_url}}">Buy on BOOTH – {{price_jpy}}</a><!--else--><span class="button disabled">BOOTH: link coming soon</span><!--endif--></p>
+      <p class="store-cta"><!--if:booth_url--><a class="booth-banner" href="{{booth_url}}"><img src="https://asset.booth.pm/static-images/banner/200x40_01.png" alt="Buy on BOOTH" width="200" height="40"></a><!--else--><span class="booth-banner booth-banner-disabled" aria-disabled="true"><img src="https://asset.booth.pm/static-images/banner/200x40_01.png" alt="BOOTH" width="200" height="40"></span><span class="store-pending">Link coming soon</span><!--endif--></p>
     </div>
   </div>
   <p>After buying, paste the key (or the BOOTH order number) into <strong>License</strong> in TabScoreSync and click
   <strong>Activate</strong>: see <a href="{{root}}manual/en/license.html#activating">Activating</a>.
   Refunds: see <a href="#refunds">below</a>.</p>
-  <h3 id="refunds">Refunds</h3>
+  <h3 id="refunds">About refunds</h3>
   <p>All sales are final, on Polar and on BOOTH: there are no refunds, so please try the free trial with your DAW and
-  your scores before you buy. For a duplicate purchase or a similar problem, write to
-  <a href="mailto:{{support_email}}">{{support_email}}</a> (BOOTH buyers can also send a BOOTH message from the order
-  page) and we will find a solution case by case. A refunded purchase deactivates its license.</p>
+  your scores before you buy. If you accidentally make a duplicate purchase on Polar, please contact us by email at
+  <a href="mailto:{{support_email}}">{{support_email}}</a> and we will review it and handle it case by case. The license
+  key for a refunded purchase will be deactivated.</p>
 </section>
 
 <section id="manual">
@@ -126,9 +129,9 @@ class: home
     <li><strong>Questions, bug reports and feature requests</strong>: <a href="{{issues_url}}">GitHub Issues</a>
       (public; English or Japanese). Please paste <strong>Copy diagnostics</strong> from the Info panel – see
       <a href="{{root}}manual/en/support.html">Getting help</a>.</li>
-    <li><strong>License and activation</strong> (moving computers, offline activation, a missing key): privately, by
-      email to <a href="mailto:{{support_email}}">{{support_email}}</a>, or, if you bought on BOOTH, by a BOOTH message
-      from the order page.
+    <li><strong>License and activation</strong> (moving computers, offline activation, a missing key): please do not
+      post in public places; contact us by email at <a href="mailto:{{support_email}}">{{support_email}}</a>, or, if you
+      bought on BOOTH, by a BOOTH message from the order page.
       <strong>Never post a license key or an order number on GitHub Issues.</strong></li>
     <li><strong>Security problems</strong>: report them privately as described in the
       <a href="{{security_url}}">security policy</a>.</li>
@@ -140,9 +143,9 @@ class: home
   <p>TabScoreSync is free software: you can redistribute it and/or modify it under the terms of the GNU Affero
   General Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). It comes with
   ABSOLUTELY NO WARRANTY. The complete source code is at <a href="{{repo_url}}">{{repo_url}}</a>; each release is
-  tagged with its version. What you pay for is the ready-built, tested installer, the activation service and the work
-  that goes into the project. Please do not share your license key or order number: that is a condition of using the
-  activation service, not a limit on the software.</p>
+  tagged with its version. What you purchase is the right to activate and use the ready-built, tested installer, which
+  also supports the author's ongoing development of the project. Please do not share your license key or order number:
+  that is a condition of using the activation service, not a limit on the software.</p>
   <p>As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are granted for the name
   TabScoreSync or the TabScoreSync logo and app icon (including the "TSS" lettering on the icon). A modified version,
   or one that is distributed as someone else's product, must use a different name and a different icon.</p>

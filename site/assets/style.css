@@ -157,7 +157,8 @@ pre code {
   width: 100%;
   max-width: var(--max);
   margin: 0 auto;
-  padding: 0 24px;
+  padding-left: 24px;
+  padding-right: 24px;
 }
 
 .skip {
@@ -281,6 +282,7 @@ section, [id] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 1.25rem;
   align-items: stretch;
+  padding-top: 0;
 }
 
 .home main > * {
@@ -608,7 +610,8 @@ section, [id] {
   margin-bottom: 0;
 }
 
-#requirements ul {
+#requirements ul,
+#trial ul {
   list-style: none;
   margin: 0 0 1.1rem;
   padding: 0;
@@ -616,12 +619,18 @@ section, [id] {
   gap: 0.7rem;
 }
 
-#requirements li {
+#trial ul {
+  margin: 1rem 0 0;
+}
+
+#requirements li,
+#trial li {
   position: relative;
   padding-left: 1.5rem;
 }
 
-#requirements li::before {
+#requirements li::before,
+#trial li::before {
   content: "";
   position: absolute;
   left: 0;
@@ -798,6 +807,60 @@ section, [id] {
   margin-top: auto;
   margin-bottom: 0;
   padding-top: 0.4rem;
+}
+
+.store .store-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.85rem;
+}
+
+.store .store-cta .button {
+  min-height: 40px;
+  padding: 0.45rem 1.25rem;
+  line-height: 1.25;
+}
+
+.booth-banner {
+  display: inline-flex;
+  align-items: center;
+  line-height: 0;
+  flex-shrink: 0;
+}
+
+.booth-banner img {
+  display: block;
+  width: 200px;
+  height: 40px;
+  max-width: 100%;
+}
+
+a.booth-banner {
+  box-shadow: var(--shadow-sm);
+}
+
+a.booth-banner:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+
+.booth-banner-disabled {
+  cursor: default;
+}
+
+.store-pending {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0.35rem 0.85rem;
+  border-radius: 10px;
+  background: var(--bg-soft);
+  border: 1px dashed var(--border-hi);
+  color: var(--fg-muted);
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.3;
 }
 
 .buy > p:not(.price) {
@@ -1110,7 +1173,8 @@ section, [id] {
 
 /* Responsive: mobile */
 @media (max-width: 640px) {
-  .wrap { padding: 0 16px; }
+  .wrap { padding-left: 16px; padding-right: 16px; }
+  main { padding-bottom: 3.25rem; }
   .site-header .wrap { gap: 0.5rem 0.75rem; padding-top: 0.6rem; padding-bottom: 0.6rem; }
   .brand img { height: 26px; }
   .site-header nav {
@@ -1125,6 +1189,7 @@ section, [id] {
   .hero .note { border-radius: 12px; font-size: 0.82rem; }
   .actions { flex-direction: column; align-items: stretch; }
   .button { width: 100%; }
+  .store .store-cta .button { width: auto; max-width: 100%; }
 
   .home main > section:not(.hero) { margin-top: 2.5rem; }
   #requirements, #trial, #download, #manual, #legal, .store { padding: 1.35rem 1.25rem; }

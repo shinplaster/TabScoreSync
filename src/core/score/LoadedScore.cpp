@@ -48,7 +48,7 @@ std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, Load
         loaded->expandedTimeline = PlaybackTimeline(loaded->model, expanded.bars);
         if (withTempoMaps)
         {
-            loaded->expandedSyncMap = AudioSyncMap(loaded->model, loaded->expandedTimeline);
+            loaded->expandedSyncMap = AudioSyncMap(loaded->model, loaded->expandedTimeline, SyncOrder::PlayOrder);
             loaded->expandedTempoMap = tempoMapFor(loaded->model, loaded->expandedTimeline, loaded->expandedSyncMap);
             loaded->expandedClicks =
                 buildClickSchedule(loaded->model, loaded->expandedTimeline, loaded->expandedTempoMap, cancel);
@@ -62,7 +62,7 @@ std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, Load
         loaded->flatTimeline = PlaybackTimeline(loaded->model, flat.bars);
         if (withTempoMaps)
         {
-            loaded->flatSyncMap = AudioSyncMap(loaded->model, loaded->flatTimeline);
+            loaded->flatSyncMap = AudioSyncMap(loaded->model, loaded->flatTimeline, SyncOrder::ScoreOrder);
             loaded->flatTempoMap = tempoMapFor(loaded->model, loaded->flatTimeline, loaded->flatSyncMap);
             loaded->flatClicks = buildClickSchedule(loaded->model, loaded->flatTimeline, loaded->flatTempoMap, cancel);
         }

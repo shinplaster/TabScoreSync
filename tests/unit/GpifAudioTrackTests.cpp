@@ -168,12 +168,21 @@ TEST_CASE("GPIF audio track: an asset path outside Content/Assets is refused", "
         CHECK(anyWarningContains(r.warnings, "unusual path"));
     }
 
-    // Too long.
+    // Too long, also when the cut of the text falls inside a multi-byte character.
     auto g = barsBuilder(1);
     g.extraRoot = backingTrack("0", "Content/Assets/" + std::string(GpifParser::kMaxEmbeddedPathBytes, 'a'));
     auto r = loadFromZip(g.str());
     REQUIRE(r.ok());
     CHECK(r.score->backingTrack->embeddedFilePath.empty());
+    const std::string longest = "Content/Assets/" + std::string(GpifParser::kMaxEmbeddedPathBytes - 15, 'a');
+    g.extraRoot = backingTrack("0", longest + "\xC3\xA9"); // e-acute just over the limit
+    r = loadFromZip(g.str());
+    REQUIRE(r.ok());
+    CHECK(r.score->backingTrack->embeddedFilePath.empty());
+    g.extraRoot = backingTrack("0", longest);
+    r = loadFromZip(g.str());
+    REQUIRE(r.ok());
+    CHECK(r.score->backingTrack->embeddedFilePath == longest);
 
     // A file without its audio (Guitar Pro writes an empty path): no warning, no path.
     g.extraRoot = backingTrack("0", "");
@@ -249,11 +258,17 @@ TEST_CASE("GPIF sync points: unusable ones are skipped with a warning", "[gpif][
         replaced(good, "<Bar>1</Bar>", "") +                               // Bar missing: BarIndex is used
         replaced(good, "<BarIndex>1", "<BarIndex>2") +                     // they differ: Bar is used
         replaced(good, "<ModifiedTempo>120.000000", "<ModifiedTempo>-3") + // unusable tempo: kept without it
-        replaced(good, "<Position>0.250000", "<Position>7");               // clamped to 1
+        replaced(good, "<Position>0.250000", "<Position>7") +              // clamped to 1
+        replaced(good, "<BarOccurrence>0", "<BarOccurrence>x") +           // unreadable occurrence: skipped
+        replaced(good, "<Position>0.250000", "<Position>abc") +            // unreadable position: start of the bar
+        replaced(good, "<BarOccurrence>0</BarOccurrence>", "");            // no occurrence: the first pass
     const auto r = loadFromZip(g.str());
     REQUIRE(r.ok());
     const auto& sps = r.score->syncPoints;
-    REQUIRE(sps.size() == 5);
+    REQUIRE(sps.size() == 7);
+    CHECK(sps[5].positionRatio == 0.0);
+    CHECK(sps[6].barOccurrence == 0);
+    CHECK(anyWarningContains(r.warnings, "invalid position"));
     for (const auto& sp : sps)
         CHECK(sp.barIndex == 1);
     CHECK_FALSE(sps[3].modifiedTempo.has_value());
@@ -294,8 +309,13 @@ TEST_CASE("buildLoadedScore: the standalone tempo follows the sync points of the
         const auto& map = loaded->tempoMap(expand);
         CHECK(map.bpmAt(1.0) == Approx(120.0));
         CHECK(map.bpmAt(10.0) == Approx(90.0));
-        CHECK(loaded->audioSyncMap(expand).audioOffsetSeconds() == Approx(1.5));
-        CHECK(loaded->audioSyncMap(expand).audioSecondsAtPpq(8.0) == Approx(5.5));
+        // Only the play order is aligned with the audio.
+        CHECK(loaded->audioSyncMap(expand).audioAligned() == expand);
+        if (expand)
+        {
+            CHECK(loaded->audioSyncMap(expand).audioOffsetSeconds() == Approx(1.5));
+            CHECK(loaded->audioSyncMap(expand).audioSecondsAtPpq(8.0).value() == Approx(5.5));
+        }
         // The metronome follows the same tempo: the click of bar 3 is 4 s after the start.
         const auto& clicks = loaded->clickSchedule(expand).clicks;
         const auto bar3 = std::find_if(clicks.begin(), clicks.end(), [](const auto& c) { return c.ppq == 8.0; });
@@ -356,6 +376,11 @@ TEST_CASE("buildLoadedScore: sync points on later passes need the play order", "
     // The score order: the second pass is not there (by design, no warning for it); the expanded map warns about
     // pass 5.
     CHECK(loaded->flatSyncMap.unplacedCount() == 2);
+    // ...and takes the ModifiedTempo of its points, not the gap between them (bar 1 to bar 3 is 8 quarters in 6 s of
+    // audio because of the replayed bars: 80 BPM would be wrong).
+    CHECK(loaded->tempoFromSyncPoints(false));
+    CHECK(loaded->flatTempoMap.bpmAt(1.0) == 120.0);
+    CHECK(loaded->flatTempoMap.bpmAt(9.0) == 120.0);
     CHECK(
         anyWarningContains(loaded->expansionWarnings, "1 sync point(s) of the audio track are not in the play order"));
 }

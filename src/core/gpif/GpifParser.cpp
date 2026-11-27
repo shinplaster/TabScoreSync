@@ -2417,8 +2417,11 @@ private:
         else if (barIndex && *barIndex != *bar)
             diag.warn("Sync point whose Bar and BarIndex differ: Bar is used");
         const auto frame = parseNumber(childText(*value, "FrameOffset"));
-        const auto occurrence = parseInt(childText(*value, "BarOccurrence"));
-        if (!bar || !frame || (occurrence && *occurrence < 0))
+        // A missing BarOccurrence means the first pass; one that is there but unreadable or negative would put the
+        // point on a wrong pass, so the point is skipped.
+        const auto* occurrenceElement = value->getChildByName("BarOccurrence");
+        const auto occurrence = occurrenceElement != nullptr ? parseInt(textOf(occurrenceElement)) : std::optional<int>(0);
+        if (!bar || !frame || !occurrence || *occurrence < 0)
         {
             diag.warn("Sync point without a valid bar, bar occurrence or frame offset was skipped");
             return;
@@ -2426,8 +2429,11 @@ private:
 
         SyncPoint sp;
         sp.barIndex = *bar;
-        sp.positionRatio = std::clamp(parseNumber(childText(a, "Position")).value_or(0.0), 0.0, 1.0);
-        sp.barOccurrence = occurrence.value_or(0);
+        const auto position = parseNumber(childText(a, "Position"));
+        if (!position && a.getChildByName("Position") != nullptr)
+            diag.warn("Sync point with an invalid position; the start of the bar is used");
+        sp.positionRatio = std::clamp(position.value_or(0.0), 0.0, 1.0);
+        sp.barOccurrence = *occurrence;
         sp.frameOffset = std::clamp(*frame, -kMaxAudioFrames, kMaxAudioFrames);
         sp.modifiedTempo = usableTempo(parseNumber(childText(*value, "ModifiedTempo")));
         sp.originalTempo = usableTempo(parseNumber(childText(*value, "OriginalTempo")));
@@ -2511,7 +2517,9 @@ private:
                 if (std::string(trimView(asset->getStringAttribute("id").toStdString())) != track.assetId)
                     continue;
                 // Only EmbeddedFilePath is read: OriginalFilePath is a path on the author's computer.
-                std::string path = childText(*asset, "EmbeddedFilePath");
+                // Cut a little over the limit: a cut (on a UTF-8 boundary, at most 3 bytes short) still leaves a path
+                // over the limit, which is refused.
+                std::string path = limitedChildText(*asset, "EmbeddedFilePath", GpifParser::kMaxEmbeddedPathBytes + 4);
                 if (isPlainAssetPath(path))
                     track.embeddedFilePath = std::move(path);
                 else if (!path.empty())

@@ -236,10 +236,17 @@ void checkAudioSync(const LoadedScore& loaded)
         for (std::size_t i = 0; i < points.size(); ++i)
         {
             const auto& p = points[i];
-            if (i > 0 && (!(p.ppq > points[i - 1].ppq) || !(p.audioSeconds > points[i - 1].audioSeconds)))
-                audioInvariant("sync points not strictly increasing");
-            const double audio = map.audioSecondsAtPpq(p.ppq);
-            if (!std::isfinite(audio) || std::abs(audio - p.audioSeconds) > 1.0e-6 * std::max(1.0, std::abs(p.audioSeconds)))
+            if (i > 0 && !(p.ppq > points[i - 1].ppq))
+                audioInvariant("sync points not strictly increasing on the timeline");
+            const auto audio = map.audioSecondsAtPpq(p.ppq);
+            if (audio.has_value() != (expand && map.audioAligned()) || (!expand && map.audioAligned()))
+                audioInvariant("only the play order is aligned with the audio");
+            if (!audio)
+                continue;
+            if (i > 0 && !(p.audioSeconds > points[i - 1].audioSeconds))
+                audioInvariant("sync points not strictly increasing in the audio");
+            if (!std::isfinite(*audio) ||
+                std::abs(*audio - p.audioSeconds) > 1.0e-6 * std::max(1.0, std::abs(p.audioSeconds)))
                 audioInvariant("sync point not reproduced by the map");
         }
         if (!map.empty() && loaded.tempoMap(expand).size() != map.tempoMap().size())

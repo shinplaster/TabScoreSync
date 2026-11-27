@@ -75,7 +75,7 @@ void checkGuitarProAudioFixture(const juce::File& file, const LoadedScore& loade
     for (std::size_t i = 0; i < points.size(); ++i)
     {
         CAPTURE(i);
-        CHECK(sync.audioSecondsAtPpq(points[i].ppq) == Approx(points[i].audioSeconds).margin(1.0e-6));
+        CHECK(sync.audioSecondsAtPpq(points[i].ppq).value() == Approx(points[i].audioSeconds).margin(1.0e-6));
         if (i + 1 == points.size())
             continue;
         const double gapBpm =

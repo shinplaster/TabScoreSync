@@ -9,9 +9,9 @@
 //  - anything else: the bytes of an embedded audio file (Content/Assets/...), sniffed and decoded with JUCE's WAV and
 //  MP3
 //    decoders at a device rate the input picks (8 to 384 kHz, so the resampler sees ratios from 1/48 to 24).
-// The length limit is 10 seconds instead of 30 minutes: the product's limit only adds time to an input (garbage that
-// looks like MP3 frames decodes for minutes), not new paths, and libFuzzer counts more than 10 s per input as a
-// timeout. Resource bombs that need large inputs (the WAV metadata of the security review of 2026-11-28) are covered by
+// The length limit is 10 seconds at 44.1 kHz instead of 30 minutes, and shorter at higher device rates (about 1.1 s at
+// 384 kHz, where the conversion costs most): the product's limit only adds time to an input (garbage that looks like MP3
+// frames decodes for minutes), not new paths, and libFuzzer counts more than 10 s per input (with ASan) as a timeout. Resource bombs that need large inputs (the WAV metadata of the security review of 2026-11-28) are covered by
 // unit tests (tests/audio), not here: libFuzzer's inputs are small.
 
 #include "audio/EmbeddedAudioDecoder.h"
@@ -20,6 +20,7 @@
 #include "core/gpif/ScoreLoader.h"
 #include "core/sync/StandaloneAudioTrack.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -45,7 +46,7 @@ constexpr double kRates[] = {8000.0, 22050.0, 44100.0, 48000.0, 96000.0, 192000.
 void decodeAndCheck(const void* data, std::size_t size, double rate)
 {
     tss::audio::DecodeLimits limits;
-    limits.maxSeconds = 10.0;
+    limits.maxSeconds = std::clamp(10.0 * 44100.0 / rate, 1.0, 10.0);
     const auto result = tss::audio::decodeEmbeddedAudio(data, size, rate, nullptr, limits);
     if (result.status != tss::audio::DecodeStatus::Ok)
         return;

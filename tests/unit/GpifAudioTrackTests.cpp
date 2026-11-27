@@ -46,16 +46,20 @@ std::string backingTrack(const std::string& padding,
            embeddedPath + "</EmbeddedFilePath></Asset></Assets>";
 }
 
-/** A sync point automation as Guitar Pro 8.1 writes it. */
+/**
+ * A sync point automation as Guitar Pro 8.1 writes it: Automation/Bar is the index of the bar in the play order
+ * (`playBar`, the master bar when -1), Value/BarIndex the master bar.
+ */
 std::string syncPoint(int bar, double position, int occurrence, long long frame, double modified,
-                      double original = 120.0)
+                      double original = 120.0, int playBar = -1)
 {
     const auto num = [](double v) { return juce::String(v, 6).toStdString(); };
-    return "<Automation><Type>SyncPoint</Type><Linear>false</Linear><Bar>" + std::to_string(bar) + "</Bar><Position>" +
-           num(position) + "</Position><Visible>true</Visible><Value><BarIndex>" + std::to_string(bar) +
-           "</BarIndex><BarOccurrence>" + std::to_string(occurrence) + "</BarOccurrence><ModifiedTempo>" +
-           num(modified) + "</ModifiedTempo><OriginalTempo>" + num(original) + "</OriginalTempo><FrameOffset>" +
-           std::to_string(frame) + "</FrameOffset></Value></Automation>";
+    return "<Automation><Type>SyncPoint</Type><Linear>false</Linear><Bar>" +
+           std::to_string(playBar < 0 ? bar : playBar) + "</Bar><Position>" + num(position) +
+           "</Position><Visible>true</Visible><Value><BarIndex>" + std::to_string(bar) + "</BarIndex><BarOccurrence>" +
+           std::to_string(occurrence) + "</BarOccurrence><ModifiedTempo>" + num(modified) +
+           "</ModifiedTempo><OriginalTempo>" + num(original) + "</OriginalTempo><FrameOffset>" + std::to_string(frame) +
+           "</FrameOffset></Value></Automation>";
 }
 
 std::string tempoAutomation(int bar, double bpm)
@@ -175,7 +179,8 @@ TEST_CASE("GPIF audio track: an asset path outside Content/Assets is refused", "
     REQUIRE(r.ok());
     CHECK(r.score->backingTrack->embeddedFilePath.empty());
     const std::string longest = "Content/Assets/" + std::string(GpifParser::kMaxEmbeddedPathBytes - 15, 'a');
-    // 259 bytes, then an e-acute across the cut at kMaxEmbeddedPathBytes + 4 (260): the cut leaves 259 bytes, still refused.
+    // 259 bytes, then an e-acute across the cut at kMaxEmbeddedPathBytes + 4 (260): the cut leaves 259 bytes, still
+    // refused.
     g.extraRoot = backingTrack("0", longest + "aaa\xC3\xA9");
     r = loadFromZip(g.str());
     REQUIRE(r.ok());
@@ -256,8 +261,8 @@ TEST_CASE("GPIF sync points: unusable ones are skipped with a warning", "[gpif][
         replaced(good, "<BarOccurrence>0", "<BarOccurrence>-1") +                                // negative occurrence
         replaced(good, "<FrameOffset>44100", "<FrameOffset>abc") +                               // no frame
         replaced(replaced(good, "<Bar>1</Bar>", "<Bar>9</Bar>"), "<BarIndex>1", "<BarIndex>9") + // outside
-        replaced(good, "<Bar>1</Bar>", "") +                               // Bar missing: BarIndex is used
-        replaced(good, "<BarIndex>1", "<BarIndex>2") +                     // they differ: Bar is used
+        replaced(good, "<BarIndex>1</BarIndex>", "") +                     // BarIndex missing: Bar is used
+        replaced(good, "<Bar>1</Bar>", "<Bar>3</Bar>") +                   // Bar is the play order: BarIndex is used
         replaced(good, "<ModifiedTempo>120.000000", "<ModifiedTempo>-3") + // unusable tempo: kept without it
         replaced(good, "<Position>0.250000", "<Position>7") +              // clamped to 1
         replaced(good, "<BarOccurrence>0", "<BarOccurrence>x") +           // unreadable occurrence: skipped
@@ -278,7 +283,6 @@ TEST_CASE("GPIF sync points: unusable ones are skipped with a warning", "[gpif][
     CHECK(anyWarningContains(r.warnings, "Sync point without a value"));
     CHECK(anyWarningContains(r.warnings, "bar occurrence or frame offset"));
     CHECK(anyWarningContains(r.warnings, "outside the score"));
-    CHECK(anyWarningContains(r.warnings, "Bar and BarIndex differ"));
 }
 
 TEST_CASE("GPIF sync points: at most kMaxSyncPoints are read", "[gpif][audiosync][robustness]")
@@ -363,8 +367,8 @@ TEST_CASE("buildLoadedScore: sync points on later passes need the play order", "
         "<MasterBar><Time>4/4</Time><Bars>0</Bars><Repeat start=\"true\" end=\"false\" count=\"0\"/></MasterBar>"
         "<MasterBar><Time>4/4</Time><Bars>0</Bars><Repeat start=\"false\" end=\"true\" count=\"2\"/></MasterBar>"
         "<MasterBar><Time>4/4</Time><Bars>0</Bars></MasterBar>";
-    g.automations = syncPoint(0, 0.0, 0, 0, 120.0) + syncPoint(0, 0.0, 1, 4 * 44100, 120.0) +
-                    syncPoint(2, 0.0, 0, 6 * 44100, 120.0) +
+    g.automations = syncPoint(0, 0.0, 0, 0, 120.0) + syncPoint(0, 0.0, 1, 4 * 44100, 120.0, 120.0, 2) +
+                    syncPoint(2, 0.0, 0, 6 * 44100, 120.0, 120.0, 4) +
                     syncPoint(1, 0.0, 4, 9 * 44100, 120.0); // pass 5 of bar 2: none
     g.extraRoot = backingTrack("0");
     const auto zip = makeZip({{"Content/score.gpif", g.str()}});

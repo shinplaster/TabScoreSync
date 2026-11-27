@@ -754,9 +754,9 @@ struct BackingTrack
  */
 struct SyncPoint
 {
-    /** 0-based master bar index (Automation/Bar). */
+    /** 0-based master bar index (Value/BarIndex; Automation/Bar is the index in the play order). */
     int barIndex = 0;
-    /** 0..1 within the bar (Automation/Position); for a pickup UNVERIFIED (read like a tempo change, see AudioSyncMap). */
+    /** 0..1 within the bar (Automation/Position); for a pickup, of the pickup's own length (confirmed with a fixture). */
     double positionRatio = 0.0;
     /** Value/BarOccurrence: which time the bar is played, 0 = the first time in the playback order. */
     int barOccurrence = 0;

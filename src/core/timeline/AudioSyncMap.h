@@ -48,9 +48,9 @@ enum class SyncOrder
  * for the (barOccurrence + 1)-th time; one whose occurrence is not on the timeline (a score-order timeline only has
  * occurrence 0, a truncated expansion may lack later passes) is left out (unplacedCount()). Its position is
  * `entry.startPpq + positionRatio * entry.lengthPpq`, as for a tempo change (for a pickup the ratio is taken of the
- * pickup's own length: UNVERIFIED against Guitar Pro 8). Its audio time is (frameOffset - framePadding) /
- * kGpifAudioFrameRate seconds (a negative FramePadding moves bar 1 later into the audio; see
- * BackingTrack::framePadding).
+ * pickup's own length, and position 0 is its first note: confirmed with a Guitar Pro 8 fixture). Its audio time is
+ * (frameOffset - framePadding) / kGpifAudioFrameRate seconds (a negative FramePadding moves bar 1 later into the audio;
+ * see BackingTrack::framePadding).
  *
  * SyncOrder::PlayOrder. A point is kept only when it is strictly later than the last kept point both on the timeline
  * and in the audio, and the tempo between the two lies in [TempoMap::kMinBpm, TempoMap::kMaxBpm]; the others are
@@ -70,9 +70,9 @@ enum class SyncOrder
  * its own ModifiedTempo (else OriginalTempo, else the tempo before it, else 120) until the next one; the first one's
  * tempo also covers the start (a point without a usable tempo silently keeps the tempo before it). Without repeats or
  * jumps this is the same tempo as the play order (up to Guitar Pro's rounding of ModifiedTempo). With repeats, a first
- * pass's ModifiedTempo lasts until the next sync point of the play order, so sparse sync points around a repeat can give
- * a slightly different tempo (Guitar Pro puts a sync point on every tempo change, which keeps this rare). The map is not
- * aligned with the audio: audioSecondsAtPpq() gives nothing.
+ * pass's ModifiedTempo lasts until the next sync point of the play order, so sparse sync points around a repeat can
+ * give a slightly different tempo (Guitar Pro puts a sync point on every tempo change, which keeps this rare). The map
+ * is not aligned with the audio: audioSecondsAtPpq() gives nothing.
  *
  * Tempo changes of the score are not used at all: Guitar Pro 8 turns them into sync points when an audio track is added
  * (in every file seen so far each tempo change of the score sits on a sync point).

@@ -21,7 +21,8 @@ namespace
 constexpr int kChunkFrames = 32768;
 /** Highest device rate a buffer is made for. */
 constexpr double kMaxTargetRate = 384000.0;
-/** The lowest MP3 bitrate (MPEG-2.5 layer III, bits per second): an MP3 cannot last longer than its bytes at this rate. */
+/** The lowest MP3 bitrate (MPEG-2.5 layer III, bits per second): an MP3 cannot last longer than its bytes at this rate.
+ */
 constexpr double kMinMp3BitsPerSecond = 8000.0;
 /** The output is reserved up front only up to this many samples (64 MiB); a longer one grows as it is decoded. */
 constexpr std::size_t kMaxReservedSamples = 32u * 1024u * 1024u;
@@ -42,6 +43,59 @@ bool isMpegFrameHeader(const unsigned char* data, std::size_t size) noexcept
     const int bitrate = (data[2] >> 4) & 15;
     const int rate = (data[2] >> 2) & 3;
     return version != 1 && layer != 0 && bitrate != 15 && rate != 3;
+}
+
+/**
+ * The samples a gapless MP3 player drops at the start (LAME's "Info"/"Xing" frame with the LAME extension, which
+ * encoders such as LAME and FFmpeg write): the encoder delay from the tag plus the decoder delay of 529 + 1 samples.
+ * JUCE's MP3 decoder drops nothing, so without this the audio comes about 25 ms late (confirmed with a Guitar Pro 8
+ * fixture: its first click decodes at sample 1106 = 576 + 529 + 1, and Guitar Pro 8 shows it at the start of the
+ * audio). 0 when the file has no such tag (Guitar Pro's handling of those is UNVERIFIED).
+ */
+std::int64_t mp3GaplessSkip(const unsigned char* data, std::size_t size) noexcept
+{
+    std::size_t pos = 0;
+    // An ID3v2 tag first: "ID3", version, flags, a 28-bit size in 4 syncsafe bytes (+ 10 for the header, + 10 for a
+    // footer).
+    if (size >= 10 && data[0] == 'I' && data[1] == 'D' && data[2] == '3')
+    {
+        if ((data[6] | data[7] | data[8] | data[9]) & 0x80)
+            return 0;
+        const std::size_t tagSize = (static_cast<std::size_t>(data[6]) << 21) |
+                                    (static_cast<std::size_t>(data[7]) << 14) |
+                                    (static_cast<std::size_t>(data[8]) << 7) | data[9];
+        pos = 10 + tagSize + ((data[5] & 0x10) != 0 ? 10 : 0);
+    }
+    if (pos + 4 > size || !isMpegFrameHeader(data + pos, size - pos))
+        return 0;
+    // The tag sits after the side information of the first frame (its size depends on the version and the channels).
+    const bool mpeg1 = ((data[pos + 1] >> 3) & 3) == 3;
+    const bool mono = ((data[pos + 3] >> 6) & 3) == 3;
+    const std::size_t xing = pos + 4 + (mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+    if (xing + 8 > size || !(startsWith(data, size, xing, "Xing") || startsWith(data, size, xing, "Info")))
+        return 0;
+    const unsigned flags = (static_cast<unsigned>(data[xing + 4]) << 24) |
+                           (static_cast<unsigned>(data[xing + 5]) << 16) |
+                           (static_cast<unsigned>(data[xing + 6]) << 8) | data[xing + 7];
+    std::size_t lame = xing + 8;
+    lame += (flags & 1u) ? 4 : 0;   // frames
+    lame += (flags & 2u) ? 4 : 0;   // bytes
+    lame += (flags & 4u) ? 100 : 0; // table of contents
+    lame += (flags & 8u) ? 4 : 0;   // quality
+    if (lame + 24 > size)
+        return 0;
+    // The extension starts with the encoder's name ("LAME3.100", "Lavc..."): four letters or digits.
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        const auto c = data[lame + i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.'))
+            return 0;
+    }
+    const auto* delayBytes = data + lame + 21;
+    const std::int64_t encoderDelay = (static_cast<std::int64_t>(delayBytes[0]) << 4) | (delayBytes[1] >> 4);
+    if (encoderDelay > 3000) // implausible: a damaged tag
+        return 0;
+    return encoderDelay + 529 + 1;
 }
 
 DecodeResult failure(DecodeStatus status, AudioFileKind kind, std::string message)
@@ -127,7 +181,8 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
         return failure(DecodeStatus::OutOfRange, kind, "The sample rate of the audio track is not supported.");
     if (channels < 1 || channels > limits.maxChannels)
         return failure(DecodeStatus::OutOfRange, kind, "The audio track has an unsupported number of channels.");
-    // An MP3 length comes from its headers (a Xing header or the frames found): never trust more than its bytes can hold.
+    // An MP3 length comes from its headers (a Xing header or the frames found): never trust more than its bytes can
+    // hold.
     if (kind == AudioFileKind::Mp3 && sourceRate > 0.0)
     {
         const double maxSeconds = static_cast<double>(size) * 8.0 / kMinMp3BitsPerSecond;
@@ -146,8 +201,15 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
 
     const bool convert = std::abs(sourceRate - targetRate) > 1.0e-6;
     const double ratio = sourceRate / targetRate; // input samples per output sample
+    // A gapless MP3 starts after the encoder's and the decoder's delay (see mp3GaplessSkip).
+    std::int64_t readPosition = 0;
+    if (kind == AudioFileKind::Mp3)
+        readPosition =
+            std::min<std::int64_t>(mp3GaplessSkip(static_cast<const unsigned char*>(data), size), length - 1);
+    out->durationSeconds = 0.0;
+
     // The result has exactly as many frames as the source lasts at the target rate (fewer when the source ends early).
-    auto expectedFrames = static_cast<std::size_t>(std::llround(static_cast<double>(length) / ratio));
+    auto expectedFrames = static_cast<std::size_t>(std::llround(static_cast<double>(length - readPosition) / ratio));
     out->samples.reserve(std::min(expectedFrames * 2, kMaxReservedSamples));
     const bool mono = channels == 1;
 
@@ -164,7 +226,7 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
     auto dropFrames =
         convert ? static_cast<std::int64_t>(std::llround(juce::WindowedSincInterpolator::getBaseLatency() / ratio)) : 0;
     int pending = 0; // input samples waiting in inLeft / inRight
-    std::int64_t readPosition = 0;
+    const std::int64_t firstPosition = readPosition;
     bool sourceDone = false;
 
     while (out->frames < expectedFrames)
@@ -180,8 +242,9 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
             {
                 sourceDone = true;
                 // A source that ends before its declared length: the result ends where the source did.
-                expectedFrames = std::min(expectedFrames,
-                                          static_cast<std::size_t>(std::llround(static_cast<double>(readPosition) / ratio)));
+                expectedFrames = std::min(
+                    expectedFrames,
+                    static_cast<std::size_t>(std::llround(static_cast<double>(readPosition - firstPosition) / ratio)));
             }
             else
             {

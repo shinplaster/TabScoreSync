@@ -267,7 +267,8 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
 
     // The end of the free bars as a frame of the audio (the offset is the same for every segment).
     std::int64_t endFrame = std::numeric_limits<std::int64_t>::max();
-    if (haveRecord && std::isfinite(record.endSeconds) && std::isfinite(record.offsetSeconds) && record.bufferRate > 0.0)
+    if (haveRecord && std::isfinite(record.endSeconds) && std::isfinite(record.offsetSeconds) &&
+        record.bufferRate > 0.0)
         endFrame = frameOf((record.endSeconds + record.offsetSeconds) * record.bufferRate);
 
     const int segmentCount = std::clamp(block.segmentCount, 1, kMaxBlockSegments);

@@ -61,8 +61,8 @@ TEST_CASE("readEntry: the declared size is not trusted (an entry that inflates p
     CHECK(GpArchiveReader::readEntry(zip.getData(), zip.getSize(), "Content/Assets/a.wav", 1 << 20).error ==
           LoadError::TooLarge);
 
-    // The same entry declaring 100 bytes (in the central directory, which juce::ZipFile reads, and in the local header):
-    // the check while reading must catch it.
+    // The same entry declaring 100 bytes (in the central directory, which juce::ZipFile reads, and in the local
+    // header): the check while reading must catch it.
     auto* bytes = static_cast<unsigned char*>(zip.getData());
     int patched = 0;
     for (std::size_t i = 0; i + 30 <= zip.getSize(); ++i)
@@ -77,7 +77,8 @@ TEST_CASE("readEntry: the declared size is not trusted (an entry that inflates p
         ++patched;
     }
     REQUIRE(patched == 2);
-    // Either the inflation is cut at the declared size or the check while reading refuses it: never more than the limit.
+    // Either the inflation is cut at the declared size or the check while reading refuses it: never more than the
+    // limit.
     const auto lying = GpArchiveReader::readEntry(zip.getData(), zip.getSize(), "Content/Assets/a.wav", 1 << 20);
     if (lying.ok())
         CHECK(lying.bytes->getSize() <= (1u << 20));

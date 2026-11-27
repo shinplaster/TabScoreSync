@@ -344,3 +344,40 @@ TEST_CASE("decodeEmbeddedAudio reads the audio of the Guitar Pro 8 fixtures", "[
     }
 }
 
+TEST_CASE("decodeEmbeddedAudio: a gapless MP3 starts at its first real sample", "[audiodecoder][fixture]")
+{
+    // The audio of audio_mp3_repeats is a click track whose first click is the first sample of the source (Guitar Pro 8
+    // shows it there, and its sync points are placed for that). JUCE's decoder alone puts it 576 + 529 + 1 samples
+    // late.
+    auto loaded = core::loadScore(fixture("audio_mp3_repeats"));
+    REQUIRE(loaded.ok());
+    const auto entry = core::GpArchiveReader::readEntry(fixture("audio_mp3_repeats"),
+                                                        loaded.score->backingTrack->embeddedFilePath, 320LL << 20);
+    REQUIRE(entry.ok());
+    for (const double rate : {44100.0, 48000.0})
+    {
+        CAPTURE(rate);
+        const auto r = audio::decodeEmbeddedAudio(entry.bytes->getData(), entry.bytes->getSize(), rate);
+        REQUIRE(r.status == audio::DecodeStatus::Ok);
+        std::size_t first = 0;
+        while (first < r.audio->frames && std::abs(r.audio->samples[2 * first]) < 0.02 * 32768)
+            ++first;
+        CHECK(first <= static_cast<std::size_t>(rate / 1000.0)); // within 1 ms of the start
+    }
+}
+
+TEST_CASE("decodeEmbeddedAudio: a WAV starts at its first sample", "[audiodecoder][fixture]")
+{
+    // audio_wav_syncpoints has a quiet lead-in click at 0.5 s.
+    auto loaded = core::loadScore(fixture("audio_wav_syncpoints"));
+    REQUIRE(loaded.ok());
+    const auto entry = core::GpArchiveReader::readEntry(fixture("audio_wav_syncpoints"),
+                                                        loaded.score->backingTrack->embeddedFilePath, 320LL << 20);
+    REQUIRE(entry.ok());
+    const auto r = audio::decodeEmbeddedAudio(entry.bytes->getData(), entry.bytes->getSize(), 48000.0);
+    REQUIRE(r.status == audio::DecodeStatus::Ok);
+    std::size_t first = 0;
+    while (first < r.audio->frames && std::abs(r.audio->samples[2 * first]) < 0.02 * 32768)
+        ++first;
+    CHECK(std::abs(static_cast<double>(first) - 24000.0) <= 48.0);
+}

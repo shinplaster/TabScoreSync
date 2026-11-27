@@ -29,7 +29,7 @@ struct AudioTrackBuffer
     /** Number of frames (a frame = one left and one right sample). */
     std::size_t frames = 0;
     double sampleRate = 0.0;
-    /** Which score the audio belongs to (see AudioTrackMapping::scoreToken); 0 for none. */
+    /** Which score the audio belongs to (LoadedScore::loadId; see AudioTrackMapping::scoreToken); 0 for none. */
     std::uintptr_t scoreToken = 0;
     /**
      * The stretchers for speeds other than 100 %, made for `sampleRate`, owned by `owner` like the samples (only the

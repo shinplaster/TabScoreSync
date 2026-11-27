@@ -175,15 +175,18 @@ try {
                     [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $gpifSeeds ($gp.BaseName + '.gpif')), $true)
                 }
                 # The embedded audio of the fixtures that have an audio track (libFuzzer cuts them to -max_len).
-                foreach ($asset in @($zip.Entries | Where-Object { $_.FullName -like 'Content/Assets/?*' })) {
+                # The fixture itself too: fuzz_audio_decode reads a .gp (PK...) through readEntry.
+                $assets = @($zip.Entries | Where-Object { $_.FullName -like 'Content/Assets/?*' })
+                foreach ($asset in $assets) {
                     [IO.Compression.ZipFileExtensions]::ExtractToFile($asset, (Join-Path $audioSeeds ($gp.BaseName + '-' + $asset.Name)), $true)
                 }
+                if ($assets.Count -gt 0) { Copy-Item $gp.FullName $audioSeeds -Force }
             }
             finally { $zip.Dispose() }
         }
         catch { Write-Warning "Could not extract the score from $($gp.Name): $_" }
     }
-    & (Join-Path $buildDir 'tests\fuzz\fuzz_seedgen.exe') $stateSeeds $fixtures
+    & (Join-Path $buildDir 'tests\fuzz\fuzz_seedgen.exe') $stateSeeds $fixtures $audioSeeds
     if ($LASTEXITCODE -ne 0) { Fail 2 'fuzz_seedgen failed' }
 
     $seedsOf = @{
@@ -216,12 +219,15 @@ try {
         # so the persistent corpus grows and the seeds are never copied into it.
         $fuzzerArgs = @(
             $corpus, $seedsOf[$target],
-            '-max_len=262144', '-rss_limit_mb=2048', '-timeout=10',
+            # The audio target works on small files (big ones are covered by unit tests): smaller inputs, more runs.
+            $(if ($target -eq 'fuzz_audio_decode') { '-max_len=65536' } else { '-max_len=262144' }),
+            '-rss_limit_mb=2048', '-timeout=10',
             "-max_total_time=$SecondsPerTarget",
             "-artifact_prefix=$artifacts\",
             '-print_final_stats=1'
         )
         if ($target -in 'fuzz_gp_archive', 'fuzz_gpif_xml') { $fuzzerArgs += "-dict=$dict" }
+        if ($target -eq 'fuzz_audio_decode') { $fuzzerArgs += "-dict=$(Join-Path $PSScriptRoot 'audio.dict')" }
         if ($Jobs -gt 1) { $fuzzerArgs += "-fork=$Jobs"; $fuzzerArgs += '-ignore_crashes=1'; $fuzzerArgs += '-ignore_timeouts=1'; $fuzzerArgs += '-ignore_ooms=1' }
 
         Write-Host ("== {0}: {1} s, {2} job(s), corpus {3}" -f $target, $SecondsPerTarget, $Jobs, $corpus)

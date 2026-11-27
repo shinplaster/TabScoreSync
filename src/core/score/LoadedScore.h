@@ -13,6 +13,7 @@
 #include "core/timeline/TempoMap.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -95,6 +96,11 @@ struct LoadedScore
     std::vector<std::string> expansionWarnings;
     /** True when the repeat expansion hit one of its safety limits. */
     bool expansionTruncated = false;
+    /**
+     * A number that no other LoadedScore of this process has (counts up from 1 per build). Ties the audio of a score to
+     * the score where an address could be reused (core::AudioTrackBuffer::scoreToken).
+     */
+    std::uint64_t loadId = 0;
 
     const PlaybackTimeline& timeline(bool expandRepeats) const noexcept
     {

@@ -32,8 +32,8 @@ namespace tss::plugin
  * MessageManager::callAsync; a result for an older request is dropped (generation counter). The destructor cancels the
  * job and waits for it (bounded).
  *
- * The buffer that is handed over keeps the score alive as well (its address is the token that ties the buffer to the
- * mapping, see core::AudioTrackBuffer::scoreToken), so the token cannot be reused while the buffer exists.
+ * The token that ties a buffer to the editor's mapping is the score's LoadedScore::loadId (see
+ * core::AudioTrackBuffer::scoreToken): unique per load, never reused. The buffer keeps its score alive as well.
  *
  * The service broadcasts a change message whenever its status changes.
  */

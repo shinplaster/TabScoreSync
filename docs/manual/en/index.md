@@ -1,3 +1,5 @@
+<img src="../../../resources/vst/VST_Compatible_Logo_Steinberg.svg" alt="VST Compatible" width="80" height="51" align="right">
+
 # TabScoreSync user manual
 
 TabScoreSync shows a Guitar Pro 7/8 score (`.gp` file) inside your DAW and follows the DAW's transport:

@@ -21,6 +21,7 @@ tss_link_core(scorerender)
 target_link_libraries(scorerender
     PRIVATE
         TabScoreSyncFonts
+        TabScoreSyncImages
         juce::juce_gui_basics
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags

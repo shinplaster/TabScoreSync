@@ -8,9 +8,9 @@ installed next to this file.
 Copyright (C) 2026 Shin-plaster
 
 As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are granted for
-the name TabScoreSync or the TabScoreSync logo and app icon (including the "TSS" lettering on the
-icon). A modified version, or one that is distributed as someone else's product, must use a
-different name and a different icon.
+the name TabScoreSync or the TabScoreSync logo and app icon (including any lettering). A modified
+version, or one that is distributed as someone else's product, must use a different name and a
+different icon.
 
 Source code
 -----------
@@ -69,6 +69,13 @@ The fonts are embedded in the plug-in and the app; they are not installed as sys
    Used under CC0 1.0 Universal (public domain dedication); it is also available under the
    2-clause BSD licence. Checks the signatures of license tokens (Ed25519).
    Copyright (c) 2017-2023 Loup Vaillant, Michael Savage and Fabio Scotoni.
+
+6. VST Compatible logo (https://github.com/steinbergmedia/vst3_doc)
+   The logo shown in the About box, from the artwork of the VST 3 SDK documentation
+   (vst3_doc/artwork/VST_Compatible_Logo_Steinberg.svg), used unmodified. The files are under the
+   MIT licence (the same text as the VST3 SDK's, in Appendix C), Copyright (c) 2026, Steinberg Media
+   Technologies GmbH. VST and the VST Compatible logo are trademarks of Steinberg Media Technologies
+   GmbH and are used as Steinberg's VST usage guidelines say.
 
 Catch2 (BSL-1.0) is used only to run the unit tests of the source code. It is not part of the
 installed software.

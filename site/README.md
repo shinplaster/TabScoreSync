@@ -11,7 +11,7 @@ them. Only the build output is published; nothing else in the repository is.
 | `site.json` | Links and values used by the pages (store links, prices, support address) and the texts of the frame |
 | `template.html` | The frame of every page (header, navigation, footer) |
 | `pages/` | The home, privacy, thank-you and 404 pages in English, and in Japanese under `pages/ja/` |
-| `assets/` | The stylesheet and images (see `assets/images/README.md`); the favicon is taken from `resources/icon/svg/` |
+| `assets/` | The stylesheet, the logos (`assets/brand/`) and images (see `assets/images/README.md`). The favicon is copied from `resources/icon/svg/` and the VST Compatible logo from `resources/vst/` |
 
 Output layout: `index.html` and `ja/index.html` (home, with the sections `#features`, `#download`, `#buy`,
 `#support`, `#legal`), `privacy.html`, `thanks.html` (the success page of the Polar checkout), the same under `ja/`,
@@ -36,6 +36,9 @@ python -m http.server 8000 --directory build/site
   to the site root.
 - `<!--if:key-->...<!--else-->...<!--endif-->` shows the first part when the value in `site.json` is not empty.
 - `<!--image:assets/images/name.png|alt text|caption-->` shows the image only if the file exists.
+- Every page shows the VST Compatible logo, as Steinberg's usage guidelines ask (in the page itself; the footer
+  alone is not enough). `{{vst_logo}}` places it in a page (the home pages: in the hero, next to the VST 3 claim);
+  any other page, the manual included, gets it at the top right. Keep it at 80 px wide or more (15 x 10 mm minimum).
 - In the manual, links between the Markdown files (`install.md#anchor`) become links between the pages; HTML comments
   (the `TODO` notes) are left out.
 

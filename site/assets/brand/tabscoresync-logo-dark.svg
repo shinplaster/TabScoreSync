@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Shin-plaster -->
+<!-- TabScoreSync logo: the app icon and the wordmark. The icon part is the drawing of
+     resources/icon/svg/TabScoreSync.svg; keep the two in step. -->
 <!-- Additional term under AGPLv3 section 7(e): no rights under trademark law are granted for the
-     name TabScoreSync or its logo and app icon. A modified version must use a different name and
-     must replace the logo and icon. -->
+     name TabScoreSync or the TabScoreSync logo and app icon (including any lettering). A modified version
+     must use a different name and must replace the logo and icon. -->
 <!-- Wordmark outlines derived from Space Grotesk Bold (SIL Open Font License 1.1). -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 639 128" width="639" height="128">
   <defs>

@@ -11,6 +11,10 @@
 *.gp4 binary
 *.gp3 binary
 
+# Steinberg's VST Compatible logo: kept byte for byte as provided (resources/vst/README.md)
+resources/vst/* -text
+resources/vst/README.md text
+
 # Common binaries
 *.png binary
 *.ico binary

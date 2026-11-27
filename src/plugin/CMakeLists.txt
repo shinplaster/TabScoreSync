@@ -161,8 +161,9 @@ tss_link_core(TabScoreSync)
 tss_link_license(TabScoreSync)
 target_link_libraries(TabScoreSync
     PRIVATE
-        # The fonts are for the UI only; ScoreSyncCore must never link them.
+        # The fonts and images are for the UI only; ScoreSyncCore must never link them.
         TabScoreSyncFonts
+        TabScoreSyncImages
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags

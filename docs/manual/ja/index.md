@@ -1,3 +1,5 @@
+<img src="../../../resources/vst/VST_Compatible_Logo_Steinberg.svg" alt="VST Compatible" width="80" height="51" align="right">
+
 # TabScoreSync ユーザーマニュアル
 
 TabScoreSync は、Guitar Pro 7/8 形式の楽譜（.gp ファイル）を DAW の中に表示し、DAW の再生に合わせて

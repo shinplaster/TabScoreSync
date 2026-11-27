@@ -9,7 +9,7 @@
 <title>{{title}}</title>
 <meta name="description" content="{{description}}">
 <link rel="stylesheet" href="{{root}}assets/style.css">
-<link rel="icon" href="{{root}}assets/brand/tabscoresync-icon-24.svg" type="image/svg+xml">
+<link rel="icon" href="{{root}}assets/favicon.svg" type="image/svg+xml">
 </head>
 <body class="{{body_class}}">
 <a class="skip" href="#main">{{t.skip}}</a>
@@ -32,7 +32,7 @@
   </div>
 </header>
 <main id="main" class="wrap">
-{{content}}
+{{vst_badge}}{{content}}
 </main>
 <footer class="site-footer">
   <div class="wrap">
@@ -51,7 +51,6 @@
         <a href="{{repo_url}}">{{t.nav_source}}</a>
       </nav>
     </div>
-    {{vst_logo}}
     <div class="footer-legal">
       <p class="fine">{{t.footer_license}}</p>
       <p class="fine">{{t.footer_trademarks}}</p>

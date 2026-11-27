@@ -12,12 +12,14 @@ on:
       - site/**
       - docs/manual/**
       - resources/icon/svg/**
+      - resources/vst/**
       - .github/workflows/pages.yml
   pull_request:
     paths:
       - site/**
       - docs/manual/**
       - resources/icon/svg/**
+      - resources/vst/**
       - .github/workflows/pages.yml
   workflow_dispatch:
 

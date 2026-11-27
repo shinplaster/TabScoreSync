@@ -46,6 +46,7 @@
 #include "core/score/LoadedScore.h"
 #include "ui/AboutOverlay.h"
 #include "ui/ControlPanel.h"
+#include "ui/PracticePanel.h"
 #include "ui/InfoPanel.h"
 #include "ui/ScoreCanvas.h"
 #include "ui/ScoreFonts.h"
@@ -644,6 +645,35 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    if (std::string(argv[1]) == "--practice-panel")
+    {
+        // Developer check of the practice panel of the standalone app: "--practice-panel out.png [HEIGHT] [whole]" draws
+        // it at its width and the given height (default 400; a low one shows the scrolling gradient) with the bar range
+        // 5-10 and repeat on, or the whole song.
+        const int height = argc > 3 ? std::atoi(argv[3]) : 400;
+        const bool whole = argc > 4 && std::string(argv[4]) == "whole";
+        const tss::ui::ScoreFonts panelFonts;
+        tss::ui::PracticePanel panel(panelFonts);
+        tss::core::PracticeSettings practice;
+        practice.repeat = true;
+        practice.panelShown = true;
+        practice.hasBars = true;
+        practice.fromBar = 5;
+        practice.toBar = 10;
+        practice.rangeMode = whole ? tss::core::RepeatRangeMode::WholeSong : tss::core::RepeatRangeMode::Bars;
+        panel.setPractice(practice, true, "Entries 5-13 of the playback order");
+        panel.setBounds(0, 0, tss::ui::PracticePanel::kWidth, height);
+        const juce::Image image = panel.createComponentSnapshot(panel.getLocalBounds(), false, 2.0f);
+        const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        juce::PNGImageFormat png;
+        if (!stream.openedOk() || !png.writeImageToStream(image, stream))
+            return 1;
+        std::printf("%s: practice panel %d x %d\n", argv[2], image.getWidth(), image.getHeight());
+        return 0;
+    }
+
     if (std::string(argv[1]) == "--track-rows")
     {
         // Developer check of the track list (the rows of the track menu): every kind of row, one under the other. With
@@ -830,6 +860,7 @@ int main(int argc, char** argv)
     double cursorPpq = 0.0;
     bool crop = false;
     bool canvasMode = false;
+    std::optional<tss::ui::RangeBand> rangeBand; // --range FROM-TO[:off] (master bar indices; --canvas only)
     bool horizontal = false;
     tss::core::NotationMode notation = tss::core::NotationMode::Tab;
     bool autoNotation = false; // --notation auto: the default of the file for the rendered track
@@ -909,6 +940,18 @@ int main(int argc, char** argv)
                 std::fprintf(stderr, "invalid --crop (expected X,Y,W,H)\n");
                 return 2;
             }
+        }
+        else if (takeValue(argc, argv, i, "--range", value))
+        {
+            // The repeat range band of the standalone app, drawn by the canvas: "4-9" (repeat on) or "4-9:off".
+            const auto dash = value.find('-');
+            if (dash == std::string::npos)
+            {
+                std::fprintf(stderr, "invalid --range (expected FROM-TO[:off])\n");
+                return 2;
+            }
+            rangeBand = tss::ui::RangeBand{std::atoi(value.c_str()), std::atoi(value.c_str() + dash + 1),
+                                           value.find(":off") == std::string::npos};
         }
         else if (takeValue(argc, argv, i, "--cursor", value))
         {
@@ -1171,6 +1214,9 @@ int main(int argc, char** argv)
         if (noPin)
             canvas.setHeaderPinned(false); // otherwise the default of the plugin: pinned
         canvas.setLayout(std::make_shared<const tss::core::LayoutResult>(*layout));
+        canvas.setRangeBand(rangeBand);
+        if (cursorBar >= 0)
+            canvas.setCursor(tss::core::locateCursor(*layout, cursorBar, cursorPpq));
         juce::Component holder;
         if (horizontal)
         {

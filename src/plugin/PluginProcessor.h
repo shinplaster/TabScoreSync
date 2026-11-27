@@ -182,7 +182,7 @@ public:
     void setStandaloneSettings(const core::StandaloneSettings& settings);
 
     core::PracticeSettings getPracticeSettings() const;
-    /** A change made by the user (message thread, standalone app): stores it and tells the editor and the host. */
+    /** A change made by the user (message thread, standalone app): stores it (sanitized) and tells the editor and the host. */
     void setPracticeSettings(const core::PracticeSettings& settings);
 
     core::SyncSettings getSyncSettings() const;

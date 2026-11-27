@@ -6,6 +6,7 @@
 #include "ui/DisplayModel.h"
 
 #include "core/layout/BarHitTest.h"
+#include "core/layout/CursorMapping.h"
 
 #include <algorithm>
 #include <cmath>
@@ -144,35 +145,282 @@ void ScoreCanvas::setCursor(const std::optional<core::CursorPlacement>& placemen
         repaint(toIntRect(placement->barRect).getUnion(cursorLineRect(*placement)));
 }
 
+juce::Point<float> ScoreCanvas::pagePoint(juce::Point<float> position) const noexcept
+{
+    // The canvas is the page (its origin is the page origin), so event positions are page coordinates. While the content
+    // is shifted by the sub-pixel offset, what is at a position of the component is the page `offset` to the right of it.
+    return {position.x + subPixelOffset, position.y};
+}
+
+void ScoreCanvas::setRangeBand(const std::optional<RangeBand>& band)
+{
+    if (rangeBand == band)
+        return;
+    rangeBand = band;
+    if (hoverMarker != Marker::None)
+    {
+        // The markers moved: the next mouse move finds out what is under the pointer now.
+        hoverMarker = Marker::None;
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+    }
+    repaintVisible();
+}
+
+void ScoreCanvas::setRangeEditing(bool enabled)
+{
+    rangeEditing = enabled;
+}
+
+void ScoreCanvas::repaintVisible()
+{
+    repaint(visibleArea.isEmpty() ? getLocalBounds() : visibleArea.expanded(2));
+}
+
+std::optional<RangeBand> ScoreCanvas::shownBand() const
+{
+    return dragBand ? dragBand : rangeBand;
+}
+
+juce::Rectangle<float> ScoreCanvas::markerRect(const RangeBand& band, Marker marker) const
+{
+    if (layout == nullptr || marker == Marker::None)
+        return {};
+    const int bar = marker == Marker::Start ? band.fromIndex : band.toIndex;
+    const auto place = core::locateCursor(*layout, bar, 0.0);
+    if (!place)
+        return {};
+    const auto& rect = place->barRect;
+    // The start marker stands with its left edge on the first bar line, the end marker with its right edge on the last;
+    // both on top of the bar (above the line along the top of the band).
+    const float x = marker == Marker::Start ? rect.x : rect.right() - kMarkerWidth;
+    return {x, rect.y - kMarkerHeight, kMarkerWidth, kMarkerHeight};
+}
+
+ScoreCanvas::Marker ScoreCanvas::markerAt(juce::Point<float> position) const
+{
+    if (!rangeBand || !rangeEditing)
+        return Marker::None;
+    for (const auto marker : {Marker::Start, Marker::End})
+        if (markerRect(*rangeBand, marker).expanded(3.0f).contains(position))
+            return marker;
+    return Marker::None;
+}
+
 void ScoreCanvas::mouseDown(const juce::MouseEvent& event)
 {
     // The button is only reliable here, not in mouseUp (where it has been released already).
     leftButtonPressed = event.mods.isLeftButtonDown() && !event.mods.isPopupMenu();
     releaseKeyboardFocus();
+
+    pressedBar.reset();
+    dragBand.reset();
+    selecting = false;
+    draggedMarker = Marker::None;
+    if (!leftButtonPressed || layout == nullptr)
+        return;
+    if (rangeEditing)
+        beginDragAutoRepeat(30); // a pointer held still at the edge of the view keeps scrolling the page
+    const auto point = pagePoint(event.position);
+    if (pinnedHeaderRect().contains(point))
+        return; // the pinned header covers the score: nothing under it can be pressed
+    draggedMarker = markerAt(point);
+    if (draggedMarker != Marker::None)
+    {
+        dragBand = rangeBand;
+        repaintVisible();
+        return;
+    }
+    pressedBar = core::hitTestBar(*layout, point.x, point.y);
+}
+
+void ScoreCanvas::mouseDrag(const juce::MouseEvent& event)
+{
+    if (!leftButtonPressed || layout == nullptr || !rangeEditing)
+        return;
+    const auto point = pagePoint(event.position);
+    if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+    {
+        // Near an edge of the view the page scrolls along, so that a range can reach bars off screen.
+        const auto inViewport = viewport->getLocalPoint(this, event.position.toInt());
+        viewport->autoScroll(inViewport.x, inViewport.y, 24, 12);
+    }
+
+    if (draggedMarker != Marker::None && dragBand)
+    {
+        const auto edge = draggedMarker == Marker::Start ? core::BarEdge::Left : core::BarEdge::Right;
+        if (const auto bar = core::nearestBarAtEdge(*layout, point.x, point.y, edge))
+        {
+            auto next = *dragBand;
+            if (draggedMarker == Marker::Start)
+                next.fromIndex = std::min(*bar, next.toIndex);
+            else
+                next.toIndex = std::max(*bar, next.fromIndex);
+            if (next != *dragBand)
+            {
+                dragBand = next;
+                repaintVisible();
+            }
+        }
+        return;
+    }
+
+    if (!pressedBar)
+        return;
+    // Between systems or over the margins the last bar stays: a selection does not flicker back to the start.
+    const auto bar = core::hitTestBar(*layout, point.x, point.y);
+    if (!bar)
+        return;
+    if (*bar != *pressedBar)
+        selecting = true;
+    if (!selecting)
+        return;
+    const RangeBand next{std::min(*pressedBar, *bar), std::max(*pressedBar, *bar), true};
+    if (dragBand != next)
+    {
+        dragBand = next;
+        repaintVisible();
+    }
 }
 
 void ScoreCanvas::mouseUp(const juce::MouseEvent& event)
 {
     const bool leftClick = leftButtonPressed;
     leftButtonPressed = false;
-    if (!onBarClicked || layout == nullptr || !leftClick || event.mouseWasDraggedSinceMouseDown())
+    const auto marker = draggedMarker;
+    const auto band = dragBand;
+    const bool wasSelecting = selecting;
+    const auto pressed = pressedBar;
+    draggedMarker = Marker::None;
+    dragBand.reset();
+    selecting = false;
+    pressedBar.reset();
+    if (band)
+        repaintVisible(); // the band goes back to the one that is set (the owner sets the new one)
+    if (layout == nullptr || !leftClick)
         return;
 
-    // The canvas is the page (its origin is the page origin), so event positions are page coordinates.
-    // While the content is shifted by the sub-pixel offset, what is at a position of the component is the page `offset` to
-    // the right of it.
-    const auto down = event.getMouseDownPosition();
-    const float downX = static_cast<float>(down.x) + subPixelOffset;
-    const float downY = static_cast<float>(down.y);
-    const float releasedX = event.position.x + subPixelOffset;
+    if (marker != Marker::None)
+    {
+        if (band && rangeBand && (band->fromIndex != rangeBand->fromIndex || band->toIndex != rangeBand->toIndex) &&
+            onRangeMarkersMoved)
+            onRangeMarkersMoved(band->fromIndex, band->toIndex);
+        return;
+    }
+    if (wasSelecting && band && pressed && rangeEditing)
+    {
+        // Dragged away and back to the bar it started on: nothing is chosen (and it is not a click either).
+        if (band->fromIndex != band->toIndex && onBarsSelected)
+            onBarsSelected(*pressed, *pressed == band->fromIndex ? band->toIndex : band->fromIndex);
+        return;
+    }
+    if (event.mouseWasDraggedSinceMouseDown())
+        return;
+
+    const auto down = pagePoint(event.getMouseDownPosition().toFloat());
+    const auto released = pagePoint(event.position);
     // The pinned header covers the score: a click on it hits nothing.
     const auto header = pinnedHeaderRect();
-    if (header.contains(downX, downY) || header.contains(releasedX, event.position.y))
+    if (header.contains(down) || header.contains(released))
         return;
-    const auto pressed = core::hitTestBar(*layout, downX, downY);
-    const auto released = core::hitTestBar(*layout, releasedX, event.position.y);
-    if (pressed && released && *pressed == *released)
-        onBarClicked(*released);
+    const auto pressedHit = core::hitTestBar(*layout, down.x, down.y);
+    const auto releasedHit = core::hitTestBar(*layout, released.x, released.y);
+    if (!pressedHit || !releasedHit || *pressedHit != *releasedHit)
+        return;
+    if (rangeEditing && event.mods.isShiftDown() && onBarShiftClicked)
+        onBarShiftClicked(*releasedHit);
+    else if (onBarClicked)
+        onBarClicked(*releasedHit);
+}
+
+void ScoreCanvas::mouseMove(const juce::MouseEvent& event)
+{
+    const auto marker = markerAt(pagePoint(event.position));
+    if (marker == hoverMarker)
+        return;
+    hoverMarker = marker;
+    setMouseCursor(marker != Marker::None ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    repaintVisible();
+}
+
+void ScoreCanvas::mouseExit(const juce::MouseEvent&)
+{
+    if (hoverMarker == Marker::None)
+        return;
+    hoverMarker = Marker::None;
+    setMouseCursor(juce::MouseCursor::NormalCursor);
+    repaintVisible();
+}
+
+void ScoreCanvas::paintRange(juce::Graphics& g, const juce::Rectangle<int>& clip) const
+{
+    const auto band = shownBand();
+    if (!band || layout == nullptr)
+        return;
+    const bool active = band->active;
+    // Design 9: the band and its top line (full while repeat is on, faint while it is off).
+    const juce::Colour fill(active ? 0x1f3d6fb5u : 0x103d6fb5u);
+    const juce::Colour line(active ? 0xff3d6fb5u : 0x663d6fb5u);
+
+    const auto [firstIndex, endIndex] = systemsIn(clip);
+    for (std::size_t i = firstIndex; i < endIndex; ++i)
+    {
+        for (const auto& bar : layout->systems[i].bars)
+        {
+            if (bar.masterBarIndex < band->fromIndex || bar.masterBarIndex > band->toIndex)
+                continue;
+            const juce::Rectangle<float> rect(bar.rect.x, bar.rect.y, bar.rect.w, bar.rect.h);
+            g.setColour(fill);
+            g.fillRect(rect);
+            g.setColour(line);
+            g.fillRect(rect.withHeight(2.0f).translated(0.0f, -1.0f));
+        }
+    }
+
+    // The markers (icon 2a / 2b): a pennant with two grip slits, its point on the top of the bar line.
+    static const juce::Path startShape = juce::Drawable::parseSVGPath(
+        "M 0 1.5 Q 0 0 1.5 0 L 10 0 Q 12 0 12 2 L 12 8.2 Q 12 9.4 10.9 10.1 L 0 16 Z M 4 3 L 4 8 L 5 8 L 5 3 Z "
+        "M 7 3 L 7 8 L 8 8 L 8 3 Z");
+    static const juce::Path endShape = juce::Drawable::parseSVGPath(
+        "M 12 1.5 Q 12 0 10.5 0 L 2 0 Q 0 0 0 2 L 0 8.2 Q 0 9.4 1.1 10.1 L 12 16 Z M 4 3 L 4 8 L 5 8 L 5 3 Z "
+        "M 7 3 L 7 8 L 8 8 L 8 3 Z");
+    for (const auto marker : {Marker::Start, Marker::End})
+    {
+        const auto rect = markerRect(*band, marker);
+        if (rect.isEmpty())
+            continue;
+        const bool dragged = draggedMarker == marker;
+        const bool hovered = !dragged && draggedMarker == Marker::None && hoverMarker == marker;
+        const float alpha = active ? 1.0f : 0.5f;
+
+        // The guide line along the bar line, down through the bar (only while the marker is under the pointer or
+        // dragged, and the faint one otherwise).
+        const int bar = marker == Marker::Start ? band->fromIndex : band->toIndex;
+        if (const auto place = core::locateCursor(*layout, bar, 0.0))
+        {
+            const float lineX = marker == Marker::Start ? place->barRect.x : place->barRect.right();
+            const float width = dragged || hovered ? 2.0f : 1.5f;
+            const juce::Colour guide(dragged ? 0xff2b5ca3u : hovered ? 0xcc4d82ccu : 0x8c3d6fb5u);
+            g.setColour(guide.withMultipliedAlpha(alpha));
+            g.fillRect(juce::Rectangle<float>(lineX - width * 0.5f, place->barRect.y, width, place->barRect.h));
+        }
+
+        auto shape = marker == Marker::Start ? startShape : endShape;
+        shape.setUsingNonZeroWinding(false); // the slits are holes (fill-rule evenodd)
+        shape.applyTransform(juce::AffineTransform::translation(rect.getX(), rect.getY()));
+        if (dragged)
+        {
+            g.setColour(juce::Colour(0x853d6fb5u));
+            g.strokePath(shape, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved));
+        }
+        else if (hovered)
+        {
+            g.setColour(juce::Colour(0x574d82ccu));
+            g.strokePath(shape, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved));
+        }
+        const juce::Colour body(dragged ? 0xff2b5ca3u : hovered ? 0xff4d82ccu : 0xff3d6fb5u);
+        g.setColour(body.withMultipliedAlpha(alpha));
+        g.fillPath(shape);
+    }
 }
 
 void ScoreCanvas::paint(juce::Graphics& g)
@@ -263,6 +511,8 @@ void ScoreCanvas::paint(juce::Graphics& g)
         DBG("ScoreCanvas: " << rendered << " system(s) rendered, " << deferred << " deferred, " << lastPaint.milliseconds
                             << " ms");
     }
+
+    paintRange(g, clip);
 
     if (cursorPlace)
     {

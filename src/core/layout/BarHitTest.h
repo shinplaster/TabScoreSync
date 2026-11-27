@@ -23,4 +23,19 @@ namespace tss::core
  */
 std::optional<int> hitTestBar(const LayoutResult& layout, float x, float y) noexcept;
 
+/** Which bar line of a bar a dragged range marker snaps to. */
+enum class BarEdge
+{
+    Left, // the start of a bar (the start marker of a repeat range)
+    Right // the end of a bar (the end marker)
+};
+
+/**
+ * The bar whose `edge` is nearest to a point that drags a range marker (page coordinates), so that the marker snaps to
+ * bar lines. The system is the one whose band holds `y`, else the nearest one by y (a page; a row has one band and
+ * finds the segment by x like hitTestBar, the nearest segment when x is outside them all). Within it the bar with the
+ * nearest left (or right) edge to `x`. std::nullopt for a layout that is not Ok, without bars, or NaN coordinates.
+ */
+std::optional<int> nearestBarAtEdge(const LayoutResult& layout, float x, float y, BarEdge edge) noexcept;
+
 } // namespace tss::core

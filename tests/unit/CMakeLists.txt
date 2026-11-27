@@ -58,6 +58,7 @@ add_executable(ScoreSyncTests
     LoadedScoreTests.cpp
     PlaybackTimelineTests.cpp
     PluginStateTests.cpp
+    PracticeRangeTests.cpp
     PortablePathTests.cpp
     ParseIntegerTests.cpp
     RationalTests.cpp

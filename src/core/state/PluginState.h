@@ -95,6 +95,14 @@ ViewState sanitizedView(ViewState view);
  */
 ViewState viewAfterLoadingFile(const ViewState& view, const juce::String& statePath, const juce::File& loaded);
 
+/**
+ * The practice settings after the score `loaded` was loaded while the saved state names `statePath`: the bar range
+ * belongs to the score it was chosen on, so another file drops it (the whole song repeats instead); the same file
+ * (in whatever spelling, see statePathNamesFile) keeps it. The switches and the panel carry over.
+ */
+PracticeSettings practiceAfterLoadingFile(const PracticeSettings& practice, const juce::String& statePath,
+                                          const juce::File& loaded);
+
 /** Everything the plugin persists between sessions. */
 struct PluginState
 {
@@ -159,7 +167,9 @@ bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& o
  *     </View>                                                             (track, trackName only when set)
  *     <Transport mode="score|manual" bpm="120" rate="1"/>   (standalone transport; read by the plugin build, too)
  *     <Metronome enabled="0" volume="0.7"/>   (standalone metronome, Phase 6d; read by the plugin build, too)
- *     <Practice repeat="0"/>   (standalone practice settings; read by the plugin build, too, which ignores them)
+ *     <Practice panel="0" repeat="0" range="whole|bars" fromBar="5" toBar="10"/>
+ *                                 (standalone practice settings; read by the plugin build, too, which ignores them;
+ *                                  fromBar and toBar, printed bar numbers, only with a bar range)
  *   </TabScoreSyncState>
  *
  * The trailer itself is added by serializeState() (core/state/PluginStateBytes.h). Never throws; returns nullptr
@@ -177,8 +187,10 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
  * than 1024 characters is dropped. <Shown> entries (up to 64) are read like the track of <View> and sanitized (see
  * sanitizedView). The transport: an unknown mode is "score", the manual tempo is clamped to
  * 20..400 (default 120) and the rate to 0.1..2.0 (default 1.0). The metronome: off and volume 0.7 when the element or
- * an attribute is missing, the volume clamped to 0..1. The practice settings: repeat off when the element or the
- * attribute is missing or not a boolean. A newer `version` is read as far as it is understood (version 1
+ * an attribute is missing, the volume clamped to 0..1. The practice settings: the switches off when the element or an
+ * attribute is missing or not a boolean, an unknown range is the whole song; the bar range is read only when both
+ * numbers are there, clamped to 0..kMaxPracticeBarNumber and put in order (sanitizedPractice); "bars" without it is the
+ * whole song. A newer `version` is read as far as it is understood (version 1
  * and 2 are both read). A path "~/..." is expanded with `homePath` (see core/state/PortablePath.h; an unusable one
  * stays as it is and is rejected later). A SHA-256 attribute that is not exactly 64 hex characters counts as absent.
  * The <Embed> element sets embedEnabled (default true); what it says about the trailer goes to `declaration` (may be

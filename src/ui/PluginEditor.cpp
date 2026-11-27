@@ -172,6 +172,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     , controlPanel(fonts, isStandalone)
     , statusBar(fonts)
     , infoPanel(fonts)
+    , practicePanel(fonts)
     , trialNotice(fonts)
     , licensePanel(fonts)
     , aboutOverlay(fonts)
@@ -197,6 +198,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     addChildComponent(trialNotice);  // shown while the limited mode holds the cursor at the limit
     addChildComponent(licenseBadge); // shown during and after the trial (not when licensed)
     addChildComponent(infoPanel); // hidden until the Info button is pressed
+    addChildComponent(practicePanel); // standalone: hidden until the Practice button or P
     addChildComponent(aboutOverlay); // hidden until the About button is pressed; on top of everything
     addChildComponent(licensePanel); // hidden until opened from the badge, the notice or the Info panel
 
@@ -300,6 +302,46 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     };
     scoreView.setBarClickEnabled(isStandalone);
     scoreView.onBarClicked = [this](int masterBarIndex) { seekToBar(masterBarIndex); };
+    scoreView.setRangeEditing(isStandalone);
+    scoreView.onBarsSelected = [this](int first, int last) { chooseBars(first, last, true); };
+    scoreView.onBarShiftClicked = [this](int masterBarIndex)
+    {
+        // From the start of the range (or the cursor bar without one) to the bar that was clicked.
+        std::optional<int> anchor;
+        if (practice.repeatsBars())
+            if (const auto range = currentBarRange())
+                anchor = range->fromIndex;
+        if (!anchor)
+            anchor = cursorMasterBar();
+        chooseBars(anchor.value_or(masterBarIndex), masterBarIndex, true);
+    };
+    scoreView.onRangeMarkersMoved = [this](int fromIndex, int toIndex) { chooseBars(fromIndex, toIndex, false); };
+    controlPanel.onPracticeToggled = [this](bool shown) { setPracticePanelShown(shown, true); };
+    practicePanel.onRepeatToggled = [this](bool enabled) { setRepeatEnabled(enabled); };
+    practicePanel.onRangeModeChosen = [this](core::RepeatRangeMode mode)
+    {
+        if (mode == core::RepeatRangeMode::Bars && !practice.hasBars)
+        {
+            // No range yet: the bar of the cursor.
+            if (const auto bar = cursorMasterBar())
+                chooseBars(*bar, *bar, false);
+            else
+                refreshPracticeViews();
+            return;
+        }
+        auto next = practice;
+        next.rangeMode = mode;
+        applyPractice(next);
+    };
+    practicePanel.onBarsTyped = [this](int fromBar, int toBar)
+    {
+        if (score == nullptr)
+            return;
+        if (const auto range = core::barRangeFromPrinted(score->model, fromBar, toBar))
+            chooseBars(range->fromIndex, range->toIndex, false);
+    };
+    practicePanel.onSetStartAtCursor = [this] { setRangeEdgeAtCursor(true); };
+    practicePanel.onSetEndAtCursor = [this] { setRangeEdgeAtCursor(false); };
     controlPanel.onStartRequested = [this] { returnToStart(); };
     controlPanel.onPlayPauseRequested = [this] { togglePlayPause(); };
     controlPanel.onRepeatToggled = [this](bool enabled) { setRepeatEnabled(enabled); };
@@ -387,6 +429,16 @@ void PluginEditor::paint(juce::Graphics& g)
 
 void PluginEditor::paintOverChildren(juce::Graphics& g)
 {
+    // The Info drawer lies over the practice panel (owner's decision N1): a soft shadow along its top edge there.
+    if (infoShown && practicePanel.isVisible() && infoPanel.isVisible())
+    {
+        const auto panel = practicePanel.getBounds();
+        const float top = static_cast<float>(panel.getBottom());
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x00000000), 0.0f, top - 8.0f, juce::Colour(0x66000000), 0.0f,
+                                               top, false));
+        g.fillRect(juce::Rectangle<float>(static_cast<float>(panel.getX()), top - 8.0f,
+                                          static_cast<float>(panel.getWidth()), 8.0f));
+    }
     if (!dragHighlight)
         return;
 
@@ -407,11 +459,17 @@ void PluginEditor::resized()
 
     if (infoShown)
     {
-        // The score keeps at least one system; a small editor shows a clipped info panel instead.
+        // The score keeps at least one system; a small editor shows a clipped info panel instead. The Info drawer is
+        // as wide as the window, also while the practice panel is open (owner's decision N1): the panel ends at its top.
         const int scoreMinimum = core::minimumScoreAreaHeight(sizeChrome(), systemHeight());
         const int height = juce::jlimit(0, kInfoHeight, area.getHeight() - scoreMinimum);
         infoPanel.setBounds(area.removeFromBottom(height).reduced(kMargin, kInfoPadding));
     }
+    // The practice panel: a column of fixed width at the right (owner's decisions Q1, N2, N3); the score gets the rest.
+    const bool practiceShown = isStandalone && practice.panelShown;
+    practicePanel.setVisible(practiceShown);
+    if (practiceShown)
+        practicePanel.setBounds(area.removeFromRight(juce::jmin(PracticePanel::kWidth, area.getWidth() / 2)));
     scoreView.setBounds(area);
     trialNotice.setBounds(area.withHeight(juce::jmin(TrialNotice::kHeight, area.getHeight())));
     aboutOverlay.setBounds(getLocalBounds());
@@ -493,10 +551,24 @@ bool PluginEditor::keyPressed(const juce::KeyPress& key)
         return true;
     }
     const auto modifiers = key.getModifiers();
-    if ((key.getKeyCode() == 'L' || key.getKeyCode() == 'l') && !modifiers.isCommandDown() && !modifiers.isCtrlDown() &&
-        !modifiers.isAltDown())
+    // [ and ] by the character they type: they sit on other keys on other keyboard layouts, some behind AltGr (which
+    // Windows reports as Ctrl + Alt). A shortcut with Ctrl alone is not ours.
+    if ((key.getTextCharacter() == '[' || key.getTextCharacter() == ']') &&
+        !(modifiers.isCtrlDown() && !modifiers.isAltDown()))
+    {
+        setRangeEdgeAtCursor(key.getTextCharacter() == '[');
+        return true;
+    }
+    if (modifiers.isCommandDown() || modifiers.isCtrlDown() || modifiers.isAltDown())
+        return false;
+    if (key.getKeyCode() == 'L' || key.getKeyCode() == 'l')
     {
         setRepeatEnabled(!practice.repeat);
+        return true;
+    }
+    if (key.getKeyCode() == 'P' || key.getKeyCode() == 'p')
+    {
+        setPracticePanelShown(!practice.panelShown, true);
         return true;
     }
     return false;
@@ -553,6 +625,9 @@ void PluginEditor::refreshFromProcessor()
         rebaseStandalone([&] { settings = newSettings; }, true); // a restored state changed the playback order
     else
         settings = newSettings;
+    // The score first: reading it adopts a newly loaded file in the processor, which drops the bar range of the practice
+    // settings for another file (read below).
+    const auto newScore = processor.getScore();
     if (isStandalone)
     {
         const auto newStandalone = processor.getStandaloneSettings();
@@ -562,12 +637,18 @@ void PluginEditor::refreshFromProcessor()
         const auto newPractice = processor.getPracticeSettings();
         if (newPractice != practice)
         {
-            practice = newPractice; // a restored state
+            // A restored state, or another file that dropped the bar range.
+            if (newPractice.panelShown != practice.panelShown)
+                setPracticePanelShown(newPractice.panelShown, false);
+            if (newPractice.repeat != practice.repeat || newPractice.rangeMode != practice.rangeMode ||
+                newPractice.hasBars != practice.hasBars || newPractice.fromBar != practice.fromBar ||
+                newPractice.toBar != practice.toBar)
+                passBaseWrapCount = transport.wrapCount;
+            practice = newPractice;
             publishLoop(false);
         }
-        controlPanel.setRepeat(practice.repeat);
+        refreshPracticeViews();
     }
-    const auto newScore = processor.getScore();
     loading = processor.isLoadingScore();
     // The text may contain a file name from a saved state or from the score: make it safe to read.
     // Already made safe where they were built; again here (a path or a name inside them can be anything), with
@@ -642,6 +723,7 @@ void PluginEditor::refreshFromProcessor()
         {
             // A new score (or none): stop and return to the start. The clicks and the repeat range of the new score
             // wait for that seek.
+            passBaseWrapCount = transport.wrapCount;
             publishSchedule(true);
             seekToPpq(0.0, false);
             displayPpq = 0.0;
@@ -821,8 +903,10 @@ void PluginEditor::requestLayout(bool debounce)
     // A row does not depend on the width of the window: normalised, so that resizing it does not lay the row out again.
     layoutSettings = layoutSettings.normalized();
 
-    // While a page is on screen a burst of resizes is collapsed into one layout; a first layout starts at once.
-    layoutService.request(score, layoutSettings, fonts.metrics(), debounce && layoutService.getResult() != nullptr);
+    // While a page is on screen a burst of resizes is collapsed into one layout; a first layout starts at once, and so
+    // does the one for the practice panel (design 6.3).
+    layoutService.request(score, layoutSettings, fonts.metrics(),
+                          debounce && !layoutImmediate && layoutService.getResult() != nullptr);
 }
 
 core::EditorChrome PluginEditor::sizeChrome() const
@@ -1161,16 +1245,33 @@ void PluginEditor::publishLoop(bool seekFollows)
     auto& transportControl = processor.getStandaloneTransport();
     const auto validFrom = core::scheduleValidFromGeneration(seekFollows, transportControl.command().seekGeneration);
 
+    // The bar range in the current playback order (it follows Expand repeats: the same bar numbers, placed again).
+    rangePlacement.reset();
+    if (score != nullptr && practice.repeatsBars())
+        if (const auto bars = currentBarRange())
+            rangePlacement = core::placeBarRange(score->timeline(settings.expandRepeats), *bars);
+
     std::optional<core::RepeatRangePpq> range;
     if (practice.repeat && score != nullptr)
     {
-        // The whole song. The limited mode decides by position: a range past the free bars does not repeat (the
-        // transport stops at the limit with the notice, as without repeat).
-        if (const auto whole = core::wholeSongRepeatRange(score->timeline(settings.expandRepeats)))
-            range = core::repeatRangeWithinLimit(*whole, trialLimitPpqNow());
+        std::optional<core::RepeatRangePpq> wanted;
+        if (practice.repeatsBars())
+        {
+            if (rangePlacement)
+                wanted = rangePlacement->ppq;
+        }
+        else
+        {
+            wanted = core::wholeSongRepeatRange(score->timeline(settings.expandRepeats));
+        }
+        // The limited mode decides by position: a range past the free bars does not repeat (the transport stops at the
+        // limit with the notice, as without repeat). A chosen bar range is kept within them (chooseBars).
+        if (wanted)
+            range = core::repeatRangeWithinLimit(*wanted, trialLimitPpqNow());
     }
     sentLoop = core::loopForRange(range, activeTempoMap(), validFrom);
     transportControl.setLoop(sentLoop);
+    refreshPracticeViews();
 }
 
 void PluginEditor::publishSchedule(bool seekFollows)
@@ -1181,15 +1282,162 @@ void PluginEditor::publishSchedule(bool seekFollows)
 
 void PluginEditor::setRepeatEnabled(bool enabled)
 {
+    auto next = practice;
+    next.repeat = enabled;
+    applyPractice(next);
+}
+
+void PluginEditor::applyPractice(const core::PracticeSettings& requested)
+{
     if (!isStandalone)
         return;
-    if (practice.repeat != enabled)
+    const auto next = core::sanitizedPractice(requested);
+    if (next == practice)
     {
-        practice.repeat = enabled;
-        publishLoop(false); // takes effect at once, also while playing
-        processor.setPracticeSettings(practice);
+        refreshPracticeViews(); // a control may show something else (a radio button that was clicked)
+        return;
     }
+    const bool rangeChanged = next.repeat != practice.repeat || next.rangeMode != practice.rangeMode ||
+                              next.hasBars != practice.hasBars || next.fromBar != practice.fromBar ||
+                              next.toBar != practice.toBar;
+    if (rangeChanged)
+        passBaseWrapCount = transport.wrapCount;
+    practice = next;
+    publishLoop(false); // takes effect at once, also while playing
+    processor.setPracticeSettings(practice);
+}
+
+void PluginEditor::setPracticePanelShown(bool shown, bool store)
+{
+    if (!isStandalone)
+        return;
+    if (practice.panelShown != shown)
+    {
+        // Design 6.3: the page is laid out again for the new width at once (no debounce; the layout of the width before
+        // is kept, see LayoutService), the old page stays until then, and the place on screen is kept: the cursor's bar
+        // while playing or following, else the bar at the top.
+        const bool playing = processor.getStandaloneTransport().command().playing;
+        scoreView.keepPlaceOnNextLayout(playing || settings.followEnabled ? cursorMasterBar() : std::nullopt);
+        practice.panelShown = shown;
+        {
+            const juce::ScopedValueSetter<bool> immediate(layoutImmediate, true);
+            InternalResize internal(*this, true); // our own relayout: not a size to save
+            resized();
+        }
+        // No new page is coming (a row does not depend on the width, the page of this width is the one shown, or there
+        // is none yet): the request must not apply to a later, unrelated layout.
+        if (scoreView.getLayout() == nullptr ||
+            (!layoutService.isBusy() && layoutService.getResult() == scoreView.getLayout()))
+            scoreView.cancelKeepPlace();
+        if (store)
+            processor.setPracticeSettings(practice);
+    }
+    refreshPracticeViews();
+}
+
+void PluginEditor::chooseBars(int first, int last, bool turnRepeatOn)
+{
+    if (!isStandalone || score == nullptr || score->model.masterBars.empty())
+        return;
+    const int count = static_cast<int>(score->model.masterBars.size());
+    core::BarRange range{juce::jlimit(0, count - 1, std::min(first, last)), juce::jlimit(0, count - 1, std::max(first, last))};
+
+    // The limited mode: the range ends within the free bars (design 5), with a word about it.
+    if (licenseLimited)
+    {
+        const auto& timeline = score->timeline(settings.expandRepeats);
+        const auto limited = core::limitBarRange(timeline, range, core::license::trialLimitEntry(timeline, score->model));
+        if (limited.clamped)
+        {
+            range = limited.range;
+            controlPanel.setFeedback("The free bars end at bar " +
+                                         juce::String(core::printedBarNumber(score->model, range.toIndex)) +
+                                         ": the range stops there",
+                                     false);
+        }
+    }
+
+    auto next = practice;
+    next.hasBars = true;
+    next.fromBar = core::printedBarNumber(score->model, range.fromIndex);
+    next.toBar = core::printedBarNumber(score->model, range.toIndex);
+    next.rangeMode = core::RepeatRangeMode::Bars;
+    if (turnRepeatOn)
+        next.repeat = true;
+    applyPractice(next);
+}
+
+void PluginEditor::setRangeEdgeAtCursor(bool start)
+{
+    const auto bar = cursorMasterBar();
+    if (!bar)
+        return;
+    auto range = practice.hasBars ? currentBarRange() : std::nullopt;
+    if (!range)
+        range = core::BarRange{*bar, *bar};
+    if (start)
+        range = core::BarRange{*bar, std::max(*bar, range->toIndex)};
+    else
+        range = core::BarRange{std::min(*bar, range->fromIndex), *bar};
+    chooseBars(range->fromIndex, range->toIndex, true);
+}
+
+std::optional<core::BarRange> PluginEditor::currentBarRange() const
+{
+    if (score == nullptr || !practice.hasBars)
+        return std::nullopt;
+    return core::barRangeFromPrinted(score->model, practice.fromBar, practice.toBar);
+}
+
+std::optional<int> PluginEditor::cursorMasterBar() const
+{
+    if (score == nullptr)
+        return std::nullopt;
+    if (const auto position = mapStandalonePpq(haveDisplayPpq ? displayPpq : currentScorePpq()))
+        return position->masterBarIndex;
+    return std::nullopt;
+}
+
+void PluginEditor::refreshPracticeViews()
+{
+    if (!isStandalone)
+        return;
     controlPanel.setRepeat(practice.repeat);
+    controlPanel.setPracticeShown(practice.panelShown);
+    juce::String tooltip;
+    if (rangePlacement)
+        tooltip = "Entries " + juce::String(static_cast<juce::int64>(rangePlacement->startEntry) + 1) +
+                  juce::String::fromUTF8("\xe2\x80\x93") +
+                  juce::String(static_cast<juce::int64>(rangePlacement->endEntry) + 1) + " of the playback order";
+    practicePanel.setPractice(practice, score != nullptr, tooltip);
+    std::optional<RangeBand> band;
+    if (practice.repeatsBars())
+        if (const auto range = currentBarRange())
+            band = RangeBand{range->fromIndex, range->toIndex, practice.repeat};
+    scoreView.setRangeBand(band);
+}
+
+int PluginEditor::currentPass() const
+{
+    const auto wraps = transport.wrapCount >= passBaseWrapCount ? transport.wrapCount - passBaseWrapCount : 0;
+    return static_cast<int>(std::min<std::uint64_t>(wraps, 999999)) + 1;
+}
+
+juce::String PluginEditor::repeatStatusText() const
+{
+    if (!isStandalone || !practice.repeat || score == nullptr)
+        return {};
+    juce::String text = "Repeat whole song";
+    if (practice.repeatsBars())
+        if (const auto range = currentBarRange()) // the numbers as they lie on this score (rounded to its bars)
+            text = "Repeat bars " + juce::String(core::printedBarNumber(score->model, range->fromIndex)) +
+                   juce::String::fromUTF8("\xe2\x80\x93") +
+                   juce::String(core::printedBarNumber(score->model, range->toIndex));
+    if (sentLoop.enabled)
+        text << juce::String::fromUTF8(" \xc2\xb7 Pass ") << currentPass();
+    else if (licenseLimited)
+        text << ": stops at the end of the free bars";
+    return text;
 }
 
 void PluginEditor::applyStandaloneSettings(const core::StandaloneSettings& requested, bool store)
@@ -1252,9 +1500,20 @@ void PluginEditor::returnToStart()
 {
     if (!isStandalone)
         return;
-    seekToPpq(0.0); // the play state stays
+    // With a bar range: its start, and from there the start of the song (design 3.1 and 6.5; also while repeat is off,
+    // the range is still there). Not into the limited part (a range kept from before the trial ended).
+    std::optional<double> rangeStart;
+    if (rangePlacement)
+    {
+        const auto limit = trialLimitPpqNow();
+        if (!limit || rangePlacement->ppq.startPpq < *limit - kTrialLimitEpsilonPpq)
+            rangeStart = rangePlacement->ppq.startPpq;
+    }
+    const double target = core::homeTargetPpq(rangeStart, currentScorePpq(), 1.0e-4);
+    seekToPpq(target); // the play state stays
     standaloneLimitHit = false;
-    displayPpq = 0.0;
+    passBaseWrapCount = transport.wrapCount;
+    displayPpq = target;
     haveDisplayPpq = true;
     scoreView.resumeAutoScroll(true); // the start is usually off screen
 }
@@ -1275,6 +1534,7 @@ void PluginEditor::seekToBar(int masterBarIndex)
 
     seekToPpq(*start); // the play state stays: playing goes on from there, paused stays paused
     standaloneLimitHit = false;
+    passBaseWrapCount = transport.wrapCount;
     // The click is an explicit request to look there, so the cursor goes there even while Follow is off (it then
     // stays on that bar).
     displayPpq = *start;
@@ -1790,6 +2050,10 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
         model.detail = cutOff;
         model.detailTone = Tone::Warning;
     }
+    else if (const auto repeatText = repeatStatusText(); repeatText.isNotEmpty())
+    {
+        model.detail = repeatText; // in place of the title while repeat is on (design 6.4)
+    }
     else if (score != nullptr)
     {
         // Title and file name come from the score and the user's files: show them with invisible and
@@ -1907,12 +2171,16 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             add("Transport", juce::String(processor.getStandaloneTransport().command().playing ? "Playing" : "Paused") +
                                  ", internal");
         add("Rate", juce::String(standaloneSettings.rate * 100.0, 1) + " %");
+        const juce::String rangeText = practice.repeatsBars()
+                                           ? "Bars " + juce::String(practice.fromBar) + juce::String::fromUTF8("\xe2\x80\x93") +
+                                                 juce::String(practice.toBar)
+                                           : juce::String("Whole song");
         if (!practice.repeat)
             add("Repeat", "Off");
         else if (sentLoop.enabled)
-            add("Repeat", "Whole song");
+            add("Repeat", rangeText + ", pass " + juce::String(currentPass()));
         else if (score != nullptr && licenseLimited)
-            add("Repeat", "Whole song: stops at the end of the free bars", Tone::Warning);
+            add("Repeat", rangeText + ": stops at the end of the free bars", Tone::Warning);
         else
             add("Repeat", "On");
         add("Output latency",

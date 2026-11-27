@@ -154,3 +154,23 @@ TEST_CASE("hitTestBar finds the bar of a row across its segments", "[layout][hit
     CHECK_FALSE(hitTestBar(layout, 300.0f, 120.0f).has_value());
     CHECK_FALSE(hitTestBar(layout, std::numeric_limits<float>::quiet_NaN(), 60.0f).has_value());
 }
+
+TEST_CASE("nearestBarAtEdge snaps a dragged marker to the nearest bar line", "[layout][hittest][repeat]")
+{
+    const auto layout = twoSystems();
+    // Start marker (left edges at 60, 160, 260 in the first system).
+    CHECK(nearestBarAtEdge(layout, 70.0f, 150.0f, BarEdge::Left) == 0);
+    CHECK(nearestBarAtEdge(layout, 140.0f, 150.0f, BarEdge::Left) == 1);
+    CHECK(nearestBarAtEdge(layout, 395.0f, 150.0f, BarEdge::Left) == 2);
+    // End marker (right edges at 160, 260, 360).
+    CHECK(nearestBarAtEdge(layout, 70.0f, 150.0f, BarEdge::Right) == 0);
+    CHECK(nearestBarAtEdge(layout, 330.0f, 150.0f, BarEdge::Right) == 2);
+    // Between the systems or outside them: the nearest system by y.
+    CHECK(nearestBarAtEdge(layout, 170.0f, 220.0f, BarEdge::Left) == 1);
+    CHECK(nearestBarAtEdge(layout, 170.0f, 250.0f, BarEdge::Left) == 4);
+    CHECK(nearestBarAtEdge(layout, 70.0f, 900.0f, BarEdge::Left) == 3);
+    CHECK(nearestBarAtEdge(layout, 70.0f, -50.0f, BarEdge::Right) == 0);
+    // Unusable input.
+    CHECK_FALSE(nearestBarAtEdge(layout, std::numeric_limits<float>::quiet_NaN(), 150.0f, BarEdge::Left).has_value());
+    CHECK_FALSE(nearestBarAtEdge(LayoutResult{}, 70.0f, 150.0f, BarEdge::Left).has_value());
+}

@@ -297,7 +297,7 @@ TEST_CASE("StandaloneAudioTrack stays silent unless every condition holds", "[au
             t.setBuffer(bufferOf(pcm));
             t.setMapping(mappingOf());
         },
-        playing(0.5, 512, 0.5))); // 50 %
+        playing(0.5, 512, 0.5))); // 50 % without stretchers
     CHECK(silent(
         [&](StandaloneAudioTrack& t)
         {
@@ -488,8 +488,6 @@ TEST_CASE("audioBlocker and audioStatusLine", "[audiotrack]")
     AudioConditions c;
     c.aligned = true;
     CHECK(audioBlocker(c) == AudioBlocker::None);
-    c.rate = 0.7;
-    CHECK(audioBlocker(c) == AudioBlocker::SpeedNot100);
     c.aligned = false;
     CHECK(audioBlocker(c) == AudioBlocker::NoSyncPoints);
     c.expandRepeats = false;
@@ -504,6 +502,7 @@ TEST_CASE("audioBlocker and audioStatusLine", "[audiotrack]")
           "WAV \xC2\xB7 48 kHz \xC2\xB7 3:58 \xC2\xB7 14 sync points");
     CHECK(audioStatusLine(ready, AudioBlocker::None, 1) == "WAV \xC2\xB7 48 kHz \xC2\xB7 3:58 \xC2\xB7 1 sync point");
     CHECK(audioStatusLine(ready, AudioBlocker::SwitchedOff, 2).ends_with(" \xC2\xB7 off"));
+    CHECK(audioStatusLine(ready, AudioBlocker::None, 2, 0.7).ends_with(" \xC2\xB7 time-stretched to 70% (pitch kept)"));
     CHECK(audioStatusLine(ready, AudioBlocker::NeedsTempoScore, 2) == "Audio needs Tempo: Score");
     CHECK(audioStatusLine(ready, AudioBlocker::NeedsExpandRepeats, 2) == "Audio needs Expand repeats");
     CHECK(audioStatusLine({AudioLoadState::NoTrack, {}}, AudioBlocker::None, 0) == "This file has no audio track");
@@ -530,4 +529,194 @@ TEST_CASE("StandaloneAudioTrack: an unusable end of the free bars keeps the audi
         const auto left = run(track, 0.0, 4);
         CHECK(std::all_of(left.begin(), left.end(), [](float v) { return v == 0.0f; }));
     }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Time-stretching (PR 7), with a stretcher that records what it is given
+// ------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+/** A TimeStretcher that outputs a constant and records its input (the frame number is in each left sample, see Pcm). */
+struct RecordingStretcher final : TimeStretcher
+{
+    int seeks = 0;
+    int lastSeekCount = 0;
+    int lastSeekFrame = -1; // frame (mod 30000) of the last sample given to seek()
+    int lastProcessFrame = -1;
+    long long inputFed = 0;
+    long long outputMade = 0;
+    double lastRate = 0.0;
+
+    int inputLatency() const noexcept override
+    {
+        return 300;
+    }
+    int outputLatency() const noexcept override
+    {
+        return 200;
+    }
+    int seekLength() const noexcept override
+    {
+        return 1000;
+    }
+    void seek(const float* const* input, int count, double rate) noexcept override
+    {
+        ++seeks;
+        lastSeekCount = count;
+        lastSeekFrame = count > 0 ? static_cast<int>(std::lround(input[0][count - 1] * 32768.0f)) : -1;
+        lastRate = rate;
+    }
+    void process(const float* const* input, int count, float* const* output, int outputSamples) noexcept override
+    {
+        if (count > 0)
+            lastProcessFrame = static_cast<int>(std::lround(input[0][count - 1] * 32768.0f));
+        inputFed += count;
+        outputMade += outputSamples;
+        for (int i = 0; i < outputSamples; ++i)
+        {
+            output[0][i] = 0.25f;
+            output[1][i] = 0.25f;
+        }
+    }
+};
+
+struct StretchSetup
+{
+    std::shared_ptr<const Pcm> pcm = std::make_shared<const Pcm>(96000);
+    std::shared_ptr<AudioStretchKit> kit = std::make_shared<AudioStretchKit>();
+    RecordingStretcher* first = nullptr;
+    RecordingStretcher* second = nullptr;
+
+    StretchSetup()
+    {
+        auto a = std::make_unique<RecordingStretcher>();
+        auto b = std::make_unique<RecordingStretcher>();
+        first = a.get();
+        second = b.get();
+        kit->stretchers[0] = std::move(a);
+        kit->stretchers[1] = std::move(b);
+        REQUIRE(kit->prepare());
+    }
+
+    AudioTrackBuffer buffer() const
+    {
+        auto b = bufferOf(pcm);
+        b.stretch = kit.get();
+        return b;
+    }
+};
+
+std::vector<float> runAt(StandaloneAudioTrack& track, double startSeconds, int blocks, double rate, int blockSize = 256)
+{
+    std::vector<float> all;
+    double t = startSeconds;
+    for (int b = 0; b < blocks; ++b)
+    {
+        Output out(blockSize);
+        track.process(playing(t, blockSize, rate), out.pointers(), 2, blockSize, kRate);
+        all.insert(all.end(), out.left.begin(), out.left.end());
+        t += blockSize * rate / kRate;
+    }
+    return all;
+}
+
+} // namespace
+
+TEST_CASE("StandaloneAudioTrack stretches at another rate, its latency taken out", "[audiotrack][stretch]")
+{
+    StretchSetup setup;
+    StandaloneAudioTrack track;
+    track.setBuffer(setup.buffer());
+    track.setMapping(mappingOf(0.25)); // audio = score + 0.25 s
+
+    // Start at score 0.0 (audio frame 12000) at 50 %: the seek ends where the stretcher's output belongs to frame
+    // 12000: 12000 + outputLatency * rate + inputLatency = 12000 + 100 + 300.
+    const auto left = runAt(track, 0.0, 40, 0.5);
+    CHECK(setup.first->seeks == 1);
+    CHECK(setup.first->lastSeekCount == 1000);
+    CHECK(setup.first->lastSeekFrame == at(12400 - 1));
+    CHECK(setup.first->lastRate == 0.5);
+    // 40 blocks of 256 at 50 %: about 5120 frames of input, the last one 12400 + 5120 - 1.
+    CHECK(setup.first->outputMade == 40 * 256);
+    CHECK(std::abs(setup.first->inputFed - 5120) <= 1);
+    CHECK(std::abs(setup.first->lastProcessFrame - at(12400 + 5120 - 1)) <= 1);
+    // After the fade-in the stretcher's output plays at the gain.
+    CHECK(left[1000] == Approx(0.25f));
+    CHECK(left[0] == 0.0f);
+    CHECK(setup.second->seeks == 0);
+}
+
+TEST_CASE("StandaloneAudioTrack: a change of a stretched rate keeps the input on target", "[audiotrack][stretch]")
+{
+    StretchSetup setup;
+    StandaloneAudioTrack track;
+    track.setBuffer(setup.buffer());
+    track.setMapping(mappingOf());
+    runAt(track, 0.0, 20, 0.5); // position 2560 frames
+    const auto seeks = setup.first->seeks;
+    runAt(track, 2560 / kRate, 20, 0.75); // continuous: no new seek
+    CHECK(setup.first->seeks == seeks);
+    // The position is 2560 + 3840 = 6400; the input runs ahead by outputLatency * 0.75 + inputLatency = 450.
+    CHECK(std::abs(setup.first->lastProcessFrame - at(6400 + 450 - 1)) <= 1);
+}
+
+TEST_CASE("StandaloneAudioTrack: going from 100 % to another rate crossfades into the stretcher",
+          "[audiotrack][stretch]")
+{
+    StretchSetup setup;
+    StandaloneAudioTrack track;
+    track.setBuffer(setup.buffer());
+    track.setMapping(mappingOf());
+    run(track, 0.0, 4); // direct, frame 1024
+
+    Output out(512);
+    track.process(playing(1024 / kRate, 512, 0.5), out.pointers(), 2, 512, kRate);
+    CHECK(setup.first->seeks == 1);
+    CHECK(setup.first->lastSeekFrame == at(1024 + 100 + 300 - 1));
+    // The first sample is the direct audio fading out (frame 1024) plus nothing of the stretcher yet.
+    CHECK(out.left[0] == Approx(1024.0f / 32768.0f).margin(1.0e-4));
+    // After the fade only the stretcher plays.
+    CHECK(out.left[400] == Approx(0.25f));
+
+    // And back to 100 %: direct again (a direct frame after the fade).
+    Output back(512);
+    const double position = (1024 + 256) / kRate; // 512 samples at 50 %
+    track.process(playing(position, 512, 1.0), back.pointers(), 2, 512, kRate);
+    CHECK(frameFromSample(back.left[400]) == at(1024 + 256 + 400));
+}
+
+TEST_CASE("StandaloneAudioTrack: a jump while stretched uses the other stretcher for the new position",
+          "[audiotrack][stretch]")
+{
+    StretchSetup setup;
+    StandaloneAudioTrack track;
+    track.setBuffer(setup.buffer());
+    track.setMapping(mappingOf());
+    runAt(track, 0.0, 8, 0.5);
+    CHECK(setup.first->seeks == 1);
+
+    runAt(track, 1.0, 1, 0.5); // a seek to 1 s
+    CHECK(setup.second->seeks == 1);
+    CHECK(setup.second->lastSeekFrame == at(48000 + 400 - 1));
+    const auto fedByOld = setup.first->inputFed;
+    runAt(track, 1.0 + 256 * 0.5 / kRate, 4, 0.5);
+    CHECK(setup.first->inputFed == fedByOld); // the old one faded out within the jump's block
+
+    runAt(track, 0.3, 1, 0.5); // another jump: back to the first stretcher
+    CHECK(setup.first->seeks == 2);
+}
+
+TEST_CASE("StandaloneAudioTrack: stretched audio is silent after the end of the free bars", "[audiotrack][stretch]")
+{
+    StretchSetup setup;
+    StandaloneAudioTrack track;
+    track.setBuffer(setup.buffer());
+    auto mapping = mappingOf();
+    mapping.endSeconds = 0.05; // frame 2400
+    track.setMapping(mapping);
+    runAt(track, 0.0, 40, 0.5);
+    // The input it is fed stops at frame 2400 (silence after it).
+    CHECK(setup.first->lastProcessFrame == 0);
 }

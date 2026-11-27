@@ -4,6 +4,7 @@
 #include "plugin/AudioTrackService.h"
 
 #include "audio/EmbeddedAudioDecoder.h"
+#include "audio/SignalsmithTimeStretcher.h"
 #include "core/gpif/GpArchiveReader.h"
 
 #include <cmath>
@@ -24,12 +25,15 @@ struct BufferOwner
 {
     std::shared_ptr<const audio::DecodedAudio> audio;
     std::shared_ptr<const core::LoadedScore> score;
+    /** The stretchers for other speeds (only the audio thread uses them once published); may be null. */
+    std::shared_ptr<core::AudioStretchKit> stretch;
 };
 
 struct JobOutcome
 {
     core::AudioLoadStatus status;
     std::shared_ptr<const audio::DecodedAudio> audio;
+    std::shared_ptr<core::AudioStretchKit> stretch;
 };
 
 std::string rateText(double rate)
@@ -79,6 +83,9 @@ JobOutcome runJob(const core::LoadedScore& score, double deviceRate, const core:
                             rateText(decoded.audio->sourceSampleRate) + " \xC2\xB7 " +
                             core::formatAudioDuration(decoded.audio->durationSeconds);
     outcome.audio = decoded.audio;
+    // The stretchers for speeds other than 100 % (allocated here, not on the audio thread). Without them (out of memory)
+    // the audio plays at 100 % only.
+    outcome.stretch = audio::makeStretchKit(deviceRate);
     return outcome;
 }
 
@@ -209,11 +216,13 @@ void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, 
                         if (outcome->audio != nullptr)
                         {
                             core::AudioTrackBuffer buffer;
-                            auto owner = std::make_shared<BufferOwner>(BufferOwner{outcome->audio, score});
+                            auto owner =
+                                std::make_shared<BufferOwner>(BufferOwner{outcome->audio, score, outcome->stretch});
                             buffer.samples = outcome->audio->samples.data();
                             buffer.frames = outcome->audio->frames;
                             buffer.sampleRate = outcome->audio->sampleRate;
                             buffer.scoreToken = reinterpret_cast<std::uintptr_t>(score.get());
+                            buffer.stretch = owner->stretch.get();
                             buffer.owner = std::move(owner);
                             self->track.setBuffer(std::move(buffer));
                         }

@@ -1175,14 +1175,13 @@ void PluginEditor::publishLoop(bool seekFollows)
     transportControl.setLoop(sentLoop);
 }
 
-core::AudioConditions PluginEditor::audioConditions(bool ignoreRate) const
+core::AudioConditions PluginEditor::audioConditions() const
 {
     core::AudioConditions conditions;
     conditions.enabled = sentAudioSettings.enabled;
     conditions.tempoFromScore = standaloneSettings.tempoMode == core::TempoMode::Score;
     conditions.expandRepeats = settings.expandRepeats;
     conditions.aligned = score != nullptr && score->audioSyncMap(true).audioAligned();
-    conditions.rate = ignoreRate ? 1.0 : standaloneSettings.rate;
     return conditions;
 }
 
@@ -1201,9 +1200,9 @@ void PluginEditor::publishAudio(bool seekFollows)
     {
         mapping.scoreToken = reinterpret_cast<std::uintptr_t>(score.get());
         mapping.offsetSeconds = score->audioSyncMap(true).audioOffsetSeconds();
-        // The audio thread itself keeps it silent at another speed than 100 %, so a change of the rate needs no new
-        // mapping.
-        mapping.playable = core::audioBlocker(audioConditions(true)) == core::AudioBlocker::None;
+        // Any speed plays (time-stretched); the audio thread follows the rate of the transport, so a change of the rate
+        // needs no new mapping.
+        mapping.playable = core::audioBlocker(audioConditions()) == core::AudioBlocker::None;
         // The limited mode: no audio from the end of the free bars on (the transport stops there, a tick late).
         if (const auto limit = trialLimitPpqNow())
             mapping.endSeconds = score->tempoMap(true).ppqToSeconds(*limit);
@@ -1961,9 +1960,9 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
         if (auto* audioService = processor.getAudioTrackService())
         {
             const auto& loadStatus = audioService->status();
-            const auto blocker = core::audioBlocker(audioConditions(false));
+            const auto blocker = core::audioBlocker(audioConditions());
             const auto syncPoints = score != nullptr ? score->audioSyncMap(true).points().size() : 0;
-            juce::String line = juce::String::fromUTF8(core::audioStatusLine(loadStatus, blocker, syncPoints).c_str());
+            juce::String line = juce::String::fromUTF8(core::audioStatusLine(loadStatus, blocker, syncPoints, standaloneSettings.rate).c_str());
             const bool problem = loadStatus.state == core::AudioLoadState::Failed ||
                                  (loadStatus.state == core::AudioLoadState::Ready && blocker != core::AudioBlocker::None &&
                                   blocker != core::AudioBlocker::SwitchedOff);

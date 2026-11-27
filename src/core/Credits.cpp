@@ -25,6 +25,8 @@ const std::vector<Credit>& thirdPartyCredits()
         {"Noto Sans and Noto Serif", {}, "SIL Open Font License 1.1", {}, false},
         {"Monocypher", "4.0.3", "CC0-1.0", {}, false},
         {"VST Compatible logo", {}, "MIT", "About box", false},
+        {"Signalsmith Stretch", "1.4.0", "MIT", "Standalone app", false},
+        {"Signalsmith Linear", "0.6.4", "MIT", "Standalone app", false},
         {"Unicode data tables", {}, "Unicode License v3", {}, false},
         {"zlib", "1.3.2", "zlib", {}, true},
         {"libpng", "1.6.58", "libpng-2.0", {}, true},

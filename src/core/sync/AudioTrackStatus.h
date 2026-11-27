@@ -44,9 +44,7 @@ enum class AudioBlocker
     /** Expand repeats off (the audio is recorded in the play order). */
     NeedsExpandRepeats,
     /** No sync point could be placed on the play order. */
-    NoSyncPoints,
-    /** A speed other than 100 % (time-stretching comes later). */
-    SpeedNot100
+    NoSyncPoints
 };
 
 struct AudioConditions
@@ -56,7 +54,6 @@ struct AudioConditions
     bool expandRepeats = true;
     /** AudioSyncMap::audioAligned() of the play order. */
     bool aligned = false;
-    double rate = 1.0;
 };
 
 /** The first reason in the order of AudioBlocker that keeps the audio silent; None when it may play. */
@@ -67,8 +64,10 @@ std::string formatAudioDuration(double seconds);
 
 /**
  * One line for the user about the audio track: what it is and whether it plays, e.g. "WAV · 48 kHz · 3:58 · 14 sync
- * points", "Audio needs Tempo: Score", "This file has no audio track", "Loading the audio track…".
+ * points", "Audio needs Tempo: Score", "This file has no audio track", "Loading the audio track…". A `rate` other than
+ * 1 adds "time-stretched to 70% (pitch kept)" to a line of audio that plays.
  */
-std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints);
+std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints,
+                            double rate = 1.0);
 
 } // namespace tss::core

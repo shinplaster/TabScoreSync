@@ -19,8 +19,6 @@ AudioBlocker audioBlocker(const AudioConditions& conditions) noexcept
         return AudioBlocker::NeedsExpandRepeats;
     if (!conditions.aligned)
         return AudioBlocker::NoSyncPoints;
-    if (!(std::abs(conditions.rate - 1.0) < 1.0e-9))
-        return AudioBlocker::SpeedNot100;
     return AudioBlocker::None;
 }
 
@@ -37,7 +35,7 @@ std::string formatAudioDuration(double seconds)
     return text;
 }
 
-std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints)
+std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints, double rate)
 {
     switch (status.state)
     {
@@ -63,8 +61,6 @@ std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker,
         return "Audio needs Expand repeats";
     case AudioBlocker::NoSyncPoints:
         return "Audio needs sync points on the play order";
-    case AudioBlocker::SpeedNot100:
-        return "Audio plays at 100% speed only (for now)";
     case AudioBlocker::SwitchedOff:
     case AudioBlocker::None:
         break;
@@ -73,6 +69,9 @@ std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker,
     line += " \xC2\xB7 " + std::to_string(syncPoints) + (syncPoints == 1 ? " sync point" : " sync points");
     if (blocker == AudioBlocker::SwitchedOff)
         line += " \xC2\xB7 off";
+    else if (std::isfinite(rate) && std::abs(rate - 1.0) >= 1.0e-9)
+        line += " \xC2\xB7 time-stretched to " + std::to_string(static_cast<int>(std::lround(rate * 100.0))) +
+                "% (pitch kept)";
     return line;
 }
 

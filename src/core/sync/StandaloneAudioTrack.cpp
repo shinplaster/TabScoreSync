@@ -57,6 +57,7 @@ void StandaloneAudioTrack::setBuffer(AudioTrackBuffer buffer)
     {
         currentBuffer.samples = nullptr;
         currentBuffer.frames = 0;
+        currentBuffer.stretch = nullptr;
     }
     publish(); // the last store is seq_cst: it comes before the counter read below in the total order
 
@@ -109,6 +110,7 @@ void StandaloneAudioTrack::publish() noexcept
     mappingTokenValue.store(static_cast<std::uint64_t>(currentMapping.scoreToken), std::memory_order_relaxed);
     validFromValue.store(currentMapping.validFromSeekGeneration, std::memory_order_relaxed);
     endBits.store(std::bit_cast<std::uint64_t>(currentMapping.endSeconds), std::memory_order_relaxed);
+    stretchPointer.store(currentBuffer.samples != nullptr ? currentBuffer.stretch : nullptr, std::memory_order_relaxed);
 
     sequence.store(seq + 2, std::memory_order_seq_cst); // even: consistent
 }
@@ -138,6 +140,7 @@ bool StandaloneAudioTrack::readRecord(Record& out) const noexcept
         copy.mappingToken = static_cast<std::uintptr_t>(mappingTokenValue.load(std::memory_order_relaxed));
         copy.validFromSeekGeneration = validFromValue.load(std::memory_order_relaxed);
         copy.endSeconds = std::bit_cast<double>(endBits.load(std::memory_order_relaxed));
+        copy.stretch = stretchPointer.load(std::memory_order_relaxed);
 
         std::atomic_thread_fence(std::memory_order_acquire);
         if (sequence.load(std::memory_order_relaxed) == before)
@@ -156,15 +159,37 @@ void StandaloneAudioTrack::forgetPositions() noexcept
     previousBlockSamples = nullptr;
 }
 
+void StandaloneAudioTrack::fillInput(const Reader& reader, std::int64_t firstFrame, int count,
+                                     std::int64_t endFrame) noexcept
+{
+    auto* left = reader.kit->input[0].data();
+    auto* right = reader.kit->input[1].data();
+    const auto frames = std::min(static_cast<std::int64_t>(reader.frames), endFrame);
+    for (int k = 0; k < count; ++k)
+    {
+        const std::int64_t f = firstFrame + k;
+        if (f >= 0 && f < frames)
+        {
+            left[k] = static_cast<float>(reader.samples[2 * f]) * kSampleScale;
+            right[k] = static_cast<float>(reader.samples[2 * f + 1]) * kSampleScale;
+        }
+        else
+        {
+            left[k] = 0.0f;
+            right[k] = 0.0f;
+        }
+    }
+}
+
 void StandaloneAudioTrack::render(Reader& reader, float* const* channels, int numChannels, int from, int to,
-                                  float gainFrom, float gainTo, int blockSamples, std::int64_t endFrame) noexcept
+                                  float gainFrom, float gainTo, int blockSamples, std::int64_t endFrame,
+                                  double rate) noexcept
 {
     if (!reader.active || from >= to)
         return;
-    // Frames at or past endFrame (the end of the free bars) are silent, like those past the end of the audio.
-    const auto frames = std::min(static_cast<std::int64_t>(reader.frames), endFrame);
     const float gainStep = blockSamples > 0 ? (gainTo - gainFrom) / static_cast<float>(blockSamples) : 0.0f;
-    for (int i = from; i < to; ++i)
+    // The level of output sample i (its fade moves on); false when the reader has faded out.
+    const auto levelAt = [&](int i, float& level)
     {
         float fade = reader.fadeTo;
         if (reader.fadePosition < reader.fadeLength)
@@ -173,25 +198,72 @@ void StandaloneAudioTrack::render(Reader& reader, float* const* channels, int nu
             fade = reader.fadeFrom + (reader.fadeTo - reader.fadeFrom) * t;
             ++reader.fadePosition;
         }
-        const float level = fade * (gainFrom + gainStep * static_cast<float>(i));
-        if (reader.frame >= 0 && reader.frame < frames && level != 0.0f)
+        level = fade * (gainFrom + gainStep * static_cast<float>(i));
+        return !(reader.fadeTo == 0.0f && reader.fadePosition >= reader.fadeLength);
+    };
+    const auto add = [&](int i, float left, float right)
+    {
+        if (numChannels == 1)
+            channels[0][i] += 0.5f * (left + right);
+        else if (numChannels >= 2)
         {
-            const auto* frame = reader.samples + 2 * reader.frame;
-            const float left = static_cast<float>(frame[0]) * kSampleScale * level;
-            const float right = static_cast<float>(frame[1]) * kSampleScale * level;
-            if (numChannels == 1)
-                channels[0][i] += 0.5f * (left + right);
-            else if (numChannels >= 2)
+            channels[0][i] += left;
+            channels[1][i] += right;
+        }
+    };
+
+    if (reader.stretcher == nullptr)
+    {
+        // Direct: one frame per sample. Frames at or past endFrame (the end of the free bars) are silent, like those
+        // past the end of the audio.
+        const auto frames = std::min(static_cast<std::int64_t>(reader.frames), endFrame);
+        for (int i = from; i < to; ++i)
+        {
+            float level = 0.0f;
+            const bool goesOn = levelAt(i, level);
+            if (reader.frame >= 0 && reader.frame < frames && level != 0.0f)
             {
-                channels[0][i] += left;
-                channels[1][i] += right;
+                const auto* frame = reader.samples + 2 * reader.frame;
+                add(i, static_cast<float>(frame[0]) * kSampleScale * level,
+                    static_cast<float>(frame[1]) * kSampleScale * level);
+            }
+            ++reader.frame;
+            if (!goesOn)
+            {
+                reader.active = false; // faded out
+                return;
             }
         }
-        ++reader.frame;
-        if (reader.fadeTo == 0.0f && reader.fadePosition >= reader.fadeLength)
+        return;
+    }
+
+    // Stretched, in chunks: feed the input up to where the output of the chunk end belongs (see the class comment).
+    auto& kit = *reader.kit;
+    auto& stretcher = *reader.stretcher;
+    const double ahead = stretcher.outputLatency() * rate + stretcher.inputLatency();
+    const float* inputs[2] = {kit.input[0].data(), kit.input[1].data()};
+    float* outputs[2] = {kit.output[0].data(), kit.output[1].data()};
+    for (int start = from; start < to; start += AudioStretchKit::kChunkSamples)
+    {
+        const int n = std::min(AudioStretchKit::kChunkSamples, to - start);
+        const double target = reader.position + n * rate + ahead;
+        const auto wanted = static_cast<double>(std::llround(target)) - static_cast<double>(reader.inputFrame);
+        const int count = static_cast<int>(std::clamp(wanted, 0.0, static_cast<double>(kit.inputCapacity)));
+        fillInput(reader, reader.inputFrame, count, endFrame);
+        stretcher.process(inputs, count, outputs, n);
+        reader.inputFrame += count;
+        reader.position += n * rate;
+        for (int k = 0; k < n; ++k)
         {
-            reader.active = false; // faded out
-            return;
+            float level = 0.0f;
+            const bool goesOn = levelAt(start + k, level);
+            if (level != 0.0f)
+                add(start + k, outputs[0][k] * level, outputs[1][k] * level);
+            if (!goesOn)
+            {
+                reader.active = false;
+                return;
+            }
         }
     }
 }
@@ -217,11 +289,20 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
     const bool haveRecord = readRecord(record);
     const int fadeSamples = std::max(1, static_cast<int>(std::lround(kFadeSeconds * sampleRate)));
 
+    // Rate 1 reads directly; any other rate needs the buffer's stretchers.
+    const double rate = std::isfinite(block.rate) ? block.rate : 0.0;
+    const bool stretched = std::abs(rate - 1.0) >= 1.0e-9;
     const bool active = haveRecord && record.playable && record.samples != nullptr && record.frames > 0 &&
                         record.bufferToken != 0 && record.bufferToken == record.mappingToken &&
                         std::abs(record.bufferRate - sampleRate) <= kRateTolerance && block.playing &&
-                        block.appliedSeekGeneration >= record.validFromSeekGeneration &&
-                        std::abs(block.rate - 1.0) < 1.0e-9;
+                        block.appliedSeekGeneration >= record.validFromSeekGeneration && rate > 0.0 &&
+                        rate <= AudioStretchKit::kMaxRate && (!stretched || record.stretch != nullptr);
+
+    // The end of the free bars as a frame of the audio (the offset is the same for every segment).
+    std::int64_t endFrame = std::numeric_limits<std::int64_t>::max();
+    if (haveRecord && std::isfinite(record.endSeconds) && std::isfinite(record.offsetSeconds) &&
+        record.bufferRate > 0.0)
+        endFrame = frameOf((record.endSeconds + record.offsetSeconds) * record.bufferRate);
 
     // A buffer may be read in this block only if the record still holds it or the previous block read it.
     const auto held = [&](const std::int16_t* samples)
@@ -246,12 +327,29 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
         tail.fadeLength = fadeSamples;
         main.active = false;
     };
-    const auto startMain = [&](std::int64_t frame)
+    const auto startMain = [&](double position)
     {
         retireMain();
         main.samples = record.samples;
         main.frames = record.frames;
-        main.frame = frame;
+        main.frame = frameOf(position);
+        main.position = position;
+        main.kit = stretched ? record.stretch : nullptr;
+        main.stretcher = nullptr;
+        if (main.kit != nullptr)
+        {
+            // The stretcher that the fading tail does not use, restarted so that its output belongs to `position`.
+            auto* first = main.kit->stretchers[0].get();
+            auto* second = main.kit->stretchers[1].get();
+            main.stretcher = (tail.active && tail.stretcher == first) ? second : first;
+            const int count = std::min(main.stretcher->seekLength(), main.kit->inputCapacity);
+            const std::int64_t end =
+                frameOf(position + main.stretcher->outputLatency() * rate + main.stretcher->inputLatency());
+            fillInput(main, end - count, count, endFrame);
+            const float* inputs[2] = {main.kit->input[0].data(), main.kit->input[1].data()};
+            main.stretcher->seek(inputs, count, rate);
+            main.inputFrame = end;
+        }
         main.fadeFrom = 0.0f;
         main.fadeTo = 1.0f;
         main.fadePosition = 0;
@@ -265,12 +363,6 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
     const float gainTo = haveRecord ? record.gain : lastGain;
     // A change of the volume ramps over the block; from silence the fade-in does that already.
     const float gainFrom = (main.active || tail.active) ? lastGain : gainTo;
-
-    // The end of the free bars as a frame of the audio (the offset is the same for every segment).
-    std::int64_t endFrame = std::numeric_limits<std::int64_t>::max();
-    if (haveRecord && std::isfinite(record.endSeconds) && std::isfinite(record.offsetSeconds) &&
-        record.bufferRate > 0.0)
-        endFrame = frameOf((record.endSeconds + record.offsetSeconds) * record.bufferRate);
 
     const int segmentCount = std::clamp(block.segmentCount, 1, kMaxBlockSegments);
     int position = 0;
@@ -288,11 +380,15 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
 
         if (active)
         {
-            const std::int64_t frame = frameOf((segment.startSeconds + record.offsetSeconds) * record.bufferRate);
+            const double position = (segment.startSeconds + record.offsetSeconds) * record.bufferRate;
+            const bool sameWay =
+                main.active && main.samples == record.samples &&
+                (stretched ? (main.stretcher != nullptr && main.kit == record.stretch) : main.stretcher == nullptr);
             const bool continuous =
-                main.active && main.samples == record.samples && std::abs(main.frame - frame) <= kContinuityFrames;
+                sameWay && (stretched ? std::abs(main.position - position) <= static_cast<double>(kContinuityFrames)
+                                      : std::abs(main.frame - frameOf(position)) <= kContinuityFrames);
             if (!continuous)
-                startMain(frame);
+                startMain(position);
         }
 
         // A tail of a buffer that is no longer safe to read stops at once (only after a change of score).
@@ -301,8 +397,8 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
         if (main.active && !held(main.samples))
             main.active = false;
 
-        render(main, channels, numChannels, from, to, gainFrom, gainTo, numSamples, endFrame);
-        render(tail, channels, numChannels, from, to, gainFrom, gainTo, numSamples, endFrame);
+        render(main, channels, numChannels, from, to, gainFrom, gainTo, numSamples, endFrame, rate);
+        render(tail, channels, numChannels, from, to, gainFrom, gainTo, numSamples, endFrame, rate);
         position = to;
     }
 

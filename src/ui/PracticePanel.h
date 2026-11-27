@@ -63,12 +63,22 @@ public:
     std::function<void(bool)> onCountInToggled;
     std::function<void(int)> onCountInBarsChosen;
     std::function<void(bool)> onCountInEveryPassToggled;
+    /** The Speed trainer section: the switch, the settings (From, To, Step in percent, every n passes, Stop at the end) and Restart. */
+    std::function<void(bool)> onTrainerToggled;
+    std::function<void(int from, int to, int step, int every, bool stopAtEnd)> onTrainerSettingsChanged;
+    std::function<void()> onTrainerRestart;
 
     /**
      * Shows the settings. `hasScore` false disables the range controls. `rangeTooltip` describes the range in the
      * playback order ("Entries 5-13"); empty for none. A field that the user is editing is left alone.
      */
     void setPractice(const core::PracticeSettings& settings, bool hasScore, const juce::String& rangeTooltip);
+
+    /**
+     * The progress of the speed trainer: "Pass 3 · 70%" and a gauge of `steps` segments with `step` + 1 filled while it
+     * runs (`running`); `text` replaces the line otherwise ("Off", "Done", "Needs repeat"...).
+     */
+    void setTrainerProgress(bool running, int pass, double rate, int step, int steps, const juce::String& text);
 
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;
@@ -80,6 +90,7 @@ private:
 
     void commitBars();
     void commitCountInBars();
+    void commitTrainer();
     /** The bottom gradient follows the scroll position. */
     void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
 

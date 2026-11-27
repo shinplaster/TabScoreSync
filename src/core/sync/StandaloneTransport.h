@@ -37,6 +37,13 @@ struct StandaloneCommand
     std::uint64_t countInGeneration = 0;
     /** The count-in of the last request. */
     CountIn countIn;
+    /** Number of the last setRate(); a new one ends a rate that a wrap switched to (see "Speed at a wrap"). */
+    std::uint64_t rateGeneration = 0;
+    /** What happens at the wrap that ends the pass with wrap count `afterWrapAt` (see "Speed at a wrap"). */
+    double rateAfterWrap = 0.0; // 0: the rate stays
+    bool stopAtWrap = false;
+    std::uint64_t afterWrapAt = 0;
+    bool afterWrapArmed = false;
 };
 
 /**
@@ -68,6 +75,12 @@ struct TransportSegment
     double startSeconds = 0.0;
     double endSeconds = 0.0;
     double startSample = 0.0;
+    /**
+     * The rate of a playing segment (score seconds per second of audio). A wrap may switch it inside a block (the speed
+     * trainer), so a consumer converts the seconds of a segment with its own rate, not with the rate of the block.
+     * 0 in a segment that does not move.
+     */
+    double rate = 0.0;
     bool countIn = false;
     double countInStartBeat = 0.0;
     double countInEndBeat = 0.0;
@@ -133,6 +146,15 @@ struct StandaloneBlock
  * editor can draw the countdown and hold the cursor; an audio consumer (the audio track of stream B) plays nothing
  * in a count-in segment and starts at the play head after it.
  *
+ * Speed at a wrap (design 3.4, the speed trainer). setAtWrap() arms a change for ONE wrap: the one that happens while
+ * the wrap count is `atWrapCount` (the pass that ends there is pass atWrapCount - base + 1 of the trainer). In that
+ * sample the rate becomes `rateAfterWrap` (the rest of the block, and a count-in before the pass, run at it), or with
+ * `stop` the play head stops at the start of the range (state.isPlaying false) and stays stopped until the message
+ * thread stops (setPlaying(false)), seeks, starts a count-in or disarms the change (clearAtWrap(): playing then goes
+ * on). Each playing segment carries its rate (TransportSegment::rate), which may differ from the rate of the block. A rate switched to by a wrap holds until the next
+ * setRate(), which the message thread calls when it sees the wrap (with the same value), so the speed never falls back
+ * to the old one in between.
+ *
  * The commands travel from the message thread to the audio thread as one small record in a SeqLock (the same
  * protocol as TransportSnapshot, in the other direction), so the play state, the rate, a seek, the range and a
  * count-in always arrive together: a "seek and play" can never be seen half done, and a seek (or a count-in) is never
@@ -160,6 +182,31 @@ public:
     void setRate(double rate) noexcept
     {
         pending.rate = sanitizedStandalone(StandaloneSettings{TempoMode::Score, kDefaultManualBpm, rate}).rate;
+        pending.rateGeneration += 1;
+        publish();
+    }
+
+    /**
+     * Arms the change of one wrap (see "Speed at a wrap"): at the wrap that happens while the wrap count is
+     * `atWrapCount`, switch to `rateAfterWrap` (forced into range; 0 or less keeps the rate), or stop with `stop`.
+     */
+    void setAtWrap(std::uint64_t atWrapCount, double rateAfterWrap, bool stop) noexcept
+    {
+        pending.afterWrapArmed = true;
+        pending.afterWrapAt = atWrapCount;
+        pending.rateAfterWrap =
+            rateAfterWrap > 0.0 ? sanitizedStandalone(StandaloneSettings{TempoMode::Score, kDefaultManualBpm, rateAfterWrap}).rate
+                                : 0.0;
+        pending.stopAtWrap = stop;
+        publish();
+    }
+
+    /** Disarms a change of setAtWrap(). */
+    void clearAtWrap() noexcept
+    {
+        pending.afterWrapArmed = false;
+        pending.rateAfterWrap = 0.0;
+        pending.stopAtWrap = false;
         publish();
     }
 
@@ -224,8 +271,8 @@ public:
 
     /**
      * Reports the position at the start of a block of `numSamples` samples at `sampleRate` and advances it.
-     * The returned state has hasPosition, hasSeconds, seconds, rate, isPlaying, seekGeneration, wrapCount and the
-     * count-in fields set; wallTimeNs and blockCounter are for the caller to fill in. A block with a non-positive count
+     * The returned state has hasPosition, hasSeconds, seconds, rate, isPlaying (false while a wrap holds it stopped),
+     * seekGeneration, wrapCount and the count-in fields set; wallTimeNs and blockCounter are for the caller to fill in. A block with a non-positive count
      * or an unusable sample rate does not advance.
      */
     TransportState advance(int numSamples, double sampleRate) noexcept
@@ -248,24 +295,40 @@ public:
             appliedSeekGeneration = applied.seekGeneration;
             position = clampSeconds(applied.seekSeconds);
             preRoll.active = false; // a seek ends a count-in (a new one comes with its own request, below)
+            heldStop = false;
         }
         if (applied.countInGeneration != appliedCountInGeneration)
         {
             appliedCountInGeneration = applied.countInGeneration;
+            heldStop = false;
             if (applied.playing && isUsableCountIn(applied.countIn))
                 preRoll = PreRoll{true, 0.0, applied.countIn};
+        }
+        if (applied.rateGeneration != appliedRateGeneration)
+        {
+            appliedRateGeneration = applied.rateGeneration;
+            rateOverride = 0.0; // the message thread has set the rate again
+        }
+        if (!applied.playing || !applied.afterWrapArmed)
+        {
+            // Stopping acknowledges a stop at a wrap, and so does disarming it (the trainer was switched off just as
+            // it stopped: playing goes on).
+            heldStop = false;
         }
         if (!applied.playing)
             preRoll.active = false; // stopping cancels a count-in
 
-        const double rate = sanitizedStandalone(StandaloneSettings{TempoMode::Score, kDefaultManualBpm, applied.rate}).rate;
+        double rate = rateOverride > 0.0
+                          ? rateOverride
+                          : sanitizedStandalone(StandaloneSettings{TempoMode::Score, kDefaultManualBpm, applied.rate}).rate;
+        const bool playing = applied.playing && !heldStop;
 
         StandaloneBlock block;
         block.state.hasPosition = true;
         block.state.hasSeconds = true;
         block.state.seconds = position;
         block.state.rate = rate;
-        block.state.isPlaying = applied.playing;
+        block.state.isPlaying = playing;
         block.state.seekGeneration = appliedSeekGeneration;
         block.state.wrapCount = wrapCount;
         if (preRoll.active)
@@ -278,7 +341,7 @@ public:
         }
         block.segments[0] = TransportSegment{position, position, 0.0};
 
-        if (applied.playing && numSamples > 0 && sampleRate > 0.0 && sampleRate < 1.0e7)
+        if (playing && numSamples > 0 && sampleRate > 0.0 && sampleRate < 1.0e7)
             run(block, static_cast<double>(numSamples), rate, sampleRate);
         block.endSeconds = position;
         return block;
@@ -326,7 +389,7 @@ private:
      * Plays `samples` samples: count-ins (the play head waits) and movement (wrapping at the end of the repeat range,
      * starting the count-in before every pass there). Audio thread.
      */
-    void run(StandaloneBlock& block, double samples, double rate, double sampleRate) noexcept
+    void run(StandaloneBlock& block, double samples, double& rate, double sampleRate) noexcept
     {
         const StandaloneLoop& loop = applied.loop;
         const bool looping =
@@ -367,11 +430,27 @@ private:
                 position + distance >= loop.endSeconds)
             {
                 const double stepSamples = std::min(left, (loop.endSeconds - position) / rate * sampleRate);
-                add(TransportSegment{position, loop.endSeconds, sample});
+                add(TransportSegment{position, loop.endSeconds, sample, rate});
                 sample += stepSamples;
                 left = std::max(left - stepSamples, 0.0);
                 position = loop.startSeconds;
+                const bool armed = applied.afterWrapArmed && applied.afterWrapAt == wrapCount;
                 ++wrapCount;
+                if (armed && applied.stopAtWrap)
+                {
+                    // The last pass of the speed trainer ("Stop"): the play head stops at the start of the range.
+                    heldStop = true;
+                    preRoll.active = false;
+                    if (block.segmentCount < kMaxBlockSegments)
+                        add(TransportSegment{position, position, sample});
+                    left = 0.0;
+                    break;
+                }
+                if (armed && applied.rateAfterWrap > 0.0)
+                {
+                    rateOverride = applied.rateAfterWrap; // held until the next setRate()
+                    rate = rateOverride;
+                }
                 if (isUsableCountIn(loop.passCountIn))
                     preRoll = PreRoll{true, 0.0, loop.passCountIn};
                 else if (left <= kNoSamples && block.segmentCount < kMaxBlockSegments)
@@ -380,7 +459,7 @@ private:
             }
 
             const double end = clampSeconds(position + distance);
-            add(TransportSegment{position, end, sample});
+            add(TransportSegment{position, end, sample, rate});
             position = end;
             left = 0.0;
         }
@@ -429,6 +508,10 @@ private:
 
         playingFlag.store(pending.playing ? 1u : 0u, std::memory_order_relaxed);
         rateBits.store(std::bit_cast<std::uint64_t>(pending.rate), std::memory_order_relaxed);
+        rateGenerationValue.store(pending.rateGeneration, std::memory_order_relaxed);
+        afterWrapRateBits.store(std::bit_cast<std::uint64_t>(pending.rateAfterWrap), std::memory_order_relaxed);
+        afterWrapAtValue.store(pending.afterWrapAt, std::memory_order_relaxed);
+        afterWrapFlags.store((pending.afterWrapArmed ? 1u : 0u) | (pending.stopAtWrap ? 2u : 0u), std::memory_order_relaxed);
         seekBits.store(std::bit_cast<std::uint64_t>(pending.seekSeconds), std::memory_order_relaxed);
         generation.store(pending.seekGeneration, std::memory_order_relaxed);
         loopFlag.store(pending.loop.enabled ? 1u : 0u, std::memory_order_relaxed);
@@ -458,6 +541,12 @@ private:
             StandaloneCommand copy;
             copy.playing = playingFlag.load(std::memory_order_relaxed) != 0;
             copy.rate = std::bit_cast<double>(rateBits.load(std::memory_order_relaxed));
+            copy.rateGeneration = rateGenerationValue.load(std::memory_order_relaxed);
+            copy.rateAfterWrap = std::bit_cast<double>(afterWrapRateBits.load(std::memory_order_relaxed));
+            copy.afterWrapAt = afterWrapAtValue.load(std::memory_order_relaxed);
+            const auto afterWrapBits = afterWrapFlags.load(std::memory_order_relaxed);
+            copy.afterWrapArmed = (afterWrapBits & 1u) != 0;
+            copy.stopAtWrap = (afterWrapBits & 2u) != 0;
             copy.seekSeconds = std::bit_cast<double>(seekBits.load(std::memory_order_relaxed));
             copy.seekGeneration = generation.load(std::memory_order_relaxed);
             copy.loop.enabled = loopFlag.load(std::memory_order_relaxed) != 0;
@@ -487,6 +576,10 @@ private:
     std::atomic<std::uint64_t> sequence{0};
     std::atomic<std::uint64_t> playingFlag{0};
     std::atomic<std::uint64_t> rateBits{0};
+    std::atomic<std::uint64_t> rateGenerationValue{0};
+    std::atomic<std::uint64_t> afterWrapRateBits{0};
+    std::atomic<std::uint64_t> afterWrapAtValue{0};
+    std::atomic<std::uint64_t> afterWrapFlags{0};
     std::atomic<std::uint64_t> seekBits{0};
     std::atomic<std::uint64_t> generation{0};
     std::atomic<std::uint64_t> loopFlag{0};
@@ -506,6 +599,9 @@ private:
     double position = 0.0;
     std::uint64_t wrapCount = 0;
     PreRoll preRoll;
+    std::uint64_t appliedRateGeneration = 0;
+    double rateOverride = 0.0; // a rate that a wrap switched to (0: none)
+    bool heldStop = false;     // a wrap stopped the play head (see "Speed at a wrap")
 };
 
 /**

@@ -12,6 +12,12 @@ namespace tss::core
 PracticeSettings sanitizedPractice(PracticeSettings settings) noexcept
 {
     settings.countInBars = std::clamp(settings.countInBars, kMinCountInBars, kMaxCountInBars);
+    settings.trainerFrom = std::clamp(settings.trainerFrom, kMinTrainerPercent, kMaxTrainerPercent);
+    settings.trainerTo = std::clamp(settings.trainerTo, kMinTrainerPercent, kMaxTrainerPercent);
+    if (settings.trainerFrom > settings.trainerTo)
+        std::swap(settings.trainerFrom, settings.trainerTo);
+    settings.trainerStep = std::clamp(settings.trainerStep, kMinTrainerStep, kMaxTrainerStep);
+    settings.trainerEvery = std::clamp(settings.trainerEvery, kMinTrainerEvery, kMaxTrainerEvery);
     if (!settings.hasBars)
     {
         settings.rangeMode = RepeatRangeMode::WholeSong;

@@ -649,9 +649,9 @@ int main(int argc, char** argv)
     if (std::string(argv[1]) == "--practice-panel")
     {
         // Developer check of the practice panel of the standalone app: "--practice-panel out.png [HEIGHT] [whole]" draws
-        // it at its width and the given height (default 400; a low one shows the scrolling gradient) with the bar range
+        // it at its width and the given height (default 560; a low one shows the scrolling gradient) with the bar range
         // 5-10 and repeat on, or the whole song.
-        const int height = argc > 3 ? std::atoi(argv[3]) : 400;
+        const int height = argc > 3 ? std::atoi(argv[3]) : 560;
         const bool whole = argc > 4 && std::string(argv[4]) == "whole";
         const tss::ui::ScoreFonts panelFonts;
         tss::ui::PracticePanel panel(panelFonts);
@@ -665,7 +665,9 @@ int main(int argc, char** argv)
         practice.countIn = true;
         practice.countInBars = 2;
         practice.countInEveryPass = true;
+        practice.trainer = true;
         panel.setPractice(practice, true, "Entries 5-13 of the playback order");
+        panel.setTrainerProgress(true, 3, 0.70, 2, 9, {});
         panel.setBounds(0, 0, tss::ui::PracticePanel::kWidth, height);
         const juce::Image image = panel.createComponentSnapshot(panel.getLocalBounds(), false, 2.0f);
         const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);

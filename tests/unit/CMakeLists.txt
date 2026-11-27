@@ -68,6 +68,7 @@ add_executable(ScoreSyncTests
     RepeatExpanderTests.cpp
     StandaloneDeviceSetupTests.cpp
     StandaloneMetronomeTests.cpp
+    StandaloneRepeatTests.cpp
     StandalonePositionTests.cpp
     StandaloneSettingsTests.cpp
     StaffBarAnalysisTests.cpp

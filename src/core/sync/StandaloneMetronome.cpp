@@ -190,37 +190,47 @@ void StandaloneMetronome::process(const MetronomeBlock& block, float* const* cha
 
     int position = 0;
     Record record;
-    const bool canClick = block.playing && block.rate > 0.0 && std::isfinite(block.rate) &&
-                          block.endSeconds > block.startSeconds && readRecord(record) && record.enabled &&
-                          record.gain > 0.0f && record.data != nullptr && record.size > 0 &&
-                          block.appliedSeekGeneration >= record.validFromSeekGeneration;
+    const int segmentCount = std::clamp(block.segmentCount, 0, kMaxBlockSegments);
+    const bool moves = std::any_of(block.segments.begin(), block.segments.begin() + segmentCount,
+                                   [](const TransportSegment& segment) { return segment.endSeconds > segment.startSeconds; });
+    const bool canClick = block.playing && block.rate > 0.0 && std::isfinite(block.rate) && moves &&
+                          readRecord(record) && record.enabled && record.gain > 0.0f && record.data != nullptr &&
+                          record.size > 0 && block.appliedSeekGeneration >= record.validFromSeekGeneration;
     if (canClick)
     {
         const auto timeOf = [&record](const ClickPoint& click)
         { return record.manualTempo ? click.ppq * record.secondsPerPpq : click.seconds; };
-
-        const double windowStart = block.startSeconds - kToleranceSeconds;
-        const double windowEnd = block.endSeconds - kToleranceSeconds;
         const ClickPoint* const begin = record.data;
         const ClickPoint* const end = record.data + record.size;
-        const ClickPoint* it =
-            std::lower_bound(begin, end, windowStart,
-                             [&timeOf](const ClickPoint& click, double value) { return timeOf(click) < value; });
 
-        for (int started = 0; it != end && started < kMaxClicksPerBlock; ++it, ++started)
+        int started = 0;
+        for (int s = 0; s < segmentCount && started < kMaxClicksPerBlock; ++s)
         {
-            const double time = timeOf(*it);
-            if (!(time < windowEnd))
-                break;
-            const double offsetSamples = std::round((time - block.startSeconds) / block.rate * sampleRate);
-            const int offset = offsetSamples <= 0.0                                   ? 0
-                               : offsetSamples >= static_cast<double>(numSamples - 1) ? numSamples - 1
-                                                                                      : static_cast<int>(offsetSamples);
-            // The sound of the click that is sounding goes on up to where the next one starts.
-            const int from = std::max(position, 0);
-            renderVoice(channels, numChannels, from, std::max(from, offset));
-            position = std::max(from, offset);
-            startVoice(it->accent, record.gain, sampleRate);
+            const TransportSegment& segment = block.segments[static_cast<std::size_t>(s)];
+            if (!(segment.endSeconds > segment.startSeconds))
+                continue;
+            const double windowStart = segment.startSeconds - kToleranceSeconds;
+            const double windowEnd = segment.endSeconds - kToleranceSeconds;
+            const ClickPoint* it =
+                std::lower_bound(begin, end, windowStart,
+                                 [&timeOf](const ClickPoint& click, double value) { return timeOf(click) < value; });
+
+            for (; it != end && started < kMaxClicksPerBlock; ++it, ++started)
+            {
+                const double time = timeOf(*it);
+                if (!(time < windowEnd))
+                    break;
+                const double offsetSamples =
+                    std::round(segment.startSample + (time - segment.startSeconds) / block.rate * sampleRate);
+                const int offset = !(offsetSamples > 0.0)                                 ? 0
+                                   : offsetSamples >= static_cast<double>(numSamples - 1) ? numSamples - 1
+                                                                                          : static_cast<int>(offsetSamples);
+                // The sound of the click that is sounding goes on up to where the next one starts.
+                const int from = std::max(position, 0);
+                renderVoice(channels, numChannels, from, std::max(from, offset));
+                position = std::max(from, offset);
+                startVoice(it->accent, record.gain, sampleRate);
+            }
         }
     }
     renderVoice(channels, numChannels, position, numSamples);

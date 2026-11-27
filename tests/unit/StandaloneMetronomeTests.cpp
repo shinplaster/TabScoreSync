@@ -65,7 +65,7 @@ ClickSource sourceOf(const std::shared_ptr<const ClickList>& list)
 
 MetronomeBlock blockOf(double start, double end, double rate = 1.0, bool playing = true, std::uint64_t generation = 0)
 {
-    return MetronomeBlock{start, end, rate, playing, generation};
+    return MetronomeBlock::continuous(start, end, rate, playing, generation);
 }
 
 /** One mono (or stereo) buffer that process() adds to. */

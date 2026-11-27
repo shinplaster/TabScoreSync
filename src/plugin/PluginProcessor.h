@@ -10,6 +10,7 @@
 #include "core/state/PluginStateBytes.h"
 #include "core/state/StateHandoff.h"
 #include "core/sync/MetronomeSettings.h"
+#include "core/sync/PracticeSettings.h"
 #include "core/sync/StandaloneMetronome.h"
 #include "core/sync/StandaloneSettings.h"
 #include "core/sync/StandaloneTransport.h"
@@ -179,6 +180,10 @@ public:
     core::StandaloneSettings getStandaloneSettings() const;
     /** A change made by the user (message thread): stores it (forced into range) and tells the editor and the host. */
     void setStandaloneSettings(const core::StandaloneSettings& settings);
+
+    core::PracticeSettings getPracticeSettings() const;
+    /** A change made by the user (message thread, standalone app): stores it and tells the editor and the host. */
+    void setPracticeSettings(const core::PracticeSettings& settings);
 
     core::SyncSettings getSyncSettings() const;
     void setSyncSettings(const core::SyncSettings& settings);

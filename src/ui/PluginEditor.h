@@ -9,6 +9,8 @@
 #include "core/state/PluginState.h"
 #include "core/sync/CursorEstimator.h"
 #include "core/sync/HostSilenceHint.h"
+#include "core/sync/PracticeSettings.h"
+#include "core/sync/StandaloneLoop.h"
 #include "core/sync/StandalonePosition.h"
 #include "core/sync/StandaloneSettings.h"
 #include "core/sync/SyncMapper.h"
@@ -70,7 +72,8 @@ namespace tss::ui
  * bar's first pass in the new order) by computing its seconds in the new time base and seeking there. A seek
  * stays "pending" (the position shown is the target) until the audio thread reports that it applied it, so a
  * click on a bar answers at once even while the audio device is not running. The editor takes the keyboard
- * focus in this mode only (Space plays and pauses, Home returns to the start); a plugin editor never does.
+ * focus in this mode only (Space plays and pauses, Home returns to the start, L switches repeat); a plugin editor never
+ * does.
  */
 class PluginEditor final : public juce::AudioProcessorEditor,
                            public juce::FileDragAndDropTarget,
@@ -84,7 +87,7 @@ public:
     void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& event) override;
-    /** Standalone app only: Space plays and pauses, Home returns to the start. */
+    /** Standalone app only: Space plays and pauses, Home returns to the start, L switches repeat. */
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
     void focusLost(FocusChangeType cause) override;
@@ -197,6 +200,15 @@ private:
      * have been applied. Call it AFTER the new state is in place and BEFORE the seek.
      */
     void publishMetronome(bool seekFollows);
+    /**
+     * Standalone: sends the repeat range of the current score, playback order, tempo base and license mode to the
+     * transport (or switches it off). `seekFollows` as for publishMetronome, and the same place to call it from.
+     */
+    void publishLoop(bool seekFollows);
+    /** publishMetronome and publishLoop together: everything the audio thread needs after a change of the time base. */
+    void publishSchedule(bool seekFollows);
+    /** Standalone: switches repeat playback (the toolbar toggle, the L key) and saves it. */
+    void setRepeatEnabled(bool enabled);
     void togglePlayPause();
     void returnToStart();
     /** A click on a bar of the score: the transport goes to the start of the bar's first pass. */
@@ -299,6 +311,14 @@ private:
     // Standalone: where the playing started from (the last seek target, or the paused position); the output latency
     // compensation never draws the cursor before it.
     double playStartSeconds = 0.0;
+    // Standalone repeat: the settings, the loop last sent to the transport, the wrap count of the transport when the
+    // playing started and when it was last seen, and the loop in force at the last wrap (for the latency compensation).
+    core::PracticeSettings practice;
+    core::StandaloneLoop sentLoop;
+    std::uint64_t playStartWrapCount = 0;
+    bool playingBefore = false; // playingNow of the previous frame (tickStandalone)
+    std::uint64_t seenWrapCount = 0;
+    core::StandaloneLoop wrapLoop;
     bool spaceHeld = false; // Space is down: its auto-repeat must not toggle again
     double liveSeconds = 0.0; // smoothed position of the internal transport, in score seconds
     bool haveLiveSeconds = false;

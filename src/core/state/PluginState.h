@@ -11,6 +11,7 @@
 #include "core/state/NotationOverrides.h"
 #include "core/state/StateLimits.h"
 #include "core/sync/MetronomeSettings.h"
+#include "core/sync/PracticeSettings.h"
 #include "core/sync/StandaloneSettings.h"
 #include "core/sync/SyncSettings.h"
 
@@ -108,6 +109,8 @@ struct PluginState
     StandaloneSettings standalone;
     /** The metronome of the standalone app (Phase 6d); unused by the plugin build, which never plays a click. */
     MetronomeSettings metronome;
+    /** The practice settings of the standalone app (repeat); unused by the plugin build, which follows the DAW. */
+    PracticeSettings practice;
 
     /** Whether the plugin build writes the score file into the saved state (Phase 3e). Per instance; default on. */
     bool embedEnabled = true;
@@ -156,6 +159,7 @@ bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& o
  *     </View>                                                             (track, trackName only when set)
  *     <Transport mode="score|manual" bpm="120" rate="1"/>   (standalone transport; read by the plugin build, too)
  *     <Metronome enabled="0" volume="0.7"/>   (standalone metronome, Phase 6d; read by the plugin build, too)
+ *     <Practice repeat="0"/>   (standalone practice settings; read by the plugin build, too, which ignores them)
  *   </TabScoreSyncState>
  *
  * The trailer itself is added by serializeState() (core/state/PluginStateBytes.h). Never throws; returns nullptr
@@ -173,7 +177,8 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
  * than 1024 characters is dropped. <Shown> entries (up to 64) are read like the track of <View> and sanitized (see
  * sanitizedView). The transport: an unknown mode is "score", the manual tempo is clamped to
  * 20..400 (default 120) and the rate to 0.1..2.0 (default 1.0). The metronome: off and volume 0.7 when the element or
- * an attribute is missing, the volume clamped to 0..1. A newer `version` is read as far as it is understood (version 1
+ * an attribute is missing, the volume clamped to 0..1. The practice settings: repeat off when the element or the
+ * attribute is missing or not a boolean. A newer `version` is read as far as it is understood (version 1
  * and 2 are both read). A path "~/..." is expanded with `homePath` (see core/state/PortablePath.h; an unusable one
  * stays as it is and is rejected later). A SHA-256 attribute that is not exactly 64 hex characters counts as absent.
  * The <Embed> element sets embedEnabled (default true); what it says about the trailer goes to `declaration` (may be

@@ -129,7 +129,7 @@ void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, 
     // finished, or a rate of 0 while the device restarted): keep it, nothing to decode.
     const auto& published = track.buffer();
     if (!scoreChanges && score != nullptr && rate > 0.0 && published.samples != nullptr &&
-        published.scoreToken == static_cast<std::uintptr_t>(score->loadId) && published.sampleRate == rate)
+        published.scoreToken == score->loadId && published.sampleRate == rate)
     {
         latestGeneration->fetch_add(1);
         cancelRunningJob();
@@ -221,7 +221,7 @@ void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, 
                             buffer.samples = outcome->audio->samples.data();
                             buffer.frames = outcome->audio->frames;
                             buffer.sampleRate = outcome->audio->sampleRate;
-                            buffer.scoreToken = static_cast<std::uintptr_t>(score->loadId);
+                            buffer.scoreToken = score->loadId;
                             buffer.stretch = owner->stretch.get();
                             buffer.owner = std::move(owner);
                             self->track.setBuffer(std::move(buffer));

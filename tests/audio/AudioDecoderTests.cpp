@@ -457,18 +457,24 @@ TEST_CASE("decodeEmbeddedAudio: RF64 WAV", "[audiodecoder]")
     REQUIRE(r.status == audio::DecodeStatus::Ok);
     CHECK(r.audio->frames == 4000);
     CHECK(rightAt(*r.audio, 10) == Approx(0.25f).margin(1.0e-3));
+
+    // A chunk after the data (iXML, LIST): the data ends where ds64 says, the chunk is never played as audio.
+    const std::string trailing = rf64 + "LIST" + le32(4000) + std::string(4000, '\x7F');
+    const auto withTrailing = decode(juce::MemoryBlock(trailing.data(), trailing.size()), 8000.0);
+    REQUIRE(withTrailing.status == audio::DecodeStatus::Ok);
+    CHECK(withTrailing.audio->frames == 4000);
 }
 
 TEST_CASE("decodeEmbeddedAudio reacts to cancel at once, also on a long file", "[audiodecoder][robustness]")
 {
-    // 5 minutes at 8 kHz converted to 96 kHz: seconds of work; a cancel 100 ms in must end it within a fraction of
+    // 10 minutes at 8 kHz converted to 96 kHz: seconds of work; a cancel 20 ms in must end it within a fraction of
     // that.
-    const auto wav = makeWav(8000.0, 1, 16, 8000 * 300, [](int, int n) { return (n % 80) / 160.0f; });
+    const auto wav = makeWav(8000.0, 1, 16, 8000 * 600, [](int, int n) { return (n % 80) / 160.0f; });
     core::CancellationToken cancel;
     std::thread canceller(
         [&]
         {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
             cancel.cancel();
         });
     const auto start = std::chrono::steady_clock::now();

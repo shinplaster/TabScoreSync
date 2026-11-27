@@ -30,7 +30,7 @@ struct AudioTrackBuffer
     std::size_t frames = 0;
     double sampleRate = 0.0;
     /** Which score the audio belongs to (LoadedScore::loadId; see AudioTrackMapping::scoreToken); 0 for none. */
-    std::uintptr_t scoreToken = 0;
+    std::uint64_t scoreToken = 0;
     /**
      * The stretchers for speeds other than 100 %, made for `sampleRate`, owned by `owner` like the samples (only the
      * audio thread uses them once published). Null: the audio plays at 100 % only.
@@ -51,7 +51,7 @@ struct AudioTrackMapping
     /** Linear gain of the audio (already shaped from the volume setting). */
     float gain = 0.0f;
     /** The score the mapping is for; the audio plays only when the buffer has the same token. */
-    std::uintptr_t scoreToken = 0;
+    std::uint64_t scoreToken = 0;
     /** Silent until the transport has applied this seek (see scheduleValidFromGeneration). */
     std::uint64_t validFromSeekGeneration = 0;
     /**
@@ -170,11 +170,11 @@ private:
         const std::int16_t* samples = nullptr;
         std::size_t frames = 0;
         double bufferRate = 0.0;
-        std::uintptr_t bufferToken = 0;
+        std::uint64_t bufferToken = 0;
         bool playable = false;
         double offsetSeconds = 0.0;
         float gain = 0.0f;
-        std::uintptr_t mappingToken = 0;
+        std::uint64_t mappingToken = 0;
         std::uint64_t validFromSeekGeneration = 0;
         double endSeconds = 0.0;
         AudioStretchKit* stretch = nullptr;

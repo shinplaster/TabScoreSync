@@ -1198,7 +1198,7 @@ void PluginEditor::publishAudio(bool seekFollows)
     mapping.gain = core::audioTrackGain(sentAudioSettings.volume);
     if (score != nullptr)
     {
-        mapping.scoreToken = static_cast<std::uintptr_t>(score->loadId);
+        mapping.scoreToken = score->loadId;
         mapping.offsetSeconds = score->audioSyncMap(true).audioOffsetSeconds();
         // Any speed plays (time-stretched); the audio thread follows the rate of the transport, so a change of the rate
         // needs no new mapping.

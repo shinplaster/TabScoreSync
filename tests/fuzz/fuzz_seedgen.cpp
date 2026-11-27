@@ -108,7 +108,7 @@ void writeAudioSeeds(const juce::File& dir)
     std::string track = "TSST";
     const unsigned char kOps[] = {0x00, 0x00, 0x08, 0x12, // buffer: 2048 frames, stretch, token 1
                                   0x01, 0x11, 0x10, 0x00, 0x80, 0x00, 0x10, 0x00, // mapping: playable, token 1
-                                  0x02, 0x00, 0x01, 0x32, 0x03, 0x00, 0x00,       // block: 256, 50 %, playing
+                                  0x02, 0x00, 0x01, 0x32, 0x01, 0x00, 0x00,       // block: 256, 50 %, playing
                                   0x02, 0x00, 0x01, 0x64, 0x01, 0x00, 0x00};      // block: 256, 100 %, playing
     track.append(reinterpret_cast<const char*>(kOps), sizeof(kOps));
     const std::pair<const char*, std::string> seeds[] = {

@@ -182,9 +182,19 @@ std::optional<AudioOnlyWav> audioOnlyWav(const unsigned char* bytes, std::size_t
         else if (is("data"))
         {
             audio = bytes + pos + 8;
-            // An RF64 data chunk says 0xFFFFFFFF and keeps its size in ds64; either way it ends at the end of the file
-            // at the latest.
-            audioSize = (rf64 && declared == 0xFFFFFFFFu) ? size - pos - 8 : body;
+            // An RF64 data chunk says 0xFFFFFFFF and keeps its size in ds64 (chunks such as iXML may follow it);
+            // without a size there it runs to the end of the file. Either way it ends at the end of the file at the
+            // latest.
+            audioSize = body;
+            if (rf64 && declared == 0xFFFFFFFFu)
+            {
+                std::uint64_t ds64Data = 0;
+                if (ds64 != nullptr && ds64Size >= 16)
+                    ds64Data = static_cast<std::uint64_t>(readLe32(ds64 + 8)) |
+                               (static_cast<std::uint64_t>(readLe32(ds64 + 12)) << 32);
+                const std::size_t rest = size - pos - 8;
+                audioSize = ds64Data > 0 ? static_cast<std::size_t>(std::min<std::uint64_t>(ds64Data, rest)) : rest;
+            }
             break; // what follows the audio does not matter
         }
         pos += 8 + body + (body & 1);
@@ -427,8 +437,10 @@ DecodeResult decode(const void* data, std::size_t size, double targetRate, const
     if (static_cast<double>(expectedFrames) * 4.0 > kMaxOutputBytes)
         return failure(DecodeStatus::TooLong, kind,
                        "The audio track is too long for the sample rate of the audio device.");
-    // Reserved once, with a little room for an MP3 whose estimated length is short (no doubling of a big vector).
-    out->samples.reserve(expectedFrames * 2 + expectedFrames / 50 + 4096);
+    // A WAV's length is exact (its bytes): reserved once, no doubling of a big vector. An MP3's is an estimate from its
+    // headers (a small file can claim 30 minutes): only up to 64 MiB up front, the rest grows as it is decoded.
+    out->samples.reserve(kind == AudioFileKind::Wav ? expectedFrames * 2
+                                                    : std::min<std::size_t>(expectedFrames * 2, 32u * 1024u * 1024u));
     const bool mono = channels == 1;
 
     juce::AudioBuffer<float> chunk(channels, kChunkFrames);

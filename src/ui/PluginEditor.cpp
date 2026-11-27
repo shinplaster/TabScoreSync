@@ -1963,7 +1963,8 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             const auto blocker = core::audioBlocker(audioConditions());
             const auto syncPoints = score != nullptr ? score->audioSyncMap(true).points().size() : 0;
             // "time-stretched" only when the buffer has its stretchers (out of memory leaves it at 100 % only).
-            const double shownRate = processor.getAudioTrack().buffer().stretch != nullptr ? standaloneSettings.rate : 1.0;
+            const double shownRate =
+                processor.getAudioTrack().buffer().stretch != nullptr ? standaloneSettings.rate : 1.0;
             juce::String line =
                 juce::String::fromUTF8(core::audioStatusLine(loadStatus, blocker, syncPoints, shownRate).c_str());
             const bool problem = loadStatus.state == core::AudioLoadState::Failed ||

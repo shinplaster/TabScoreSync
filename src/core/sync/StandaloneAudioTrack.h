@@ -90,6 +90,9 @@ struct AudioTrackMapping
  *    A buffer without a kit is silent at other rates.
  *  - Going from rate 1 to another rate (or back), and from one stretched rate to another, is a jump, with the
  *    crossfade below (the latency taken out depends on the rate).
+ *  - Cost: a stretched jump computes the stretcher's pre-roll in its block (about 1.5-1.8 ms on an i5-12400F: 60 % of a
+ *    128-sample block, 17 % of 512); a repeat range shorter than a block could make up to kMaxBlockSegments jumps in
+ *    one (real ranges are at least a beat long).
  *
  * Without clicks. Every jump of the read position (start, seek, a wrap of the repeat range, a new buffer, a change
  * between direct and stretched reading) fades the new position in over kFadeSeconds, and the old position, if it was

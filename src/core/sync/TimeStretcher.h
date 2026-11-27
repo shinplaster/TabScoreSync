@@ -59,8 +59,8 @@ struct AudioStretchKit
 {
     /** Output samples per call of TimeStretcher::process (StandaloneAudioTrack works in chunks of this size). */
     static constexpr int kChunkSamples = 256;
-    /** The fastest speed that is stretched (input samples per output sample); faster speeds use their excess as
-     * catch-up. */
+    /** The fastest speed that is stretched (input samples per output sample): the transport's own limit; faster speeds
+        are silent. */
     static constexpr double kMaxRate = 2.0;
 
     std::array<std::unique_ptr<TimeStretcher>, 2> stretchers;

@@ -12,7 +12,7 @@ class: home
   through tempo changes, repeats, endings and D.S./D.C./Coda jumps.</p>
   <p class="actions">
     <a class="button primary" href="#download">Download the free trial</a>
-    <a class="button" href="#buy">Buy – {{price_usd}} / {{price_jpy}}</a>
+    <a class="button" href="#buy">Buy</a>
   </p>
   <p class="note">Windows 10 and 11 (64-bit). A macOS version is planned for a later release.</p>
 </section>
@@ -83,26 +83,27 @@ class: home
 
 <section id="buy" class="buy">
   <h2>Buy</h2>
-  <p class="price"><strong>{{price_usd}}</strong> · {{price_eur}} · {{price_jpy}} <span class="note">one-time
-  purchase</span></p>
-  <ul>
-    <li>One license activates TabScoreSync on <strong>3 computers</strong> at a time (Windows and, later, Mac).</li>
-    <li>Updates within version 1.x are free.</li>
-    <li>Please try the free trial first, with your DAW and your scores.</li>
-  </ul>
   <div class="stores">
     <div class="store">
       <h3>Polar</h3>
       <p>Card, Apple Pay or Google Pay, in USD, EUR or JPY. You receive a license key at once, on the confirmation page
       and by email. Polar is the merchant of record and handles the payment, sales tax and the receipt.</p>
-      <p class="store-cta"><!--if:polar_checkout_url--><a class="button primary" href="{{polar_checkout_url}}">Buy with Polar – {{price_usd}}</a><!--else--><span class="button disabled">Polar checkout: link coming soon</span><!--endif--></p>
+      <p class="store-cta"><!--if:polar_checkout_url--><a class="button primary" href="{{polar_checkout_url}}">Buy with Polar</a><!--else--><span class="button disabled">Polar checkout: link coming soon</span><!--endif--></p>
     </div>
     <div class="store">
       <h3>BOOTH <span class="note">(Japan, in yen)</span></h3>
-      <p>BOOTH sells an activation for TabScoreSync for {{price_jpy}}. You activate with your BOOTH order number,
+      <p>BOOTH sells an activation for TabScoreSync. You activate with your BOOTH order number,
       usually within 24 hours of the purchase (at the latest within 48 hours).</p>
       <p class="store-cta"><!--if:booth_url--><a class="booth-banner" href="{{booth_url}}"><img src="https://asset.booth.pm/static-images/banner/200x40_01.png" alt="Buy on BOOTH" width="200" height="40"></a><!--else--><span class="booth-banner booth-banner-disabled" aria-disabled="true"><img src="https://asset.booth.pm/static-images/banner/200x40_01.png" alt="BOOTH" width="200" height="40"></span><span class="store-pending">Link coming soon</span><!--endif--></p>
     </div>
+  </div>
+  <div class="buy-terms">
+    <p class="buy-terms-head"><span class="note">One-time purchase</span><span>Check each store page (Polar / BOOTH) for current pricing.</span></p>
+    <ul>
+      <li>One license activates TabScoreSync on <strong>3 computers</strong> at a time (Windows and, later, Mac).</li>
+      <li>Updates within version 1.x are free.</li>
+      <li>Please try the free trial first, with your DAW and your scores.</li>
+    </ul>
   </div>
   <p>After buying, paste the key (or the BOOTH order number) into <strong>License</strong> in TabScoreSync and click
   <strong>Activate</strong>: see <a href="{{root}}manual/en/license.html#activating">Activating</a>.
@@ -141,7 +142,7 @@ class: home
 </section>
 
 <section id="legal">
-  <h2>Licence and trademarks</h2>
+  <h3>Licence and trademarks</h3>
   <p>TabScoreSync is free software: you can redistribute it and/or modify it under the terms of the GNU Affero
   General Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). It comes with
   ABSOLUTELY NO WARRANTY. The complete source code is at <a href="{{repo_url}}">{{repo_url}}</a>; each release is

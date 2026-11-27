@@ -12,7 +12,7 @@ class: home
   D.C. / Coda にも追従します。</p>
   <p class="actions">
     <a class="button primary" href="#download">無料の体験版をダウンロード</a>
-    <a class="button" href="#buy">購入（{{price_jpy}} / {{price_usd}}）</a>
+    <a class="button" href="#buy">購入</a>
   </p>
   <p class="note">Windows 10 / 11（64 bit）。macOS 版は後のリリースで予定しています。</p>
 </section>
@@ -78,16 +78,10 @@ class: home
 
 <section id="buy" class="buy">
   <h2>購入</h2>
-  <p class="price"><strong>{{price_jpy}}</strong> · {{price_usd}} · {{price_eur}} <span class="note">買い切り</span></p>
-  <ul>
-    <li>1 つのライセンスで、<strong>同時に 3 台</strong>の PC で有効にできます（Windows と、将来の Mac を合わせて）。</li>
-    <li>バージョン 1.x の間のアップデートは無料です。</li>
-    <li>まず無料の体験版で、お使いの DAW と楽譜で動くことを確かめてください。</li>
-  </ul>
   <div class="stores">
     <div class="store">
       <h3>BOOTH <span class="note">（円）</span></h3>
-      <p>BOOTH では TabScoreSync のアクティベーションキー（体験版の制限の解除）を {{price_jpy}} で販売しています。BOOTH の
+      <p>BOOTH では TabScoreSync のアクティベーションキー（体験版の制限の解除）を販売しています。BOOTH の
       注文番号でそのまま有効化できます（通常はお支払いから 24 時間以内、遅くとも 48 時間以内に登録されます）。</p>
       <p class="store-cta"><!--if:booth_url--><a class="booth-banner" href="{{booth_url}}"><img src="https://asset.booth.pm/static-images/banner/200x40_01.png" alt="BOOTH で購入" width="200" height="40"></a><!--else--><span class="booth-banner booth-banner-disabled" aria-disabled="true"><img src="https://asset.booth.pm/static-images/banner/200x40_01.png" alt="BOOTH" width="200" height="40"></span><span class="store-pending">リンクは準備中です</span><!--endif--></p>
     </div>
@@ -95,8 +89,16 @@ class: home
       <h3>Polar</h3>
       <p>カード、Apple Pay、Google Pay で、円・ドル・ユーロで購入できます。ライセンスキーは確認のページとメールですぐに
       届きます（Polar のメールは英語です）。Polar が販売者（Merchant of Record）として支払い、税、領収書を扱います。</p>
-      <p class="store-cta"><!--if:polar_checkout_url--><a class="button" href="{{polar_checkout_url}}">Polar で購入（{{price_jpy}} / {{price_usd}}）</a><!--else--><span class="button disabled">Polar: リンクは準備中です</span><!--endif--></p>
+      <p class="store-cta"><!--if:polar_checkout_url--><a class="button" href="{{polar_checkout_url}}">Polar で購入</a><!--else--><span class="button disabled">Polar: リンクは準備中です</span><!--endif--></p>
     </div>
+  </div>
+  <div class="buy-terms">
+    <p class="buy-terms-head"><span class="note">買い切り</span><span>価格は各購入先（BOOTH / Polar）のページでご確認ください。</span></p>
+    <ul>
+      <li>1 つのライセンスで、<strong>同時に 3 台</strong>の PC で有効にできます（Windows と、将来の Mac を合わせて）。</li>
+      <li>バージョン 1.x の間のアップデートは無料です。</li>
+      <li>まず無料の体験版で、お使いの DAW と楽譜で動くことを確かめてください。</li>
+    </ul>
   </div>
   <p>購入したら、TabScoreSync の <strong>License</strong> にキー（または BOOTH の注文番号）を入れて <strong>Activate</strong>
   を押します。詳しくはマニュアルの<a href="{{root}}manual/ja/license.html#有効化">有効化</a>を見てください。返金については
@@ -133,7 +135,7 @@ class: home
 </section>
 
 <section id="legal">
-  <h2>ライセンスと商標</h2>
+  <h3>ライセンスと商標</h3>
   <p>TabScoreSync は、GNU Affero General Public License 第 3 版、または（選択により）それ以降の版（AGPL-3.0-or-later）の
   もとで公開しているフリーソフトウェアです。AGPL の条件に従って、自由に再配布・改変できます。TabScoreSync は無保証です。
   ソースコードの全体は <a href="{{repo_url}}">{{repo_url}}</a> にあり、各リリースに版のタグが付いています。購入して

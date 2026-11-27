@@ -68,8 +68,11 @@ enum class SyncOrder
  * SyncOrder::ScoreOrder. The audio time between two first passes includes every pass the score order leaves out, so the
  * gaps say nothing about the tempo here. Each kept point (strictly later on the timeline than the last kept one) holds
  * its own ModifiedTempo (else OriginalTempo, else the tempo before it, else 120) until the next one; the first one's
- * tempo also covers the start. Without repeats or jumps this is the same tempo as the play order (up to Guitar Pro's
- * rounding of ModifiedTempo). The map is not aligned with the audio: audioSecondsAtPpq() gives nothing.
+ * tempo also covers the start (a point without a usable tempo silently keeps the tempo before it). Without repeats or
+ * jumps this is the same tempo as the play order (up to Guitar Pro's rounding of ModifiedTempo). With repeats, a first
+ * pass's ModifiedTempo lasts until the next sync point of the play order, so sparse sync points around a repeat can give
+ * a slightly different tempo (Guitar Pro puts a sync point on every tempo change, which keeps this rare). The map is not
+ * aligned with the audio: audioSecondsAtPpq() gives nothing.
  *
  * Tempo changes of the score are not used at all: Guitar Pro 8 turns them into sync points when an audio track is added
  * (in every file seen so far each tempo change of the score sits on a sync point).

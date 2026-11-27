@@ -239,7 +239,7 @@ void checkAudioSync(const LoadedScore& loaded)
             if (i > 0 && !(p.ppq > points[i - 1].ppq))
                 audioInvariant("sync points not strictly increasing on the timeline");
             const auto audio = map.audioSecondsAtPpq(p.ppq);
-            if (audio.has_value() != (expand && map.audioAligned()) || (!expand && map.audioAligned()))
+            if (audio.has_value() != map.audioAligned() || (!expand && map.audioAligned()))
                 audioInvariant("only the play order is aligned with the audio");
             if (!audio)
                 continue;

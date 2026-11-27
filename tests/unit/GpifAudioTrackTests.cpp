@@ -175,7 +175,8 @@ TEST_CASE("GPIF audio track: an asset path outside Content/Assets is refused", "
     REQUIRE(r.ok());
     CHECK(r.score->backingTrack->embeddedFilePath.empty());
     const std::string longest = "Content/Assets/" + std::string(GpifParser::kMaxEmbeddedPathBytes - 15, 'a');
-    g.extraRoot = backingTrack("0", longest + "\xC3\xA9"); // e-acute just over the limit
+    // 259 bytes, then an e-acute across the cut at kMaxEmbeddedPathBytes + 4 (260): the cut leaves 259 bytes, still refused.
+    g.extraRoot = backingTrack("0", longest + "aaa\xC3\xA9");
     r = loadFromZip(g.str());
     REQUIRE(r.ok());
     CHECK(r.score->backingTrack->embeddedFilePath.empty());

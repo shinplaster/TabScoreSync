@@ -7,6 +7,8 @@
 #include "core/layout/LayoutResult.h"
 #include "core/score/LoadedScore.h"
 #include "core/state/PluginState.h"
+#include "core/sync/AudioTrackSettings.h"
+#include "core/sync/AudioTrackStatus.h"
 #include "core/sync/CursorEstimator.h"
 #include "core/sync/HostSilenceHint.h"
 #include "core/sync/PracticeSettings.h"
@@ -205,7 +207,15 @@ private:
      * transport (or switches it off). `seekFollows` as for publishMetronome, and the same place to call it from.
      */
     void publishLoop(bool seekFollows);
-    /** publishMetronome and publishLoop together: everything the audio thread needs after a change of the time base. */
+    /**
+     * Standalone: sends how the current score maps to its audio track (the offset of the sync points, whether it may
+     * play, the volume) to the audio track. `seekFollows` as for publishMetronome.
+     */
+    void publishAudio(bool seekFollows);
+    /** What decides whether the audio track may play, from the current settings (rate 1 when `ignoreRate`). */
+    core::AudioConditions audioConditions(bool ignoreRate) const;
+    /** publishMetronome, publishLoop and publishAudio together: everything the audio thread needs after a change of the
+        time base. */
     void publishSchedule(bool seekFollows);
     /** Standalone: switches repeat playback (the toolbar toggle, the L key) and saves it. */
     void setRepeatEnabled(bool enabled);
@@ -315,6 +325,8 @@ private:
     // playing started and when it was last seen, and the loop in force at the last wrap (for the latency compensation).
     core::PracticeSettings practice;
     core::StandaloneLoop sentLoop;
+    // The audio track settings the last publishAudio() used (standalone; a change from the processor republishes).
+    core::AudioTrackSettings sentAudioSettings;
     std::uint64_t playStartWrapCount = 0;
     bool playingBefore = false; // playingNow of the previous frame (tickStandalone)
     std::uint64_t seenWrapCount = 0;

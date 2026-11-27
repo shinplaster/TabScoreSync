@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#include "audio/EmbeddedAudioDecoder.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <new>
+
+#include <juce_audio_formats/juce_audio_formats.h>
+
+namespace tss::audio
+{
+
+namespace
+{
+
+/** Frames decoded per step (polls the token between steps). */
+constexpr int kChunkFrames = 32768;
+/** Highest device rate a buffer is made for. */
+constexpr double kMaxTargetRate = 384000.0;
+
+bool startsWith(const unsigned char* data, std::size_t size, std::size_t offset, const char* text) noexcept
+{
+    const std::size_t length = std::strlen(text);
+    return size >= offset + length && std::memcmp(data + offset, text, length) == 0;
+}
+
+/** An MPEG audio frame header: 11 sync bits, a version that is not reserved, a layer that is not reserved. */
+bool isMpegFrameHeader(const unsigned char* data, std::size_t size) noexcept
+{
+    if (size < 4 || data[0] != 0xFF || (data[1] & 0xE0) != 0xE0)
+        return false;
+    const int version = (data[1] >> 3) & 3;
+    const int layer = (data[1] >> 1) & 3;
+    const int bitrate = (data[2] >> 4) & 15;
+    const int rate = (data[2] >> 2) & 3;
+    return version != 1 && layer != 0 && bitrate != 15 && rate != 3;
+}
+
+DecodeResult failure(DecodeStatus status, AudioFileKind kind, std::string message)
+{
+    DecodeResult result;
+    result.status = status;
+    result.kind = kind;
+    result.message = std::move(message);
+    return result;
+}
+
+std::int16_t toPcm16(float value) noexcept
+{
+    if (!(value == value)) // NaN
+        return 0;
+    const float scaled = std::clamp(value, -1.0f, 1.0f) * 32767.0f;
+    return static_cast<std::int16_t>(std::lrint(scaled));
+}
+
+/** Appends converted frames to the result, at most up to `limitFrames`. */
+void appendFrames(DecodedAudio& out, const float* left, const float* right, int count, std::size_t limitFrames)
+{
+    const auto room = limitFrames > out.frames ? limitFrames - out.frames : 0;
+    const auto n = std::min<std::size_t>(room, static_cast<std::size_t>(std::max(count, 0)));
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        out.samples.push_back(toPcm16(left[i]));
+        out.samples.push_back(toPcm16(right[i]));
+    }
+    out.frames += n;
+}
+
+DecodeResult decode(const void* data, std::size_t size, double targetRate, const core::CancellationToken* cancel,
+                    const DecodeLimits& limits)
+{
+    const auto kind = sniffAudioFile(data, size);
+    switch (kind)
+    {
+    case AudioFileKind::Wav:
+    case AudioFileKind::Mp3:
+        break;
+    case AudioFileKind::M4a:
+        return failure(DecodeStatus::Unsupported, kind, "This audio format (AAC / M4A) is not supported yet.");
+    case AudioFileKind::Ogg:
+    case AudioFileKind::Flac:
+    case AudioFileKind::Aiff:
+        return failure(DecodeStatus::Unsupported, kind,
+                       std::string("This audio format (") + audioFileKindName(kind) + ") is not supported.");
+    case AudioFileKind::Unknown:
+    default:
+        return failure(DecodeStatus::Unreadable, kind, "The audio track is not in a format that can be read.");
+    }
+    if (!(targetRate >= limits.minSampleRate && targetRate <= kMaxTargetRate))
+        return failure(DecodeStatus::OutOfRange, kind, "The sample rate of the audio device is not supported.");
+
+    // The stream is handed to the reader, which deletes it (also when opening fails).
+    std::unique_ptr<juce::AudioFormatReader> reader;
+    {
+        auto* stream = new juce::MemoryInputStream(data, size, false);
+        if (kind == AudioFileKind::Wav)
+            reader.reset(juce::WavAudioFormat().createReaderFor(stream, true));
+        else
+            reader.reset(juce::MP3AudioFormat().createReaderFor(stream, true));
+    }
+    if (reader == nullptr)
+        return failure(DecodeStatus::Unreadable, kind,
+                       "The audio track cannot be read (damaged or an unsupported variant).");
+    if (core::isCancelled(cancel))
+        return failure(DecodeStatus::Cancelled, kind, "Cancelled.");
+
+    const double sourceRate = reader->sampleRate;
+    const int channels = static_cast<int>(reader->numChannels);
+    auto length = reader->lengthInSamples;
+    // A WAV header may declare more frames than the file holds (the reader then reads silence): count only what is
+    // there.
+    if (kind == AudioFileKind::Wav && reader->bitsPerSample > 0 && channels > 0)
+    {
+        const auto bytesPerFrame = static_cast<std::int64_t>(channels) * ((reader->bitsPerSample + 7) / 8);
+        length =
+            std::min<juce::int64>(length, static_cast<juce::int64>(size) / std::max<std::int64_t>(bytesPerFrame, 1));
+    }
+    if (!(sourceRate >= limits.minSampleRate && sourceRate <= limits.maxSampleRate))
+        return failure(DecodeStatus::OutOfRange, kind, "The sample rate of the audio track is not supported.");
+    if (channels < 1 || channels > limits.maxChannels)
+        return failure(DecodeStatus::OutOfRange, kind, "The audio track has an unsupported number of channels.");
+    if (length <= 0)
+        return failure(DecodeStatus::OutOfRange, kind, "The audio track is empty.");
+    if (static_cast<double>(length) > limits.maxSeconds * sourceRate)
+        return failure(DecodeStatus::TooLong, kind, "The audio track is longer than 30 minutes.");
+
+    auto out = std::make_shared<DecodedAudio>();
+    out->kind = kind;
+    out->sampleRate = targetRate;
+    out->sourceSampleRate = sourceRate;
+    out->sourceChannels = channels;
+
+    const bool convert = std::abs(sourceRate - targetRate) > 1.0e-6;
+    const double ratio = sourceRate / targetRate; // input samples per output sample
+    // The result has exactly as many frames as the source lasts at the target rate.
+    const auto expectedFrames = static_cast<std::size_t>(std::llround(static_cast<double>(length) / ratio));
+    out->samples.reserve(expectedFrames * 2);
+
+    juce::AudioBuffer<float> chunk(channels, kChunkFrames);
+    // Input waiting for the interpolator (left, right) and its output.
+    const int inputCapacity = kChunkFrames + 512;
+    std::vector<float> inLeft(static_cast<std::size_t>(inputCapacity)),
+        inRight(static_cast<std::size_t>(inputCapacity));
+    const int outputCapacity = static_cast<int>(std::ceil(inputCapacity / ratio)) + 16;
+    std::vector<float> outLeft(static_cast<std::size_t>(outputCapacity)),
+        outRight(static_cast<std::size_t>(outputCapacity));
+    juce::WindowedSincInterpolator interpolatorLeft, interpolatorRight;
+    // The interpolator answers after its latency (in input samples): drop that much of the start of the output.
+    auto dropFrames =
+        convert ? static_cast<std::int64_t>(std::llround(juce::WindowedSincInterpolator::getBaseLatency() / ratio)) : 0;
+    int pending = 0; // input samples waiting in inLeft / inRight
+    std::int64_t readPosition = 0;
+    bool sourceDone = false;
+
+    while (out->frames < expectedFrames)
+    {
+        if (core::isCancelled(cancel))
+            return failure(DecodeStatus::Cancelled, kind, "Cancelled.");
+
+        int got = 0;
+        if (!sourceDone)
+        {
+            const auto want = static_cast<int>(std::min<std::int64_t>(kChunkFrames, length - readPosition));
+            if (want <= 0 || !reader->read(&chunk, 0, want, readPosition, true, true))
+                sourceDone = true;
+            else
+            {
+                got = want;
+                readPosition += want;
+            }
+        }
+
+        const float* left = chunk.getReadPointer(0);
+        const float* right = chunk.getReadPointer(channels > 1 ? 1 : 0);
+        if (!convert)
+        {
+            if (got == 0)
+                break;
+            appendFrames(*out, left, right, got, expectedFrames);
+            continue;
+        }
+
+        // Queue the new input (or, once the source is done, silence that pushes the interpolator's tail out).
+        const int add = got > 0 ? got : std::min(512, inputCapacity - pending);
+        for (int i = 0; i < add; ++i)
+        {
+            inLeft[static_cast<std::size_t>(pending + i)] = got > 0 ? left[i] : 0.0f;
+            inRight[static_cast<std::size_t>(pending + i)] = got > 0 ? right[i] : 0.0f;
+        }
+        const int available = pending + add;
+        // Ask only for what the available input surely covers (a small margin), so the interpolator never runs dry.
+        const int produce = std::clamp(static_cast<int>(std::floor((available - 4) / ratio)), 0, outputCapacity);
+        int used = 0;
+        if (produce > 0)
+        {
+            used = interpolatorLeft.process(ratio, inLeft.data(), outLeft.data(), produce, available, 0);
+            const int usedRight =
+                interpolatorRight.process(ratio, inRight.data(), outRight.data(), produce, available, 0);
+            used = std::min(std::max(used, usedRight), available);
+        }
+        std::move(inLeft.begin() + used, inLeft.begin() + available, inLeft.begin());
+        std::move(inRight.begin() + used, inRight.begin() + available, inRight.begin());
+        pending = available - used;
+
+        int skip = static_cast<int>(std::min<std::int64_t>(dropFrames, produce));
+        dropFrames -= skip;
+        appendFrames(*out, outLeft.data() + skip, outRight.data() + skip, produce - skip, expectedFrames);
+        if (sourceDone && produce == 0)
+            break; // nothing more can come out (cannot happen with the silence above; a guard against a stall)
+    }
+
+    if (out->frames == 0)
+        return failure(DecodeStatus::Unreadable, kind, "The audio track cannot be read (no audio was decoded).");
+    // A source that ended early (a damaged file or an estimated MP3 length) is shorter than declared: keep what was
+    // read.
+    out->samples.resize(out->frames * 2);
+    out->samples.shrink_to_fit();
+    out->durationSeconds = static_cast<double>(out->frames) / targetRate;
+
+    DecodeResult result;
+    result.status = DecodeStatus::Ok;
+    result.kind = kind;
+    result.audio = std::move(out);
+    return result;
+}
+
+} // namespace
+
+AudioFileKind sniffAudioFile(const void* data, std::size_t size) noexcept
+{
+    if (data == nullptr || size < 4)
+        return AudioFileKind::Unknown;
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    if ((startsWith(bytes, size, 0, "RIFF") || startsWith(bytes, size, 0, "RF64")) &&
+        startsWith(bytes, size, 8, "WAVE"))
+        return AudioFileKind::Wav;
+    if (startsWith(bytes, size, 4, "ftyp"))
+        return AudioFileKind::M4a;
+    if (startsWith(bytes, size, 0, "OggS"))
+        return AudioFileKind::Ogg;
+    if (startsWith(bytes, size, 0, "fLaC"))
+        return AudioFileKind::Flac;
+    if (startsWith(bytes, size, 0, "FORM") &&
+        (startsWith(bytes, size, 8, "AIFF") || startsWith(bytes, size, 8, "AIFC")))
+        return AudioFileKind::Aiff;
+    if (startsWith(bytes, size, 0, "ID3") || isMpegFrameHeader(bytes, size))
+        return AudioFileKind::Mp3;
+    return AudioFileKind::Unknown;
+}
+
+const char* audioFileKindName(AudioFileKind kind) noexcept
+{
+    switch (kind)
+    {
+    case AudioFileKind::Wav:
+        return "WAV";
+    case AudioFileKind::Mp3:
+        return "MP3";
+    case AudioFileKind::M4a:
+        return "AAC / M4A";
+    case AudioFileKind::Ogg:
+        return "Ogg";
+    case AudioFileKind::Flac:
+        return "FLAC";
+    case AudioFileKind::Aiff:
+        return "AIFF";
+    case AudioFileKind::Unknown:
+    default:
+        return "unknown";
+    }
+}
+
+DecodeResult decodeEmbeddedAudio(const void* data, std::size_t size, double targetSampleRate,
+                                 const core::CancellationToken* cancel, const DecodeLimits& limits)
+{
+    try
+    {
+        return decode(data, size, targetSampleRate, cancel, limits);
+    }
+    catch (const std::bad_alloc&)
+    {
+        return failure(DecodeStatus::OutOfMemory, sniffAudioFile(data, size), "Not enough memory for the audio track.");
+    }
+    catch (...)
+    {
+        return failure(DecodeStatus::Unreadable, sniffAudioFile(data, size), "The audio track cannot be read.");
+    }
+}
+
+} // namespace tss::audio

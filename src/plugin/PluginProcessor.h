@@ -9,13 +9,16 @@
 #include "core/state/PluginState.h"
 #include "core/state/PluginStateBytes.h"
 #include "core/state/StateHandoff.h"
+#include "core/sync/AudioTrackSettings.h"
 #include "core/sync/MetronomeSettings.h"
 #include "core/sync/PracticeSettings.h"
+#include "core/sync/StandaloneAudioTrack.h"
 #include "core/sync/StandaloneMetronome.h"
 #include "core/sync/StandaloneSettings.h"
 #include "core/sync/StandaloneTransport.h"
 #include "core/sync/SyncSettings.h"
 #include "core/sync/TransportSnapshot.h"
+#include "plugin/AudioTrackService.h"
 #include "plugin/LicenseService.h"
 #include "plugin/OutputLatencySink.h"
 #include "plugin/ScoreLoadService.h"
@@ -44,8 +47,14 @@ namespace tss::plugin
     pass the audio through unchanged, see processBlock()). The click array comes from the loaded score through a
     core::StandaloneMetronome (a SeqLock record plus a retire list, see its class comment).
 
+    Audio track. The standalone app also plays the audio embedded in the score (embedded audio, PR 6): an
+    AudioTrackService decodes it in the background for the device's sample rate and hands it to `audioTrack`, which
+    processBlock reads at the transport position (the editor publishes how the score maps to the audio). The plugin
+    formats never reach that code either. The sum of the audio and the click is limited to [-1, 1].
+
     Threading. The audio thread touches only `transportSnapshot`, `blockCounter`, the audio side of
-    `standaloneTransport` and of `metronome` (and, through setStateInformation, the lock-free StateHandoff). Everything
+    `standaloneTransport`, of `metronome` and of `audioTrack`, `deviceSampleRate` (and, through setStateInformation, the
+    lock-free StateHandoff). Everything
    else below "message thread" is for the message thread; `stateLock` guards `currentState` because hosts may call
     getStateInformation on other threads.
 
@@ -172,6 +181,22 @@ public:
     }
     void setOutputLatencySeconds(double seconds) noexcept override;
 
+    /** The audio track of the standalone app: the editor publishes the mapping through it (message thread only). */
+    core::StandaloneAudioTrack& getAudioTrack() noexcept
+    {
+        return audioTrack;
+    }
+
+    /** The loading of the audio track (status and change messages for the editor); null in the plugin build. */
+    AudioTrackService* getAudioTrackService() noexcept
+    {
+        return audioService.get();
+    }
+
+    core::AudioTrackSettings getAudioTrackSettings() const;
+    /** A change made by the user (message thread): stores it (forced into range) and tells the editor and the host. */
+    void setAudioTrackSettings(const core::AudioTrackSettings& settings);
+
     core::MetronomeSettings getMetronomeSettings() const;
     /** A change made by the user (message thread): stores it (forced into range), applies it to the metronome and tells
         the editor and the host. */
@@ -278,6 +303,10 @@ private:
     void publishTransport(int numSamples) noexcept;
     /** Standalone app only: adds the click of the block that publishTransport() has just advanced. Audio thread. */
     void addMetronome(juce::AudioBuffer<float>& buffer) noexcept;
+    /** Standalone app only: adds the audio track of that block, then limits the output to [-1, 1]. Audio thread. */
+    void addAudioTrack(juce::AudioBuffer<float>& buffer) noexcept;
+    /** Standalone app: asks the audio service for the current score at the current device rate (message thread). */
+    void refreshAudioTrack();
 
     const bool isStandaloneWrapper;
 
@@ -290,6 +319,10 @@ private:
     core::StandaloneBlock standaloneBlock;
     // The clicks (standalone app): settings and schedule from the message thread, voice on the audio thread.
     core::StandaloneMetronome metronome;
+    // The embedded audio (standalone app): buffer and mapping from the message thread, reading on the audio thread.
+    core::StandaloneAudioTrack audioTrack;
+    // The sample rate of the audio device (prepareToPlay, any thread); the message thread polls it for the audio track.
+    std::atomic<double> deviceSampleRate{0.0};
     // Output latency of the audio device (see getOutputLatencySeconds()); message thread only, an atomic only so that a
     // read from another thread is harmless.
     std::atomic<double> outputLatencySeconds{0.0};
@@ -321,6 +354,9 @@ private:
     // Declared after isStandaloneWrapper (the tempo maps are built only for the standalone app; only the plugin build
     // keeps the bytes of a file, to embed them).
     ScoreLoadService loadService{isStandaloneWrapper, !isStandaloneWrapper};
+    // Standalone app only (the plugin build gets no extra thread). After audioTrack: it hands buffers to it, and its
+    // jobs end in its destructor, before audioTrack is destroyed.
+    std::unique_ptr<AudioTrackService> audioService;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginProcessor)
 };

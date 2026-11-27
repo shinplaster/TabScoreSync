@@ -11,6 +11,7 @@ include(Catch)
 add_executable(ScoreSyncTests
     AccidentalTests.cpp
     AnacrusisTests.cpp
+    ArchiveEntryTests.cpp
     AudioFixtureTests.cpp
     AudioSyncMapTests.cpp
     BandAllocationTests.cpp
@@ -70,6 +71,7 @@ add_executable(ScoreSyncTests
     Sha256Tests.cpp
     RepeatExpanderTests.cpp
     StandaloneDeviceSetupTests.cpp
+    StandaloneAudioTrackTests.cpp
     StandaloneMetronomeTests.cpp
     StandaloneRepeatTests.cpp
     StandalonePositionTests.cpp

@@ -1045,6 +1045,7 @@ TEST_CASE("A state of one track keeps its one-track form: no <Shown> element", "
         "<Transport mode=\"score\" bpm=\"120.000000000000\" rate=\"1.000000000000\"/>"
         "<Metronome enabled=\"0\" volume=\"0.700000000000\"/>"
         "<Practice repeat=\"0\"/>"
+        "<AudioTrack enabled=\"1\" volume=\"0.800000000000\"/>"
         "</TabScoreSyncState>";
     CHECK(before->toString(plainFormat).toStdString() == expected);
 
@@ -1301,4 +1302,33 @@ TEST_CASE("PluginState: the practice settings default, round-trip and read toler
         REQUIRE(off.has_value());
         CHECK_FALSE(off->practice.repeat);
     }
+}
+
+TEST_CASE("PluginState: the audio track settings", "[state][audiotrack]")
+{
+    PluginState state;
+    state.audioTrack.enabled = false;
+    state.audioTrack.volume = 0.35;
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* element = xml->getChildByName("AudioTrack");
+    REQUIRE(element != nullptr);
+    const auto back = fromXml(*xml, {});
+    REQUIRE(back.has_value());
+    CHECK_FALSE(back->audioTrack.enabled);
+    CHECK(back->audioTrack.volume == Catch::Approx(0.35));
+
+    // Tolerant reading: missing element, bad values.
+    juce::XmlElement old("TabScoreSyncState");
+    const auto none = fromXml(old, {});
+    REQUIRE(none.has_value());
+    CHECK(none->audioTrack.enabled);
+    CHECK(none->audioTrack.volume == kDefaultAudioTrackVolume);
+    juce::XmlElement odd("TabScoreSyncState");
+    auto* oddAudio = odd.createNewChildElement("AudioTrack");
+    oddAudio->setAttribute("enabled", "maybe");
+    oddAudio->setAttribute("volume", "7");
+    const auto clamped = fromXml(odd, {});
+    REQUIRE(clamped.has_value());
+    CHECK(clamped->audioTrack.volume == 1.0);
 }

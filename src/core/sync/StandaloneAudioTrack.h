@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#pragma once
+
+#include "core/sync/StandaloneMetronome.h"
+
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace tss::core
+{
+
+/**
+ * Decoded audio of an audio track, ready for the audio thread: 16-bit stereo, interleaved (left, right), at
+ * `sampleRate` (the rate of the audio device it was converted for). `samples` points into something that `owner` owns.
+ */
+struct AudioTrackBuffer
+{
+    std::shared_ptr<const void> owner;
+    const std::int16_t* samples = nullptr;
+    /** Number of frames (a frame = one left and one right sample). */
+    std::size_t frames = 0;
+    double sampleRate = 0.0;
+    /** Which score the audio belongs to (see AudioTrackMapping::scoreToken); 0 for none. */
+    std::uintptr_t scoreToken = 0;
+};
+
+/** How the score maps to the audio, from the editor (see StandaloneAudioTrack). */
+struct AudioTrackMapping
+{
+    /**
+     * True when the audio may play: the audio track is switched on, the tempo comes from the sync points of the play
+     * order (Tempo: Score, Expand repeats on, AudioSyncMap::audioAligned()), and the speed is 100 % (time-stretching
+     * comes later). False keeps it silent.
+     */
+    bool playable = false;
+    /** Audio seconds = score seconds + offsetSeconds (AudioSyncMap::audioOffsetSeconds()). */
+    double offsetSeconds = 0.0;
+    /** Linear gain of the audio (already shaped from the volume setting). */
+    float gain = 0.0f;
+    /** The score the mapping is for; the audio plays only when the buffer has the same token. */
+    std::uintptr_t scoreToken = 0;
+    /** Silent until the transport has applied this seek (see scheduleValidFromGeneration). */
+    std::uint64_t validFromSeekGeneration = 0;
+};
+
+/**
+ * The audio track of the standalone app on the audio thread (embedded audio PR 6): reads the decoded audio of the score
+ * at the position of the transport and adds it to the output. Nothing plays in the plugin build (the processor calls
+ * process() only in the standalone app).
+ *
+ * Message thread -> audio thread. The same protocol as StandaloneMetronome: one record in a SeqLock (the buffer, the
+ * mapping, the seek generation it waits for), read with a bounded number of attempts; a block whose read fails plays
+ * nothing new (only the fade-out of what it played before, see below). The buffer belongs to an owner that the message
+ * thread keeps; a replaced owner goes into a retire list and is released in collectRetired() once the block counter
+ * shows that the audio thread cannot be using it any more (at the counter value read after the publication + 2), or
+ * at once while the audio is stopped (setAudioRunning(false); the same reasoning as in StandaloneMetronome).
+ *
+ * Playing. The audio plays when the mapping is playable, the buffer belongs to the same score (scoreToken), its sample
+ * rate is the device's, the transport plays at rate 1 and has applied the seek the record waits for. For every segment
+ * of the block (a wrap of the repeat range starts a new one at the sample of the wrap) the frame of the audio is
+ * round((segment start seconds + offset) * sampleRate), and it advances by one frame per sample. Frames outside the
+ * audio (before its start, after its end) are silence.
+ *
+ * Without clicks. Every jump of the read position (start, seek, a wrap of the repeat range, a new buffer) fades the new
+ * position in over kFadeSeconds, and the old position, if it was playing, goes on for the same time while it fades
+ * out (a crossfade). Stopping fades the audio out the same way. A fading tail only reads a buffer that the current
+ * record still holds, or, in the very next block, the one the previous block read (it cannot have been released before
+ * the counter has passed the block after the one that last read it). Changes of the gain ramp over one block.
+ *
+ * Output. Stereo audio goes to the first two channels; a single channel gets the average. The sound is added to what
+ * the buffer holds (the metronome), so the caller limits the sum.
+ *
+ * Threads. setBuffer, setMapping, collectRetired and the getters are for the MESSAGE thread only (a single writer);
+ * process() is for the AUDIO thread only. It never allocates, locks, logs or does I/O.
+ */
+class StandaloneAudioTrack
+{
+public:
+    static constexpr int kMaxReadAttempts = 16;
+    /** Length of a fade (in, out, and both halves of a crossfade). */
+    static constexpr double kFadeSeconds = 0.005;
+    /** The sample rate of the buffer must equal the device's within this (in Hz). */
+    static constexpr double kRateTolerance = 1.0e-6;
+
+    // ---- Message thread ----
+
+    /** Publishes the decoded audio (an empty buffer for none). The previous owner is retired. */
+    void setBuffer(AudioTrackBuffer buffer);
+    /** Publishes how the score maps to the audio. */
+    void setMapping(const AudioTrackMapping& mapping);
+
+    const AudioTrackBuffer& buffer() const noexcept
+    {
+        return currentBuffer;
+    }
+
+    const AudioTrackMapping& mapping() const noexcept
+    {
+        return currentMapping;
+    }
+
+    /** See StandaloneMetronome::setAudioRunning (any thread). */
+    void setAudioRunning(bool running) noexcept
+    {
+        audioStopped.store(!running, std::memory_order_seq_cst);
+    }
+
+    /** Releases the retired buffers the audio thread cannot be using any more (message thread). */
+    void collectRetired() noexcept;
+
+    std::size_t retiredCount() const noexcept
+    {
+        return retired.size();
+    }
+
+    /** True when the last block played audio (diagnostic; any thread). */
+    bool isSounding() const noexcept
+    {
+        return sounding.load(std::memory_order_relaxed);
+    }
+
+    // ---- Audio thread ----
+
+    /** Adds the audio of `block` to the `numChannels` channels (`channels[c]` has `numSamples` samples). */
+    void process(const MetronomeBlock& block, float* const* channels, int numChannels, int numSamples,
+                 double sampleRate) noexcept;
+
+private:
+    friend struct StandaloneAudioTrackTestAccess;
+
+    struct Record
+    {
+        const std::int16_t* samples = nullptr;
+        std::size_t frames = 0;
+        double bufferRate = 0.0;
+        std::uintptr_t bufferToken = 0;
+        bool playable = false;
+        double offsetSeconds = 0.0;
+        float gain = 0.0f;
+        std::uintptr_t mappingToken = 0;
+        std::uint64_t validFromSeekGeneration = 0;
+    };
+
+    struct Retired
+    {
+        std::shared_ptr<const void> owner;
+        std::uint64_t releaseAtBlock = 0;
+    };
+
+    /** A read position of the audio thread. */
+    struct Reader
+    {
+        const std::int16_t* samples = nullptr;
+        std::size_t frames = 0;
+        std::int64_t frame = 0;
+        /** Fade: the gain goes from fadeStart to fadeEnd over fadeLength samples (fadePosition counts up). */
+        int fadePosition = 0;
+        int fadeLength = 0;
+        float fadeFrom = 1.0f;
+        float fadeTo = 1.0f;
+        bool active = false;
+    };
+
+    void publish() noexcept;
+    bool readRecord(Record& out) const noexcept;
+    /** Adds samples [from, to) of `reader` (moving it on) at `gain`, with its fade. Ends a reader that faded to 0. */
+    static void render(Reader& reader, float* const* channels, int numChannels, int from, int to, float gainFrom,
+                       float gainTo, int blockSamples) noexcept;
+
+    // ---- Message thread only ----
+    AudioTrackBuffer currentBuffer;
+    AudioTrackMapping currentMapping;
+    std::vector<Retired> retired;
+
+    // ---- The record in the SeqLock ----
+    std::atomic<std::uint64_t> sequence{0};
+    std::atomic<const std::int16_t*> samplesPointer{nullptr};
+    std::atomic<std::uint64_t> framesValue{0};
+    std::atomic<std::uint64_t> bufferRateBits{0};
+    std::atomic<std::uint64_t> bufferTokenValue{0};
+    std::atomic<std::uint64_t> playableValue{0};
+    std::atomic<std::uint64_t> offsetBits{0};
+    std::atomic<std::uint64_t> gainBits{0};
+    std::atomic<std::uint64_t> mappingTokenValue{0};
+    std::atomic<std::uint64_t> validFromValue{0};
+
+    std::atomic<std::uint64_t> blockCounter{0};
+    std::atomic<bool> audioStopped{false};
+    std::atomic<bool> sounding{false};
+
+    // ---- Audio thread only ----
+    Reader main;
+    Reader tail;
+    float lastGain = 0.0f;
+    /** The buffer the previous block read (a tail may use it in the very next block, see the class comment). */
+    const std::int16_t* previousBlockSamples = nullptr;
+};
+
+} // namespace tss::core

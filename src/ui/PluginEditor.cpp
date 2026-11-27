@@ -558,6 +558,8 @@ void PluginEditor::refreshFromProcessor()
         const auto newStandalone = processor.getStandaloneSettings();
         if (newStandalone != standaloneSettings)
             applyStandaloneSettings(newStandalone, false);
+        if (processor.getAudioTrackSettings() != sentAudioSettings)
+            publishAudio(false); // switched on or off, or a new volume: at once, also while playing
         controlPanel.setMetronomeSettings(processor.getMetronomeSettings());
         const auto newPractice = processor.getPracticeSettings();
         if (newPractice != practice)
@@ -1173,10 +1175,44 @@ void PluginEditor::publishLoop(bool seekFollows)
     transportControl.setLoop(sentLoop);
 }
 
+core::AudioConditions PluginEditor::audioConditions(bool ignoreRate) const
+{
+    core::AudioConditions conditions;
+    conditions.enabled = sentAudioSettings.enabled;
+    conditions.tempoFromScore = standaloneSettings.tempoMode == core::TempoMode::Score;
+    conditions.expandRepeats = settings.expandRepeats;
+    conditions.aligned = score != nullptr && score->audioSyncMap(true).audioAligned();
+    conditions.rate = ignoreRate ? 1.0 : standaloneSettings.rate;
+    return conditions;
+}
+
+void PluginEditor::publishAudio(bool seekFollows)
+{
+    if (!isStandalone)
+        return;
+    auto& transportControl = processor.getStandaloneTransport();
+    sentAudioSettings = processor.getAudioTrackSettings();
+
+    core::AudioTrackMapping mapping;
+    mapping.validFromSeekGeneration =
+        core::scheduleValidFromGeneration(seekFollows, transportControl.command().seekGeneration);
+    mapping.gain = core::audioTrackGain(sentAudioSettings.volume);
+    if (score != nullptr)
+    {
+        mapping.scoreToken = reinterpret_cast<std::uintptr_t>(score.get());
+        mapping.offsetSeconds = score->audioSyncMap(true).audioOffsetSeconds();
+        // The audio thread itself keeps it silent at another speed than 100 %, so a change of the rate needs no new
+        // mapping.
+        mapping.playable = core::audioBlocker(audioConditions(true)) == core::AudioBlocker::None;
+    }
+    processor.getAudioTrack().setMapping(mapping);
+}
+
 void PluginEditor::publishSchedule(bool seekFollows)
 {
     publishMetronome(seekFollows);
     publishLoop(seekFollows);
+    publishAudio(seekFollows);
 }
 
 void PluginEditor::setRepeatEnabled(bool enabled)
@@ -1919,6 +1955,20 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             add("Repeat", "Whole song: stops at the end of the free bars", Tone::Warning);
         else
             add("Repeat", "On");
+        if (auto* audioService = processor.getAudioTrackService())
+        {
+            const auto& loadStatus = audioService->status();
+            const auto blocker = core::audioBlocker(audioConditions(false));
+            const auto syncPoints = score != nullptr ? score->audioSyncMap(true).points().size() : 0;
+            juce::String line = juce::String::fromUTF8(core::audioStatusLine(loadStatus, blocker, syncPoints).c_str());
+            const bool problem = loadStatus.state == core::AudioLoadState::Failed ||
+                                 (loadStatus.state == core::AudioLoadState::Ready && blocker != core::AudioBlocker::None &&
+                                  blocker != core::AudioBlocker::SwitchedOff);
+            if (loadStatus.state == core::AudioLoadState::Ready && blocker == core::AudioBlocker::None &&
+                processor.getAudioTrack().isSounding())
+                line << ", playing";
+            add("Audio", line, problem ? Tone::Warning : Tone::Neutral);
+        }
         add("Output latency",
             juce::String(processor.getOutputLatencySeconds() * 1000.0, 1) + " ms (cursor delayed by it)");
     }

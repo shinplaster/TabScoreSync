@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include <juce_core/juce_core.h>
@@ -23,6 +24,20 @@ struct ArchiveResult
     std::string partConfiguration;
     /** Why partConfiguration is empty although the entry exists (too large or unreadable); empty otherwise. */
     std::string partConfigurationProblem;
+    LoadError error = LoadError::None;
+    std::string message;
+
+    bool ok() const noexcept
+    {
+        return error == LoadError::None;
+    }
+};
+
+/** Result of extracting one other entry (for example the embedded audio) from a .gp container. */
+struct EntryResult
+{
+    /** The bytes of the entry (null on failure). */
+    std::shared_ptr<const juce::MemoryBlock> bytes;
     LoadError error = LoadError::None;
     std::string message;
 
@@ -52,7 +67,21 @@ public:
     /** Same, for an archive held in memory. The data is only read during the call. */
     static ArchiveResult readScoreXml(const void* data, std::size_t size, const CancellationToken* cancel = nullptr);
 
+    /**
+     * Extracts the entry `entryName` (an exact name; Assets/EmbeddedFilePath, already checked by the parser) of the
+     * archive. Its uncompressed size may not exceed `maxBytes` (enforced while reading, the size in the header is not
+     * trusted). Failures: FileNotFound / TooLarge / NotAZip for the archive as in readScoreXml, MissingScoreEntry when
+     * the entry is absent, TooLarge when it is bigger than `maxBytes`, MalformedXml when it is empty or cannot be
+     * decompressed, Cancelled, OutOfMemory. Never throws.
+     */
+    static EntryResult readEntry(const juce::File& file, const std::string& entryName, std::int64_t maxBytes,
+                                 const CancellationToken* cancel = nullptr);
+    static EntryResult readEntry(const void* data, std::size_t size, const std::string& entryName,
+                                 std::int64_t maxBytes, const CancellationToken* cancel = nullptr);
+
 private:
+    static EntryResult readEntry(juce::ZipFile& zip, const std::string& entryName, std::int64_t maxBytes,
+                                 const CancellationToken* cancel);
     static ArchiveResult readScoreXml(juce::ZipFile& zip, const CancellationToken* cancel);
 };
 

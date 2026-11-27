@@ -28,6 +28,20 @@ foreach(target IN LISTS tssFuzzTargets)
     set_target_properties(${target} PROPERTIES FOLDER fuzz)
 endforeach()
 
+# The embedded audio decoder (src/audio): JUCE's WAV and MP3 decoders, with the codec switches of the plugin. The JUCE
+# audio modules are compiled into this executable only, with the same instrumentation.
+add_executable(fuzz_audio_decode fuzz_audio_decode.cpp)
+target_include_directories(fuzz_audio_decode PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/src)
+target_compile_options(fuzz_audio_decode PRIVATE /fsanitize=address /fsanitize=fuzzer)
+target_link_options(fuzz_audio_decode PRIVATE /fsanitize=fuzzer /INCREMENTAL:NO /DEBUG)
+target_compile_definitions(fuzz_audio_decode PRIVATE
+    JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0 JUCE_USE_OPUS=0 JUCE_USE_WEBP=0 JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=0 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+tss_link_core(fuzz_audio_decode)
+tss_link_audio(fuzz_audio_decode)
+target_link_libraries(fuzz_audio_decode PRIVATE juce::juce_core juce::juce_audio_formats)
+set_target_properties(fuzz_audio_decode PROPERTIES FOLDER fuzz)
+
 # The seed generator is an ordinary console program (AddressSanitizer only, no fuzzer main).
 add_executable(fuzz_seedgen fuzz_seedgen.cpp)
 target_compile_options(fuzz_seedgen PRIVATE /fsanitize=address)

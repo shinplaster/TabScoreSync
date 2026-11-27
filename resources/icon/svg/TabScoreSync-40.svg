@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Shin-plaster -->
+<!-- TabScoreSync app icon "Sync Pick": 40 px drawing, the 32 px drawing redrawn on the 40 px pixel grid (25.6 units = 1 px; the pick sits half a pixel higher so that the grooves are centred on it). See resources/icon/README.md. -->
 <!-- Additional term under AGPLv3 section 7(e): no rights under trademark law are granted for the
-     name TabScoreSync or its logo and app icon. A modified version must use a different name and
-     must replace the logo and icon. -->
-<!-- Wordmark outlines derived from Space Grotesk Bold (SIL Open Font License 1.1). -->
+     name TabScoreSync or the TabScoreSync logo and app icon (including any lettering). A modified version
+     must use a different name and must replace the logo and icon. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <linearGradient id="bg" x1="120" y1="60" x2="904" y2="964" gradientUnits="userSpaceOnUse">
@@ -16,24 +16,25 @@
       <stop offset="60%" stop-color="#3B37C8" stop-opacity="0.18"/>
       <stop offset="100%" stop-color="#0D0E21" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="beam" x1="559" y1="128" x2="559" y2="896" gradientUnits="userSpaceOnUse">
+    <linearGradient id="beam" x1="537.6" y1="128" x2="537.6" y2="896" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#67E8F9"/>
       <stop offset="46%" stop-color="#38BDF8"/>
       <stop offset="100%" stop-color="#818CF8"/>
     </linearGradient>
-    <mask id="cut16" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+    <mask id="cut40" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
       <rect width="1024" height="1024" fill="#fff"/>
-      <rect x="120" y="352" width="420" height="58" rx="29" fill="#000"/>
-      <rect x="120" y="483" width="420" height="58" rx="29" fill="#000"/>
-      <rect x="120" y="614" width="420" height="58" rx="29" fill="#000"/>
-      <rect x="526" y="130" width="96" height="764" fill="#000"/>
+      <rect x="128" y="332.8" width="416" height="25.6" fill="#000"/>
+      <rect x="128" y="435.2" width="416" height="25.6" fill="#000"/>
+      <rect x="128" y="537.6" width="416" height="25.6" fill="#000"/>
+      <rect x="128" y="640" width="416" height="25.6" fill="#000"/>
+      <rect x="512" y="128" width="76.8" height="768" fill="#000"/>
     </mask>
   </defs>
   <path d="M 232,0 L 792,0 C 948,0 1024,76 1024,232 L 1024,792 C 1024,948 948,1024 792,1024 L 232,1024 C 76,1024 0,948 0,792 L 0,232 C 0,76 76,0 232,0 Z" fill="url(#bg)"/>
   <path d="M 232,0 L 792,0 C 948,0 1024,76 1024,232 L 1024,792 C 1024,948 948,1024 792,1024 L 232,1024 C 76,1024 0,948 0,792 L 0,232 C 0,76 76,0 232,0 Z" fill="url(#aura)"/>
-  <g mask="url(#cut16)">
-    <path d="M 892,512 C 838,598 606,826 374,826 C 216,826 164,690 164,512 C 164,334 216,198 374,198 C 606,198 838,426 892,512 Z" fill="#FFFFFF"/>
+  <g mask="url(#cut40)">
+    <path transform="translate(0 -12.8)" d="M 892,512 C 838,598 606,826 374,826 C 216,826 164,690 164,512 C 164,334 216,198 374,198 C 606,198 838,426 892,512 Z" fill="#FFFFFF"/>
   </g>
-  <rect x="526" y="128" width="66" height="768" rx="33" fill="url(#beam)"/>
-  <circle cx="559" cy="144" r="40" fill="#67E8F9"/>
+  <rect x="512" y="128" width="51.2" height="768" rx="25.6" fill="url(#beam)"/>
+  <circle cx="537.6" cy="144" r="40" fill="#67E8F9"/>
 </svg>

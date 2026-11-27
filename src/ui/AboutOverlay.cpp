@@ -5,6 +5,8 @@
 
 #include "core/Credits.h"
 
+#include <TabScoreSyncImages.h>
+
 #include <algorithm>
 
 namespace tss::ui
@@ -20,6 +22,14 @@ constexpr int kButtonWidth = 80;
 constexpr int kButtonHeight = 26;
 constexpr float kBodySize = 12.5f;
 constexpr float kTitleSize = 20.0f;
+// The VST Compatible logo at the top right of the card (Steinberg's usage guidelines: the About box should show it,
+// 15 x 10 mm or larger; 64 x 41 px is 17 x 11 mm at 96 dpi). The artwork is 116.2 x 74.7 units (the viewBox of
+// resources/vst/VST_Compatible_Logo_Steinberg.svg; drawWithin keeps the aspect ratio if a new version differs). Left out when the
+// card is narrower than kLogoMinCardWidth; the attribution sentence below the title is always there.
+constexpr float kLogoWidth = 64.0f;
+constexpr float kLogoHeight = kLogoWidth * 74.7f / 116.2f;
+constexpr float kLogoGap = 12.0f;
+constexpr int kLogoMinCardWidth = 360;
 
 const char* const kCopyright = "Copyright (C) 2026 Shin-plaster";
 const char* const kNotice =
@@ -29,12 +39,14 @@ const char* const kNotice =
 // The additional term of the AGPLv3 section 7(e), in the words of README.md ("Trademarks") and THIRD_PARTY_NOTICES.txt.
 const char* const kTrademarks =
     "As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are granted for the name "
-    "TabScoreSync or the TabScoreSync logo and app icon (including the \"TSS\" lettering on the icon): a modified version "
+    "TabScoreSync or the TabScoreSync logo and app icon (including any lettering): a modified version "
     "must use a different name and icon.";
 // Attribution of the third-party trademarks named by the product (as in THIRD_PARTY_NOTICES.txt). Steinberg's VST
-// usage guidelines ask for this sentence where the VST name is used.
-const char* const kOtherTrademarks = "VST is a registered trademark of Steinberg Media Technologies GmbH. Guitar Pro is a "
-                                     "trademark of Arobas Music. TabScoreSync is not affiliated with either company.";
+// usage guidelines ask for this sentence in the credits, next to the VST Compatible logo, and for the registered sign
+// on the first "VST" (UTF-8: \xc2\xae is U+00AE).
+const char* const kOtherTrademarks = "VST\xc2\xae is a registered trademark of Steinberg Media Technologies GmbH. Guitar "
+                                     "Pro is a trademark of Arobas Music. TabScoreSync is not affiliated with either "
+                                     "company.";
 const char* const kSourceUrl = "https://github.com/shinplaster/TabScoreSync";
 // The only support channel (owner's decision, 2026-11-26): questions and bug reports go to GitHub Issues.
 const char* const kSupportUrl = "https://github.com/shinplaster/TabScoreSync/issues";
@@ -60,6 +72,8 @@ juce::TextLayout makeLayout(const juce::String& text, const juce::Font& font, ju
 
 AboutOverlay::AboutOverlay(const ScoreFonts& fontsToUse)
     : fonts(fontsToUse)
+    , vstLogo(juce::Drawable::createFromImageData(tss_images::VST_Compatible_Logo_Steinberg_svg,
+                                                  tss_images::VST_Compatible_Logo_Steinberg_svgSize))
 {
     // Hidden and without keyboard focus until open(): a closed overlay never sees a key.
     setVisible(false);
@@ -112,16 +126,22 @@ void AboutOverlay::layoutBlocks()
 {
     const int cardWidth = juce::jmin(kCardMaxWidth, juce::jmax(200, getWidth() - 24));
     const float textWidth = static_cast<float>(cardWidth - 2 * kCardPadding);
+    const bool showLogo = vstLogo != nullptr && cardWidth >= kLogoMinCardWidth;
+    logoBounds = showLogo ? juce::Rectangle<float>(static_cast<float>(cardWidth - kCardPadding) - kLogoWidth,
+                                                   static_cast<float>(kCardPadding), kLogoWidth, kLogoHeight)
+                          : juce::Rectangle<float>();
     const auto build = [&](float bodySize) -> float
     {
     blocks.clear();
     float y = static_cast<float>(kCardPadding);
+    // The title and the build line stand beside the logo, the rest of the text below it.
+    float width = showLogo ? textWidth - kLogoWidth - kLogoGap : textWidth;
     const auto add = [&](const juce::String& text, const juce::Font& font, juce::Colour colour, int gapAfter)
     {
         Block block;
-        block.layout = makeLayout(text, font, colour, textWidth);
+        block.layout = makeLayout(text, font, colour, width);
         const float height = std::ceil(block.layout.getHeight());
-        block.bounds = {static_cast<float>(kCardPadding), y, textWidth, height};
+        block.bounds = {static_cast<float>(kCardPadding), y, width, height};
         blocks.push_back(std::move(block));
         y += height + static_cast<float>(gapAfter);
     };
@@ -129,10 +149,15 @@ void AboutOverlay::layoutBlocks()
     add("TabScoreSync " + version, fonts.bold(kTitleSize), kTextColour, 2);
     if (buildLine.isNotEmpty())
         add("Build: " + buildLine, fonts.regular(bodySize), kDimTextColour, kParagraphGap);
+    if (showLogo)
+    {
+        y = juce::jmax(y, std::ceil(logoBounds.getBottom()) + static_cast<float>(kParagraphGap));
+        width = textWidth;
+    }
     add(kCopyright, fonts.regular(bodySize), kTextColour, kParagraphGap);
     add(kNotice, fonts.regular(bodySize), kTextColour, kParagraphGap);
     add(kTrademarks, fonts.regular(bodySize), kTextColour, 2);
-    add(kOtherTrademarks, fonts.regular(bodySize), kDimTextColour, kParagraphGap);
+    add(juce::String::fromUTF8(kOtherTrademarks), fonts.regular(bodySize), kDimTextColour, kParagraphGap);
     add(juce::String("Source code: ") + kSourceUrl +
             (buildLine.isNotEmpty() ? juce::String(" (commit ") + buildLine.upToFirstOccurrenceOf(" ", false, false) + ")"
                                     : juce::String()),
@@ -199,8 +224,11 @@ void AboutOverlay::paint(juce::Graphics& g)
     g.drawRoundedRectangle(card.toFloat().reduced(0.5f), 8.0f, 1.0f);
 
     g.reduceClipRegion(card.reduced(1));
+    const auto origin = card.getPosition().toFloat();
     for (const auto& block : blocks)
-        block.layout.draw(g, block.bounds.translated(static_cast<float>(card.getX()), static_cast<float>(card.getY())));
+        block.layout.draw(g, block.bounds + origin);
+    if (vstLogo != nullptr && !logoBounds.isEmpty())
+        vstLogo->drawWithin(g, logoBounds + origin, juce::RectanglePlacement::centred, 1.0f);
 }
 
 void AboutOverlay::mouseDown(const juce::MouseEvent& event)

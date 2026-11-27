@@ -18,6 +18,15 @@ juce_add_binary_data(TabScoreSyncFonts
         fonts/NotoSerif-Italic.ttf
 )
 
-# The binary data library is linked into shared libraries / plugin modules, so it must be
+# Images embedded into the plugin: the VST Compatible logo of the About box, as Steinberg provides it
+# (see vst/README.md). UI targets only, like the fonts. Header TabScoreSyncImages.h, namespace tss_images.
+juce_add_binary_data(TabScoreSyncImages
+    HEADER_NAME TabScoreSyncImages.h
+    NAMESPACE tss_images
+    SOURCES
+        vst/VST_Compatible_Logo_Steinberg.svg
+)
+
+# The binary data libraries are linked into shared libraries / plugin modules, so they must be
 # position independent on every platform.
-set_target_properties(TabScoreSyncFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(TabScoreSyncFonts TabScoreSyncImages PROPERTIES POSITION_INDEPENDENT_CODE ON)

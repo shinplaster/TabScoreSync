@@ -17,14 +17,15 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 SVG = HERE / "svg"
 
-# Which source is used at which pixel size: the letters only from 48 px up, the pixel-aligned
-# drawings at 16/24/32 px, the master without letters in between.
+# Which source is used at which pixel size: below 48 px a drawing of its own for each size, aligned to that pixel grid
+# (16 and 24 px are the brand's small drawings, 20, 32 and 40 px follow them); the master from 48 px up. The icon has
+# no lettering at any size.
 ICO_SOURCES = {
     16: "TabScoreSync-16.svg",
-    20: "TabScoreSync-notext.svg",
+    20: "TabScoreSync-20.svg",
     24: "TabScoreSync-24.svg",
     32: "TabScoreSync-32.svg",
-    40: "TabScoreSync-notext.svg",
+    40: "TabScoreSync-40.svg",
     48: "TabScoreSync.svg",
     64: "TabScoreSync.svg",
     256: "TabScoreSync.svg",
@@ -34,10 +35,31 @@ WEB_SIZES = (1024, 512, 256, 128)
 WIZARD_SIZES = (58, 77, 97, 124)
 # The entries of a macOS .iconset: (size in points, scale).
 MACOS_ICONSET = [(p, s) for p in (16, 32, 128, 256, 512) for s in (1, 2)]
+# The macOS icon grid: the body of the icon is 824 px of the 1024 px canvas, centred (Apple's template). The sources
+# are drawn for Windows, so each one is scaled onto the macOS grid when it is rendered. The span of the body in the
+# source: the master's spans 48..976, the small drawings fill the whole canvas.
+MACOS_BODY = 824
+MACOS_BODY_SPAN = {"TabScoreSync.svg": (48, 976), "TabScoreSync-32.svg": (0, 1024)}
 
 
 def render(svg_name: str, size: int) -> Image.Image:
     png = resvg_py.svg_to_bytes(svg_path=str(SVG / svg_name), width=size, height=size)
+    return Image.open(io.BytesIO(bytes(png))).convert("RGBA")
+
+
+def render_macos(svg_name: str, size: int) -> Image.Image:
+    """Render a source with its body scaled onto the macOS icon grid (MACOS_BODY)."""
+    text = (SVG / svg_name).read_text(encoding="utf-8")
+    start = text.index(">", text.index("<svg")) + 1
+    end = text.rindex("</svg>")
+    lo, hi = MACOS_BODY_SPAN[svg_name]
+    scale = MACOS_BODY / (hi - lo)
+    offset = (1024 - MACOS_BODY) / 2 - lo * scale
+    wrapped = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">'
+        f'<g transform="translate({offset:.4f} {offset:.4f}) scale({scale:.6f})">{text[start:end]}</g></svg>'
+    )
+    png = resvg_py.svg_to_bytes(svg_string=wrapped, width=size, height=size)
     return Image.open(io.BytesIO(bytes(png))).convert("RGBA")
 
 
@@ -95,12 +117,12 @@ def main() -> None:
         save_png(render("TabScoreSync.svg", size), HERE / "png" / f"TabScoreSync-{size}.png")
     save_png(render("TabScoreSync-32.svg", 32), HERE / "png" / "TabScoreSync-32.png")
     # macOS: the iconset that iconutil turns into the .icns at configure time (src/plugin/CMakeLists.txt).
-    # Up to 32 pt (also at @2x) without the letters, from 128 pt with them.
+    # Up to 32 pt (also at @2x) the pixel-aligned 32 px drawing, with its bolder grooves; from 128 pt the master.
     for points, scale in MACOS_ICONSET:
         px = points * scale
-        source = "TabScoreSync-macOS-notext.svg" if points <= 32 else "TabScoreSync-macOS.svg"
+        source = "TabScoreSync-32.svg" if points <= 32 else "TabScoreSync.svg"
         suffix = "" if scale == 1 else "@2x"
-        save_png(render(source, px), HERE / "macos" / "TabScoreSync.iconset" / f"icon_{points}x{points}{suffix}.png")
+        save_png(render_macos(source, px), HERE / "macos" / "TabScoreSync.iconset" / f"icon_{points}x{points}{suffix}.png")
 
     # Windows: the application icon (standalone exe, VST3 bundle folder, installer and uninstaller).
     write_ico({size: render(name, size) for size, name in ICO_SOURCES.items()},

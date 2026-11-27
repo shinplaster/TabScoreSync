@@ -104,8 +104,7 @@ TabScoreSync はフリーソフトウェアです。GNU Affero General Public Li
 
 ## 商標
 
-AGPLv3 第 7 条 (e) の追加条項として、TabScoreSync の名前と、TabScoreSync のロゴとアプリのアイコン（アイコン
-の「TSS」の文字を含む）については、商標法上の権利を与えません。改変版や、別の人の製品として配布するものは、
+AGPLv3 第 7 条 (e) の追加条項として、TabScoreSync の名前と、TabScoreSync のロゴとアプリのアイコン（文字の部分を含む）については、商標法上の権利を与えません。改変版や、別の人の製品として配布するものは、
 別の名前と別のアイコンを使ってください。
 
 VST® は Steinberg Media Technologies GmbH の登録商標です。Guitar Pro は Arobas Music の商標です。

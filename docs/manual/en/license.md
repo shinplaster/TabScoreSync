@@ -111,7 +111,7 @@ TabScoreSync comes with ABSOLUTELY NO WARRANTY. The full licence text is install
 ## Trademarks
 
 As an additional term under section 7(e) of the AGPLv3, no rights under trademark law are granted for
-the name TabScoreSync or the TabScoreSync logo and app icon (including the "TSS" lettering on the icon).
+the name TabScoreSync or the TabScoreSync logo and app icon (including any lettering).
 A modified version, or one that is distributed as someone else's product, must use a different name and
 a different icon.
 

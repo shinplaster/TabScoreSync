@@ -1159,14 +1159,36 @@ a.booth-banner:hover {
   font-size: 0.85rem;
 }
 
+/* The VST Compatible logo. Steinberg's usage guidelines: on every page, 15 x 10 mm or larger, as provided (never
+   scaled below 80 x 51 px, which is 21 x 13.6 mm). */
 .vst-logo {
   margin: 1.25rem 0 0;
 }
 
 .vst-logo img {
   display: block;
-  height: 48px;
-  width: auto;
+  width: 80px;
+  height: auto;
+  min-width: 80px;
+}
+
+/* On the manual and prose pages: at the top right, beside the title (which leaves room for it). */
+.manual main,
+.prose main {
+  position: relative;
+}
+
+.vst-badge {
+  position: absolute;
+  top: 2.5rem;
+  right: 24px;
+  margin: 0;
+}
+
+.manual h1,
+.prose h1 {
+  padding-right: 96px;
+  min-height: 51px;
 }
 
 /* Responsive: tablet */
@@ -1215,5 +1237,6 @@ a.booth-banner:hover {
   }
 
   .manual main, .prose main { padding-top: 1.75rem; }
+  .vst-badge { top: 1.75rem; right: 16px; }
   .footer-brand img { height: 24px; }
 }

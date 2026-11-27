@@ -1,3 +1,5 @@
+<img src="resources/vst/VST_Compatible_Logo_Steinberg.svg" alt="VST Compatible" width="80" height="51" align="right">
+
 # TabScoreSync
 
 TabScoreSync is a score viewer for Guitar Pro 7/8 (`.gp`) files that runs as a VST® 3 plug-in (and as a
@@ -102,12 +104,11 @@ TabScoreSync is built with [JUCE](https://juce.com/), used under its AGPLv3 lice
 
 ## Trademarks
 
-The name TabScoreSync and the TabScoreSync logo and app icon (`resources/icon/`, including the "TSS"
-lettering on the icon) identify this product. As an additional term under section 7(e) of the AGPLv3, no
-rights under trademark law are granted for them. The icon files themselves are under AGPL-3.0-or-later
-like the rest of the code, but a modified version of TabScoreSync, or one that you distribute as your own
-product, must use a different name and must replace the icon. "TSS" is not used as a separate name or
-mark of the product.
+The name TabScoreSync and the TabScoreSync logo and app icon (`resources/icon/` and `site/assets/brand/`,
+including any lettering) identify this product. As an additional term under section 7(e) of the AGPLv3, no
+rights under trademark law are granted for them. The logo and icon files themselves are under
+AGPL-3.0-or-later like the rest of the code, but a modified version of TabScoreSync, or one that you
+distribute as your own product, must use a different name and must replace the logo and icon.
 
 Guitar Pro is a trademark of Arobas Music. This project is not affiliated with or endorsed by Arobas Music.
 

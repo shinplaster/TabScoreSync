@@ -36,6 +36,7 @@ SITE_DIR = Path(__file__).resolve().parent
 REPO_DIR = SITE_DIR.parent
 MANUAL_DIR = REPO_DIR / "docs" / "manual"
 ICON_DIR = REPO_DIR / "resources" / "icon" / "svg"
+VST_DIR = REPO_DIR / "resources" / "vst"
 LANGS = ("en", "ja")
 
 IN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -266,6 +267,19 @@ def check_links(out_dir: Path, skip: set[str]) -> None:
         raise BuildError("broken internal links:\n  " + "\n  ".join(sorted(errors)))
 
 
+def check_vst_logo(out_dir: Path, skip: set[str]) -> None:
+    """Every page shows the VST Compatible logo in the page itself (see VST_LOGO)."""
+    missing = []
+    for path in out_dir.rglob("*.html"):
+        rel = path.relative_to(out_dir).as_posix()
+        text = path.read_text(encoding="utf-8")
+        main = text[text.find("<main") : text.find("</main>")]
+        if rel not in skip and VST_LOGO_SITE_PATH not in main:
+            missing.append(rel)
+    if missing:
+        raise BuildError("pages without the VST Compatible logo:\n  " + "\n  ".join(sorted(missing)))
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # Build
 
@@ -277,17 +291,31 @@ def load_config() -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     return config, strings
 
 
-VST_LOGO_CANDIDATES = ("assets/images/vst-compatible-logo.svg", "assets/images/vst-compatible-logo.png")
+# The VST Compatible logo, as Steinberg provides it in the VST 3 SDK (resources/vst/README.md). Steinberg's usage
+# guidelines ask for it on every page that refers to the product, in the page itself (a footer is not enough), at
+# 15 x 10 mm or larger: 80 x 51 CSS px is 21 x 13.6 mm.
+VST_LOGO = "VST_Compatible_Logo_Steinberg.svg"
+VST_LOGO_SITE_PATH = f"assets/vst/{VST_LOGO}"
+# The logo in the Markdown of the manual (a path into the repository, for GitHub): the whole <img> tag is replaced.
+VST_LOGO_IN_MARKDOWN = re.compile(r'<img [^>]*src="(?:\.\./)+resources/vst/' + re.escape(VST_LOGO) + r'"[^>]*>')
+
+
+def vst_logo_html(root: str, css_class: str) -> str:
+    return (
+        f'<p class="{css_class}"><img src="{root}{VST_LOGO_SITE_PATH}" alt="VST Compatible" width="80" height="51"></p>'
+    )
 
 
 def common_values(config: dict[str, str], strings: dict[str, dict[str, str]], lang: str, root: str) -> dict[str, str]:
     values = {**config, **{f"t.{k}": v for k, v in strings[lang].items()}, "root": root}
-    logo = next((c for c in VST_LOGO_CANDIDATES if (SITE_DIR / c).is_file()), None)
-    # Steinberg's usage guidelines ask for the VST Compatible logo on pages that promote VST support.
-    values["vst_logo"] = (
-        f'<p class="vst-logo"><img src="{root}{logo}" alt="VST Compatible" height="48"></p>' if logo else ""
-    )
+    # {{vst_logo}} places the logo inside a page (the home page: next to the claim in the hero).
+    values["vst_logo"] = vst_logo_html(root, "vst-logo")
     return values
+
+
+def vst_badge(body: str, root: str) -> str:
+    """The logo at the top of a page that does not place it itself (see VST_LOGO)."""
+    return "" if VST_LOGO_SITE_PATH in body else vst_logo_html(root, "vst-logo vst-badge")
 
 
 def write_page(
@@ -311,11 +339,11 @@ def build(out_dir: Path, draft: bool) -> int:
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
     shutil.copytree(SITE_DIR / "assets", out_dir / "assets", ignore=shutil.ignore_patterns("README.md"))
-    # The app icon's own sources (pixel-aligned 32 px drawing for the favicon and the header, the master for the hero).
-    shutil.copyfile(ICON_DIR / "TabScoreSync-32.svg", out_dir / "assets" / "favicon.svg")
-    shutil.copyfile(ICON_DIR / "TabScoreSync.svg", out_dir / "assets" / "icon.svg")
-    if not any((SITE_DIR / c).is_file() for c in VST_LOGO_CANDIDATES):
-        warn("the VST Compatible logo (site/assets/images/vst-compatible-logo.svg or .png) is missing")
+    # The favicon is the app icon's own 24 px drawing (resources/icon/README.md). The logos in assets/brand/ show the
+    # same icon next to the wordmark.
+    shutil.copyfile(ICON_DIR / "TabScoreSync-24.svg", out_dir / "assets" / "favicon.svg")
+    (out_dir / "assets" / "vst").mkdir()
+    shutil.copyfile(VST_DIR / VST_LOGO, out_dir / VST_LOGO_SITE_PATH)
 
     count = 0
 
@@ -344,6 +372,7 @@ def build(out_dir: Path, draft: bool) -> int:
             "content": body,
             "body_class": meta.get("class", "page"),
             "alt_href": (root + alt) if alt else root + ("index.html" if lang == "ja" else "ja/index.html"),
+            "vst_badge": vst_badge(body, root),
         }
         write_page(out_dir, rel, template, page_values, str(rel))
         count += 1
@@ -359,6 +388,7 @@ def build(out_dir: Path, draft: bool) -> int:
                 body = join_cjk_lines(body)
             root = root_prefix(rel)
             values = common_values(config, strings, lang, root)
+            body = VST_LOGO_IN_MARKDOWN.sub(lambda _: vst_logo_html(root, "vst-logo vst-badge"), body)
             alt_exists = (MANUAL_DIR / other / source.name).is_file()
             suffix = strings[lang]["manual_title_suffix"]
             page_values = {
@@ -370,6 +400,7 @@ def build(out_dir: Path, draft: bool) -> int:
                 "content": "\x00CONTENT\x00",
                 "body_class": "manual",
                 "alt_href": f"../{other}/{source.stem}.html" if alt_exists else f"../{other}/index.html",
+                "vst_badge": vst_badge(body, root),
             }
             text = substitute(template, page_values, str(rel)).replace("\x00CONTENT\x00", body)
             target = out_dir / rel
@@ -381,11 +412,14 @@ def build(out_dir: Path, draft: bool) -> int:
     redirect = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>TabScoreSync manual</title>'
         '<meta http-equiv="refresh" content="0; url=en/index.html"><link rel="canonical" href="en/index.html">'
-        '</head><body><p><a href="en/index.html">English</a> · <a href="ja/index.html">日本語</a></p></body></html>\n'
+        '</head><body><main><p><a href="en/index.html">English</a> · <a href="ja/index.html">日本語</a></p>'
+        + vst_logo_html("../", "vst-logo")
+        + "</main></body></html>\n"
     )
     (out_dir / "manual" / "index.html").write_text(redirect, encoding="utf-8", newline="\n")
 
     check_links(out_dir, skip={"404.html"})
+    check_vst_logo(out_dir, skip=set())
     print(f"built {count} pages into {out_dir} ({len(warnings)} warning(s))")
     return 0
 

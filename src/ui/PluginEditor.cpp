@@ -1806,8 +1806,12 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             add("Position", "-");
             add("Time", "-");
         }
-        add("Tempo", standaloneTempoText().replace("Tempo ", "") +
-                         (standaloneSettings.tempoMode == core::TempoMode::Manual ? ", manual" : ", from the score"));
+        juce::String tempoSource = ", from the score";
+        if (standaloneSettings.tempoMode == core::TempoMode::Manual)
+            tempoSource = ", manual";
+        else if (score != nullptr && score->tempoFromSyncPoints(settings.expandRepeats))
+            tempoSource = ", from the score (sync points)";
+        add("Tempo", standaloneTempoText().replace("Tempo ", "") + tempoSource);
         if (position)
             add("Score time sig", formatTimeSignature(position->timeSig.numerator, position->timeSig.denominator));
         else

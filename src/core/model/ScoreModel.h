@@ -701,6 +701,73 @@ struct Track
     }
 };
 
+/**
+ * GPIF FrameOffset and FramePadding count frames at this rate, whatever the sample rate of the audio file (confirmed on 48 kHz
+ * files: dividing by 48000 makes every ModifiedTempo about 11 BPM off, dividing by 44100 matches it exactly).
+ */
+inline constexpr double kGpifAudioFrameRate = 44100.0;
+
+/** Largest |FrameOffset| and |FramePadding| that is kept (24 hours at kGpifAudioFrameRate); larger values are clamped. */
+inline constexpr double kMaxAudioFrames = 24.0 * 3600.0 * kGpifAudioFrameRate;
+
+/** Where the audio of a backing track comes from (GPIF BackingTrack/Source). */
+enum class BackingTrackSource
+{
+    /** "Local": a file embedded in the .gp archive (Content/Assets/...). */
+    Local,
+    /** Anything else (Guitar Pro 8 also knows a YouTube video); not playable. */
+    Other
+};
+
+/**
+ * The audio track of a Guitar Pro 8 score (GPIF BackingTrack, with the matching GPIF Assets/Asset). Only the fields TabScoreSync
+ * uses are kept; in particular the asset's OriginalFilePath (a path on the author's computer) is never read.
+ */
+struct BackingTrack
+{
+    /** GPIF Enabled: false opens the score with the audio switched off (it can be switched on later). */
+    bool enabled = true;
+    BackingTrackSource source = BackingTrackSource::Local;
+    /** GPIF AssetId, cut to a few bytes; empty when absent. */
+    std::string assetId;
+    /**
+     * GPIF FramePadding in kGpifAudioFrameRate frames, clamped to +-kMaxAudioFrames. Negative: the audio at -framePadding frames
+     * is the start of bar 1 (the audio before it is an intro before the score); positive: the audio starts that much after
+     * bar 1. Audio time of a sync point = (frameOffset - framePadding) / kGpifAudioFrameRate.
+     */
+    double framePadding = 0.0;
+    /** GPIF Semitones / Cents (a transposition of the audio; every file seen so far has 0). Clamped to +-48 / +-100. */
+    int semitones = 0;
+    int cents = 0;
+    /** GPIF PlaybackState "Solo" (Guitar Pro plays only the audio); TabScoreSync ignores it. */
+    bool solo = false;
+    /**
+     * Assets/Asset[@id = assetId]/EmbeddedFilePath: the ZIP entry of the audio ("Content/Assets/<name>"). Empty when the
+     * asset is missing or its path is not a plain relative path below Content/Assets/ (see GpifParser).
+     */
+    std::string embeddedFilePath;
+};
+
+/**
+ * A sync point of the audio track (GPIF MasterTrack/Automations/Automation with Type "SyncPoint"): the position of a bar
+ * instance of the playback order that a frame of the audio belongs to.
+ */
+struct SyncPoint
+{
+    /** 0-based master bar index (Automation/Bar). */
+    int barIndex = 0;
+    /** 0..1 within the bar (Automation/Position); for a pickup UNVERIFIED (read like a tempo change, see AudioSyncMap). */
+    double positionRatio = 0.0;
+    /** Value/BarOccurrence: which time the bar is played, 0 = the first time in the playback order. */
+    int barOccurrence = 0;
+    /** Value/FrameOffset in kGpifAudioFrameRate frames, clamped to +-kMaxAudioFrames. */
+    double frameOffset = 0.0;
+    /** Value/ModifiedTempo: the constant quarter-note tempo from this point to the next one; nullopt when unusable. */
+    std::optional<double> modifiedTempo;
+    /** Value/OriginalTempo: the tempo of the score here (informative only). */
+    std::optional<double> originalTempo;
+};
+
 struct ScoreModel
 {
     ScoreMetadata metadata;
@@ -708,6 +775,10 @@ struct ScoreModel
     std::vector<MasterBar> masterBars; // index = bar number - 1
     /** Sorted by (barIndex, positionRatio). May be empty. */
     std::vector<TempoChange> tempos;
+    /** The audio track; absent when the file has none. */
+    std::optional<BackingTrack> backingTrack;
+    /** The sync points of the audio track in file order (only barIndex inside the score). May be empty. */
+    std::vector<SyncPoint> syncPoints;
 };
 
 /**

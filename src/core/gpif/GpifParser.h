@@ -53,6 +53,12 @@ public:
     static constexpr int kMaxBeatsPerVoice = 4096;
     static constexpr int kMaxNotesPerBeat = 64;
     static constexpr int kMaxFermatasPerBar = 16;
+    /** Sync points of the audio track (MasterTrack/Automations, Type "SyncPoint"); the rest are skipped with a warning. */
+    static constexpr std::size_t kMaxSyncPoints = 10'000;
+    /** BackingTrack/AssetId is cut to this many bytes. */
+    static constexpr std::size_t kMaxAssetIdBytes = 64;
+    /** Longest Asset/EmbeddedFilePath that is kept (longer ones are dropped with a warning). */
+    static constexpr std::size_t kMaxEmbeddedPathBytes = 256;
     /** Text taken from the file is cut to these many bytes (on a UTF-8 boundary). */
     static constexpr std::size_t kMaxFreeTextBytes = 256;  // beat text
     static constexpr std::size_t kMaxNameBytes = 256;      // track names, section text

@@ -660,6 +660,8 @@ public:
                     model.masterBars.front().anacrusis = true;
         finishPickup(model);
         finishTempos(model);
+        finishSyncPoints(model);
+        readBackingTrack(root, model);
 
         result.score = std::move(model);
     }
@@ -689,6 +691,8 @@ private:
     std::unordered_map<int, BarDef> bars;
     std::vector<TrackDef> tracks; // in score order
     std::vector<TempoDef> tempoDefs;
+    std::vector<SyncPoint> syncDefs;
+    bool syncPointLimitWarned = false;
 
     std::size_t tableRefs = 0;
     std::size_t workUnits = 0;
@@ -1775,7 +1779,13 @@ private:
         {
             if (shouldStop())
                 return;
-            if (childText(*a, "Type") != "Tempo")
+            const std::string type = childText(*a, "Type");
+            if (type == "SyncPoint")
+            {
+                readSyncPoint(*a);
+                continue;
+            }
+            if (type != "Tempo")
                 continue;
 
             // Value is "<bpm> <unit>".
@@ -2364,6 +2374,152 @@ private:
         first.anacrusis = false;
         diag.warn("Master bar 1: the notes of the pickup (anacrusis) are not shorter than its time signature, or there are none; "
                   "it is played as a full bar");
+    }
+
+    // ----- audio track (BackingTrack, Assets, sync points) ------------------------------------
+
+    /** A tempo of a sync point: usable when it is in (0, kMaxBpm]. */
+    static std::optional<double> usableTempo(const std::optional<double>& bpm)
+    {
+        if (bpm && *bpm > 0.0 && *bpm <= kMaxBpm)
+            return bpm;
+        return std::nullopt;
+    }
+
+    /** One Automation of Type "SyncPoint" (MasterTrack/Automations). */
+    void readSyncPoint(const juce::XmlElement& a)
+    {
+        if (syncDefs.size() >= GpifParser::kMaxSyncPoints)
+        {
+            if (!syncPointLimitWarned)
+            {
+                syncPointLimitWarned = true;
+                diag.warn(
+                    [&]
+                    {
+                        return "The audio track has more than " + std::to_string(GpifParser::kMaxSyncPoints) +
+                               " sync points; the rest were skipped";
+                    });
+            }
+            return;
+        }
+        const auto* value = a.getChildByName("Value");
+        if (value == nullptr)
+        {
+            diag.warn("Sync point without a value was skipped");
+            return;
+        }
+        // Guitar Pro 8 writes the bar twice (Automation/Bar and Value/BarIndex, always equal in the files seen so far).
+        std::optional<int> bar = parseInt(childText(a, "Bar"));
+        const auto barIndex = parseInt(childText(*value, "BarIndex"));
+        if (!bar)
+            bar = barIndex;
+        else if (barIndex && *barIndex != *bar)
+            diag.warn("Sync point whose Bar and BarIndex differ: Bar is used");
+        const auto frame = parseNumber(childText(*value, "FrameOffset"));
+        const auto occurrence = parseInt(childText(*value, "BarOccurrence"));
+        if (!bar || !frame || (occurrence && *occurrence < 0))
+        {
+            diag.warn("Sync point without a valid bar, bar occurrence or frame offset was skipped");
+            return;
+        }
+
+        SyncPoint sp;
+        sp.barIndex = *bar;
+        sp.positionRatio = std::clamp(parseNumber(childText(a, "Position")).value_or(0.0), 0.0, 1.0);
+        sp.barOccurrence = occurrence.value_or(0);
+        sp.frameOffset = std::clamp(*frame, -kMaxAudioFrames, kMaxAudioFrames);
+        sp.modifiedTempo = usableTempo(parseNumber(childText(*value, "ModifiedTempo")));
+        sp.originalTempo = usableTempo(parseNumber(childText(*value, "OriginalTempo")));
+        syncDefs.push_back(sp);
+    }
+
+    void finishSyncPoints(ScoreModel& model)
+    {
+        const auto barCount = static_cast<int>(model.masterBars.size());
+        std::size_t outside = 0;
+        for (const auto& sp : syncDefs)
+        {
+            if (sp.barIndex < 0 || sp.barIndex >= barCount)
+            {
+                ++outside;
+                continue;
+            }
+            model.syncPoints.push_back(sp);
+        }
+        if (outside > 0)
+            diag.warn(
+                [&]
+                {
+                    return std::to_string(outside) + " sync point(s) of the audio track are outside the score; skipped";
+                });
+        syncDefs.clear();
+        syncDefs.shrink_to_fit();
+    }
+
+    /**
+     * Content/Assets/<name> with a plain file name ([A-Za-z0-9._-], not starting with a dot): the ZIP entry of embedded audio.
+     * Anything else (another folder, "..", a backslash, a drive, an absolute path, control or non-ASCII characters) is
+     * refused, so that the path can be used as a ZIP entry name later without further checks.
+     */
+    static bool isPlainAssetPath(const std::string& path)
+    {
+        static constexpr std::string_view kFolder = "Content/Assets/";
+        if (path.size() <= kFolder.size() || path.size() > GpifParser::kMaxEmbeddedPathBytes ||
+            path.compare(0, kFolder.size(), kFolder) != 0)
+            return false;
+        const std::string_view name = std::string_view(path).substr(kFolder.size());
+        if (name.front() == '.')
+            return false;
+        return std::all_of(name.begin(), name.end(),
+                           [](char c)
+                           {
+                               return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                                      c == '.' || c == '_' || c == '-';
+                           });
+    }
+
+    /** GPIF BackingTrack (a child of the root) and the matching Assets/Asset. */
+    void readBackingTrack(const juce::XmlElement& root, ScoreModel& model)
+    {
+        const auto* bt = root.getChildByName("BackingTrack");
+        if (bt == nullptr)
+            return;
+
+        BackingTrack track;
+        // Only an explicit "false" switches the audio off (as for Visible).
+        track.enabled = lowerAscii(childText(*bt, "Enabled")) != "false";
+        const std::string source = lowerAscii(limitedChildText(*bt, "Source", 32));
+        track.source = (source.empty() || source == "local") ? BackingTrackSource::Local : BackingTrackSource::Other;
+        track.assetId = limitedChildText(*bt, "AssetId", GpifParser::kMaxAssetIdBytes);
+        if (bt->getChildByName("FramePadding") != nullptr)
+        {
+            if (const auto padding = parseNumber(childText(*bt, "FramePadding")))
+                track.framePadding = std::clamp(*padding, -kMaxAudioFrames, kMaxAudioFrames);
+            else
+                diag.warn("The audio track has an invalid FramePadding; 0 is used");
+        }
+        track.semitones = std::clamp(parseInt(childText(*bt, "Semitones")).value_or(0), -48, 48);
+        track.cents = std::clamp(parseInt(childText(*bt, "Cents")).value_or(0), -100, 100);
+        track.solo = lowerAscii(childText(*bt, "PlaybackState")) == "solo";
+
+        if (const auto* assets = root.getChildByName("Assets"); assets != nullptr && !track.assetId.empty())
+            for (const auto* asset : assets->getChildWithTagNameIterator("Asset"))
+            {
+                if (shouldStop())
+                    return;
+                if (std::string(trimView(asset->getStringAttribute("id").toStdString())) != track.assetId)
+                    continue;
+                // Only EmbeddedFilePath is read: OriginalFilePath is a path on the author's computer.
+                std::string path = childText(*asset, "EmbeddedFilePath");
+                if (isPlainAssetPath(path))
+                    track.embeddedFilePath = std::move(path);
+                else if (!path.empty())
+                    diag.warn("The embedded file of the audio track has an unusual path; the audio is ignored");
+                break;
+            }
+
+        model.backingTrack = std::move(track);
     }
 
     void finishTempos(ScoreModel& model)

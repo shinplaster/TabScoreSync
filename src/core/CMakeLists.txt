@@ -206,6 +206,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/text/ExternalText.h
     ${CMAKE_CURRENT_SOURCE_DIR}/text/ParseInteger.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/text/ParseInteger.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/AudioSyncMap.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/AudioSyncMap.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/BarSeek.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/BarSeek.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/PlaybackTimeline.cpp

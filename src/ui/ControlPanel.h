@@ -62,6 +62,16 @@ class NumberField final : public juce::TextEditor
 {
 public:
     void focusGained(FocusChangeType cause) override;
+
+    /**
+     * Draws the frame (outlineColourId) while the field is disabled too. The look and feel leaves the frame of a
+     * disabled field out; the BPM field keeps it, dimmed, while Tempo is Score. Off by default.
+     */
+    void setDrawsOutlineWhenDisabled(bool shouldDraw);
+    void paintOverChildren(juce::Graphics& g) override;
+
+private:
+    bool outlineWhenDisabled = false;
 };
 
 /**

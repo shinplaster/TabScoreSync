@@ -42,6 +42,7 @@ contain the master drawing. Keep them in step with `svg/TabScoreSync.svg`. The s
 | `windows/WizardSmallImage-*.bmp` | The small image at the top right of the installer wizard (`WizardSmallImageFile`) |
 | `png/TabScoreSync-1024.png`, `png/TabScoreSync-32.png` | `ICON_BIG` / `ICON_SMALL` of `juce_add_plugin` on Windows. JUCE needs them to generate its icon, which is then replaced by the `.ico` |
 | `macos/TabScoreSync.iconset/` (16 to 512 pt, @1x and @2x) | macOS: `src/plugin/CMakeLists.txt` runs `iconutil` on it at configure time and puts the `.icns` in place of the one JUCE generates (app, AU and VST3 bundles). Two of the images also serve as `ICON_BIG` / `ICON_SMALL` |
+| `png/TabScoreSync-128.png` | The About box of both builds (embedded through `resources/CMakeLists.txt`, drawn at 48 × 48 px beside the title) |
 | `png/TabScoreSync-{1024,512,256,128}.png` | The website, KVR, BOOTH and other store pages |
 
 ## Changing the icon

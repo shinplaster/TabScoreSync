@@ -107,8 +107,9 @@ TabScoreSync はフリーソフトウェアです。GNU Affero General Public Li
 AGPLv3 第 7 条 (e) の追加条項として、TabScoreSync の名前と、TabScoreSync のロゴとアプリのアイコン（文字の部分を含む）については、商標法上の権利を与えません。改変版や、別の人の製品として配布するものは、
 別の名前と別のアイコンを使ってください。
 
-VST® は Steinberg Media Technologies GmbH の登録商標です。Guitar Pro は Arobas Music の商標です。
-TabScoreSync はどちらの会社とも関係がなく、承認も受けていません。
+VST® は Steinberg Media Technologies GmbH の登録商標です。ASIO® は Steinberg Media Technologies GmbH の
+登録商標です。Guitar Pro は Arobas Music の商標です。TabScoreSync はどちらの会社とも関係がなく、承認も
+受けていません。
 
 <!-- TODO(publishing): Steinberg の使用ガイドラインのとおり、公開するマニュアルのページには VST Compatible
      のロゴ（VST 3 SDK の artwork）を置く。 -->
@@ -116,5 +117,6 @@ TabScoreSync はどちらの会社とも関係がなく、承認も受けてい�
 ## 第三者のソフトウェア
 
 TabScoreSync は JUCE（AGPLv3 で利用）でできていて、VST 3 SDK（MIT）、Bravura（楽譜の記号のフォント）と
-Noto Sans・Noto Serif（SIL Open Font License 1.1）、JUCE に含まれるライブラリを含みます。ライセンスの全文
+Noto Sans・Noto Serif（SIL Open Font License 1.1）、JUCE に含まれるライブラリを含みます。Windows の
+スタンドアロン版には、ASIO SDK のヘッダ（GPLv3 で利用）も含まれます。ライセンスの全文
 つきの一覧は `THIRD_PARTY_NOTICES.txt` としてインストールされ、**About** にも出ます。

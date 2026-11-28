@@ -3,11 +3,13 @@
 
 include(Catch)
 
-# The decoding of embedded audio (src/audio). A separate binary from ScoreSyncTests on purpose: that one links nothing
-# but juce_core, so that core code which uses another JUCE module fails to link there. This one links
-# juce_audio_formats (WAV, MP3) like the standalone app.
+# The decoding of embedded audio (src/audio) and the audio device types of the standalone app. A separate binary from
+# ScoreSyncTests on purpose: that one links nothing but juce_core, so that core code which uses another JUCE module fails
+# to link there. This one links juce_audio_formats (WAV, MP3) and juce_audio_devices (with ASIO on Windows) like the
+# standalone app.
 add_executable(TabScoreSyncAudioTests
     AudioDecoderTests.cpp
+    AudioDeviceTypeTests.cpp
     ${PROJECT_SOURCE_DIR}/tests/common/NoCrtDialogs.cpp
 )
 
@@ -24,12 +26,15 @@ target_compile_definitions(TabScoreSyncAudioTests PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
 )
+# The same audio device types as the standalone app.
+tss_enable_asio(TabScoreSyncAudioTests PRIVATE)
 
 tss_link_core(TabScoreSyncAudioTests)
 tss_link_audio(TabScoreSyncAudioTests)
 target_link_libraries(TabScoreSyncAudioTests
     PRIVATE
         juce::juce_audio_formats
+        juce::juce_audio_devices
         Catch2::Catch2WithMain
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags

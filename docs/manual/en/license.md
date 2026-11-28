@@ -115,8 +115,9 @@ the name TabScoreSync or the TabScoreSync logo and app icon (including any lette
 A modified version, or one that is distributed as someone else's product, must use a different name and
 a different icon.
 
-VST® is a registered trademark of Steinberg Media Technologies GmbH. Guitar Pro is a trademark of
-Arobas Music. TabScoreSync is not affiliated with or endorsed by either company.
+VST® is a registered trademark of Steinberg Media Technologies GmbH. ASIO® is a registered trademark of
+Steinberg Media Technologies GmbH. Guitar Pro is a trademark of Arobas Music. TabScoreSync is not
+affiliated with or endorsed by either company.
 
 <!-- TODO(publishing): the VST Compatible logo (from the VST 3 SDK artwork) goes here on the published
      manual pages, as Steinberg's usage guidelines ask. -->
@@ -125,5 +126,6 @@ Arobas Music. TabScoreSync is not affiliated with or endorsed by either company.
 
 TabScoreSync is built with JUCE (used under the AGPLv3) and contains the VST 3 SDK (MIT), the Bravura
 music font and the Noto Sans and Noto Serif fonts (SIL Open Font License 1.1), and libraries bundled in
-JUCE. The full list with the licence texts is installed as `THIRD_PARTY_NOTICES.txt` and shown in the
+JUCE. The Windows standalone app also contains the headers of the ASIO SDK (used under the GPLv3). The
+full list with the licence texts is installed as `THIRD_PARTY_NOTICES.txt` and shown in the
 **About** box.

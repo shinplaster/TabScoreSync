@@ -6,6 +6,7 @@
 #include "ui/DisplayModel.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace tss::ui
 {
@@ -238,6 +239,7 @@ public:
         audioSlider.textFromValueFunction = [](double value)
         { return juce::String(juce::roundToInt(value * 100.0)) + "%"; };
         audioSlider.setPopupDisplayEnabled(true, false, this);
+        audioSlider.setScrollWheelEnabled(false); // the wheel scrolls the panel, it does not change the volume
         audioValueLabel.setColour(juce::Label::textColourId, juce::Colour(kTextColour));
         audioValueLabel.setBorderSize({1, 2, 1, 1});
         audioFormatLabel.setColour(juce::Label::textColourId, juce::Colour(kDimTextColour));
@@ -522,8 +524,9 @@ void PracticePanel::setPractice(const core::PracticeSettings& settings, bool has
 void PracticePanel::setAudioTrack(const AudioTrackView& view)
 {
     auto& c = *content;
-    // The slider follows the settings unless the user is dragging it (the settings echo the drag a moment later).
-    if (!c.audioSlider.isMouseButtonDown() && c.audioSlider.getValue() != view.settings.volume)
+    // The slider follows the settings unless the user is dragging it (the settings echo the drag a moment later). It
+    // snaps to steps of 1 %, a restored volume need not: compare within half a step.
+    if (!c.audioSlider.isMouseButtonDown() && std::abs(c.audioSlider.getValue() - view.settings.volume) > 0.005)
     {
         c.audioSlider.setValue(view.settings.volume, juce::dontSendNotification);
         c.updateAudioValue();

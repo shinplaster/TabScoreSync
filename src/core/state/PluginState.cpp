@@ -161,6 +161,16 @@ ViewState viewAfterLoadingFile(const ViewState& view, const juce::String& stateP
     return next;
 }
 
+PracticeSettings practiceAfterLoadingFile(const PracticeSettings& practice, const juce::String& statePath,
+                                          const juce::File& loaded)
+{
+    if (statePathNamesFile(statePath, loaded))
+        return practice;
+    PracticeSettings next = practice;
+    next.hasBars = false;
+    return sanitizedPractice(next);
+}
+
 bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& options) noexcept
 {
     if (!options.allowEmbedding || !state.embedEnabled || state.embeddedBytes == nullptr)
@@ -240,8 +250,16 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
         metronomeElement->setAttribute("enabled", metronome.enabled ? 1 : 0);
         metronomeElement->setAttribute("volume", formatDouble(metronome.volume));
 
+        const PracticeSettings practice = sanitizedPractice(state.practice);
         auto* practiceElement = root->createNewChildElement("Practice");
-        practiceElement->setAttribute("repeat", state.practice.repeat ? 1 : 0);
+        practiceElement->setAttribute("panel", practice.panelShown ? 1 : 0);
+        practiceElement->setAttribute("repeat", practice.repeat ? 1 : 0);
+        practiceElement->setAttribute("range", practice.rangeMode == RepeatRangeMode::Bars ? "bars" : "whole");
+        if (practice.hasBars)
+        {
+            practiceElement->setAttribute("fromBar", practice.fromBar);
+            practiceElement->setAttribute("toBar", practice.toBar);
+        }
         return root;
     }
     catch (...)
@@ -366,7 +384,17 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::Stri
         }
 
         if (const auto* practice = xml.getChildByName("Practice"))
-            state.practice.repeat = readBool(*practice, "repeat", false);
+        {
+            PracticeSettings parsed;
+            parsed.repeat = readBool(*practice, "repeat", false);
+            parsed.panelShown = readBool(*practice, "panel", false);
+            parsed.rangeMode = practice->getStringAttribute("range").trim() == "bars" ? RepeatRangeMode::Bars
+                                                                                      : RepeatRangeMode::WholeSong;
+            parsed.hasBars = practice->hasAttribute("fromBar") && practice->hasAttribute("toBar");
+            parsed.fromBar = readInt(*practice, "fromBar", 1, 0, kMaxPracticeBarNumber);
+            parsed.toBar = readInt(*practice, "toBar", 1, 0, kMaxPracticeBarNumber);
+            state.practice = sanitizedPractice(parsed);
+        }
 
         return state;
     }

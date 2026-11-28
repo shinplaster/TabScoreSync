@@ -615,6 +615,7 @@ void PluginProcessor::adoptLoadedScore()
         // A score that the user opened starts on the first track with tablature; the zoom and the scroll mode carry
         // over to it (see core::viewAfterLoadingFile).
         currentState.view = core::viewAfterLoadingFile(currentState.view, currentState.filePath, score->file);
+        currentState.practice = core::practiceAfterLoadingFile(currentState.practice, currentState.filePath, score->file);
         currentState.filePath = path;
         changed = true;
     }
@@ -861,11 +862,12 @@ core::PracticeSettings PluginProcessor::getPracticeSettings() const
 
 void PluginProcessor::setPracticeSettings(const core::PracticeSettings& settings)
 {
+    const auto clean = core::sanitizedPractice(settings);
     {
         const juce::ScopedLock lock(stateLock);
-        if (currentState.practice == settings)
+        if (currentState.practice == clean)
             return;
-        currentState.practice = settings;
+        currentState.practice = clean;
     }
 
     sendChangeMessage();

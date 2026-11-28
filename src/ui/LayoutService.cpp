@@ -73,11 +73,30 @@ void LayoutService::request(std::shared_ptr<const core::LoadedScore> score, cons
     if (unchanged)
         return;
 
+    // The two-widths cache: back to the settings of the current result (a layout for others is running), or to those
+    // of the result before it.
+    if (sameScore && result != nullptr && settings == resultSettings)
+    {
+        adoptCached(result, resultSettings);
+        return;
+    }
+    if (sameScore && alternate != nullptr && settings == alternateSettings)
+    {
+        auto previous = std::move(result);
+        auto previousSettings = resultSettings;
+        adoptCached(std::move(alternate), alternateSettings);
+        alternate = std::move(previous);
+        alternateSettings = previousSettings;
+        return;
+    }
+
     // Whatever is running or queued is outdated now.
     stopTimer();
     latestGeneration->fetch_add(1);
     cancelRunningJob();
 
+    if (!sameScore)
+        alternate.reset();
     if (!sameScore && result != nullptr)
     {
         result.reset(); // a layout of another score must never be shown
@@ -142,10 +161,10 @@ void LayoutService::startJob()
 
                 auto shared = std::make_shared<const core::LayoutResult>(std::move(*layout));
                 juce::MessageManager::callAsync(
-                    [weakThis, generation, shared]()
+                    [weakThis, generation, shared, settings]()
                     {
                         if (auto* service = weakThis.get())
-                            service->finish(generation, shared);
+                            service->finish(generation, shared, settings);
                     });
             }
             catch (...)
@@ -156,15 +175,37 @@ void LayoutService::startJob()
         });
 }
 
-void LayoutService::finish(std::uint64_t generation, std::shared_ptr<const core::LayoutResult> outcome)
+void LayoutService::finish(std::uint64_t generation, std::shared_ptr<const core::LayoutResult> outcome,
+                           const core::LayoutSettings& settings)
 {
     if (latestGeneration->load() != generation)
         return;
 
+    // The result that this one replaces stays as the alternate (the score has not changed: request() clears the
+    // result when it does).
+    if (result != nullptr && !(resultSettings == settings))
+    {
+        alternate = std::move(result);
+        alternateSettings = resultSettings;
+    }
     result = std::move(outcome);
+    resultSettings = settings;
     busy = false;
     failed = false;
     runningToken.reset();
+    sendChangeMessage();
+}
+
+void LayoutService::adoptCached(std::shared_ptr<const core::LayoutResult> layout, const core::LayoutSettings& settings)
+{
+    stopTimer();
+    latestGeneration->fetch_add(1);
+    cancelRunningJob();
+    result = std::move(layout);
+    resultSettings = settings;
+    requestedSettings = settings;
+    busy = false;
+    failed = false;
     sendChangeMessage();
 }
 
@@ -188,6 +229,7 @@ void LayoutService::clear()
     cancelRunningJob();
     const bool changed = result != nullptr || busy || currentScore != nullptr;
     result.reset();
+    alternate.reset();
     currentScore.reset();
     busy = false;
     failed = false;

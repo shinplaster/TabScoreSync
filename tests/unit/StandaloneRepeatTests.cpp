@@ -470,3 +470,26 @@ TEST_CASE("loopForRange converts the range with the tempo map", "[sync][standalo
     CHECK_FALSE(loopForRange(RepeatRangePpq{5.0, 5.0}, map, 0).enabled);
     CHECK_FALSE(loopForRange(RepeatRangePpq{std::numeric_limits<double>::quiet_NaN(), 5.0}, map, 0).enabled);
 }
+
+TEST_CASE("repeatPlayStartPpq: playing starts in the range of bars", "[sync][standalone][repeat]")
+{
+    const RepeatRangePpq range{16.0, 40.0}; // bars 5-10 of a 4/4 score
+    constexpr double tolerance = 1.0e-6;
+    // Before the range, after it, at its end, past the end of the score: the start of the range.
+    CHECK(repeatPlayStartPpq(range, 0.0, tolerance) == 16.0);
+    CHECK(repeatPlayStartPpq(range, 15.5, tolerance) == 16.0);
+    CHECK(repeatPlayStartPpq(range, 40.0, tolerance) == 16.0);
+    CHECK(repeatPlayStartPpq(range, 52.0, tolerance) == 16.0);
+    CHECK(repeatPlayStartPpq(range, 1.0e9, tolerance) == 16.0);
+    // Inside it: where it is (a position a rounding error below the start counts as inside).
+    CHECK(repeatPlayStartPpq(range, 16.0, tolerance) == 16.0);
+    CHECK(repeatPlayStartPpq(range, 15.9999999, tolerance) == 15.9999999);
+    CHECK(repeatPlayStartPpq(range, 27.25, tolerance) == 27.25);
+    CHECK(repeatPlayStartPpq(range, 39.9999999, tolerance) == 16.0); // at the end within the tolerance
+    // Unusable input.
+    CHECK(repeatPlayStartPpq(range, std::numeric_limits<double>::quiet_NaN(), tolerance) == 16.0);
+    CHECK(repeatPlayStartPpq(RepeatRangePpq{8.0, 8.0}, 7.0, tolerance) == 8.0); // an empty range: its start
+    // A tolerance that is not usable counts as none.
+    CHECK(repeatPlayStartPpq(range, 15.9999999, std::numeric_limits<double>::quiet_NaN()) == 16.0);
+    CHECK(repeatPlayStartPpq(range, 15.9999999, -1.0) == 16.0);
+}

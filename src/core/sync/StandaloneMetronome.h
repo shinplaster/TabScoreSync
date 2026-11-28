@@ -133,6 +133,10 @@ struct MetronomeBlock
  * A wrap of the repeat range splits the block into segments [s0, loopEnd) and [loopStart, ...): the click at the end
  * of the range (the first beat of the bar after it) is not played, the one at its start is, in the sample of the wrap.
  *
+ * Count-in. A count-in segment of the block (see TransportSegment) plays a click on every whole beat in it, the first of
+ * each bar accented, whether the metronome is switched on or not (design 3.3), at the volume of the metronome. It needs
+ * the record (for the gain) but not the schedule.
+ *
  * Threads. setSchedule, setSettings, collectRetired and the getters are for the MESSAGE thread only (a single
  * writer); process() is for the AUDIO thread only. It never allocates, locks, logs or does I/O.
  */
@@ -145,6 +149,8 @@ public:
     static constexpr int kMaxClicksPerBlock = 256;
     /** The window of a block is [start - tolerance, end - tolerance). */
     static constexpr double kToleranceSeconds = 1.0e-9;
+    /** The same for the beats of a count-in segment. */
+    static constexpr double kToleranceBeats = 1.0e-9;
 
     /** Length of a click in seconds. */
     static constexpr double kClickSeconds = 0.030;
@@ -199,6 +205,12 @@ public:
     std::uint64_t startedClickCount() const noexcept
     {
         return startedClicks.load(std::memory_order_relaxed);
+    }
+
+    /** The number of count-in clicks that process() has started (included in startedClickCount()). */
+    std::uint64_t countInClickCount() const noexcept
+    {
+        return countInClicks.load(std::memory_order_relaxed);
     }
 
     /** The number of blocks that process() has started. */
@@ -280,6 +292,7 @@ private:
     // Incremented by the audio thread at the start of every block (see the class comment).
     std::atomic<std::uint64_t> blockCounter{0};
     std::atomic<std::uint64_t> startedClicks{0};
+    std::atomic<std::uint64_t> countInClicks{0};
     // True while no audio callback can run (see setAudioRunning()); written by any thread, read by the message thread.
     std::atomic<bool> audioStopped{false};
 

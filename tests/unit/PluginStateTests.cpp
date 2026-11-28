@@ -11,6 +11,8 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <juce_core/juce_core.h>
 
@@ -1044,7 +1046,8 @@ TEST_CASE("A state of one track keeps its one-track form: no <Shown> element", "
         "</View>"
         "<Transport mode=\"score\" bpm=\"120.000000000000\" rate=\"1.000000000000\"/>"
         "<Metronome enabled=\"0\" volume=\"0.700000000000\"/>"
-        "<Practice panel=\"0\" repeat=\"0\" range=\"whole\"/>"
+        "<Practice panel=\"0\" repeat=\"0\" range=\"whole\" countIn=\"0\" countInBars=\"1\" countInEveryPass=\"0\" trainer=\"0\" "
+        "trainerFrom=\"60\" trainerTo=\"100\" trainerStep=\"5\" trainerEvery=\"1\" trainerEnd=\"keep\"/>"
         "<AudioTrack enabled=\"1\" volume=\"0.800000000000\"/>"
         "</TabScoreSyncState>";
     CHECK(before->toString(plainFormat).toStdString() == expected);
@@ -1414,4 +1417,65 @@ TEST_CASE("practiceAfterLoadingFile drops the bar range for another file", "[sta
     CHECK_FALSE(changed.repeatsBars());
     CHECK(changed.repeat);      // the switches carry over
     CHECK(changed.panelShown);
+}
+
+TEST_CASE("PluginState: the count-in settings round-trip and read tolerantly", "[state][practice][countin]")
+{
+    const PluginState defaults;
+    CHECK_FALSE(defaults.practice.countIn);
+    CHECK(defaults.practice.countInBars == 1);
+    CHECK_FALSE(defaults.practice.countInEveryPass);
+
+    PluginState state;
+    state.practice.countIn = true;
+    state.practice.countInBars = 4;
+    state.practice.countInEveryPass = true;
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->practice == state.practice);
+
+    const auto parse = [](const std::string& attributes)
+    { return parseText("<TabScoreSyncState version=\"2\"><Practice " + attributes + "/></TabScoreSyncState>"); };
+    for (const auto& [attributes, bars] : std::vector<std::pair<std::string, int>>{
+             {"countInBars=\"0\"", 1}, {"countInBars=\"12\"", 8}, {"countInBars=\"two\"", 1}, {"", 1}, {"countInBars=\"3\"", 3}})
+    {
+        const auto parsed = parse(attributes);
+        REQUIRE(parsed.has_value());
+        CHECK(parsed->practice.countInBars == bars);
+    }
+    PracticeSettings wild;
+    wild.countInBars = -3;
+    CHECK(sanitizedPractice(wild).countInBars == 1);
+    wild.countInBars = 50;
+    CHECK(sanitizedPractice(wild).countInBars == 8);
+}
+
+TEST_CASE("PluginState: the speed trainer round-trips and reads tolerantly", "[state][practice][trainer]")
+{
+    PluginState state;
+    state.practice.trainer = true;
+    state.practice.trainerFrom = 55;
+    state.practice.trainerTo = 120;
+    state.practice.trainerStep = 3;
+    state.practice.trainerEvery = 2;
+    state.practice.trainerStopAtEnd = true;
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->practice == state.practice);
+
+    const auto parse = [](const std::string& attributes)
+    { return parseText("<TabScoreSyncState version=\"2\"><Practice " + attributes + "/></TabScoreSyncState>"); };
+    const auto wild = parse("trainerFrom=\"150\" trainerTo=\"40\" trainerStep=\"30\" trainerEvery=\"0\" trainerEnd=\"maybe\"");
+    REQUIRE(wild.has_value());
+    CHECK(wild->practice.trainerFrom == 40); // swapped
+    CHECK(wild->practice.trainerTo == 150);
+    CHECK(wild->practice.trainerStep == 10);
+    CHECK(wild->practice.trainerEvery == 1);
+    CHECK_FALSE(wild->practice.trainerStopAtEnd);
+    const auto defaults = parse("");
+    REQUIRE(defaults.has_value());
+    CHECK(defaults->practice.trainerFrom == 60);
+    CHECK(defaults->practice.trainerTo == 100);
+    CHECK(defaults->practice.trainerStep == 5);
+    CHECK(defaults->practice.trainerEvery == 1);
 }

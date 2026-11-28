@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -417,6 +418,11 @@ public:
     void setRepeat(bool enabled);
     /** Standalone: shows the tempo mode, manual tempo and rate (a field that the user is editing is left alone). */
     void setStandaloneSettings(const core::StandaloneSettings& settings);
+    /**
+     * Standalone: while the speed trainer controls the speed (`trainerRate` set), the rate field only shows it (no
+     * typing, no list, a blue frame and a tooltip that says so); empty gives the field back with the user's rate.
+     */
+    void setTrainerRate(std::optional<double> trainerRate);
     /** Standalone: shows the metronome switch and volume (the slider is left alone while the user drags it). */
     void setMetronomeSettings(const core::MetronomeSettings& settings);
     /** Shows or hides the "Load from network" button (never shown in the standalone app). */
@@ -521,6 +527,7 @@ private:
     // is not rewritten from outside, whether or not it still has the focus (a loss of focus commits late).
     bool offsetEditing = false;
     double displayOffsetMs = 0.0; // the offset that the panel stands at (what the callback last reported or was set to)
+    std::optional<double> trainerRateShown; // the speed trainer controls the rate (see setTrainerRate)
 
     const bool standaloneMode;
     core::StandaloneSettings standaloneSettings;

@@ -104,6 +104,8 @@ target_sources(TabScoreSync PRIVATE
     ${PROJECT_SOURCE_DIR}/src/ui/AboutOverlay.h
     ${PROJECT_SOURCE_DIR}/src/ui/ControlPanel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ControlPanel.h
+    ${PROJECT_SOURCE_DIR}/src/ui/CountInOverlay.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/CountInOverlay.h
     ${PROJECT_SOURCE_DIR}/src/ui/DisplayModel.h
     ${PROJECT_SOURCE_DIR}/src/ui/InfoPanel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/InfoPanel.h

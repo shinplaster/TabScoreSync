@@ -24,6 +24,7 @@ add_executable(ScoreSyncTests
     CancellationTests.cpp
     ClickScheduleTests.cpp
     ChordLayoutTests.cpp
+    CountInTests.cpp
     CursorEstimatorTests.cpp
     DisplayTextTests.cpp
     EditorSizeTests.cpp
@@ -71,6 +72,7 @@ add_executable(ScoreSyncTests
     ScoreFileLoaderTests.cpp
     Sha256Tests.cpp
     RepeatExpanderTests.cpp
+    SpeedTrainerTests.cpp
     StandaloneDeviceSetupTests.cpp
     StandaloneAudioTrackTests.cpp
     StandaloneMetronomeTests.cpp
@@ -106,6 +108,7 @@ add_executable(ScoreSyncTests
     license/LicenseTokenTests.cpp
     license/TrialEvaluatorTests.cpp
     license/TrialLimitTests.cpp
+    ${PROJECT_SOURCE_DIR}/tests/common/NoCrtDialogs.cpp
 )
 
 target_include_directories(ScoreSyncTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)

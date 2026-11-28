@@ -170,7 +170,9 @@ bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& o
  *     </View>                                                             (track, trackName only when set)
  *     <Transport mode="score|manual" bpm="120" rate="1"/>   (standalone transport; read by the plugin build, too)
  *     <Metronome enabled="0" volume="0.7"/>   (standalone metronome, Phase 6d; read by the plugin build, too)
- *     <Practice panel="0" repeat="0" range="whole|bars" fromBar="5" toBar="10"/>
+ *     <Practice panel="0" repeat="0" range="whole|bars" fromBar="5" toBar="10"
+ *               countIn="0" countInBars="1" countInEveryPass="0" trainer="0" trainerFrom="60" trainerTo="100"
+ *               trainerStep="5" trainerEvery="1" trainerEnd="keep|stop"/>
  *                                 (standalone practice settings; read by the plugin build, too, which ignores them;
  *                                  fromBar and toBar, printed bar numbers, only with a bar range)
  *     <AudioTrack enabled="1" volume="0.8"/>   (standalone audio track; read by the plugin build, too, which ignores it)
@@ -194,7 +196,8 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
  * an attribute is missing, the volume clamped to 0..1. The practice settings: the switches off when the element or an
  * attribute is missing or not a boolean, an unknown range is the whole song; the bar range is read only when both
  * numbers are there, clamped to 0..kMaxPracticeBarNumber and put in order (sanitizedPractice); "bars" without it is the
- * whole song. A newer `version` is read as far as it is understood (version 1
+ * whole song. The count-in bars are clamped to 1..8 (default 1). The trainer: From / To 10..200 (put in order), step
+ * 1..10, every 1..99, an unknown end is "keep". A newer `version` is read as far as it is understood (version 1
  * and 2 are both read). A path "~/..." is expanded with `homePath` (see core/state/PortablePath.h; an unusable one
  * stays as it is and is rejected later). A SHA-256 attribute that is not exactly 64 hex characters counts as absent.
  * The <Embed> element sets embedEnabled (default true); what it says about the trailer goes to `declaration` (may be

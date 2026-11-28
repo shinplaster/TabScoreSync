@@ -91,7 +91,7 @@ juce::String licenseMode(const LicenseStatus& status)
     return licenseSummary(status); // the limited mode carries no personal data
 }
 
-juce::String licenseExplanation(const LicenseStatus& status)
+static juce::String baseLicenseExplanation(const LicenseStatus& status)
 {
     switch (status.mode)
     {
@@ -124,6 +124,14 @@ juce::String licenseExplanation(const LicenseStatus& status)
         return "The trial has ended. The cursor follows the first 32 bars played of each song (repeats count as played "
                "bars). Buy a license to use all of it.";
     }
+}
+
+juce::String licenseExplanation(const LicenseStatus& status, bool standalone)
+{
+    auto text = baseLicenseExplanation(status);
+    if (standalone && status.mode != LicenseMode::Licensed)
+        text << " " << kStandalonePracticeLicenseNote;
+    return text;
 }
 
 juce::String licenseActionMessage(const license::LicenseSync::ActionResult& result, bool deactivation)

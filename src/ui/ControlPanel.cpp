@@ -8,6 +8,7 @@
 #include "core/layout/NotationDefaults.h"
 #include "core/layout/TrackSelection.h"
 #include "core/layout/ViewZoom.h"
+#include "core/license/PracticeLock.h"
 #include "core/state/PluginState.h"
 #include "core/text/ParseInteger.h"
 
@@ -24,6 +25,11 @@ namespace tss::ui
 
 namespace
 {
+
+/** The tooltips of the practice controls while the trial or a license lets them work. */
+constexpr const char* kRepeatTooltip = "Repeat: at the end, play on from the start (L)";
+constexpr const char* kPracticeTooltip = "Show or hide the practice panel: repeat a range of bars (P)";
+constexpr const char* kCountInTooltip = "Count-in before playing (C). Bars and options: Practice panel";
 
 constexpr int kRowHeight = ControlPanel::kRowHeight;
 constexpr int kGap = ControlPanel::kGap;
@@ -627,7 +633,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     practiceButton.setVisible(standaloneMode);
     practiceButton.setClickingTogglesState(true);
     practiceButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
-    practiceButton.setTooltip("Show or hide the practice panel: repeat a range of bars (P)");
+    practiceButton.setTooltip(kPracticeTooltip);
 
     backToCursorButton.setVisible(false);
     backToCursorButton.setTooltip("Scroll back to the cursor and follow it again");
@@ -722,7 +728,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     playPauseButton.setTooltip("Play or pause (Space)");
     repeatButton.setClickingTogglesState(true);
     repeatButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
-    repeatButton.setTooltip("Repeat: at the end, play on from the start (L)");
+    repeatButton.setTooltip(kRepeatTooltip);
     for (auto* button : {&scoreTempoButton, &manualTempoButton})
     {
         button->setRadioGroupId(kTempoRadioGroup);
@@ -816,7 +822,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     // The count-in toggle: the same setting as the Count-in check box of the practice panel (the editor keeps it and
     // shows it on both). The number of bars and "before every pass" are set in the panel only.
     countInButton.setClickingTogglesState(true);
-    countInButton.setTooltip("Count-in before playing (C). Bars and options: Practice panel");
+    countInButton.setTooltip(kCountInTooltip);
     countInButton.onClick = [this]
     {
         releaseKeyboardFocus();
@@ -1043,6 +1049,22 @@ void ControlPanel::setCountIn(bool enabled)
 void ControlPanel::setDarkScore(bool enabled)
 {
     darkScoreButton.setToggleState(enabled, juce::dontSendNotification);
+}
+
+void ControlPanel::setPracticeLocked(bool locked)
+{
+    if (practiceLocked == locked)
+        return;
+    practiceLocked = locked;
+    using core::license::PracticeFeature;
+    repeatButton.setEnabled(!locked);
+    repeatButton.setTooltip(locked ? juce::String(core::license::lockedFeatureNotice(PracticeFeature::Repeat))
+                                   : juce::String(kRepeatTooltip));
+    practiceButton.setTooltip(locked ? juce::String(core::license::kPracticeLockedTooltip)
+                                     : juce::String(kPracticeTooltip));
+    countInButton.setEnabled(!locked);
+    countInButton.setTooltip(locked ? juce::String(core::license::lockedFeatureNotice(PracticeFeature::CountIn))
+                                    : juce::String(kCountInTooltip));
 }
 
 void ControlPanel::setStandaloneSettings(const core::StandaloneSettings& settings)

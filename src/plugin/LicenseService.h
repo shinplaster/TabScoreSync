@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 namespace tss::plugin
 {
@@ -42,6 +43,8 @@ public:
         juce::String machineId; // this computer's machine hash for an offline activation request (empty without one)
     };
     Snapshot snapshot() const;
+    /** The limited mode applies (true) or not (false); empty until the records were first read. Cheap (no copy). */
+    std::optional<bool> limited() const;
 
     using ActionCallback = std::function<void(const license::LicenseSync::ActionResult&)>;
     /** Runs LicenseSync::activate in the background; `done` is called on the message thread. */

@@ -368,12 +368,12 @@ std::vector<IconPathData> iconPathData(ToolbarIconButton::Icon icon)
         return {{"M 7 0.8 A 6.2 6.2 0 1 1 6.99 0.8 Z M 7 2.3 A 4.7 4.7 0 1 0 7.01 2.3 Z M 6.1 3.6 L 7.9 3.6 L 7.9 5.3 "
                  "L 6.1 5.3 Z M 6.1 6.3 L 7.9 6.3 L 7.9 10.5 L 6.1 10.5 Z",
                  true}};
-    case Icon::Click: // 01-click-metronome-14x14.svg: the body (evenodd), then the pendulum and its weight (nonzero)
+    case Icon::Click: // 01-click-metronome-14x14.svg: the body (evenodd), then the pendulum with its weight (one outline)
         return {{"M 5.2 1.2 Q 5.4 0.8 5.9 0.8 L 8.1 0.8 Q 8.6 0.8 8.8 1.2 L 12.2 12.2 Q 12.4 13.0 11.6 13.0 L 2.4 13.0 "
                  "Q 1.6 13.0 1.8 12.2 Z M 6.2 2.6 L 3.8 10.2 L 10.2 10.2 L 7.8 2.6 Z",
                  true},
-                {"M 6.3 10.3 L 11.9 1.6 L 13.2 2.4 L 7.6 11.1 Z M 9.5 4.2 A 1.6 1.6 0 1 0 12.7 4.2 "
-                 "A 1.6 1.6 0 1 0 9.5 4.2 Z",
+                {"M 6.3 10.3 L 9.71 5.00 A 1.6 1.6 0 0 1 11.25 2.61 L 11.9 1.6 L 13.2 2.4 L 12.52 3.46 "
+                 "A 1.6 1.6 0 0 1 11.01 5.80 L 7.6 11.1 Z",
                  false}};
     case Icon::CountIn: // count-in-sticks-spark-14x14.svg: two crossed drumsticks and the click spark
         return {{"M 2.21 13.05 L 10.98 6.23 L 10.22 5.17 L 0.99 11.35 A 1.05 1.05 0 0 0 2.21 13.05 Z "

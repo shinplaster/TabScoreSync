@@ -652,7 +652,7 @@ int main(int argc, char** argv)
         // Developer check of the practice panel of the standalone app:
         // "--practice-panel out.png [HEIGHT] [whole|bars] [AUDIO]" draws it at its width and the given height (default
         // 620; a low one shows the scrolling gradient) with the bar range 5-10 and repeat on, or the whole song. AUDIO
-        // is the state of the Audio track section: ready (default), off, notempo, loading, none or failed.
+        // is the state of the Audio track section: ready (default), off, stretch, notempo, loading, none or failed.
         const int height = argc > 3 ? std::atoi(argv[3]) : 620;
         const bool whole = argc > 4 && std::string(argv[4]) == "whole";
         const std::string audioState = argc > 5 ? argv[5] : "ready";
@@ -675,12 +675,15 @@ int main(int argc, char** argv)
             using namespace tss::core;
             AudioLoadStatus status{AudioLoadState::Ready, "WAV \xC2\xB7 48 kHz \xC2\xB7 3:58"};
             AudioBlocker blocker = AudioBlocker::None;
+            double rate = 1.0;
             tss::ui::AudioTrackView view;
             if (audioState == "off")
             {
                 blocker = AudioBlocker::SwitchedOff;
                 view.settings.enabled = false;
             }
+            else if (audioState == "stretch")
+                rate = 0.7;
             else if (audioState == "notempo")
                 blocker = AudioBlocker::NeedsTempoScore;
             else if (audioState == "loading")
@@ -689,7 +692,7 @@ int main(int argc, char** argv)
                 status = {AudioLoadState::NoTrack, {}};
             else if (audioState == "failed")
                 status = {AudioLoadState::Failed, "This audio format (AAC / M4A) is not supported yet."};
-            const auto text = audioPanelText(status, blocker, 14);
+            const auto text = audioPanelText(status, blocker, 14, rate);
             view.available = text.available;
             view.playable = text.playable;
             view.format = juce::String::fromUTF8(text.format.c_str());

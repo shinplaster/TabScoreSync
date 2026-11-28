@@ -97,7 +97,7 @@ endif()
 # The SDK headers that JUCE needs come bundled in the JUCE archive above (modules/juce_audio_devices/native/asio), so
 # they are pinned and hash-checked with it; nothing else is downloaded. The files below are byte for byte those of
 # Steinberg's ASIO-SDK_2.3.4_2025-10-15.zip (https://www.steinberg.net/asiosdk). The check makes a JUCE update that
-# changes them fail here, so that TSS_ASIO_SDK_VERSION, packaging/THIRD_PARTY_NOTICES.txt (item 7),
+# changes them fail here, so that TSS_ASIO_SDK_VERSION, packaging/THIRD_PARTY_NOTICES.txt (item 9),
 # packaging/THIRD_PARTY_JUCE_LICENSES.txt and src/core/Credits.cpp are updated with them.
 set(TSS_ASIO_SDK_VERSION 2.3.4)
 set(tssAsioSdkFiles
@@ -143,6 +143,29 @@ FetchContent_Declare(
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(Monocypher)
+
+# Signalsmith Stretch (MIT) and the Signalsmith Linear library it uses for its FFT (MIT): the time-stretching of the
+# Standalone app's audio track (embedded audio, PR 7). Both are header-only. Their own CMake files are not used (they
+# would add /bigobj to every target of the directory and link Accelerate on Apple): SOURCE_SUBDIR points at a folder
+# without a CMakeLists.txt, so FetchContent only downloads and unpacks them, and src/audio/CMakeLists.txt declares the
+# include directories. Linear is the version that Stretch 1.4.0 itself asks for (0.6.4).
+FetchContent_Declare(
+    SignalsmithStretch
+    # Tag 1.4.0 (pinned like JUCE above).
+    URL https://github.com/Signalsmith-Audio/signalsmith-stretch/archive/a670068d9aeb64913331d5cc29337b19a457a7df.tar.gz
+    URL_HASH SHA256=948b8382bb13f316d13536cdfe06111789a538e8fee7f7a531ee2aec94de1747
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR tss-no-cmake
+)
+FetchContent_Declare(
+    SignalsmithLinear
+    # Tag 0.6.4 (pinned like JUCE above).
+    URL https://github.com/Signalsmith-Audio/linear/archive/de55e6a50ffcf6f8f43f649692d94691c7025151.tar.gz
+    URL_HASH SHA256=cc39693d5c8bc96451b5503819bb82b2d88c1df450183c55595e5d9d4b517012
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR tss-no-cmake
+)
+FetchContent_MakeAvailable(SignalsmithStretch SignalsmithLinear)
 
 add_subdirectory(src/core)
 add_subdirectory(src/license)

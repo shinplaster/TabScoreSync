@@ -8,8 +8,11 @@ include(Catch)
 # to link there. This one links juce_audio_formats (WAV, MP3) and juce_audio_devices (with ASIO on Windows) like the
 # standalone app.
 add_executable(TabScoreSyncAudioTests
+    AllocationCounter.cpp
+    AllocationCounter.h
     AudioDecoderTests.cpp
     AudioDeviceTypeTests.cpp
+    TimeStretchTests.cpp
     ${PROJECT_SOURCE_DIR}/tests/common/NoCrtDialogs.cpp
 )
 

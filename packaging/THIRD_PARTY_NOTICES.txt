@@ -55,7 +55,7 @@ Software that is part of the plug-in and the standalone app
    The WAV and MP3 decoders that the Standalone app uses for the audio embedded in a .gp file are
    part of JUCE itself (no third-party code).
 
-   The ASIO SDK headers that JUCE bundles are listed separately as item 7 (another licence).
+   The ASIO SDK headers that JUCE bundles are listed separately as item 9 (another licence).
 
    Not included (disabled in the build or not part of the modules that are used): the audio codecs
    FLAC, Ogg Vorbis and Opus (libogg, opusfile, libopusenc), libwebp, LV2, AAX, ARA and Oboe
@@ -83,7 +83,29 @@ The fonts are embedded in the plug-in and the app; they are not installed as sys
    Technologies GmbH. VST and the VST Compatible logo are trademarks of Steinberg Media Technologies
    GmbH and are used as Steinberg's VST usage guidelines say.
 
-7. ASIO SDK 2.3.4 (https://www.steinberg.net/asiosdk)
+7. Signalsmith Stretch 1.4.0 (https://github.com/Signalsmith-Audio/signalsmith-stretch)
+   Changes the speed of the audio track of the Standalone app without changing its pitch.
+   Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd. MIT licence (the same text as item 8).
+
+8. Signalsmith Linear 0.6.4 (https://github.com/Signalsmith-Audio/linear)
+   The FFT that Signalsmith Stretch uses. Copyright (c) 2025 Signalsmith Audio. MIT licence:
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+   associated documentation files (the "Software"), to deal in the Software without restriction,
+   including without limitation the rights to use, copy, modify, merge, publish, distribute,
+   sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all copies or
+   substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+   NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+   NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+   OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+9. ASIO SDK 2.3.4 (https://www.steinberg.net/asiosdk)
    Windows standalone app only: lets it play through ASIO audio devices. The SDK headers asio.h,
    asiosys.h and iasiodrv.h, as bundled in JUCE 9.0.5 (modules/juce_audio_devices/native/asio;
    byte for byte the files of Steinberg's ASIO-SDK_2.3.4_2025-10-15.zip).

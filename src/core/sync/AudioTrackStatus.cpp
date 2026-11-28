@@ -19,8 +19,6 @@ AudioBlocker audioBlocker(const AudioConditions& conditions) noexcept
         return AudioBlocker::NeedsExpandRepeats;
     if (!conditions.aligned)
         return AudioBlocker::NoSyncPoints;
-    if (!(std::abs(conditions.rate - 1.0) < 1.0e-9))
-        return AudioBlocker::SpeedNot100;
     return AudioBlocker::None;
 }
 
@@ -72,8 +70,6 @@ std::string blockerLine(AudioBlocker blocker)
         return "Audio needs Expand repeats";
     case AudioBlocker::NoSyncPoints:
         return "Audio needs sync points on the play order";
-    case AudioBlocker::SpeedNot100:
-        return "Audio plays at 100% speed only (for now)";
     case AudioBlocker::SwitchedOff:
     case AudioBlocker::None:
         break;
@@ -87,9 +83,20 @@ std::string formatLine(const AudioLoadStatus& status, std::size_t syncPoints)
            (syncPoints == 1 ? " sync point" : " sync points");
 }
 
+bool isStretched(double rate) noexcept
+{
+    return std::isfinite(rate) && std::abs(rate - 1.0) >= 1.0e-9;
+}
+
+std::string percentOf(double rate)
+{
+    return std::to_string(static_cast<int>(std::lround(rate * 100.0))) + "%";
+}
+
 } // namespace
 
-std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints)
+std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints,
+                            double rate)
 {
     if (status.state != AudioLoadState::Ready)
         return notReadyLine(status);
@@ -98,10 +105,13 @@ std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker,
     std::string line = formatLine(status, syncPoints);
     if (blocker == AudioBlocker::SwitchedOff)
         line += " \xC2\xB7 off";
+    else if (isStretched(rate))
+        line += " \xC2\xB7 time-stretched to " + percentOf(rate) + " (pitch kept)";
     return line;
 }
 
-AudioPanelText audioPanelText(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints)
+AudioPanelText audioPanelText(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints,
+                              double rate)
 {
     AudioPanelText text;
     switch (status.state)
@@ -128,6 +138,8 @@ AudioPanelText audioPanelText(const AudioLoadStatus& status, AudioBlocker blocke
     text.state = blockerLine(blocker);
     text.playable = text.state.empty();
     text.warning = !text.playable;
+    if (text.playable && blocker != AudioBlocker::SwitchedOff && isStretched(rate))
+        text.state = "Time-stretched to " + percentOf(rate) + " (pitch kept)";
     return text;
 }
 

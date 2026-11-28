@@ -166,7 +166,7 @@ target_compile_definitions(TabScoreSync PUBLIC
 )
 
 # ASIO audio devices for the Windows Standalone app (see tss_enable_asio in the top-level CMakeLists.txt; the SDK is used
-# under its GPLv3 option, item 7 of packaging/THIRD_PARTY_NOTICES.txt). No effect on macOS.
+# under its GPLv3 option, item 9 of packaging/THIRD_PARTY_NOTICES.txt). No effect on macOS.
 tss_enable_asio(TabScoreSync PUBLIC)
 
 tss_link_core(TabScoreSync)

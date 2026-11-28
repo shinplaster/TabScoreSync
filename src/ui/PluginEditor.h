@@ -215,8 +215,11 @@ private:
      * play, the volume) to the audio track. `seekFollows` as for publishMetronome.
      */
     void publishAudio(bool seekFollows);
-    /** What decides whether the audio track may play, from the current settings (rate 1 when `ignoreRate`). */
-    core::AudioConditions audioConditions(bool ignoreRate) const;
+    /** What decides whether the audio track may play, from the current settings. */
+    core::AudioConditions audioConditions() const;
+    /** The speed to show as "time-stretched": the playback rate when the audio track's buffer has its stretchers, 1
+        otherwise (out of memory leaves it at 100 % only). */
+    double audioRateShown() const;
     /** publishMetronome, publishLoop and publishAudio together: everything the audio thread needs after a change of the
         time base. */
     void publishSchedule(bool seekFollows);

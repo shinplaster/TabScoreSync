@@ -40,7 +40,10 @@ python -m http.server 8000 --directory build/site
   alone is not enough). `{{vst_logo}}` places it in a page (the home pages: in the hero, next to the VST 3 claim);
   any other page, the manual included, gets it at the top right. Keep it at 80 px wide or more (15 x 10 mm minimum).
 - In the manual, links between the Markdown files (`install.md#anchor`) become links between the pages; HTML comments
-  (the `TODO` notes) are left out.
+  (the `TODO` notes) are left out. Pictures of the manual live in `docs/manual/images/` (shared by both languages) and
+  are linked as `../images/name.png`; they are copied to `manual/images/`. Draw them only from scores that may be shown
+  publicly (the fixtures in `tests/fixtures/`): `scorerender --manual-screenshots docs/manual/images` renders the
+  practice pictures from a fixture.
 
 GitHub Pages needs a public repository on the free plan, so the workflow does nothing while the repository is
 private. After the repository is made public, set Settings > Pages > Source to "GitHub Actions" (or

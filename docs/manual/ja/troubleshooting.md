@@ -55,6 +55,27 @@
 | "out of memory" | ほかのプログラムを閉じるか、小さな楽譜を開いてください。 |
 | "Score file not found: …" | ファイルが動かされたか消されています。開き直すか、埋め込んだコピーを使ってください（[楽譜を埋め込む](embed.md)）。 |
 
+## スタンドアロン版の音が遅れる・途切れる
+
+クリックとオーディオトラックは、オーディオの装置のバッファの分だけ遅れます。**Options > Audio/MIDI
+Settings…** でバッファサイズを小さくしてください（例 256 サンプル）。音がプツプツ途切れるときは、少し大きく
+します。装置の種類は Windows Audio か ASIO がおすすめです（[詳しく](standalone.md#オーディオの設定)）。
+
+## 楽譜のオーディオトラックが鳴らない
+
+練習パネルの **Audio track** の区画に理由が出ます。
+
+| メッセージ | どうするか |
+|---|---|
+| "Audio needs Tempo: Score" | **Tempo: Score** を選んでください。 |
+| "Audio needs Expand repeats" | **Expand repeats** をオンにしてください。 |
+| "Audio needs sync points on the play order" | ファイルの同期点が、演奏される小節のどこにも当たりません。そのファイルを作ったソフトで、オーディオの同期点を確かめてください。 |
+| "This audio format (AAC / M4A) is not supported yet." | TabScoreSync がまだ読めない形式のオーディオです。対応しているのは WAV と MP3 です。 |
+| "This file has no audio track" | `.gp` ファイルにオーディオが入っていません。 |
+| "The audio of this file's audio track is not embedded in it" | オーディオがファイルからリンクされているだけです。そのファイルを作ったソフトでオーディオを `.gp` ファイルに埋め込み、保存し直してください。 |
+
+**Audio track** がオンで、音量が上がっているかも確かめてください（[詳しく](standalone.md#オーディオトラック)）。
+
 ## インストーラが「使用中」と言う
 
 TabScoreSync を読み込んだ DAW がまだ起動しています。DAW を閉じてから、インストーラの **Back** と **Next** を

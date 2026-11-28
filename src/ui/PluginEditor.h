@@ -166,6 +166,12 @@ private:
     int internalResizeDepth = 0;
     core::ForcedHeights forcedHeights; // every height given to the editor other than by the user since it last saved one
     int previousWidth = 0;              // the width at the end of the last resized(), to write the width only when it changes
+    /**
+     * Standalone: true while the window that holds the editor is maximised (juce::ResizableWindow::isFullScreen()).
+     * Always false in a plugin: its window belongs to the host.
+     */
+    bool isWindowMaximised() const;
+    bool windowMaximised = false; // what isWindowMaximised() said at the last resized()
 
     /**
      * Feeds the time signature mismatch detector (FR-SYNC-7) with what this frame shows: only while a score is
@@ -245,6 +251,17 @@ private:
     std::optional<core::BarRange> currentBarRange() const;
     /** The master bar that the cursor is on, or empty without a score. */
     std::optional<int> cursorMasterBar() const;
+    /**
+     * The bar to keep in place when the width changes at once (the practice panel, the window maximised or restored;
+     * design of the practice panel 6.3): the cursor's bar while playing or following, else empty (the bar at the top).
+     */
+    std::optional<int> placeToKeepOnRelayout() const;
+    /**
+     * After a relayout that asked to keep the place: no new page is coming (a row does not depend on the width, the
+     * page of this width is the one shown, or there is none yet), so the request must not apply to a later, unrelated
+     * layout.
+     */
+    void cancelKeepPlaceIfNoNewPage();
     /** Updates the toolbar toggles, the panel and the band on the score from `practice` and `rangePlacement`. */
     void refreshPracticeViews();
     /** Updates the Audio track section of the practice panel (cheap when nothing changed: it runs at the frame rate
@@ -399,7 +416,8 @@ private:
     std::optional<core::BarRangePlacement> rangePlacement;
     // The wrap count of the transport when the pass count started (the status bar's "Pass n").
     std::uint64_t passBaseWrapCount = 0;
-    // A relayout requested while this is set starts at once (the practice panel changes the width: design 6.3).
+    // A relayout requested while this is set starts at once (the practice panel, or the window maximised or restored,
+    // changes the width: design 6.3).
     bool layoutImmediate = false;
     // The status text of a count-in that runs ("Count-in 3 of 4 · Bar 5"), empty otherwise.
     juce::String countInStatusText;

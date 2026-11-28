@@ -30,6 +30,11 @@ constexpr float kLogoWidth = 64.0f;
 constexpr float kLogoHeight = kLogoWidth * 74.7f / 116.2f;
 constexpr float kLogoGap = 12.0f;
 constexpr int kLogoMinCardWidth = 360;
+// The app icon at the top left of the card, beside the title and the build line: the 128 px export of the icon
+// (resources/icon/png), drawn at 48 x 48 logical px (96 physical px on a 2x display, still a reduction). Left out
+// together with the VST logo when the card is narrow.
+constexpr float kIconSize = 48.0f;
+constexpr float kIconGap = 12.0f;
 
 const char* const kCopyright = "Copyright (C) 2026 Shin-plaster";
 const char* const kNotice =
@@ -76,6 +81,7 @@ AboutOverlay::AboutOverlay(const ScoreFonts& fontsToUse)
     : fonts(fontsToUse)
     , vstLogo(juce::Drawable::createFromImageData(tss_images::VST_Compatible_Logo_Steinberg_svg,
                                                   tss_images::VST_Compatible_Logo_Steinberg_svgSize))
+    , appIcon(juce::ImageFileFormat::loadFrom(tss_images::TabScoreSync128_png, tss_images::TabScoreSync128_pngSize))
 {
     // Hidden and without keyboard focus until open(): a closed overlay never sees a key.
     setVisible(false);
@@ -132,18 +138,24 @@ void AboutOverlay::layoutBlocks()
     logoBounds = showLogo ? juce::Rectangle<float>(static_cast<float>(cardWidth - kCardPadding) - kLogoWidth,
                                                    static_cast<float>(kCardPadding), kLogoWidth, kLogoHeight)
                           : juce::Rectangle<float>();
+    const bool showIcon = appIcon.isValid() && cardWidth >= kLogoMinCardWidth;
+    iconBounds = showIcon ? juce::Rectangle<float>(static_cast<float>(kCardPadding), static_cast<float>(kCardPadding),
+                                                   kIconSize, kIconSize)
+                          : juce::Rectangle<float>();
     const auto build = [&](float bodySize) -> float
     {
     blocks.clear();
     float y = static_cast<float>(kCardPadding);
-    // The title and the build line stand beside the logo, the rest of the text below it.
-    float width = showLogo ? textWidth - kLogoWidth - kLogoGap : textWidth;
+    // The title and the build line stand between the icon and the logo, the rest of the text below both.
+    const float headerIndent = showIcon ? kIconSize + kIconGap : 0.0f;
+    float x = static_cast<float>(kCardPadding) + headerIndent;
+    float width = (showLogo ? textWidth - kLogoWidth - kLogoGap : textWidth) - headerIndent;
     const auto add = [&](const juce::String& text, const juce::Font& font, juce::Colour colour, int gapAfter)
     {
         Block block;
         block.layout = makeLayout(text, font, colour, width);
         const float height = std::ceil(block.layout.getHeight());
-        block.bounds = {static_cast<float>(kCardPadding), y, width, height};
+        block.bounds = {x, y, width, height};
         blocks.push_back(std::move(block));
         y += height + static_cast<float>(gapAfter);
     };
@@ -152,10 +164,11 @@ void AboutOverlay::layoutBlocks()
     if (buildLine.isNotEmpty())
         add("Build: " + buildLine, fonts.regular(bodySize), kDimTextColour, kParagraphGap);
     if (showLogo)
-    {
         y = juce::jmax(y, std::ceil(logoBounds.getBottom()) + static_cast<float>(kParagraphGap));
-        width = textWidth;
-    }
+    if (showIcon)
+        y = juce::jmax(y, std::ceil(iconBounds.getBottom()) + static_cast<float>(kParagraphGap));
+    x = static_cast<float>(kCardPadding);
+    width = textWidth;
     add(kCopyright, fonts.regular(bodySize), kTextColour, kParagraphGap);
     add(kNotice, fonts.regular(bodySize), kTextColour, kParagraphGap);
     add(kTrademarks, fonts.regular(bodySize), kTextColour, 2);
@@ -231,6 +244,11 @@ void AboutOverlay::paint(juce::Graphics& g)
         block.layout.draw(g, block.bounds + origin);
     if (vstLogo != nullptr && !logoBounds.isEmpty())
         vstLogo->drawWithin(g, logoBounds + origin, juce::RectanglePlacement::centred, 1.0f);
+    if (appIcon.isValid() && !iconBounds.isEmpty())
+    {
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.drawImage(appIcon, iconBounds + origin, juce::RectanglePlacement::centred);
+    }
 }
 
 void AboutOverlay::mouseDown(const juce::MouseEvent& event)

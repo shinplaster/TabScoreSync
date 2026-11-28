@@ -25,9 +25,8 @@ bar shows a warning such as "Time signature: DAW 3/4, score 4/4". (6/8 against 3
 The anchor tells TabScoreSync which DAW bar is bar 1 of the score: "score bar 1 = DAW bar N".
 
 - Type the DAW bar number into the **DAW bar** field and press Enter (or click **Apply**, the check mark
-  next to the field). Negative
-  numbers and 0 are accepted for DAWs that count bars that way. The bar number is converted with the
-  DAW's current time signature.
+  next to the field). Negative numbers and 0 are accepted for DAWs that count bars that way. The bar
+  number is converted with the DAW's current time signature.
 - Or move the DAW's playhead into the bar where the song starts and click **Set bar 1** (the button with
   a flag and "1"; it makes the bar where the DAW's playhead is now bar 1 of the score).
 
@@ -68,8 +67,8 @@ output latency or a slow display. **Offset** shifts the cursor in milliseconds:
 
 - A positive value moves the cursor **ahead** (use it when the cursor is late).
 - A negative value moves it **behind** (use it when the cursor is early).
-- Type a whole number (−2000 to +2000) and press Enter, or use the **−** and **+** buttons (5 ms per
-  click; 1 ms with Shift held down).
+- Type a whole number (−2000 to +2000) and press Enter, or use the **−** and **+** buttons (the same icons
+  as the zoom buttons; 5 ms per click, 1 ms with Shift held down).
 
 The offset applies at once, also during playback, and is saved in the project. The standalone app has
 no offset (it has no host latency to make up for).

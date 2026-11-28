@@ -477,7 +477,8 @@ std::vector<IconPathData> iconPathData(ToolbarIconButton::Icon icon)
                   " M 9 2 L 11 2 L 11 11 L 13 11 L 13 13 L 7 13 L 7 11 L 9 11 L 9 4.5 L 7.2 5.5 L 7.2 3.5 Z",
                  false}};
     case Icon::Apply: // plugin-apply-a-check-14x14.svg: a check mark
-        return {{"M 2.24 6.76 L 5.45 10.45 L 11.69 2.33 A 1.05 1.05 0 0 1 13.31 3.67 L 5.55 12.55 L 0.76 8.24 A 1.05 1.05 0 0 1 2.24 6.76 Z",
+        return {{"M 2.24 6.76 L 5.45 10.45 L 11.69 2.33 A 1.05 1.05 0 0 1 13.31 3.67 L 5.55 12.55 L 0.76 8.24 "
+                  "A 1.05 1.05 0 0 1 2.24 6.76 Z",
                  false}};
     case Icon::DarkScore: // 13a-dark-mode-moon-14x14.svg: a crescent
         return {{"M 6.73 1.21 A 5.8 5.8 0 1 0 12.67 8.23 A 4.6 4.6 0 1 1 6.73 1.21 Z", false}};
@@ -847,9 +848,9 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     for (auto* toggle : {&followToggle, &embedToggle})
         toggle->setClickingTogglesState(true);
     followToggle.setTooltip("Follow the DAW playhead (off: the cursor stops)");
-    embedToggle.setTooltip("Embed score in project: save a copy of the score in the DAW project, so that it opens even "
-                           "when the file is gone or moved. Turning this on copies the score shown now into the project; "
-                           "saving the project then stores that copy");
+    embedToggle.setTooltip("Embed score in project: save a copy of the score in the DAW project, so that it opens "
+                           "even when the file is gone or moved. Turning this on copies the score shown now into the "
+                           "project; saving the project then stores that copy");
     applyButton.setTooltip("Apply: the typed DAW bar becomes bar 1 of the score");
     saveVersionButton.setTooltip("Copy the score file that is shown into the DAW project, replacing the copy saved there "
                                  "(a restored score is never copied by itself)");

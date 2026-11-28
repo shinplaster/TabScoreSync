@@ -216,8 +216,8 @@ private:
 
 /**
  * A toolbar button that shows a 14 x 14 icon (one of ToolbarIconButton::Icon) followed by its text, the two centred
- * together: the Practice button. A text button otherwise: the look and feel's background and text font and colours (the
- * icon takes the text colour), 50% while disabled. widthFor() gives the width such a button needs.
+ * together: Practice (standalone) and Set bar 1 (plugin). A text button otherwise: the look and feel's background
+ * and text font and colours (the icon takes the text colour), 50% while disabled. widthFor() gives the width such a button needs.
  */
 class IconTextButton final : public juce::TextButton
 {
@@ -279,9 +279,8 @@ private:
  *  - Row 2 (sync): three icon toggles, Expand repeats, Follow and Embed score in project; the sync anchor ("Set bar 1"
  *    with an icon, the DAW bar number field and Apply, a check mark), the display offset ("Offset [ +0 ] ms [-][+]": a
  *    whole number of milliseconds, signed; [-] and [+], the zoom icons, step by 5 ms, by 1 ms with Shift held; limited
- *    to +-2000 ms), a message about the last action, and the
- *    "Load from network" button (only for a saved score on a network path); at the right end, the dark score toggle
- *    (a moon).
+ *    to +-2000 ms), a message about the last action, and the "Load from network" button (only for a saved score on a
+ *    network path); at the right end, the dark score toggle (a moon).
  *
  * None of the buttons or toggles takes keyboard focus. The bar number field and the offset field have to, while
  * the user types; they give the focus away again on Return, Escape and (the bar number field) Apply. The offset
@@ -400,8 +399,8 @@ public:
     static constexpr int kStandaloneMessageMinWidth = 150;
     // The standalone app has no Follow toggle (it always follows its own playback).
     static constexpr int kStandaloneRow2Width =
-        kStartWidth + 4 + kPlayWidth + 4 + kRepeatWidth + kGap + kTempoLabelWidth + kTempoScoreWidth + kTempoManualWidth + kGap +
-        kBpmFieldWidth + kBpmUnitWidth + kGap + kRateLabelWidth + kRateFieldWidth + kRateMenuWidth + kGap +
+        kStartWidth + 4 + kPlayWidth + 4 + kRepeatWidth + kGap + kTempoLabelWidth + kTempoScoreWidth + kTempoManualWidth +
+        kGap + kBpmFieldWidth + kBpmUnitWidth + kGap + kRateLabelWidth + kRateFieldWidth + kRateMenuWidth + kGap +
         kCountInWidth + 4 + kClickWidth + 4 + kVolumeIconWidth + kVolumeWidth + kVolumeValueWidth + kGap + kExpandWidth +
         kGap + kStandaloneMessageMinWidth + kGap + kDarkWidth;
     /**

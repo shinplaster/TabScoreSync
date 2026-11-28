@@ -14,10 +14,11 @@ Pre-release (version 0.1.0), under active development. TabScoreSync builds as a 
 standalone app on Windows and macOS, and as an Audio Unit on macOS (Universal: Apple silicon and
 Intel). It opens `.gp` files and shows them as tablature, standard notation or both, with playing
 techniques, and a cursor that follows the bar and beat of the host's transport (including repeats
-and tempo changes). The score can be saved inside the plug-in state, so a project opens without the
-original file. The standalone app has a built-in transport for practising: repeat of the whole song or
-a range of bars, count-in, a speed trainer, a metronome click, and playback of the audio track embedded in
-a `.gp` file (WAV or MP3, time-stretched with the pitch kept).
+and tempo changes), on light or dark paper. The score can be saved inside the plug-in state, so a project
+opens without the original file. The standalone app has a built-in transport for practising: repeat of the
+whole song or a range of bars, count-in, a speed trainer, a metronome click, playback of the audio track
+embedded in a `.gp` file (WAV or MP3, time-stretched with the pitch kept), and keys to move through the
+score bar by bar and section by section.
 
 Installers for Windows and macOS exist but are not code-signed or notarized yet, so Windows
 SmartScreen and macOS Gatekeeper warn about them. There are no public releases yet.

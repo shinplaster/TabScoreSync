@@ -18,8 +18,9 @@ After the trial, TabScoreSync continues to work with the following limitations:
   number in the status bar; a pickup bar does not count). When playback reaches the 33rd bar played, the cursor stops
   at the end of the 32nd and a notice appears over the score, with **Buy...** and **Enter license...**. The rest of
   the song is not followed, even where a repeat or a D.S. goes back to an earlier bar.
-- In the standalone app, playback, the metronome and the audio track stop at the end of the 32nd bar played. A range
-  of bars within the first 32 bars can still be repeated, with the count-in and the speed trainer (see
+- In the standalone app, playback and the metronome stop at the end of the 32nd bar played, and the practice features
+  stop: repeat, ranges of bars, the count-in, the speed trainer, the audio track and the practice panel. Your
+  practice settings are kept and work again once a license is activated (see
   [The standalone app](standalone.md#the-trial)).
 - Your DAW projects are not affected: the license state is never saved in a project, so a project opens the same
   with or without a license, and sharing a project shares no license.

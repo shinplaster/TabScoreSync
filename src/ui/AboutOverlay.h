@@ -13,7 +13,7 @@ namespace tss::ui
 
 /**
  * The "About" box: version, copyright, the no-warranty notice, the source location and the third-party credits, with
- * the VST Compatible logo at the top right.
+ * the app icon at the top left (beside the title) and the VST Compatible logo at the top right.
  * A child of the editor that covers all of it (not a window of its own: plugins avoid top-level windows). Closed by
  * the Close button, by Escape and by a click outside the card.
  *
@@ -72,10 +72,13 @@ private:
     juce::String statusLine;
     juce::TextButton closeButton{"Close"};
     std::unique_ptr<juce::Drawable> vstLogo;
+    juce::Image appIcon;
     std::vector<Block> blocks;
     juce::Rectangle<int> card;
     /** Where the logo is drawn, relative to the card; empty when it is left out. */
     juce::Rectangle<float> logoBounds;
+    /** Where the app icon is drawn, relative to the card; empty when it is left out (with the logo). */
+    juce::Rectangle<float> iconBounds;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AboutOverlay)
 };

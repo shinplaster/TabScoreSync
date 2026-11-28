@@ -515,6 +515,75 @@ TEST_CASE("audioBlocker and audioStatusLine", "[audiotrack]")
     CHECK(formatAudioDuration(std::numeric_limits<double>::infinity()) == "0:00");
 }
 
+TEST_CASE("audioPanelText: what the Audio track section shows", "[audiotrack]")
+{
+    const AudioLoadStatus ready{AudioLoadState::Ready, "WAV \xC2\xB7 48 kHz \xC2\xB7 3:58"};
+
+    SECTION("loaded audio that plays: the format, no state")
+    {
+        const auto text = audioPanelText(ready, AudioBlocker::None, 14);
+        CHECK(text.available);
+        CHECK(text.playable);
+        CHECK(text.format == "WAV \xC2\xB7 48 kHz \xC2\xB7 3:58 \xC2\xB7 14 sync points");
+        CHECK(text.state.empty());
+        CHECK_FALSE(text.warning);
+    }
+    SECTION("switched off: still playable (the icon is dimmed by the switch), no state")
+    {
+        const auto text = audioPanelText(ready, AudioBlocker::SwitchedOff, 1);
+        CHECK(text.available);
+        CHECK(text.playable);
+        CHECK(text.format.ends_with("1 sync point"));
+        CHECK(text.state.empty());
+    }
+    SECTION("a blocker: the format and a warning")
+    {
+        const auto text = audioPanelText(ready, AudioBlocker::NeedsTempoScore, 3);
+        CHECK(text.available);
+        CHECK_FALSE(text.playable);
+        CHECK_FALSE(text.format.empty());
+        CHECK(text.state == "Audio needs Tempo: Score");
+        CHECK(text.warning);
+        CHECK(audioPanelText(ready, AudioBlocker::NeedsTempoScore, 3, 0.7).state == "Audio needs Tempo: Score");
+    }
+    SECTION("another speed: time-stretched, not a warning; switched off says nothing")
+    {
+        const auto text = audioPanelText(ready, AudioBlocker::None, 3, 0.7);
+        CHECK(text.playable);
+        CHECK(text.state == "Time-stretched to 70% (pitch kept)");
+        CHECK_FALSE(text.warning);
+        CHECK(audioPanelText(ready, AudioBlocker::SwitchedOff, 3, 0.7).state.empty());
+        CHECK(audioPanelText(ready, AudioBlocker::None, 3, 1.0).state.empty());
+    }
+    SECTION("loading: the switch and the volume can be set already")
+    {
+        const auto text = audioPanelText({AudioLoadState::Loading, {}}, AudioBlocker::None, 3);
+        CHECK(text.available);
+        CHECK(text.format.empty());
+        CHECK(text.state == "Loading the audio track\xE2\x80\xA6");
+        CHECK_FALSE(text.warning);
+    }
+    SECTION("no audio: a dimmed section with one line")
+    {
+        const auto text = audioPanelText({AudioLoadState::NoTrack, {}}, AudioBlocker::None, 0);
+        CHECK_FALSE(text.available);
+        CHECK_FALSE(text.playable);
+        CHECK(text.format.empty());
+        CHECK(text.state == "This file has no audio track");
+        CHECK_FALSE(text.warning);
+    }
+    SECTION("audio that cannot be used: a dimmed section with a warning")
+    {
+        const auto failed = audioPanelText(
+            {AudioLoadState::Failed, "This audio format (AAC / M4A) is not supported yet."}, AudioBlocker::None, 2);
+        CHECK_FALSE(failed.available);
+        CHECK(failed.state == "This audio format (AAC / M4A) is not supported yet.");
+        CHECK(failed.warning);
+        CHECK(audioPanelText({AudioLoadState::NotLocal, {}}, AudioBlocker::None, 0).warning);
+        CHECK(audioPanelText({AudioLoadState::NotEmbedded, {}}, AudioBlocker::None, 0).warning);
+    }
+}
+
 TEST_CASE("StandaloneAudioTrack: an unusable end of the free bars keeps the audio silent", "[audiotrack]")
 {
     auto pcm = std::make_shared<const Pcm>(48000);

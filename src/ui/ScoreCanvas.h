@@ -189,6 +189,7 @@ private:
     std::set<std::size_t> failed; // systems whose rendering threw: skipped until the layout or the scale changes
     std::int64_t cacheBytes = 0;
     float cacheScale = 0.0f;
+    ScorePalette cachePalette; // the colours of the cached images (the renderer's palette when they were drawn)
     juce::Rectangle<int> visibleArea;
     float subPixelOffset = 0.0f;
     bool headerPinned = core::kDefaultPinHeader; // the same default as the view state and the view

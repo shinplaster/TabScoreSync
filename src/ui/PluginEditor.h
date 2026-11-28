@@ -122,6 +122,8 @@ private:
      * one, at most core::kMaxShownTracks).
      */
     void toggleTrack(int index, bool on);
+    /** Draws the score on dark (true) or light paper, through the view (both builds; the key D in the app). */
+    void setDarkScore(bool dark);
     /**
      * The user turned the notation toggles of the toolbar: stores the choice for every
      * shown track that can show tablature.

@@ -321,6 +321,50 @@ private:
 
 } // namespace
 
+ScorePalette ScorePalette::dark()
+{
+    ScorePalette palette;
+    palette.paper = juce::Colour(0xff2a2b31);     // a little lighter than the background of the window
+    palette.ink = juce::Colour(0xffe4e4e8);       // not pure white
+    palette.barNumber = juce::Colour(0xff9a9aa4);
+    palette.cursor = juce::Colour(0xffff8c42);
+    palette.highlight = juce::Colour(0x2aff8238);
+    // The blue of the light paper sinks into the dark one: a lighter blue, lighter still under the pointer and dragged.
+    palette.rangeFill = juce::Colour(0x2e5b8fd9);
+    palette.rangeLine = juce::Colour(0xff5b8fd9);
+    palette.rangeFillOff = juce::Colour(0x175b8fd9);
+    palette.rangeLineOff = juce::Colour(0x665b8fd9);
+    palette.marker = juce::Colour(0xff5b8fd9);
+    palette.markerHover = juce::Colour(0xff78aaf0);
+    palette.markerDrag = juce::Colour(0xff93bef7);
+    palette.guide = juce::Colour(0x8c5b8fd9);
+    palette.guideHover = juce::Colour(0xcc78aaf0);
+    palette.guideDrag = juce::Colour(0xff78aaf0);
+    palette.haloHover = juce::Colour(0x5778aaf0);
+    palette.haloDrag = juce::Colour(0x855b8fd9);
+    palette.textGood = juce::Colour(0xff5cc98a);
+    palette.textWarning = juce::Colour(0xffe0b050);
+    palette.textError = juce::Colour(0xffff7b72);
+    palette.textNeutral = juce::Colour(0xffa0a0aa);
+    return palette;
+}
+
+juce::Colour ScorePalette::text(Tone tone) const noexcept
+{
+    switch (tone)
+    {
+    case Tone::Good:
+        return textGood;
+    case Tone::Warning:
+        return textWarning;
+    case Tone::Error:
+        return textError;
+    case Tone::Neutral:
+        break;
+    }
+    return textNeutral;
+}
+
 ScoreRenderer::ScoreRenderer(const ScoreFonts& fontsToUse, ScorePalette paletteToUse)
     : fonts(fontsToUse)
     , colours(paletteToUse)

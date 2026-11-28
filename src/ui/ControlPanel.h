@@ -188,7 +188,8 @@ public:
         ViewRow,
         Info,
         Click,
-        CountIn // keep last: the cache of the parsed paths is sized by it
+        CountIn,
+        DarkScore // keep last: the cache of the parsed paths is sized by it
     };
 
     ToolbarIconButton(Icon iconToDraw, const juce::String& accessibleName);
@@ -234,8 +235,8 @@ private:
  *  - Row 2 (sync): Expand repeats, Follow, Embed score in project, the sync anchor (button and DAW bar number
  *    field), the display offset ("Offset [ +0 ] ms [-][+]": a whole number of milliseconds, signed; [-] and [+]
  *    step by 5 ms, by 1 ms with Shift held; limited to +-2000 ms), a message about the last action, and the
- *    "Load from network" button (only for a saved score on a network path); at the right end, a slot for the dark
- *    score toggle.
+ *    "Load from network" button (only for a saved score on a network path); at the right end, the dark score toggle
+ *    (a moon).
  *
  * None of the buttons or toggles takes keyboard focus. The bar number field and the offset field have to, while
  * the user types; they give the focus away again on Return, Escape and (the bar number field) Apply. The offset
@@ -254,7 +255,7 @@ private:
  *
  * The standalone app (`standaloneMode`) has a different row 2, because it has no host transport and no anchor:
  * [Start] [Play/Pause] [Repeat] Tempo: [Score|Manual] [BPM] x[rate field and list] [Count-in] [Click] and the click
- * volume, then Expand repeats, the message and the slot for the dark score toggle. It has no Follow toggle: the app
+ * volume, then Expand repeats, the message and the dark score toggle. It has no Follow toggle: the app
  * always follows its own playback. The anchor controls, the display offset (no host latency to make up for) and "Load from network" are
  * hidden. The BPM and rate fields take the keyboard focus while the user types, like the bar number field, and
  * give it back on Return, Escape or a click elsewhere.
@@ -325,7 +326,7 @@ public:
     static constexpr int kMessageMinWidth = 130;
     /** The message is hidden while the network button leaves it less than this. */
     static constexpr int kMessageShownMinWidth = 60;
-    /** The slot at the right end of row 2, in both builds, for the dark score toggle (after a gap). */
+    /** The dark score toggle (the moon) at the right end of row 2, in both builds (after a gap). */
     static constexpr int kDarkWidth = 34;
 
     static constexpr int kRow1Width = kOpenWidth + kGap + kTrackWidth + kGap + 2 * kNotationButtonWidth + kGap +
@@ -418,6 +419,8 @@ public:
     std::function<void(bool)> onRepeatToggled;
     /** The user switched the count-in with the toolbar toggle (the new state). */
     std::function<void(bool)> onCountInToggled;
+    /** Both builds: the user switched the dark score with the moon toggle (the new state). */
+    std::function<void(bool)> onDarkScoreToggled;
     std::function<void(core::TempoMode)> onTempoModeChanged;
     /** A manual tempo that the user typed (already forced into [kMinManualBpm, kMaxManualBpm]). */
     std::function<void(double)> onManualBpmApplied;
@@ -472,6 +475,8 @@ public:
     void setRepeat(bool enabled);
     /** Standalone: shows whether the count-in is on. */
     void setCountIn(bool enabled);
+    /** Shows whether the score is drawn on dark paper. */
+    void setDarkScore(bool enabled);
     /** Standalone: shows the tempo mode, manual tempo and rate (a field that the user is editing is left alone). */
     void setStandaloneSettings(const core::StandaloneSettings& settings);
     /**
@@ -571,6 +576,7 @@ private:
     juce::ArrowButton rateMenuButton{"rate", 0.25f, juce::Colour(0xffc8c8d0)};
     ToolbarIconButton countInButton{ToolbarIconButton::Icon::CountIn, "Count-in"};
     ToolbarIconButton metronomeButton{ToolbarIconButton::Icon::Click, "Click"};
+    ToolbarIconButton darkScoreButton{ToolbarIconButton::Icon::DarkScore, "Dark score"}; // both builds
     VolumeIcon volumeIcon;
     juce::Slider volumeSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
     juce::Label volumeValueLabel; // always shows the slider position ("70%"); a bubble shows it too while dragging

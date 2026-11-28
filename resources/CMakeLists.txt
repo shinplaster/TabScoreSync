@@ -19,12 +19,14 @@ juce_add_binary_data(TabScoreSyncFonts
 )
 
 # Images embedded into the plugin: the VST Compatible logo of the About box, as Steinberg provides it
-# (see vst/README.md). UI targets only, like the fonts. Header TabScoreSyncImages.h, namespace tss_images.
+# (see vst/README.md), and the app icon beside the title of the About box (the 128 px export of icon/svg,
+# see icon/README.md). UI targets only, like the fonts. Header TabScoreSyncImages.h, namespace tss_images.
 juce_add_binary_data(TabScoreSyncImages
     HEADER_NAME TabScoreSyncImages.h
     NAMESPACE tss_images
     SOURCES
         vst/VST_Compatible_Logo_Steinberg.svg
+        icon/png/TabScoreSync-128.png
 )
 
 # The binary data libraries are linked into shared libraries / plugin modules, so they must be

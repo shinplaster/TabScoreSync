@@ -102,6 +102,26 @@ void NumberField::focusGained(FocusChangeType cause)
     juce::TextEditor::focusGained(cause);
 }
 
+void NumberField::setDrawsOutlineWhenDisabled(bool shouldDraw)
+{
+    if (outlineWhenDisabled == shouldDraw)
+        return;
+    outlineWhenDisabled = shouldDraw;
+    repaint();
+}
+
+void NumberField::paintOverChildren(juce::Graphics& g)
+{
+    juce::TextEditor::paintOverChildren(g);
+    // LookAndFeel_V4::drawTextEditorOutline draws nothing for a disabled field; this is its frame for the enabled,
+    // unfocused state, in whatever colour the owner set.
+    if (outlineWhenDisabled && !isEnabled())
+    {
+        g.setColour(findColour(juce::TextEditor::outlineColourId));
+        g.drawRect(getLocalBounds());
+    }
+}
+
 DropDownButton::DropDownButton(const ScoreFonts& fontsToUse)
     : juce::TextButton()
     , fonts(fontsToUse)
@@ -605,7 +625,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     setUpNumberField(bpmField);
     bpmField.setInputRestrictions(kMaxTempoChars, "0123456789.");
     bpmField.setSelectAllWhenFocused(true);
-    bpmField.setTooltip("Manual tempo in quarter notes per minute (20-400)");
+    bpmField.setDrawsOutlineWhenDisabled(true); // dimmed while Tempo is Score (setStandaloneSettings)
     bpmField.onReturnKey = [this]
     {
         commitBpmField();
@@ -884,6 +904,17 @@ void ControlPanel::setStandaloneSettings(const core::StandaloneSettings& setting
     const bool manual = standaloneSettings.tempoMode == core::TempoMode::Manual;
     (manual ? manualTempoButton : scoreTempoButton).setToggleState(true, juce::dontSendNotification);
     bpmField.setEnabled(manual);
+    // While Tempo is Score the field cannot be typed into, and its text, frame and unit are drawn at 50% (the rule
+    // of the toolbar for what is disabled; a disabled TextEditor does not dim its text by itself). The field still
+    // shows the manual tempo, not the tempo of the score.
+    const auto dimmed = [manual](juce::Colour colour) { return manual ? colour : colour.withMultipliedAlpha(0.5f); };
+    auto& panelLookAndFeel = getLookAndFeel();
+    bpmField.applyColourToAllText(dimmed(panelLookAndFeel.findColour(juce::TextEditor::textColourId)), true);
+    bpmField.setColour(juce::TextEditor::outlineColourId,
+                       dimmed(panelLookAndFeel.findColour(juce::TextEditor::outlineColourId)));
+    bpmUnitLabel.setColour(juce::Label::textColourId, dimmed(juce::Colour(0xffc8c8d0)));
+    bpmField.setTooltip(manual ? "Manual tempo in quarter notes per minute (20-400)"
+                               : "Manual tempo (used with Tempo: Manual)");
     if (!bpmField.hasKeyboardFocus(false))
         setBpmFieldText(formatNumber(standaloneSettings.manualBpm));
     if (!rateField.hasKeyboardFocus(false) && !trainerRateShown)

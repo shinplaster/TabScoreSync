@@ -6,7 +6,7 @@
 // the renderer produce without a DAW.
 //
 //   scorerender --toolbar <out.png> [width [network|save|mixed]]   (draws the toolbar, to check its layout)
-//   scorerender --toolbar-standalone <out.png> [width [click volume %]]   (the same for the row 2 of the standalone app)
+//   scorerender --toolbar-standalone <out.png> [width [click volume %|score]]   (the same for the row 2 of the standalone app)
 //   scorerender --track-rows <out.png> [capped]   (draws the rows of the track list; "capped" = 8 tracks shown)
 //   scorerender --info <out.png> [width]   (draws the info panel with sample rows)
 //   scorerender --about <out.png> [width [height]]   (draws the About box over an editor-coloured background)
@@ -601,11 +601,14 @@ int main(int argc, char** argv)
         tss::ui::ControlPanel panel(toolbarFonts, standalone);
         if (standalone)
         {
-            panel.setStandaloneSettings({tss::core::TempoMode::Manual, 87.5, 0.75});
+            // A fourth argument "score" draws Tempo: Score (the BPM field and its unit dimmed).
+            const bool scoreTempo = argc > 4 && std::string(argv[4]) == "score";
+            panel.setStandaloneSettings(
+                {scoreTempo ? tss::core::TempoMode::Score : tss::core::TempoMode::Manual, 87.5, 0.75});
             panel.setPlaying(true);
-            // A fourth argument turns the click on at that volume in percent (the icon and the value beside the
-            // slider); without it the click is off at the default volume.
-            if (argc > 4)
+            // Otherwise a fourth argument turns the click on at that volume in percent (the icon and the value beside
+            // the slider); without it the click is off at the default volume.
+            if (argc > 4 && !scoreTempo)
                 panel.setMetronomeSettings({true, std::atoi(argv[4]) / 100.0});
         }
         panel.setBounds(0, 0, panelWidth, tss::ui::ControlPanel::kPreferredHeight);

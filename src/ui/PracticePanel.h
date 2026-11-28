@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/sync/AudioTrackSettings.h"
 #include "core/sync/PracticeSettings.h"
 #include "ui/ControlPanel.h"
 #include "ui/ScoreFonts.h"
@@ -29,6 +30,24 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PathIconButton)
 };
 
+/** What the Audio track section of the practice panel shows (design 6.4). The words come from core::audioPanelText. */
+struct AudioTrackView
+{
+    core::AudioTrackSettings settings;
+    /** There is audio to switch and to set the volume of; false dims the section and disables its controls. */
+    bool available = false;
+    /** Nothing but the switch keeps it silent (the waveform icon); false shows the crossed-out icon. */
+    bool playable = false;
+    /** "WAV · 48 kHz · 3:58 · 14 sync points", or empty. */
+    juce::String format;
+    /** "Audio needs Tempo: Score", "This file has no audio track", ..., or empty. */
+    juce::String state;
+    /** `state` is a problem (the warning colour). */
+    bool warning = false;
+
+    bool operator==(const AudioTrackView& other) const = default;
+};
+
 /**
  * The practice panel of the standalone app (design 6): a column of fixed width at the right of the score, shown and
  * hidden with the Practice button of the toolbar or the P key. A heading that never scrolls ("Practice", "P to show /
@@ -39,6 +58,10 @@ private:
  * the cursor bar at the start or the end, [ and ]), and a line that explains the mouse. The bar numbers are the
  * printed ones. The fields take the keyboard focus while the user types and give it back on Return, Escape or a click
  * elsewhere, like the number fields of the toolbar (NFR-8); a field commits on Return and when it loses the focus.
+ *
+ * The Audio track section (embedded audio): the switch, the audio icon (3a, or 3b when the audio cannot play), the
+ * volume slider and its value, what the audio is and what keeps it silent. Without audio the section stays, dimmed,
+ * with one line (the sections keep their places for every file).
  *
  * The panel owns no state: the editor sets the values and reacts to the callbacks. Message thread only.
  */
@@ -58,12 +81,18 @@ public:
     std::function<void(int fromBar, int toBar)> onBarsTyped;
     std::function<void()> onSetStartAtCursor;
     std::function<void()> onSetEndAtCursor;
+    std::function<void(bool)> onAudioToggled;
+    /** The volume slider moved (a position in [0, 1]). */
+    std::function<void(double)> onAudioVolumeChanged;
 
     /**
      * Shows the settings. `hasScore` false disables the range controls. `rangeTooltip` describes the range in the
      * playback order ("Entries 5-13"); empty for none. A field that the user is editing is left alone.
      */
     void setPractice(const core::PracticeSettings& settings, bool hasScore, const juce::String& rangeTooltip);
+
+    /** Shows the audio track; the same view again does nothing (it is set at the frame rate). */
+    void setAudioTrack(const AudioTrackView& view);
 
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;

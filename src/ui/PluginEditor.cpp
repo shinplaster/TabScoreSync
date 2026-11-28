@@ -342,6 +342,18 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     };
     practicePanel.onSetStartAtCursor = [this] { setRangeEdgeAtCursor(true); };
     practicePanel.onSetEndAtCursor = [this] { setRangeEdgeAtCursor(false); };
+    practicePanel.onAudioToggled = [this](bool enabled)
+    {
+        auto next = processor.getAudioTrackSettings();
+        next.enabled = enabled;
+        setAudioTrackSettingsFromPanel(next);
+    };
+    practicePanel.onAudioVolumeChanged = [this](double volume)
+    {
+        auto next = processor.getAudioTrackSettings();
+        next.volume = volume;
+        setAudioTrackSettingsFromPanel(next);
+    };
     controlPanel.onStartRequested = [this] { returnToStart(); };
     controlPanel.onPlayPauseRequested = [this] { togglePlayPause(); };
     controlPanel.onRepeatToggled = [this](bool enabled) { setRepeatEnabled(enabled); };
@@ -1460,11 +1472,41 @@ void PluginEditor::refreshPracticeViews()
                   juce::String::fromUTF8("\xe2\x80\x93") +
                   juce::String(static_cast<juce::int64>(rangePlacement->endEntry) + 1) + " of the playback order";
     practicePanel.setPractice(practice, score != nullptr, tooltip);
+    refreshAudioPanel();
     std::optional<RangeBand> band;
     if (practice.repeatsBars())
         if (const auto range = currentBarRange())
             band = RangeBand{range->fromIndex, range->toIndex, practice.repeat};
     scoreView.setRangeBand(band);
+}
+
+void PluginEditor::refreshAudioPanel()
+{
+    if (!isStandalone)
+        return;
+    AudioTrackView view;
+    view.settings = processor.getAudioTrackSettings();
+    if (score == nullptr)
+        view.state = "No score";
+    else if (auto* audioService = processor.getAudioTrackService())
+    {
+        const auto text = core::audioPanelText(audioService->status(), core::audioBlocker(audioConditions(false)),
+                                               score->audioSyncMap(true).points().size());
+        view.available = text.available;
+        view.playable = text.playable;
+        view.format = juce::String::fromUTF8(text.format.c_str());
+        view.state = juce::String::fromUTF8(text.state.c_str());
+        view.warning = text.warning;
+    }
+    practicePanel.setAudioTrack(view);
+}
+
+void PluginEditor::setAudioTrackSettingsFromPanel(const core::AudioTrackSettings& next)
+{
+    processor.setAudioTrackSettings(next);
+    if (processor.getAudioTrackSettings() != sentAudioSettings)
+        publishAudio(false); // at once, also while playing (the change message would do it a moment later)
+    refreshAudioPanel();
 }
 
 int PluginEditor::currentPass() const
@@ -1924,6 +1966,9 @@ void PluginEditor::tick()
         lastInfoModel = buildInfoModel(position, nowNs);
         infoPanel.setModel(lastInfoModel);
     }
+    // The audio track's loading and its blockers change without a change message of the processor.
+    if (isStandalone && practicePanel.isVisible())
+        refreshAudioPanel();
 
     // Where the cursor goes on the page, and the scrolling that follows it. Auto-scroll that the user
     // suspended by scrolling resumes when the transport starts playing.

@@ -44,6 +44,7 @@
 #include "core/layout/NotationDefaults.h"
 #include "core/Version.h"
 #include "core/score/LoadedScore.h"
+#include "core/sync/AudioTrackStatus.h"
 #include "ui/AboutOverlay.h"
 #include "ui/ControlPanel.h"
 #include "ui/PracticePanel.h"
@@ -647,11 +648,13 @@ int main(int argc, char** argv)
 
     if (std::string(argv[1]) == "--practice-panel")
     {
-        // Developer check of the practice panel of the standalone app: "--practice-panel out.png [HEIGHT] [whole]" draws
-        // it at its width and the given height (default 400; a low one shows the scrolling gradient) with the bar range
-        // 5-10 and repeat on, or the whole song.
+        // Developer check of the practice panel of the standalone app:
+        // "--practice-panel out.png [HEIGHT] [whole|bars] [AUDIO]" draws it at its width and the given height (default
+        // 400; a low one shows the scrolling gradient) with the bar range 5-10 and repeat on, or the whole song. AUDIO
+        // is the state of the Audio track section: ready (default), off, notempo, loading, none or failed.
         const int height = argc > 3 ? std::atoi(argv[3]) : 400;
         const bool whole = argc > 4 && std::string(argv[4]) == "whole";
+        const std::string audioState = argc > 5 ? argv[5] : "ready";
         const tss::ui::ScoreFonts panelFonts;
         tss::ui::PracticePanel panel(panelFonts);
         tss::core::PracticeSettings practice;
@@ -662,6 +665,32 @@ int main(int argc, char** argv)
         practice.toBar = 10;
         practice.rangeMode = whole ? tss::core::RepeatRangeMode::WholeSong : tss::core::RepeatRangeMode::Bars;
         panel.setPractice(practice, true, "Entries 5-13 of the playback order");
+        {
+            using namespace tss::core;
+            AudioLoadStatus status{AudioLoadState::Ready, "WAV \xC2\xB7 48 kHz \xC2\xB7 3:58"};
+            AudioBlocker blocker = AudioBlocker::None;
+            tss::ui::AudioTrackView view;
+            if (audioState == "off")
+            {
+                blocker = AudioBlocker::SwitchedOff;
+                view.settings.enabled = false;
+            }
+            else if (audioState == "notempo")
+                blocker = AudioBlocker::NeedsTempoScore;
+            else if (audioState == "loading")
+                status = {AudioLoadState::Loading, {}};
+            else if (audioState == "none")
+                status = {AudioLoadState::NoTrack, {}};
+            else if (audioState == "failed")
+                status = {AudioLoadState::Failed, "This audio format (AAC / M4A) is not supported yet."};
+            const auto text = audioPanelText(status, blocker, 14);
+            view.available = text.available;
+            view.playable = text.playable;
+            view.format = juce::String::fromUTF8(text.format.c_str());
+            view.state = juce::String::fromUTF8(text.state.c_str());
+            view.warning = text.warning;
+            panel.setAudioTrack(view);
+        }
         panel.setBounds(0, 0, tss::ui::PracticePanel::kWidth, height);
         const juce::Image image = panel.createComponentSnapshot(panel.getLocalBounds(), false, 2.0f);
         const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);

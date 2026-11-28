@@ -71,4 +71,26 @@ std::string formatAudioDuration(double seconds);
  */
 std::string audioStatusLine(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints);
 
+/** What the Audio track section of the practice panel shows (design 6.4). */
+struct AudioPanelText
+{
+    /** There is audio to switch on or off and to set the volume of (loading or loaded); false dims the section. */
+    bool available = false;
+    /** Nothing but the switch keeps it silent: the waveform icon (dimmed while switched off). False: the crossed-out
+        icon. */
+    bool playable = false;
+    /** What the loaded audio is, "WAV · 48 kHz · 3:58 · 14 sync points"; empty until it is loaded. */
+    std::string format;
+    /** What stands in the way or what happens ("Audio needs Tempo: Score", "Loading the audio track…", "This file has
+        no audio track"); empty when there is nothing to say. */
+    std::string state;
+    /** `state` is a problem (shown in the warning colour). */
+    bool warning = false;
+
+    bool operator==(const AudioPanelText& other) const noexcept = default;
+};
+
+/** The Audio track section's text for the loaded score's audio (the same words as audioStatusLine). */
+AudioPanelText audioPanelText(const AudioLoadStatus& status, AudioBlocker blocker, std::size_t syncPoints);
+
 } // namespace tss::core

@@ -243,6 +243,11 @@ private:
     std::optional<int> cursorMasterBar() const;
     /** Updates the toolbar toggles, the panel and the band on the score from `practice` and `rangePlacement`. */
     void refreshPracticeViews();
+    /** Updates the Audio track section of the practice panel (cheap when nothing changed: it runs at the frame rate
+        while the panel is shown, to follow the loading). */
+    void refreshAudioPanel();
+    /** The switch or the volume of the Audio track section: stores it and sends it to the audio thread at once. */
+    void setAudioTrackSettingsFromPanel(const core::AudioTrackSettings& next);
     /** The repeat part of the status bar ("Repeat bars 5-10 · Pass 3"), empty while repeat is off. */
     juce::String repeatStatusText() const;
     /** The pass of the repeat range that is playing (1 + the wraps since the pass count started). */

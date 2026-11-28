@@ -26,6 +26,25 @@ constexpr int kSectionPadding = 10;
 constexpr int kRowHeight = 24;
 constexpr int kRowGap = 4;
 constexpr int kNoteHeight = 46;
+constexpr juce::uint32 kWarningColour = 0xffe8c060;
+constexpr int kAudioFormatHeight = 16;
+constexpr int kAudioStateHeight = 30; // two lines of 11 px text
+
+// Icon 3a / 3b of the practice design (approved 2026-11-27), 18 x 18: the audio track's waveform (alpha 100 %, 50 %
+// while switched off) and the crossed-out waveform when the audio cannot play (35 %).
+constexpr const char* kAudioIcon = "M 3 7 A 1 1 0 0 1 4 8 L 4 10 A 1 1 0 0 1 2 10 L 2 8 A 1 1 0 0 1 3 7 Z "
+                                   "M 6 4 A 1 1 0 0 1 7 5 L 7 13 A 1 1 0 0 1 5 13 L 5 5 A 1 1 0 0 1 6 4 Z "
+                                   "M 9 2 A 1 1 0 0 1 10 3 L 10 15 A 1 1 0 0 1 8 15 L 8 3 A 1 1 0 0 1 9 2 Z "
+                                   "M 12 5 A 1 1 0 0 1 13 6 L 13 12 A 1 1 0 0 1 11 12 L 11 6 A 1 1 0 0 1 12 5 Z "
+                                   "M 15 6 A 1 1 0 0 1 16 7 L 16 11 A 1 1 0 0 1 14 11 L 14 7 A 1 1 0 0 1 15 6 Z";
+constexpr const char* kAudioUnavailableIcon =
+    "M 3 7 A 1 1 0 0 1 4 8 L 4 10 A 1 1 0 0 1 2 10 L 2 8 A 1 1 0 0 1 3 7 Z "
+    "M 5 8.1 L 7 10.1 L 7 13 A 1 1 0 0 1 5 13 Z "
+    "M 9 2 A 1 1 0 0 1 10 3 L 10 6.9 L 8 4.9 L 8 3 A 1 1 0 0 1 9 2 Z "
+    "M 8 11.1 L 10 13.1 L 10 15 A 1 1 0 0 1 8 15 Z "
+    "M 12 5 A 1 1 0 0 1 13 6 L 13 9.9 L 11 7.9 L 11 6 A 1 1 0 0 1 12 5 Z "
+    "M 15 6 A 1 1 0 0 1 16 7 L 16 11 A 1 1 0 0 1 14 11 L 14 7 A 1 1 0 0 1 15 6 Z "
+    "M 2.9 1.8 L 16.2 15.1 A 0.8 0.8 0 0 1 15.1 16.2 L 1.8 2.9 A 0.8 0.8 0 0 1 2.9 1.8 Z";
 
 // Icon 4a / 4b of the practice design (approved 2026-11-27): "[ cursor" and "cursor ]".
 constexpr const char* kSetStartIcon = "M 1 1 L 5 1 L 5 2.6 L 2.6 2.6 L 2.6 9.4 L 5 9.4 L 5 11 L 1 11 Z M 6.5 1 L 11.5 1 "
@@ -63,6 +82,42 @@ public:
         g.setFont(juce::FontOptions(15.0f));
         g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(24), juce::Justification::centredLeft, true);
     }
+};
+
+/** The icon left of the audio volume slider: the waveform, or the crossed-out one when the audio cannot play. */
+class AudioTrackIcon final : public juce::Component
+{
+public:
+    AudioTrackIcon()
+        : waveform(juce::Drawable::parseSVGPath(kAudioIcon))
+        , crossedOut(juce::Drawable::parseSVGPath(kAudioUnavailableIcon))
+    {
+        setInterceptsMouseClicks(false, false);
+    }
+
+    void setState(bool playableNow, bool switchedOn)
+    {
+        if (playableNow == playable && switchedOn == on)
+            return;
+        playable = playableNow;
+        on = switchedOn;
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds().toFloat().withSizeKeepingCentre(18.0f, 18.0f);
+        auto shape = playable ? waveform : crossedOut;
+        shape.applyTransform(juce::AffineTransform::translation(area.getX(), area.getY()));
+        g.setColour(juce::Colour(kTextColour).withMultipliedAlpha(!playable ? 0.35f : on ? 1.0f : 0.5f));
+        g.fillPath(shape);
+    }
+
+private:
+    juce::Path waveform;
+    juce::Path crossedOut;
+    bool playable = false;
+    bool on = true;
 };
 
 } // namespace
@@ -157,30 +212,108 @@ public:
         toField.setTooltip("Last bar of the range (the bar number as printed)");
         setStartButton.setTooltip("Start the range at the bar of the cursor ([)");
         setEndButton.setTooltip("End the range at the bar of the cursor (])");
+
+        // The Audio track section. None of its controls takes the keyboard focus (NFR-8).
+        for (juce::Component* component :
+             {static_cast<juce::Component*>(&audioToggle), static_cast<juce::Component*>(&audioIcon),
+              static_cast<juce::Component*>(&audioSlider), static_cast<juce::Component*>(&audioValueLabel),
+              static_cast<juce::Component*>(&audioFormatLabel), static_cast<juce::Component*>(&audioStateLabel)})
+        {
+            makeNonFocusable(*component);
+            addAndMakeVisible(*component);
+        }
+        audioToggle.setColour(juce::ToggleButton::textColourId, juce::Colour(kTextColour));
+        audioToggle.setColour(juce::ToggleButton::tickColourId, juce::Colour(kTextColour));
+        audioToggle.setColour(juce::ToggleButton::tickDisabledColourId, juce::Colour(kDimTextColour));
+        audioToggle.setTooltip("Play the audio track of the file with the score");
+        audioToggle.setToggleState(true, juce::dontSendNotification);
+        // The look and the behaviour of the click volume of the toolbar.
+        audioSlider.setRange(0.0, 1.0, 0.01);
+        audioSlider.setValue(core::kDefaultAudioTrackVolume, juce::dontSendNotification);
+        audioSlider.setDoubleClickReturnValue(true, core::kDefaultAudioTrackVolume);
+        audioSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(kSectionBorderColour));
+        audioSlider.setColour(juce::Slider::trackColourId, juce::Colour(kOnColour));
+        audioSlider.setColour(juce::Slider::thumbColourId, juce::Colour(kTextColour));
+        audioSlider.setTooltip("Audio track volume (double-click for the default)");
+        audioSlider.textFromValueFunction = [](double value)
+        { return juce::String(juce::roundToInt(value * 100.0)) + "%"; };
+        audioSlider.setPopupDisplayEnabled(true, false, this);
+        audioValueLabel.setColour(juce::Label::textColourId, juce::Colour(kTextColour));
+        audioValueLabel.setBorderSize({1, 2, 1, 1});
+        audioFormatLabel.setColour(juce::Label::textColourId, juce::Colour(kDimTextColour));
+        audioFormatLabel.setFont(fonts.regular(11.0f));
+        audioStateLabel.setFont(fonts.regular(11.0f));
+        audioStateLabel.setJustificationType(juce::Justification::topLeft);
+        for (auto* label : {&audioValueLabel, &audioFormatLabel, &audioStateLabel})
+        {
+            label->setInterceptsMouseClicks(false, false);
+            label->setMinimumHorizontalScale(1.0f);
+        }
+        audioFormatLabel.setBorderSize({0, 2, 0, 2});
+        audioStateLabel.setBorderSize({0, 2, 0, 2});
+        updateAudioValue();
+    }
+
+    void updateAudioValue()
+    {
+        audioValueLabel.setText(audioSlider.getTextFromValue(audioSlider.getValue()), juce::dontSendNotification);
     }
 
     int preferredHeight() const
     {
-        return kSectionMargin + sectionHeight() + kSectionMargin;
+        return kSectionMargin + repeatSectionHeight() + kSectionMargin + audioSectionHeight() + kSectionMargin;
     }
 
-    static int sectionHeight()
+    static int repeatSectionHeight()
     {
         return kSectionPadding + 3 * kRowHeight + 3 * kRowGap + kNoteHeight + kSectionPadding;
     }
 
+    static int audioSectionHeight()
+    {
+        return kSectionPadding + 2 * kRowHeight + 2 * kRowGap + kAudioFormatHeight + kAudioStateHeight +
+               kSectionPadding;
+    }
+
     void paint(juce::Graphics& g) override
     {
-        const auto box = sectionBounds().toFloat();
-        g.setColour(juce::Colour(kSectionColour));
-        g.fillRoundedRectangle(box, 5.0f);
-        g.setColour(juce::Colour(kSectionBorderColour));
-        g.drawRoundedRectangle(box.reduced(0.5f), 5.0f, 1.0f);
+        for (const auto& bounds : {repeatSectionBounds(), audioSectionBounds()})
+        {
+            const auto box = bounds.toFloat();
+            g.setColour(juce::Colour(kSectionColour));
+            g.fillRoundedRectangle(box, 5.0f);
+            g.setColour(juce::Colour(kSectionBorderColour));
+            g.drawRoundedRectangle(box.reduced(0.5f), 5.0f, 1.0f);
+        }
     }
 
     void resized() override
     {
-        auto area = sectionBounds().reduced(kSectionPadding);
+        layOutRepeat();
+        layOutAudio();
+    }
+
+    void layOutAudio()
+    {
+        auto area = audioSectionBounds().reduced(kSectionPadding);
+        audioToggle.setBounds(area.removeFromTop(kRowHeight).removeFromLeft(130));
+        area.removeFromTop(kRowGap);
+        auto row = area.removeFromTop(kRowHeight);
+        audioIcon.setBounds(row.removeFromLeft(24));
+        audioValueLabel.setBounds(row.removeFromRight(44));
+        audioSlider.setBounds(row);
+        area.removeFromTop(kRowGap);
+        // Without a format line (no audio, loading, a failure) the state takes its place.
+        if (audioShown.format.isNotEmpty())
+            audioFormatLabel.setBounds(area.removeFromTop(kAudioFormatHeight));
+        else
+            audioFormatLabel.setBounds({});
+        audioStateLabel.setBounds(area.removeFromTop(kAudioStateHeight));
+    }
+
+    void layOutRepeat()
+    {
+        auto area = repeatSectionBounds().reduced(kSectionPadding);
         auto row = area.removeFromTop(kRowHeight);
         repeatToggle.setBounds(row.removeFromLeft(84));
         keyLabel.setBounds(row.removeFromLeft(32));
@@ -200,9 +333,15 @@ public:
         noteLabel.setBounds(area.removeFromTop(kNoteHeight));
     }
 
-    juce::Rectangle<int> sectionBounds() const
+    juce::Rectangle<int> repeatSectionBounds() const
     {
-        return getLocalBounds().reduced(kSectionMargin, 0).withTop(kSectionMargin).withHeight(sectionHeight());
+        return getLocalBounds().reduced(kSectionMargin, 0).withTop(kSectionMargin).withHeight(repeatSectionHeight());
+    }
+
+    juce::Rectangle<int> audioSectionBounds() const
+    {
+        const int top = repeatSectionBounds().getBottom() + kSectionMargin;
+        return getLocalBounds().reduced(kSectionMargin, 0).withTop(top).withHeight(audioSectionHeight());
     }
 
     const ScoreFonts& fonts;
@@ -216,6 +355,14 @@ public:
     PathIconButton setStartButton{kSetStartIcon};
     PathIconButton setEndButton{kSetEndIcon};
     juce::Label noteLabel;
+    juce::ToggleButton audioToggle{"Audio track"};
+    AudioTrackIcon audioIcon;
+    juce::Slider audioSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
+    juce::Label audioValueLabel;
+    juce::Label audioFormatLabel;
+    juce::Label audioStateLabel;
+    AudioTrackView audioShown;
+    bool audioShownOnce = false;
     // The values that the owner set last, and whether the user has typed into a field since (onTextChange is not sent
     // for setText(..., false)). Only an edited field is taken from its text; a field being edited is never rewritten.
     juce::String fromShown;
@@ -278,6 +425,19 @@ PracticePanel::PracticePanel(const ScoreFonts& fontsToUse)
         if (onSetEndAtCursor)
             onSetEndAtCursor();
     };
+    c.audioToggle.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onAudioToggled)
+            onAudioToggled(content->audioToggle.getToggleState());
+    };
+    c.audioSlider.onValueChange = [this]
+    {
+        content->updateAudioValue();
+        if (onAudioVolumeChanged)
+            onAudioVolumeChanged(content->audioSlider.getValue());
+    };
+    c.audioSlider.onDragEnd = [] { releaseKeyboardFocus(); };
     c.fromField.onTextChange = [this] { content->fromEdited = true; };
     c.toField.onTextChange = [this] { content->toEdited = true; };
     for (auto* field : {&c.fromField, &c.toField})
@@ -357,6 +517,36 @@ void PracticePanel::setPractice(const core::PracticeSettings& settings, bool has
         c.fromField.setText(c.fromShown, false);
     if (!c.toEdited && !c.toField.hasKeyboardFocus(false))
         c.toField.setText(c.toShown, false);
+}
+
+void PracticePanel::setAudioTrack(const AudioTrackView& view)
+{
+    auto& c = *content;
+    // The slider follows the settings unless the user is dragging it (the settings echo the drag a moment later).
+    if (!c.audioSlider.isMouseButtonDown() && c.audioSlider.getValue() != view.settings.volume)
+    {
+        c.audioSlider.setValue(view.settings.volume, juce::dontSendNotification);
+        c.updateAudioValue();
+    }
+    if (c.audioShownOnce && view == c.audioShown)
+        return;
+    c.audioShown = view;
+    c.audioShownOnce = true;
+    c.audioToggle.setToggleState(view.settings.enabled, juce::dontSendNotification);
+    // No audio: the section is dimmed (the slider does not draw itself disabled).
+    for (juce::Component* component :
+         {static_cast<juce::Component*>(&c.audioToggle), static_cast<juce::Component*>(&c.audioSlider),
+          static_cast<juce::Component*>(&c.audioValueLabel)})
+    {
+        component->setEnabled(view.available);
+        component->setAlpha(view.available ? 1.0f : 0.45f);
+    }
+    c.layOutAudio();
+    c.audioIcon.setState(view.available && view.playable, view.settings.enabled);
+    c.audioFormatLabel.setText(view.format, juce::dontSendNotification);
+    c.audioStateLabel.setText(view.state, juce::dontSendNotification);
+    c.audioStateLabel.setColour(juce::Label::textColourId,
+                                juce::Colour(view.warning ? kWarningColour : kDimTextColour));
 }
 
 void PracticePanel::paint(juce::Graphics& g)

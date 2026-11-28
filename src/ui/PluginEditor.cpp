@@ -1085,12 +1085,14 @@ void PluginEditor::updatePlaceholder()
             scoreView.setPlaceholder("The saved score is on a network location",
                                      pendingNetworkPathText +
                                          (isStandalone
-                                              ? juce::String("\n\nPress Open... to open it. It is never opened automatically.")
+                                              ? juce::String("\n\nPress Open (the folder button) to open it. It is never "
+                                                             "opened automatically.")
                                               : juce::String("\n\nPress \"Load from network\" to open it. It is never opened "
                                                              "automatically.")),
                                      Tone::Warning);
         else
-            scoreView.setPlaceholder("No score", "Press Open... or drop a .gp file here.", Tone::Neutral);
+            scoreView.setPlaceholder("No score", "Press Open (the folder button) or drop a .gp file here.",
+                                     Tone::Neutral);
         return;
     }
 

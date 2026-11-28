@@ -41,9 +41,16 @@ inline constexpr double kMaxStateDisplayOffsetMs = 2000.0;
 inline constexpr int kMaxStateEditorSize = 8192;
 inline constexpr int kMaxStateTrackIndex = 65535;
 
+/** The colour of the score's paper (2026-11-28): the light paper, or the dark score. Saved as <View paper="...">. */
+enum class PaperMode
+{
+    Light,
+    Dark
+};
+
 /**
  * How the score is shown (Phase 3c): which track, the zoom and the auto-scroll mode; Phase 4a adds the layout mode
- * (page or row) and the pinned header of the row. The window size is stored
+ * (page or row) and the pinned header of the row, the polish of 2026-11-28 the paper. The window size is stored
  * apart, in PluginState::editorWidth / editorHeight.
  */
 struct ViewState
@@ -59,6 +66,8 @@ struct ViewState
     LayoutMode layoutMode = LayoutMode::Page;
     /** Horizontal only: keep the clef and the tuning names at the left edge while the row is scrolled. Phase 4a. */
     bool pinHeader = kDefaultPinHeader;
+    /** Light (the default) or dark paper. Changes only the colours: the layout stays. */
+    PaperMode paper = PaperMode::Light;
     /**
      * Notation chosen by the user per track (Phase 4c); only tracks that differ from the default of the file are
      * listed. At most kMaxNotationOverrides entries.
@@ -163,7 +172,7 @@ bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& o
  *     <Embed enabled="1" sha256=".." size=".."/>      (always; sha256 and size only when the trailer is written)
  *     <Sync anchorPpq=".." expandRepeats="1" displayOffsetMs="0" follow="1"/>
  *     <Editor width=".." height=".."/>
- *     <View track="2" trackName="Lead" zoom="1.25" scroll="page|smooth" layout=".." pinHeader="..">
+ *     <View track="2" trackName="Lead" zoom="1.25" scroll="page|smooth" layout=".." pinHeader=".." paper="light|dark">
  *       <Notation track="2" trackName="Lead" mode="tab|standard|both"/>   (0..256 times, Phase 4c)
  *       <Shown track="2" trackName="Lead"/>   (only with 2 or more tracks shown: 2..64 times, the first one is the
  *                                              track and trackName of <View>; Phase 6b)

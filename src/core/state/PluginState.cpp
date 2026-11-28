@@ -220,6 +220,7 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
         viewElement->setAttribute("scroll", view.scrollMode == AutoScrollMode::Smooth ? "smooth" : "page");
         viewElement->setAttribute("layout", view.layoutMode == LayoutMode::Horizontal ? "horizontal" : "page");
         viewElement->setAttribute("pinHeader", view.pinHeader ? 1 : 0);
+        viewElement->setAttribute("paper", view.paper == PaperMode::Dark ? "dark" : "light");
         // Only with two or more tracks: the state of one track keeps its form (and its bytes) of the older builds.
         for (const auto& entry : view.shownTracks)
         {
@@ -342,6 +343,8 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::Stri
             parsed.layoutMode = view->getStringAttribute("layout").trim() == "horizontal" ? LayoutMode::Horizontal
                                                                                           : LayoutMode::Page;
             parsed.pinHeader = readBool(*view, "pinHeader", parsed.pinHeader);
+            // Read tolerantly: anything but "dark" (a missing attribute, an older or a newer value) is the light paper.
+            parsed.paper = view->getStringAttribute("paper").trim() == "dark" ? PaperMode::Dark : PaperMode::Light;
             for (const auto* notation : view->getChildWithTagNameIterator("Notation"))
             {
                 if (parsed.notationOverrides.size() >= kMaxNotationOverrides)

@@ -12,28 +12,6 @@
 namespace tss::ui
 {
 
-namespace
-{
-
-/** Dark variants of the tones for text on the light page. */
-juce::Colour placeholderColour(Tone tone)
-{
-    switch (tone)
-    {
-    case Tone::Good:
-        return juce::Colour(0xff1b7a43);
-    case Tone::Warning:
-        return juce::Colour(0xff9a5f00);
-    case Tone::Error:
-        return juce::Colour(0xffb3261e);
-    case Tone::Neutral:
-        break;
-    }
-    return juce::Colour(0xff4a4a55);
-}
-
-} // namespace
-
 // ------------------------------------------------------------------------------------------------
 // ScoreView
 // ------------------------------------------------------------------------------------------------
@@ -113,7 +91,7 @@ void ScoreView::paint(juce::Graphics& g)
         return;
 
     auto area = getLocalBounds().reduced(32);
-    g.setColour(placeholderColour(placeholderTone));
+    g.setColour(renderer.palette().text(placeholderTone));
     // The embedded sans serif (see StatusBar): the default font lacks many characters of a file name.
     const auto& fonts = renderer.getFonts();
     g.setFont(fonts.bold(18.0f));
@@ -124,7 +102,7 @@ void ScoreView::paint(juce::Graphics& g)
 
     if (placeholderDetail.isNotEmpty())
     {
-        g.setColour(placeholderColour(Tone::Neutral));
+        g.setColour(renderer.palette().text(Tone::Neutral));
         g.setFont(fonts.regular(13.0f));
         const auto detailArea = area.withTop(titleArea.getBottom() + 8).withHeight(80);
         const juce::Graphics::ScopedSaveState state(g);

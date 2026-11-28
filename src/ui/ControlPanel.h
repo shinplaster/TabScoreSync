@@ -225,10 +225,11 @@ public:
     /** The room between the icon and the text, and between the button's edges and the two of them (at least). */
     static constexpr int kIconTextGap = 5;
     static constexpr int kPadding = 8;
-    /** The width of such a button whose text is `textWidth` pixels wide (the icon is 14 px). */
+    static constexpr int kIconSize = 14;
+    /** The width of such a button whose text is `textWidth` pixels wide. */
     static constexpr int widthFor(int textWidth)
     {
-        return 2 * kPadding + 14 + kIconTextGap + textWidth;
+        return 2 * kPadding + kIconSize + kIconTextGap + textWidth;
     }
 
 private:
@@ -265,14 +266,14 @@ private:
 
 /**
  * The toolbar, two compact rows.
- *  - Row 1 (view): Open (an icon), the track menu (a checklist, see below), the notation toggles (the TAB and treble clef icons: one
- *    on = that notation only, both on = both; the last one on cannot be turned off; with several tracks they act on all
- *    the shown tracks that can show tablature, and show neither state while those disagree), zoom ([-], the percentage
- *    that opens a list, [+]; icons), the layout (Page / Row, two icons) and, while the row is chosen, the toggle that pins its
- *    header, the auto-scroll mode (Scroll: Page / Smooth, two icons), Back to cursor (only while auto-scroll is suspended), and
- *    the Info toggle (an icon) that shows the diagnostics panel.
- *  - Row 2 (sync): Expand repeats (an icon toggle), Follow, Embed score in project, the sync anchor (button and DAW bar number
- *    field), the display offset ("Offset [ +0 ] ms [-][+]": a whole number of milliseconds, signed; [-] and [+]
+ *  - Row 1 (view): Open (an icon), the track menu (a checklist, see below), the notation toggles (the TAB and treble
+ *    clef icons: one on = that notation only, both on = both; the last one on cannot be turned off; with several tracks
+ *    they act on all the shown tracks that can show tablature, and show neither state while those disagree), zoom ([-],
+ *    the percentage that opens a list, [+]; icons), the layout (Page / Row, two icons) and, while the row is chosen,
+ *    the toggle that pins its header, the auto-scroll mode (Scroll: Page / Smooth, two icons), Back to cursor (only
+ *    while auto-scroll is suspended), and the Info toggle (an icon) that shows the diagnostics panel.
+ *  - Row 2 (sync): Expand repeats (an icon toggle), Follow, Embed score in project, the sync anchor (button and DAW bar
+ *    number field), the display offset ("Offset [ +0 ] ms [-][+]": a whole number of milliseconds, signed; [-] and [+]
  *    step by 5 ms, by 1 ms with Shift held; limited to +-2000 ms), a message about the last action, and the
  *    "Load from network" button (only for a saved score on a network path); at the right end, the dark score toggle
  *    (a moon).
@@ -285,19 +286,20 @@ private:
  * onClick, and a click on the blank part of the panel does the same (NFR-8). The pop-up menus (track, zoom)
  * are JUCE PopupMenus, whose windows never take the keyboard focus.
  *
- * The track menu is a checklist (Phase 6b): one row per track with a check box, the name, and its own [TAB] and treble
- * clef toggles (the same icons as the toolbar's). The rows are custom menu components that are not triggered by a click, so the menu stays open while the
- * user ticks tracks and chooses notations; each change is reported at once (onTrackToggled, onTrackNotationChanged) and
- * the editor answers with setTracks(), which updates the open rows. A click on a name shows that track only
- * (onTrackSelected) and closes the menu. The last shown track cannot be unticked; at core::kMaxShownTracks shown tracks
- * the other rows are disabled; tracks that cannot be drawn are listed and disabled.
+ * The track menu is a checklist (Phase 6b): one row per track with a check box, the name, and its own TAB and treble
+ * clef toggles (the same icons as the toolbar's). The rows are custom menu components that are not triggered by a
+ * click, so the menu stays open while the user ticks tracks and chooses notations; each change is reported at once
+ * (onTrackToggled, onTrackNotationChanged) and the editor answers with setTracks(), which updates the open rows. A
+ * click on a name shows that track only (onTrackSelected) and closes the menu. The last shown track cannot be
+ * unticked; at core::kMaxShownTracks shown tracks the other rows are disabled; tracks that cannot be drawn are listed
+ * and disabled.
  *
  * The standalone app (`standaloneMode`) has a different row 2, because it has no host transport and no anchor:
- * [Start] [Play/Pause] [Repeat] Tempo: [Score|Manual] (two icons) [BPM] x[rate field and list] [Count-in] [Click] and the click
- * volume, then Expand repeats (an icon toggle), the message and the dark score toggle. It has no Follow toggle: the app
- * always follows its own playback. The anchor controls, the display offset (no host latency to make up for) and "Load from network" are
- * hidden. The BPM and rate fields take the keyboard focus while the user types, like the bar number field, and
- * give it back on Return, Escape or a click elsewhere.
+ * [Start] [Play/Pause] [Repeat] Tempo: [Score|Manual] (two icons) [BPM] x[rate field and list] [Count-in] [Click] and
+ * the click volume, then Expand repeats (an icon toggle), the message and the dark score toggle. It has no Follow
+ * toggle: the app always follows its own playback. The anchor controls, the display offset (no host latency to make
+ * up for) and "Load from network" are hidden. The BPM and rate fields take the keyboard focus while the user types,
+ * like the bar number field, and give it back on Return, Escape or a click elsewhere.
  *
  * The panel owns no state: the editor sets the values and reacts to the callbacks.
  */
@@ -324,8 +326,11 @@ public:
     static constexpr int kSmoothWidth = 34;
     static constexpr int kBackToCursorWidth = 124;
     static constexpr int kInfoWidth = 34;
-    /** Standalone only, left of Info: the gauge icon and "Practice" (58 px wide in the button font, 16 px). */
-    static constexpr int kPracticeWidth = IconTextButton::widthFor(58);
+    /**
+     * Standalone only, left of Info: the gauge icon and "Practice" (58 px wide in the button font, 16 px, on Windows),
+     * with 4 px to spare for a font that measures wider.
+     */
+    static constexpr int kPracticeWidth = IconTextButton::widthFor(58 + 4);
     static constexpr int kExpandWidth = 34; // the Expand repeats toggle (an icon)
     static constexpr int kFollowWidth = 80;
     static constexpr int kEmbedWidth = 172; // "Embed score in project" (plugin build only)

@@ -211,7 +211,8 @@ GlyphToggleButton::GlyphToggleButton(Face faceToDraw)
     : juce::Button({})
     , face(faceToDraw)
 {
-    const char* accessibleName = face == Face::Tab ? "Tablature" : face == Face::Staff ? "Standard notation" : "Pin header";
+    const char* accessibleName =
+        face == Face::Tab ? "Tablature" : face == Face::Staff ? "Standard notation" : "Pin header";
     setName(accessibleName);
     setTitle(accessibleName);
     setClickingTogglesState(true);
@@ -570,7 +571,6 @@ void IconTextButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighl
     }
 
     // The icon and the text, centred together; a text too long for the button is cut with an ellipsis.
-    constexpr int kIconSize = 14;
     const int contentWidth = kIconSize + kIconTextGap + measuredTextWidth;
     auto area = getLocalBounds().reduced(kPadding, 0);
     area = area.withSizeKeepingCentre(std::min(contentWidth, area.getWidth()), area.getHeight());
@@ -734,8 +734,8 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     pageScrollButton.setConnectedEdges(juce::Button::ConnectedOnRight);
     smoothScrollButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
     pageScrollButton.setToggleState(true, juce::dontSendNotification);
-    pageScrollButton.setTooltip("Scroll: Page (turn a screen at a time: when the cursor reaches the bottom, its line "
-                                "goes to the top)");
+    pageScrollButton.setTooltip("Scroll: Page (turn a screen at a time: when the cursor reaches the bottom or the "
+                                "right edge, its line goes to the top or the left)");
     smoothScrollButton.setTooltip("Scroll: Smooth (keep the cursor in place, near the middle of the view)");
 
     // The layout: Page (systems wrapped to the window, vertical scrolling) or Row (one line, horizontal scrolling).

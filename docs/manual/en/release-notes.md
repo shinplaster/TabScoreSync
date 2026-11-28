@@ -36,8 +36,9 @@ The first release, for Windows (VST3 plug-in and standalone app).
 - **Dark score**: the moon button at the right end of the toolbar shows the score on dark paper (**D** in the
   standalone app) ([details](display.md#dark-score)).
 - Icons on the toolbar for Open, zoom, the Page and Row views, tablature and standard notation (also in the
-  track list), Scroll (Page and Smooth), Expand repeats (now a button) and Info, and in the standalone app for
-  Tempo (Score and Manual) and beside the text of Practice; the About box shows the app icon and scrolls when the window is short.
+  track list), Scroll (Page and Smooth), Expand repeats (now a button) and Info, and, in the standalone app,
+  Tempo (Score and Manual) and Practice (an icon before its text); the About box shows the app icon and
+  scrolls when the window is short.
 
 ### The trial
 

@@ -557,6 +557,8 @@ void PluginEditor::resized()
                                                         juce::jmin(CountInOverlay::kHeight, area.getHeight())));
     aboutOverlay.setBounds(getLocalBounds());
     licensePanel.setBounds(getLocalBounds());
+    if (practiceLockedCard.isOpen())
+        setPracticeLockedCardOpen(true); // stays below the Practice button (a resized or maximised window)
     layoutLicenseBadge();
 
     if (maximiseToggled)
@@ -1535,6 +1537,13 @@ void PluginEditor::setPracticePanelShown(bool shown, bool store)
 {
     if (!isStandalone)
         return;
+    if (store && isStandalone && !licenseEvaluated)
+    {
+        // The first moment at the start, before the license records are read: the panel would not show yet, so the
+        // press changes nothing (it must not save a state that nobody saw).
+        refreshPracticeViews();
+        return;
+    }
     if (store && practiceLocked())
     {
         // The Practice button after the trial: the card instead of the panel, and nothing is saved (standalone polish
@@ -2787,6 +2796,7 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             juce::String line = juce::String::fromUTF8(
                 core::audioStatusLine(loadStatus, blocker, syncPoints, audioRateShown()).c_str());
             const bool problem = loadStatus.state == core::AudioLoadState::Failed ||
+                                 loadStatus.state == core::AudioLoadState::NeedsLicense ||
                                  (loadStatus.state == core::AudioLoadState::Ready && blocker != core::AudioBlocker::None &&
                                   blocker != core::AudioBlocker::SwitchedOff);
             if (loadStatus.state == core::AudioLoadState::Ready && blocker == core::AudioBlocker::None &&

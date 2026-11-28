@@ -70,8 +70,7 @@ void PracticeLockedCard::open(juce::Point<int> topRight, juce::Rectangle<int> li
 {
     auto bounds = juce::Rectangle<int>(kWidth, preferredHeight()).withPosition(topRight.x - kWidth, topRight.y);
     setBounds(bounds.constrainedWithin(limits));
-    setVisible(true);
-    toFront(false);
+    setVisible(true); // its place among the editor's children keeps it below the About box and the license panel
     if (!listening)
     {
         juce::Desktop::getInstance().addGlobalMouseListener(this);

@@ -9,6 +9,17 @@ track that is embedded in the `.gp` file.
 
 ![The standalone app with the practice panel: bars 5–8 repeat, the speed trainer is at 70% on its third pass and the audio track plays time-stretched](../images/practice.png)
 
+## The window
+
+- The title bar has a **maximise** button (between minimise and close). Double-clicking the title bar,
+  **Win + ↑** or dragging the window to the top of the screen maximises it too. When it is maximised, the
+  same button restores the size it had before.
+- When you close the app maximised, it opens maximised the next time; restoring it then gives back the
+  size and position it had before it was maximised.
+- When the window is maximised or restored, the score is laid out again for the new width at once, and the
+  part of the score you were looking at stays in view (the bar of the cursor, or the bar at the top if you
+  had scrolled away).
+
 ## Transport
 
 - **Play / pause**: the play button or the **Space** bar.
@@ -16,7 +27,11 @@ track that is embedded in the `.gp` file.
   (see [Repeat](#repeat)).
 - **Back to the start**: the start button or the **Home** key. With a range of bars, Home goes to the start
   of the range first; press it again to go to the start of the song.
-- **Jump to a bar**: click the bar in the score.
+- **Jump to a bar**: click the bar in the score, or use the arrow keys and **End** (see [Keys](#keys)).
+- The cursor always follows the playback: the standalone app has no **Follow** switch (the plug-in has one,
+  see [Following the DAW](sync.md#pausing-the-follow)). When you scroll the score yourself, the view stops
+  scrolling with the cursor and a **Back to cursor** button appears; click it, or start playing, to follow
+  the cursor again.
 - The standalone app has no anchor, offset or embedding: the score simply starts at the start of the
   transport.
 - Repeats and jumps are played in the score's playback order (turn off **Expand repeats** to go
@@ -28,17 +43,24 @@ track that is embedded in the `.gp` file.
 
 - **Tempo: Score** plays at the tempo of the score, with its tempo changes. A score with an audio track
   plays at the tempo of the audio instead (see [The audio track](#the-audio-track)).
-- **Tempo: Manual** plays at one tempo that you type (20–400 BPM, in quarter notes per minute).
+- **Tempo: Manual** plays at one tempo that you type (20–400 BPM, in quarter notes per minute). With
+  **Tempo: Score** the BPM field is dimmed: it keeps the manual tempo for when you switch back.
 - **x** sets the playback speed in percent (10–200%) on top of either tempo. Use the menu next to it for
   common values. While the [speed trainer](#speed-trainer) runs, it sets the speed and the field only
   shows it.
+- A value out of range is corrected, and the message next to the toolbar says so (for example "The tempo
+  is limited to 20-400 BPM."). The message goes away as soon as you enter a valid value in that field.
 
 ## Metronome
 
-**Click** turns the metronome on and off (off by default). It clicks on every beat of the bar, with an
+The metronome button (the metronome icon in the second row of the toolbar) turns the click on and off
+(off by default). It clicks on every beat of the bar, with an
 accent on the first beat, and follows the tempo, the tempo changes and the speed. In a pickup bar it
 also counts the missing beats. The slider next to it sets the click volume (double-click it for the
 default volume).
+
+The button with the two crossed drum sticks, left of the metronome button, turns the
+[count-in](#count-in) on and off.
 
 The metronome exists only in the standalone app: the plug-in never makes a sound.
 
@@ -49,7 +71,8 @@ practice panel at the right of the score. The score gets narrower while the pane
 again for the new width; the window keeps its size. When **Info** is open as well, the panel ends at the
 top of the Info area and scrolls.
 
-The panel has four sections: **Repeat**, **Count-in**, **Speed trainer** and **Audio track**. Its
+The panel has four sections: **Repeat**, **Count-in (C)**, **Speed trainer (T)** and **Audio track** (the
+letters are the keys that switch them on and off). Its
 settings are saved and come back the next time you start the app (the progress of the speed trainer
 does not: it starts again from the first speed).
 
@@ -91,12 +114,15 @@ The range belongs to the score: opening another file clears it (reopening the sa
 
 ## Count-in
 
-With **Count-in** on, the app counts in before playing every time you start playback:
+Turn the count-in on with the button with the crossed drum sticks on the toolbar, the **Count-in** check
+box of the practice panel, or the **C** key (all three switch the same setting). The number of bars and
+**Before every pass** are set in the panel. With the count-in on, the app counts in before playing every
+time you start playback:
 
 - It clicks **Bars** bars (1–8; the menu offers 1, 2 and 4) in the time signature and at the tempo of the
   bar where playing starts (a 6/8 bar counts six eighth notes), at the current speed.
 - If you paused in the middle of a bar, playing goes back to the start of that bar first.
-- The count-in clicks even when **Click** is off, at the click volume.
+- The count-in clicks even when the metronome is off, at the click volume.
 - The cursor waits at the start of the bar. A big countdown appears over the score, and the status bar
   shows, for example, "Count-in 3 of 4 · Bar 5".
 - Press **Space** during the count-in to cancel it.
@@ -111,8 +137,8 @@ range (at the speed of the next pass when the speed trainer is on).
 
 ## Speed trainer
 
-The speed trainer repeats the range and raises the speed step by step. Turning it on turns **Repeat** on;
-turning Repeat off stops it.
+The speed trainer repeats the range and raises the speed step by step. Turn it on in the practice panel or
+with the **T** key. Turning it on turns **Repeat** on; turning Repeat off stops it.
 
 - **From** and **to**: the speed of the first pass and the highest speed (10–200%).
 - **Step** and **every**: how much the speed rises (1–10%) and after how many passes (1 by default).
@@ -156,17 +182,42 @@ that tie it to the bars. The standalone app plays it together with the score.
 
 ## Keys
 
-These keys work while the standalone window is active and no number field is being typed in:
+These keys work while the standalone window is active and no number field is being typed in (a number
+field keeps the arrow keys, Home, End and the page keys for itself). Keys with Ctrl or Alt are left to
+Windows.
 
 | Key | What it does |
 | --- | --- |
 | **Space** | Play or pause (cancels a count-in) |
+| **←** / **→** | The previous / next bar, in the order of the bar numbers |
+| **↑** / **↓** | The previous / next section (the section marks of the score) |
 | **Home** | Back to the start of the range, then to the start of the song |
+| **End** | To the last bar of the range, then to the last bar of the song |
+| **PageUp** / **PageDown** | Scroll the score by one screen (the cursor stays) |
 | **L** | Repeat on or off |
+| **C** | Count-in on or off |
+| **T** | Speed trainer on or off (turns Repeat on) |
 | **P** | Show or hide the practice panel |
+| **D** | Dark score on or off (see [Viewing the score](display.md#dark-score)) |
 | **[** / **]** | The bar of the cursor becomes the start / the end of the range |
 | **Shift + click** | Extend the range to the clicked bar |
 | Drag in the score | Choose a range of bars |
+
+Moving with the keys works like a click on a bar: playing goes on from there (or stays paused), and the
+view scrolls to the cursor if it is off screen.
+
+- **← / →** go through the bars in the order of their numbers, to where the bar is played first. In a
+  song whose bars 5–8 are repeated, → goes 5, 6, 7, 8, 9: it does not visit the repeat a second time.
+  **←** goes back to the start of the bar the cursor is in first (on the second pass of a repeat, the start
+  of that pass); pressed at the start of a bar (while playing: during its first beat), it goes to the
+  previous bar.
+- **↑ / ↓** go to the section marks of the score (the boxed names above the staff, such as "A Verse"),
+  also in the order of the bars. **↑** goes back to the start of the current section first, and before the
+  first section mark to the start of the song. In a score without section marks, the status bar says "This score has no sections".
+- **End** goes to the start of the last bar, not to the very end of the song.
+- **PageUp / PageDown** work like the mouse wheel: the view stops following the cursor and **Back to
+  cursor** appears.
+- The arrow keys and the page keys repeat while you hold them down.
 
 ## Audio settings
 
@@ -201,12 +252,22 @@ loses its audio device, close the standalone app or choose a different output de
 
 ## The trial
 
-After the 14-day trial, playback in the standalone app stops at the end of the 32nd bar played (a pickup
-bar does not count; see
-[Licence, trial and purchase](license.md#the-trial)). The limit is decided by position:
+After the 14-day trial (see [Licence, trial and purchase](license.md#the-trial)), the standalone app keeps
+working for viewing and playing, with these limits:
 
-- A range of bars within the first 32 bars can be repeated, with the count-in and the speed trainer, as
-  often as you like. A range cannot be chosen past the limit (it is cut at the last free bar, with a
-  message), and the whole song repeats only if it has 32 bars or fewer.
-- The bars of a count-in do not count.
-- The audio track stops where the transport stops; there is no separate time limit for it.
+- **Playback and the click** stop at the end of the 32nd bar played (a pickup bar does not count). The keys
+  and a click on a bar do not go past that bar; **End** goes to the last free bar.
+- **The practice features stop**: Repeat (the whole song and a range of bars), choosing a range, the
+  count-in, the speed trainer and the audio track. The Repeat and count-in buttons are dimmed; **L**,
+  **C**, **T**, **[**, **]**, Shift + click and dragging across bars only show a message in the status bar
+  (a drag moves the cursor like a click). No range is shown on the score.
+- **Practice** and **P** open a small card instead of the practice panel ("Practice needs a license", with
+  **Buy...** and **Enter license...**). Escape, a click outside it, or **Practice** again closes it.
+- The audio track is not played (and not loaded). When you open a file with an audio track, the status
+  bar says "This file has an audio track. Playing it needs a license." The tempo still follows its sync
+  points, so the cursor and the click move as they do with a license.
+- **Your settings are kept**: the practice settings (the range, the count-in, the trainer, the panel) and
+  the audio track settings are not changed. When you activate a license, everything works again as you
+  left it.
+- Viewing the score, the tracks, zoom, the view and scroll modes, the dark score, Tempo, the speed **x**,
+  **Expand repeats**, the metronome and its volume keep working.

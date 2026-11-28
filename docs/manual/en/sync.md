@@ -27,8 +27,8 @@ The anchor tells TabScoreSync which DAW bar is bar 1 of the score: "score bar 1 
 - Type the DAW bar number into the **DAW bar** field and press Enter (or click **Apply**). Negative
   numbers and 0 are accepted for DAWs that count bars that way. The bar number is converted with the
   DAW's current time signature.
-- Or move the DAW's playhead into the bar where the song starts and click **Set current DAW bar as
-  bar 1**.
+- Or move the DAW's playhead into the bar where the song starts and click **Set DAW bar as bar 1** (it
+  makes the bar where the DAW's playhead is now bar 1 of the score).
 
 The message next to the toolbar confirms the result, for example "Score bar 1 = DAW bar 5". The anchor
 is saved in the DAW project.
@@ -75,11 +75,13 @@ no offset (it has no host latency to make up for).
 
 ## Pausing the follow
 
-- **Follow** (on by default): turn it off to stop the cursor and the view from following the DAW, for
+- **Follow** (plug-in only, on by default): turn it off to stop the cursor and the view from following the DAW, for
   example to look at another part of the song while the DAW plays. The status bar shows "Follow
   paused". Turn it on again to jump back to the playhead.
 - When you scroll the view yourself during playback, the view stops scrolling with the cursor for a
   moment, and a **Back to cursor** button appears. Click it to follow the cursor again.
+- The standalone app has no **Follow** switch: its cursor always follows its own playback (see
+  [The standalone app](standalone.md#transport)).
 
 ## Status bar messages
 
@@ -88,7 +90,7 @@ no offset (it has no host latency to make up for).
 | Following | The cursor follows the DAW. |
 | Waiting for bar 1 (before start) | The playhead is before the anchor bar. |
 | End of score | The playhead is after the last bar of the score. |
-| Follow paused | **Follow** is turned off. |
+| Follow paused | **Follow** is turned off (plug-in only). |
 | No host transport | The DAW gives no playhead position (yet). Start playback once, or see [Troubleshooting](troubleshooting.md). |
 | Host is not processing audio | The DAW has stopped running the plug-in, so TabScoreSync gets no position. This happens in some DAWs on a stopped or silent track: see [Setting up your DAW](daws.md#the-cursor-stops-on-a-silent-track). |
 | No score | No score is open. |

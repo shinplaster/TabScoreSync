@@ -4,6 +4,24 @@
 
 <!-- TODO(screenshot): the toolbar with its controls labelled -->
 
+## The toolbar
+
+Most buttons of the toolbar show an icon; hover over a button to see what it does. In the top row, from the
+left:
+
+- **Open** (the folder icon): open a `.gp` file. You can also drag a `.gp` file onto the window.
+- The **track** button: the tracks to show (see [Tracks](#tracks)).
+- The two **notation** buttons: tablature and standard notation.
+- **Zoom out** and **zoom in** (the **−** and **+** icons), with the zoom percentage between them.
+- **Page** and **Row** view (the two layout icons; see [Layout](#layout-page-or-row)).
+- **Scroll**: **Page** or **Smooth**.
+- At the right end: **Info** (the "i" icon), and in the standalone app **Practice** left of it.
+
+The second row holds the transport and the practice controls in the standalone app
+([details](standalone.md)), and the anchor, the offset and the embedding in the plug-in
+([details](sync.md)). The **dark score** button (the moon icon) is at the right end of the second row in
+both.
+
 ## Notation: tablature, standard notation or both
 
 The two notation buttons in the toolbar switch the tablature and the standard notation of the shown
@@ -15,9 +33,9 @@ When several tracks are shown, the notation is set per track in the track list (
 
 ## Layout: Page or Row
 
-- **Page** (View): the systems are wrapped to the width of the window, and the view scrolls
-  vertically.
-- **Row** (View): all bars in one line, scrolled horizontally. **Pin header** keeps the clef or TAB
+- **Page** (the first of the two layout icons): the systems are wrapped to the width of the window, and
+  the view scrolls vertically.
+- **Row** (the second): all bars in one line, scrolled horizontally. **Pin header** keeps the clef or TAB
   sign, the tuning and the capo at the left edge while the bars scroll by.
 
 ## Scrolling: Page or Smooth
@@ -28,8 +46,18 @@ When several tracks are shown, the notation is set per track in the track list (
 
 ## Zoom
 
-Use the **−** and **+** buttons, choose a value from the zoom menu (the percentage between them), or
-hold **Ctrl** and turn the mouse wheel over the score.
+Use the **zoom out** and **zoom in** buttons (**−** and **+**), choose a value from the zoom menu (the
+percentage between them), or hold **Ctrl** and turn the mouse wheel over the score.
+
+## Dark score
+
+The moon button at the right end of the second toolbar row switches the score to dark paper: light notes
+and lines on a dark background, easier on the eyes in a dark room. The cursor, the playing bar and the
+range of bars get brighter colours to match. Only the score changes; the toolbar and the panels look the
+same. In the standalone app the **D** key switches it too.
+
+The setting is saved: in the plug-in with the DAW project (like the zoom), in the standalone app for the
+next start. The score is light by default.
 
 ## Tracks
 
@@ -64,7 +92,10 @@ bar then says "Dense bars were cut short (size limit)" or "Some marks of very de
 
 ## The Info panel
 
-Click **Info** to show the diagnostics: the score and file, the playhead position in the DAW and in the
-score, the DAW's tempo and time signature, the anchor and the offset, the host, and the plug-in version
-and build. **Copy diagnostics** copies them for a support request (see [Getting help](support.md)), and
-**About** shows the version, the licence and the third-party software.
+Click **Info** (the "i" button at the right end of the toolbar) to show the diagnostics: the score and file,
+the playhead position in the DAW and in the score, the DAW's tempo and time signature, the anchor and the
+offset, the host, and the plug-in version and build. **Copy diagnostics** copies them for a support request
+(see [Getting help](support.md)), and **About** shows the TabScoreSync icon, the version, the licence and
+the third-party software. When the window is short, the text of the About box scrolls (with the mouse
+wheel, and in the standalone app also with the arrow keys, PageUp, PageDown, Home and End). **Close**, a
+click outside the box, or (in the standalone app) Escape closes it.

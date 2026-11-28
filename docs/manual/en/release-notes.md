@@ -21,9 +21,29 @@ The first release, for Windows (VST3 plug-in and standalone app).
 - Plays the **audio track** embedded in a `.gp` file (WAV or MP3) in time with the score, following its
   sync points; at other speeds it is time-stretched with the pitch kept
   ([details](standalone.md#the-audio-track)).
-- All of this in a practice panel at the right of the score (**P**); Repeat also on the toolbar (**L**).
+- All of this in a practice panel at the right of the score (**P**); Repeat (**L**) and the count-in (**C**)
+  also on the toolbar, next to the metronome.
+- **Keys** to move through the score: ← → bar by bar, ↑ ↓ section by section, Home and End, PageUp and
+  PageDown; **T** for the speed trainer ([details](standalone.md#keys)).
+- The window can be **maximised**, and opens maximised again the next time
+  ([details](standalone.md#the-window)).
+- The cursor always follows the playback (the standalone app has no Follow switch).
 - Audio device types on Windows: Windows Audio, DirectSound and ASIO
   ([details](standalone.md#audio-settings)).
+
+### Both versions
+
+- **Dark score**: the moon button at the right end of the toolbar shows the score on dark paper (**D** in the
+  standalone app) ([details](display.md#dark-score)).
+- Icons on the toolbar for Open, zoom, the Page and Row views and Info; the About box shows the app icon and
+  scrolls when the window is short.
+
+### The trial
+
+- For 14 days every feature works. After that the cursor of the plug-in follows the first 32 bars played of each
+  song, and the standalone app plays the first 32 bars without its practice features (repeat, ranges, the count-in,
+  the speed trainer, the audio track and the practice panel); saved settings are kept
+  ([details](license.md#the-trial)).
 
 ### Known limitations
 

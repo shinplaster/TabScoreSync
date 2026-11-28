@@ -104,6 +104,29 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(Monocypher)
 
+# Signalsmith Stretch (MIT) and the Signalsmith Linear library it uses for its FFT (MIT): the time-stretching of the
+# Standalone app's audio track (embedded audio, PR 7). Both are header-only. Their own CMake files are not used (they
+# would add /bigobj to every target of the directory and link Accelerate on Apple): SOURCE_SUBDIR points at a folder
+# without a CMakeLists.txt, so FetchContent only downloads and unpacks them, and src/audio/CMakeLists.txt declares the
+# include directories. Linear is the version that Stretch 1.4.0 itself asks for (0.6.4).
+FetchContent_Declare(
+    SignalsmithStretch
+    # Tag 1.4.0 (pinned like JUCE above).
+    URL https://github.com/Signalsmith-Audio/signalsmith-stretch/archive/a670068d9aeb64913331d5cc29337b19a457a7df.tar.gz
+    URL_HASH SHA256=948b8382bb13f316d13536cdfe06111789a538e8fee7f7a531ee2aec94de1747
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR tss-no-cmake
+)
+FetchContent_Declare(
+    SignalsmithLinear
+    # Tag 0.6.4 (pinned like JUCE above).
+    URL https://github.com/Signalsmith-Audio/linear/archive/de55e6a50ffcf6f8f43f649692d94691c7025151.tar.gz
+    URL_HASH SHA256=cc39693d5c8bc96451b5503819bb82b2d88c1df450183c55595e5d9d4b517012
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR tss-no-cmake
+)
+FetchContent_MakeAvailable(SignalsmithStretch SignalsmithLinear)
+
 add_subdirectory(src/core)
 add_subdirectory(src/license)
 add_subdirectory(src/audio)

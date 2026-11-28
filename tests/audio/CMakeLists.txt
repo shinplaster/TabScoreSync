@@ -7,7 +7,10 @@ include(Catch)
 # but juce_core, so that core code which uses another JUCE module fails to link there. This one links
 # juce_audio_formats (WAV, MP3) like the standalone app.
 add_executable(TabScoreSyncAudioTests
+    AllocationCounter.cpp
+    AllocationCounter.h
     AudioDecoderTests.cpp
+    TimeStretchTests.cpp
     ${PROJECT_SOURCE_DIR}/tests/common/NoCrtDialogs.cpp
 )
 

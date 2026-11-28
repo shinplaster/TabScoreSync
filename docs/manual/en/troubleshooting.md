@@ -69,6 +69,7 @@ The **Audio track** section of the practice panel says why:
 |---|---|
 | "Audio needs Tempo: Score" | Choose **Tempo: Score**. |
 | "Audio needs Expand repeats" | Turn **Expand repeats** on. |
+| "Audio needs sync points on the play order" | None of the file's sync points lies on the bars as they are played. Check the sync points of the audio in the program that made the file. |
 | "This audio format (AAC / M4A) is not supported yet." | The audio is in a format that TabScoreSync cannot read yet. WAV and MP3 are supported. |
 | "This file has no audio track" | The `.gp` file contains no audio. |
 | "The audio of this file's audio track is not embedded in it" | The audio is only linked from the file. Embed the audio in the `.gp` file in the program that made it, and save it again. |

@@ -62,7 +62,7 @@ of **Bars**.
 - **Whole song**: from the very start of the score (with the missing beats of a pickup bar) to its end.
 - **Bars**: from the first beat of the first bar of the range to the end of its last bar.
 
-With a range of bars, pressing play starts at the start of the range when the cursor is outside it
+With Repeat on and a range of bars, pressing play starts at the start of the range when the cursor is outside it
 (before it or after it); inside the range, playing goes on from where it is. A click on a bar while
 playing moves there as usual.
 
@@ -75,7 +75,7 @@ The status bar shows the range and the pass, for example "Repeat bars 5–8 · P
 - **Shift + click** a bar: the range runs from the start of the current range (or the bar of the cursor)
   to the bar you click. This also turns Repeat on.
 - Type the first and the last bar number in the **Bars** fields of the panel (the bar numbers printed in
-  the score).
+  the score). Choosing **Bars** before there is a range makes the bar of the cursor the range.
 - **[** and **]** (or the two buttons next to the fields) make the bar of the cursor the start or the end
   of the range, and turn Repeat on.
 - Drag the **markers** above the first and the last bar of the range: they snap to the bar lines.
@@ -131,15 +131,16 @@ A `.gp` file can contain an audio track (a backing track or a recording of the s
 that tie it to the bars. The standalone app plays it together with the score.
 
 - **Formats**: WAV and MP3. Other formats are not supported yet; for an M4A (AAC) file the panel says
-  "This audio format (AAC / M4A) is not supported yet". An audio track that is linked but not embedded in
+  "This audio format (AAC / M4A) is not supported yet." An audio track that is linked but not embedded in
   the file (or a video link) is not played either; the panel says why.
 - **Audio track** in the panel switches the audio on and off; the slider sets its volume (80% by
   default). Both are saved.
-- **Tempo**: a score with an audio track follows the tempo of its sync points (the **Info** area shows
-  "Score (sync points)"), also while the audio is switched off, so the cursor and the click move the same
+- **Tempo**: a score with an audio track follows the tempo of its sync points (the Tempo row of the
+  **Info** area ends with "from the score (sync points)"), also while the audio is switched off, so the cursor and the click move the same
   way with the audio on or off.
 - The audio plays only with **Tempo: Score** and **Expand repeats** on; otherwise the panel says "Audio
-  needs Tempo: Score" or "Audio needs Expand repeats".
+  needs Tempo: Score" or "Audio needs Expand repeats". "Audio needs sync points on the play order" means
+  that none of the sync points of the file lies on the bars as they are played.
 - At other speeds than 100% the audio is time-stretched: the speed changes, the pitch does not ("Time-
   stretched to 70% (pitch kept)"). Very slow speeds sound a little smeared.
 - Playing from the start begins at bar 1 of the score: audio before bar 1 (an intro before the first bar)
@@ -200,7 +201,8 @@ loses its audio device, close the standalone app or choose a different output de
 
 ## The trial
 
-After the 14-day trial, playback in the standalone app stops at the end of the 32nd bar played (see
+After the 14-day trial, playback in the standalone app stops at the end of the 32nd bar played (a pickup
+bar does not count; see
 [Licence, trial and purchase](license.md#the-trial)). The limit is decided by position:
 
 - A range of bars within the first 32 bars can be repeated, with the count-in and the speed trainer, as

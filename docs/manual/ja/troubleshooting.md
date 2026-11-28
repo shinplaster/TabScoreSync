@@ -69,6 +69,7 @@ Settings…** でバッファサイズを小さくしてください（例 256 �
 |---|---|
 | "Audio needs Tempo: Score" | **Tempo: Score** を選んでください。 |
 | "Audio needs Expand repeats" | **Expand repeats** をオンにしてください。 |
+| "Audio needs sync points on the play order" | ファイルの同期点が、演奏される小節のどこにも当たりません。そのファイルを作ったソフトで、オーディオの同期点を確かめてください。 |
 | "This audio format (AAC / M4A) is not supported yet." | TabScoreSync がまだ読めない形式のオーディオです。対応しているのは WAV と MP3 です。 |
 | "This file has no audio track" | `.gp` ファイルにオーディオが入っていません。 |
 | "The audio of this file's audio track is not embedded in it" | オーディオがファイルからリンクされているだけです。そのファイルを作ったソフトでオーディオを `.gp` ファイルに埋め込み、保存し直してください。 |

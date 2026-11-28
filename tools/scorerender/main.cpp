@@ -11,6 +11,9 @@
 //   scorerender --info <out.png> [width]   (draws the info panel with sample rows)
 //   scorerender --about <out.png> [width [height]]   (draws the About box over an editor-coloured background)
 //   scorerender --statusbar <out.png> [width]   (draws the status bar with the "host is not processing" hint)
+//   scorerender --practice-panel <out.png> [height [whole|bars [audio state]]]   (the practice panel of the standalone app)
+//   scorerender --countin-overlay <out.png>   (the countdown of a count-in)
+//   scorerender --manual-screenshots <dir> [fixture.gp]   (the practice pictures of the user manual, from a fixture)
 //   scorerender --perf <file.gp | synth:KIND> [--runs N] [--notation tab|standard|both] [--horizontal] [--tracks all]
 //               [--width W] [--window H] [--scale S]   (times load, layout and first paint stage by stage)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
@@ -754,9 +757,9 @@ int main(int argc, char** argv)
         tss::core::ScoreSource source;
         source.bytes = file.bytes;
         const auto score = tss::core::buildLoadedScore(juce::File(), std::move(file.load), nullptr, true, std::move(source));
-        if (score == nullptr || score->model.masterBars.size() < 8)
+        if (score == nullptr || score->model.masterBars.size() < 8 || score->timeline(true).entries().size() < 8)
         {
-            std::fprintf(stderr, "the fixture needs at least 8 bars\n");
+            std::fprintf(stderr, "the fixture needs at least 8 bars, played in order\n");
             return 1;
         }
         outDir.createDirectory();
@@ -833,7 +836,7 @@ int main(int argc, char** argv)
             practice.countIn = true;
             practice.countInBars = 1;
             practice.trainer = true;
-            panel.setPractice(practice, true, "Entries 5-8 of the playback order");
+            panel.setPractice(practice, true, juce::String::fromUTF8("Entries 5\xE2\x80\x93" "8 of the playback order"));
             panel.setTrainerProgress(true, 3, 0.70, 2, 9, {});
             {
                 using namespace tss::core;
@@ -854,7 +857,8 @@ int main(int argc, char** argv)
             model.bar = countIn ? "Bar 5" : "Bar 6";
             model.beat = countIn ? "Beat 1 / 4   +0.00" : "Beat 2 / 4   +0.60";
             model.pass = "Pass 1";
-            model.entry = countIn ? "Entry 5 / 12" : "Entry 6 / 12";
+            const juce::String entries(static_cast<int>(timeline.entries().size()));
+            model.entry = (countIn ? "Entry 5 / " : "Entry 6 / ") + entries;
             model.tempo = "Tempo " + juce::String(bpmAtFive * 0.7, 1) + " BPM (x0.70)";
             model.status = countIn ? juce::String::fromUTF8("Count-in 3 of 4 \xC2\xB7 Bar 5") : juce::String("Playing");
             model.statusTone = tss::ui::Tone::Good;

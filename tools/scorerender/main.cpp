@@ -17,7 +17,7 @@
 //   scorerender --perf <file.gp | synth:KIND> [--runs N] [--notation tab|standard|both] [--horizontal] [--tracks all]
 //               [--width W] [--window H] [--scale S]   (times load, layout and first paint stage by stage)
 //   scorerender <file.gp | synth:KIND> <out.png> [--width W] [--zoom Z] [--scale S] [--track N] [--cursor BAR[:PPQ]]
-//               [--crop X,Y,W,H] [--canvas] [--window H] [--text-cp HEX[,HEX...]]
+//               [--crop X,Y,W,H] [--canvas] [--dark] [--window H] [--text-cp HEX[,HEX...]]
 //               [--horizontal [--pin-header-at X] [--view-x X] [--window-width W]]
 //               [--notation tab|standard|both|auto]
 //               [--tracks N,N,...|all] [--track-notation N=tab|standard|both,...]
@@ -34,6 +34,7 @@
 // The time of the slowest system is always reported. --canvas paints the page through the plugin's
 // ScoreCanvas (with its time budget per paint) in as many paints as it needs and reports every paint; --window H
 // paints only the top H output units of the page (a window of that height: the first paint of a big editor).
+// --dark draws with the colours of the dark score (the paper, the ink, the cursor and, with --canvas, the range).
 // --horizontal lays the score out as one row (LayoutMode::Horizontal; the PNG is as wide as the row, use --crop to see a
 // part of it). --pin-header-at X draws the pinned header (clefs, tuning names and capo) at x = X over the row, as the view
 // does when it is scrolled to X. In --canvas mode --view-x X (may be fractional: sub-pixel scrolling) and --window-width W
@@ -606,6 +607,7 @@ int main(int argc, char** argv)
             panel.setStandaloneSettings(
                 {scoreTempo ? tss::core::TempoMode::Score : tss::core::TempoMode::Manual, 87.5, 0.75});
             panel.setPlaying(true);
+            panel.setCountIn(true); // the toggle in its "on" state
             // Otherwise a fourth argument turns the click on at that volume in percent (the icon and the value beside
             // the slider); without it the click is off at the default volume.
             if (argc > 4 && !scoreTempo)
@@ -1093,6 +1095,7 @@ int main(int argc, char** argv)
     double cursorPpq = 0.0;
     bool crop = false;
     bool canvasMode = false;
+    bool darkPaper = false; // --dark: the colours of the dark score
     std::optional<tss::ui::RangeBand> rangeBand; // --range FROM-TO[:off] (master bar indices; --canvas only)
     bool horizontal = false;
     tss::core::NotationMode notation = tss::core::NotationMode::Tab;
@@ -1124,6 +1127,8 @@ int main(int argc, char** argv)
             windowHeight = std::atof(value.c_str());
         else if (std::string(argv[i]) == "--canvas")
             canvasMode = true;
+        else if (std::string(argv[i]) == "--dark")
+            darkPaper = true;
         else if (std::string(argv[i]) == "--horizontal")
             horizontal = true;
         else if (takeValue(argc, argv, i, "--notation", value))
@@ -1258,7 +1263,7 @@ int main(int argc, char** argv)
 
     const double loadMs = millisecondsSince(stageStart);
     const tss::ui::ScoreFonts fonts;
-    const tss::ui::ScoreRenderer renderer(fonts);
+    const tss::ui::ScoreRenderer renderer(fonts, darkPaper ? tss::ui::ScorePalette::dark() : tss::ui::ScorePalette::light());
 
     tss::core::LayoutSettings settings;
     settings.trackIndex = track >= 0 ? track : tss::core::firstTabTrackIndex(*loaded.score);

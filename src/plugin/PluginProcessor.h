@@ -211,6 +211,7 @@ public:
     void setPracticeSettings(const core::PracticeSettings& settings);
 
     core::SyncSettings getSyncSettings() const;
+    /** In the standalone app Follow is always on, whatever `settings` says. */
     void setSyncSettings(const core::SyncSettings& settings);
 
     /** The track, zoom and auto-scroll mode of the view (message thread only, like getScore()). They live here, not in the editor, so they survive a
@@ -307,6 +308,8 @@ private:
     void addAudioTrack(juce::AudioBuffer<float>& buffer) noexcept;
     /** Standalone app: asks the audio service for the current score at the current device rate (message thread). */
     void refreshAudioTrack();
+    /** Standalone app: turns Follow on in `settings` (the app has no Follow toggle). Does nothing in the plugin. */
+    void forceStandaloneFollow(core::SyncSettings& settings) const noexcept;
 
     const bool isStandaloneWrapper;
 

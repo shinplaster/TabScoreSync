@@ -124,6 +124,8 @@ private:
      * one, at most core::kMaxShownTracks).
      */
     void toggleTrack(int index, bool on);
+    /** Draws the score on dark (true) or light paper, through the view (both builds; the key D in the app). */
+    void setDarkScore(bool dark);
     /**
      * The user turned the notation toggles of the toolbar: stores the choice for every
      * shown track that can show tablature.
@@ -292,7 +294,8 @@ private:
     std::optional<int> cursorMasterBar() const;
     /**
      * The bar to keep in place when the width changes at once (the practice panel, the window maximised or restored;
-     * design of the practice panel 6.3): the cursor's bar while playing or following, else empty (the bar at the top).
+     * design of the practice panel 6.3): the cursor's bar while auto-scroll follows it (standalone) or Follow is on
+     * (plugin), else empty (the bar at the top).
      */
     std::optional<int> placeToKeepOnRelayout() const;
     /**

@@ -281,6 +281,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         next.pinHeader = pinned;
         changeView(next, false);
     };
+    controlPanel.onDarkScoreToggled = [this](bool dark) { setDarkScore(dark); };
     controlPanel.onNotationChanged = [this](core::NotationMode mode) { chooseNotation(mode); };
     controlPanel.onTrackSelected = [this](int index) { chooseTrack(index); };
     controlPanel.onTrackToggled = [this](int index, bool on) { toggleTrack(index, on); };
@@ -414,6 +415,20 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     controlPanel.onStartRequested = [this] { returnToStart(); };
     controlPanel.onPlayPauseRequested = [this] { togglePlayPause(); };
     controlPanel.onRepeatToggled = [this](bool enabled) { setRepeatEnabled(enabled); };
+    // The toolbar toggle and the check box of the panel switch the same setting.
+    controlPanel.onCountInToggled = [this](bool enabled)
+    {
+        if (practiceLocked())
+        {
+            // The button is dimmed after the trial; should a click still arrive, the setting stays as it is.
+            showPracticeLockedNotice(core::license::PracticeFeature::CountIn);
+            refreshPracticeViews();
+            return;
+        }
+        auto next = practice;
+        next.countIn = enabled;
+        applyPractice(next);
+    };
     controlPanel.onTempoModeChanged = [this](core::TempoMode mode)
     {
         auto next = standaloneSettings;
@@ -584,8 +599,11 @@ bool PluginEditor::isWindowMaximised() const
 
 std::optional<int> PluginEditor::placeToKeepOnRelayout() const
 {
-    const bool playing = isStandalone && processor.getStandaloneTransport().command().playing;
-    return playing || settings.followEnabled ? cursorMasterBar() : std::nullopt;
+    // The standalone app always follows its own playback (it has no Follow toggle): a suspended auto-scroll, after the
+    // user scrolled away, is what keeps the bar at the top. The plugin keeps the cursor's bar while Follow is on.
+    if (isStandalone)
+        return !scoreView.isAutoScrollSuspended() ? cursorMasterBar() : std::nullopt;
+    return settings.followEnabled ? cursorMasterBar() : std::nullopt;
 }
 
 void PluginEditor::cancelKeepPlaceIfNoNewPage()
@@ -755,6 +773,11 @@ bool PluginEditor::keyPressed(const juce::KeyPress& key)
             setPracticeLockedCardOpen(!practiceLockedCard.isOpen());
         else
             setPracticePanelShown(!practice.panelShown, true);
+        return true;
+    }
+    if (key.getKeyCode() == 'D' || key.getKeyCode() == 'd')
+    {
+        setDarkScore(view.paper != core::PaperMode::Dark);
         return true;
     }
     return false;
@@ -940,6 +963,14 @@ void PluginEditor::applyViewToControls()
     controlPanel.setScrollMode(view.scrollMode);
     controlPanel.setLayoutMode(view.layoutMode);
     controlPanel.setPinHeader(view.pinHeader);
+    controlPanel.setDarkScore(view.paper == core::PaperMode::Dark);
+    // The paper: new colours, no new layout. The canvas draws its cached systems again with them (it compares the
+    // palette with the one they were drawn with).
+    if (const auto palette = ScorePalette::forPaper(view.paper); palette != renderer.palette())
+    {
+        renderer.setPalette(palette);
+        scoreView.repaint();
+    }
     scoreView.setAutoScrollMode(view.scrollMode);
     scoreView.setHeaderPinned(view.pinHeader);
     resolvedTracks.clear();
@@ -964,6 +995,13 @@ void PluginEditor::applyViewToControls()
     {
         controlPanel.setNotation(core::NotationMode::Tab, false);
     }
+}
+
+void PluginEditor::setDarkScore(bool dark)
+{
+    auto next = view;
+    next.paper = dark ? core::PaperMode::Dark : core::PaperMode::Light;
+    changeView(next, false); // saved with the view: per project in the plugin, in the settings file of the app
 }
 
 void PluginEditor::chooseNotation(core::NotationMode mode)
@@ -1203,12 +1241,14 @@ void PluginEditor::updatePlaceholder()
             scoreView.setPlaceholder("The saved score is on a network location",
                                      pendingNetworkPathText +
                                          (isStandalone
-                                              ? juce::String("\n\nPress Open... to open it. It is never opened automatically.")
+                                              ? juce::String("\n\nPress Open (the folder button) to open it. It is never "
+                                                             "opened automatically.")
                                               : juce::String("\n\nPress \"Load from network\" to open it. It is never opened "
                                                              "automatically.")),
                                      Tone::Warning);
         else
-            scoreView.setPlaceholder("No score", "Press Open... or drop a .gp file here.", Tone::Neutral);
+            scoreView.setPlaceholder("No score", "Press Open (the folder button) or drop a .gp file here.",
+                                     Tone::Neutral);
         return;
     }
 
@@ -1618,7 +1658,7 @@ void PluginEditor::relayoutForPracticePanel()
 {
     // Design 6.3: the page is laid out again for the new width at once (no debounce; the layouts of recent widths are
     // kept, see LayoutService), the old page stays until then, and the place on screen is kept: the cursor's bar while
-    // playing or following, else the bar at the top.
+    // auto-scroll follows it, else the bar at the top (see placeToKeepOnRelayout).
     scoreView.keepPlaceOnNextLayout(placeToKeepOnRelayout());
     {
         const juce::ScopedValueSetter<bool> immediate(layoutImmediate, true);
@@ -1765,6 +1805,7 @@ void PluginEditor::refreshPracticeViews()
     controlPanel.setPracticeLocked(practiceLocked());
     scoreView.setRangeLocked(practiceLocked());
     controlPanel.setRepeat(active.repeat);
+    controlPanel.setCountIn(active.countIn);
     controlPanel.setPracticeShown(practicePanelVisible());
     juce::String tooltip;
     if (rangePlacement)

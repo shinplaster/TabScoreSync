@@ -69,6 +69,32 @@ TEST_CASE("Speed trainer: Keep goes on, Stop ends after the first pass at To", "
     CHECK(trainerFinalPass(trainerOf(80, 80, 5, 4, true)) == 1);   // one speed only
 }
 
+TEST_CASE("Speed trainer: Keep / Stop choose like a radio pair", "[practice][trainer]")
+{
+    // The clicks in the order the panel gets them: turning one button on first sends a click for the other one as it
+    // is turned off, then one for the clicked button (now on). Only the last one chooses.
+    struct Click
+    {
+        bool stop;
+        bool on;
+    };
+    const auto endAfter = [](bool stopAtEnd, const std::vector<Click>& clicks)
+    {
+        for (const auto& click : clicks)
+            if (const auto chosen = trainerStopAtEndOfClick(click.stop, click.on))
+                stopAtEnd = *chosen;
+        return stopAtEnd;
+    };
+    CHECK_FALSE(trainerStopAtEndOfClick(false, false).has_value()); // Keep turned off by Stop
+    CHECK_FALSE(trainerStopAtEndOfClick(true, false).has_value());  // Stop turned off by Keep
+    CHECK(endAfter(false, {{false, false}, {true, true}}));         // Keep -> Stop
+    CHECK_FALSE(endAfter(true, {{true, false}, {false, true}}));    // Stop -> Keep
+    CHECK_FALSE(endAfter(false, {{false, true}}));                  // Keep again: stays Keep
+    CHECK(endAfter(true, {{true, true}}));                          // Stop again: stays Stop
+    // Keep -> Stop -> Keep comes back to Keep.
+    CHECK_FALSE(endAfter(false, {{false, false}, {true, true}, {true, false}, {false, true}}));
+}
+
 TEST_CASE("Speed trainer: the settings are forced into range", "[practice][trainer]")
 {
     // From > To are swapped (no falling trainer), the step is 1..10, every 1..99, the speeds 10..200.

@@ -39,4 +39,11 @@ std::optional<int> trainerFinalPass(const PracticeSettings& requested) noexcept
     return (trainerStepCount(settings) - 1) * settings.trainerEvery + 1;
 }
 
+std::optional<bool> trainerStopAtEndOfClick(bool clickedStop, bool clickedIsOn) noexcept
+{
+    if (!clickedIsOn)
+        return std::nullopt;
+    return clickedStop;
+}
+
 } // namespace tss::core

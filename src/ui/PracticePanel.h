@@ -8,6 +8,7 @@
 #include "ui/ScoreFonts.h"
 
 #include <functional>
+#include <optional>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -90,7 +91,7 @@ private:
 
     void commitBars();
     void commitCountInBars();
-    void commitTrainer();
+    void commitTrainer(std::optional<bool> chosenStopAtEnd = std::nullopt);
     /** The bottom gradient follows the scroll position. */
     void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
 

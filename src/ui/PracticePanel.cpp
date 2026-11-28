@@ -3,6 +3,7 @@
 
 #include "ui/PracticePanel.h"
 
+#include "core/sync/SpeedTrainer.h"
 #include "ui/DisplayModel.h"
 
 #include <algorithm>
@@ -417,6 +418,7 @@ public:
     juce::TextButton keepButton{"Keep"};
     juce::TextButton stopButton{"Stop"};
     juce::TextButton restartButton{"Restart"};
+    bool stopAtEndShown = false; // the end of the settings last shown (what a change of a field commits with)
     juce::Rectangle<int> progressTextBounds;
     juce::Rectangle<int> gaugeBounds;
     juce::String progressText;
@@ -522,11 +524,14 @@ PracticePanel::PracticePanel(const ScoreFonts& fontsToUse)
             onTrainerRestart();
     };
     for (auto* button : {&c.keepButton, &c.stopButton})
-        button->onClick = [this]
+        button->onClick = [this, button]
         {
             releaseKeyboardFocus();
-            content->trainerStep_.edited = true; // a change of the end counts as a change of the settings
-            commitTrainer();
+            // The click of the button that the radio pair turned off is ignored: it comes before the clicked one is
+            // on, so reading the buttons there would choose the old end (and put it back on the screen).
+            if (const auto stopAtEnd = core::trainerStopAtEndOfClick(button == &content->stopButton,
+                                                                     button->getToggleState()))
+                commitTrainer(*stopAtEnd);
         };
     c.stepMenuButton.onClick = [this]
     {
@@ -661,10 +666,10 @@ void PracticePanel::commitCountInBars()
         c.countInField.setText(c.countInShown, false); // what is set (the answer, if any, wrote it already)
 }
 
-void PracticePanel::commitTrainer()
+void PracticePanel::commitTrainer(std::optional<bool> chosenStopAtEnd)
 {
     auto& c = *content;
-    bool edited = false;
+    bool edited = chosenStopAtEnd.has_value(); // a choice of the end is a change of the settings
     for (auto* entry : c.trainerFields())
         edited = edited || entry->edited;
     if (!edited)
@@ -681,7 +686,7 @@ void PracticePanel::commitTrainer()
     for (auto* entry : c.trainerFields())
         entry->edited = false;
     if (onTrainerSettingsChanged)
-        onTrainerSettingsChanged(from, to, step, every, c.stopButton.getToggleState());
+        onTrainerSettingsChanged(from, to, step, every, chosenStopAtEnd.value_or(c.stopAtEndShown));
     // Rounded or unchanged (no answer comes): show what is set in the fields that are not being typed in.
     for (auto* entry : c.trainerFields())
         if (!entry->field.hasKeyboardFocus(false))
@@ -718,7 +723,10 @@ void PracticePanel::setPractice(const core::PracticeSettings& settings, bool has
     c.fromShown = settings.hasBars ? juce::String(settings.fromBar) : juce::String();
     c.toShown = settings.hasBars ? juce::String(settings.toBar) : juce::String();
     c.trainerToggle.setToggleState(settings.trainer, juce::dontSendNotification);
-    (settings.trainerStopAtEnd ? c.stopButton : c.keepButton).setToggleState(true, juce::dontSendNotification);
+    // The settings are the one source of the end: exactly one of the radio pair is on.
+    c.stopAtEndShown = settings.trainerStopAtEnd;
+    c.keepButton.setToggleState(!settings.trainerStopAtEnd, juce::dontSendNotification);
+    c.stopButton.setToggleState(settings.trainerStopAtEnd, juce::dontSendNotification);
     c.trainerFrom.shown = juce::String(settings.trainerFrom) + "%";
     c.trainerTo.shown = juce::String(settings.trainerTo) + "%";
     c.trainerStep_.shown = juce::String(settings.trainerStep) + "%";

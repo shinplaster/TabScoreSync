@@ -74,6 +74,8 @@ add_executable(ScoreSyncTests
     RepeatExpanderTests.cpp
     SpeedTrainerTests.cpp
     StandaloneDeviceSetupTests.cpp
+    StandaloneWindowStateTests.cpp
+    RecentLayoutsTests.cpp
     StandaloneAudioTrackTests.cpp
     StandaloneMetronomeTests.cpp
     StandaloneRepeatTests.cpp

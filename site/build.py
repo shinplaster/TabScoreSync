@@ -377,7 +377,11 @@ def build(out_dir: Path, draft: bool) -> int:
         write_page(out_dir, rel, template, page_values, str(rel))
         count += 1
 
-    # The manual.
+    # The manual. Its pictures (docs/manual/images/, shared by both languages) go to manual/images/, so that the
+    # "../images/name.png" of a manual page works on GitHub and on the site alike.
+    manual_images = MANUAL_DIR / "images"
+    if manual_images.is_dir():
+        shutil.copytree(manual_images, out_dir / "manual" / "images", ignore=shutil.ignore_patterns("README.md"))
     md = make_markdown()
     for lang in LANGS:
         other = "ja" if lang == "en" else "en"

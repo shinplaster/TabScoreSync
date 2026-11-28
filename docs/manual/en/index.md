@@ -7,7 +7,8 @@ the cursor moves bar by bar and beat by beat with the host's playback position a
 changes, repeats, alternate endings and jumps (D.S., D.C., Coda, Fine).
 
 TabScoreSync is a viewer. The plug-in makes no sound and passes audio through untouched. (The standalone
-app has a metronome click; the plug-in has none.)
+app, made for practising, plays a metronome click and the audio track embedded in a `.gp` file; the plug-in
+plays neither.)
 
 *This manual is also available in [Japanese (日本語)](../ja/index.md).*
 
@@ -19,7 +20,7 @@ app has a metronome click; the plug-in has none.)
 4. [Setting up your DAW](daws.md)
 5. [Viewing the score](display.md)
 6. [Embedding the score in the project](embed.md)
-7. [The standalone app](standalone.md)
+7. [The standalone app (practising, the audio track)](standalone.md)
 8. [Troubleshooting](troubleshooting.md)
 9. [Getting help](support.md)
 10. [Licence, trial and purchase](license.md)

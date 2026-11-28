@@ -736,6 +736,170 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    if (std::string(argv[1]) == "--manual-screenshots")
+    {
+        // The screenshots of the user manual (docs/manual/images/), drawn with the app's own components laid out as the
+        // standalone editor lays them out (toolbar, score, practice panel, status bar), from a fixture of the repository:
+        // "--manual-screenshots OUTDIR [FIXTURE.gp]" (default tests/fixtures/audio_wav_syncpoints.gp). Writes
+        // practice.png (repeat range 5-8, the speed trainer at pass 3, the audio track time-stretched) and count-in.png
+        // (the countdown before bar 5). Only fixtures: never a commercial song.
+        const juce::File outDir = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        const std::string input = argc > 3 ? argv[3] : "tests/fixtures/audio_wav_syncpoints.gp";
+        auto file = tss::core::loadScoreFile(juce::File::getCurrentWorkingDirectory().getChildFile(input), true);
+        if (!file.load.ok())
+        {
+            std::fprintf(stderr, "load failed: %s\n", file.load.message.c_str());
+            return 1;
+        }
+        tss::core::ScoreSource source;
+        source.bytes = file.bytes;
+        const auto score = tss::core::buildLoadedScore(juce::File(), std::move(file.load), nullptr, true, std::move(source));
+        if (score == nullptr || score->model.masterBars.size() < 8)
+        {
+            std::fprintf(stderr, "the fixture needs at least 8 bars\n");
+            return 1;
+        }
+        outDir.createDirectory();
+
+        constexpr int kWindowWidth = 1148;
+        constexpr int kWindowHeight = 760;
+        constexpr int kToolbarPadding = 8;
+        constexpr int kToolbarHeight = tss::ui::ControlPanel::kPreferredHeight + 2 * kToolbarPadding;
+        const tss::ui::ScoreFonts shotFonts;
+        const tss::ui::ScoreRenderer shotRenderer(shotFonts);
+        const int trackIndex = std::max(0, tss::core::firstTabTrackIndex(score->model));
+        const auto& track = score->model.tracks[static_cast<std::size_t>(trackIndex)];
+        const auto notation = tss::core::defaultNotationFor(track);
+
+        // The score area: the window less the practice panel; its layout width leaves room for the scroll bar.
+        const juce::Rectangle<int> scoreArea(0, kToolbarHeight, kWindowWidth - tss::ui::PracticePanel::kWidth,
+                                             kWindowHeight - kToolbarHeight - tss::ui::StatusBar::kHeight);
+        tss::core::LayoutSettings settings;
+        settings.trackIndex = trackIndex;
+        settings.notation = notation;
+        settings.availableWidth = static_cast<double>(scoreArea.getWidth() - 10);
+        settings = settings.normalized();
+        auto laidOut = tss::core::layoutScore(score->model, settings, shotFonts.metrics());
+        if (!laidOut || !laidOut->ok())
+        {
+            std::fprintf(stderr, "nothing to draw\n");
+            return 1;
+        }
+        const std::shared_ptr<const tss::core::LayoutResult> layout =
+            std::make_shared<const tss::core::LayoutResult>(std::move(*laidOut));
+        const auto& timeline = score->timeline(true);
+        const double barFivePpq = timeline.entries()[4].startPpq;
+        const double bpmAtFive = score->tempoMap(true).bpmAt(barFivePpq);
+
+        const auto shoot = [&](const juce::String& name, bool countIn) -> bool
+        {
+            juce::Component window;
+            window.setSize(kWindowWidth, kWindowHeight);
+            window.setOpaque(true);
+
+            tss::ui::ControlPanel toolbar(shotFonts, true);
+            toolbar.setStandaloneSettings({tss::core::TempoMode::Score, 120.0, 1.0});
+            toolbar.setTracks({{juce::String("1. ") + juce::String::fromUTF8(track.name.c_str()), true, true}},
+                              {{true, notation}}, true);
+            toolbar.setNotation(notation, true);
+            toolbar.setPlaying(true);
+            toolbar.setExpandRepeats(true);
+            toolbar.setFollow(true);
+            toolbar.setRepeat(true);
+            toolbar.setPracticeShown(true);
+            toolbar.setMetronomeSettings({true, 0.7});
+            toolbar.setTrainerRate(0.70);
+            toolbar.setBounds(12, kToolbarPadding, kWindowWidth - 24, tss::ui::ControlPanel::kPreferredHeight);
+
+            juce::Component scoreHolder; // plays the viewport: clips the page to the score area
+            scoreHolder.setBounds(scoreArea);
+            tss::ui::ScoreCanvas canvas(shotRenderer);
+            const int pageHeight = static_cast<int>(std::ceil(static_cast<double>(layout->totalHeight)));
+            canvas.setBounds(0, 0, scoreArea.getWidth() - 10, std::max(pageHeight, scoreArea.getHeight()));
+            canvas.setVisibleArea(juce::Rectangle<int>(0, 0, canvas.getWidth(), scoreArea.getHeight()));
+            canvas.setLayout(layout);
+            canvas.setRangeBand(tss::ui::RangeBand{4, 7, true});
+            canvas.setCursor(tss::core::locateCursor(*layout, countIn ? 4 : 5, countIn ? 0.0 : 1.6));
+            scoreHolder.addAndMakeVisible(canvas);
+
+            tss::ui::PracticePanel panel(shotFonts);
+            tss::core::PracticeSettings practice;
+            practice.repeat = true;
+            practice.panelShown = true;
+            practice.hasBars = true;
+            practice.fromBar = tss::core::printedBarNumber(score->model, 4);
+            practice.toBar = tss::core::printedBarNumber(score->model, 7);
+            practice.rangeMode = tss::core::RepeatRangeMode::Bars;
+            practice.countIn = true;
+            practice.countInBars = 1;
+            practice.trainer = true;
+            panel.setPractice(practice, true, "Entries 5-8 of the playback order");
+            panel.setTrainerProgress(true, 3, 0.70, 2, 9, {});
+            {
+                using namespace tss::core;
+                const AudioLoadStatus status{AudioLoadState::Ready, "WAV \xC2\xB7 48 kHz \xC2\xB7 0:25"};
+                const auto text = audioPanelText(status, AudioBlocker::None, 4, 0.70);
+                tss::ui::AudioTrackView view;
+                view.available = text.available;
+                view.playable = text.playable;
+                view.format = juce::String::fromUTF8(text.format.c_str());
+                view.state = juce::String::fromUTF8(text.state.c_str());
+                view.warning = text.warning;
+                panel.setAudioTrack(view);
+            }
+            panel.setBounds(scoreArea.getRight(), kToolbarHeight, tss::ui::PracticePanel::kWidth, scoreArea.getHeight());
+
+            tss::ui::StatusBar statusBar(shotFonts);
+            tss::ui::PositionModel model;
+            model.bar = countIn ? "Bar 5" : "Bar 6";
+            model.beat = countIn ? "Beat 1 / 4   +0.00" : "Beat 2 / 4   +0.60";
+            model.pass = "Pass 1";
+            model.entry = countIn ? "Entry 5 / 12" : "Entry 6 / 12";
+            model.tempo = "Tempo " + juce::String(bpmAtFive * 0.7, 1) + " BPM (x0.70)";
+            model.status = countIn ? juce::String::fromUTF8("Count-in 3 of 4 \xC2\xB7 Bar 5") : juce::String("Playing");
+            model.statusTone = tss::ui::Tone::Good;
+            model.detail = juce::String::fromUTF8("Repeat bars 5\xE2\x80\x93" "8 \xC2\xB7 Pass 3 \xC2\xB7 70%");
+            model.progressPermille = countIn ? 0 : 400;
+            statusBar.setModel(model);
+            statusBar.setBounds(0, kWindowHeight - tss::ui::StatusBar::kHeight, kWindowWidth, tss::ui::StatusBar::kHeight);
+
+            tss::ui::CountInOverlay overlay(shotFonts);
+            overlay.setContent(3, juce::String::fromUTF8("Bar 5 \xC2\xB7 4/4 \xC2\xB7 ") +
+                                      juce::String(juce::roundToInt(bpmAtFive * 0.7)) + " BPM (70%)");
+            overlay.setBounds(scoreArea.withSizeKeepingCentre(tss::ui::CountInOverlay::kWidth,
+                                                              tss::ui::CountInOverlay::kHeight));
+            overlay.setVisible(countIn);
+
+            for (juce::Component* child : {static_cast<juce::Component*>(&toolbar), static_cast<juce::Component*>(&scoreHolder),
+                                           static_cast<juce::Component*>(&panel), static_cast<juce::Component*>(&statusBar),
+                                           static_cast<juce::Component*>(&overlay)})
+                window.addChildComponent(*child);
+            for (juce::Component* child : {static_cast<juce::Component*>(&toolbar), static_cast<juce::Component*>(&scoreHolder),
+                                           static_cast<juce::Component*>(&panel), static_cast<juce::Component*>(&statusBar)})
+                child->setVisible(true);
+
+            juce::Image image;
+            int passes = 0;
+            do
+            {
+                image = juce::Image(juce::Image::RGB, kWindowWidth, kWindowHeight, true);
+                juce::Graphics g(image);
+                g.fillAll(juce::Colour(0xff1e1e24));
+                window.paintEntireComponent(g, true);
+            } while (canvas.hasPendingSystems() && ++passes < 1000);
+
+            const auto out = outDir.getChildFile(name);
+            out.deleteFile();
+            juce::FileOutputStream stream(out);
+            juce::PNGImageFormat png;
+            if (!stream.openedOk() || !png.writeImageToStream(image, stream))
+                return false;
+            std::printf("%s: %d x %d\n", out.getFullPathName().toRawUTF8(), image.getWidth(), image.getHeight());
+            return true;
+        };
+        return shoot("practice.png", false) && shoot("count-in.png", true) ? 0 : 1;
+    }
+
     if (std::string(argv[1]) == "--track-rows")
     {
         // Developer check of the track list (the rows of the track menu): every kind of row, one under the other. With

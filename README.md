@@ -15,7 +15,9 @@ standalone app on Windows and macOS, and as an Audio Unit on macOS (Universal: A
 Intel). It opens `.gp` files and shows them as tablature, standard notation or both, with playing
 techniques, and a cursor that follows the bar and beat of the host's transport (including repeats
 and tempo changes). The score can be saved inside the plug-in state, so a project opens without the
-original file. The standalone app has a built-in transport for trying scores out.
+original file. The standalone app has a built-in transport for practising: repeat of the whole song or
+a range of bars, count-in, a speed trainer, a metronome click, and playback of the audio track embedded in
+a `.gp` file (WAV or MP3, time-stretched with the pitch kept).
 
 Installers for Windows and macOS exist but are not code-signed or notarized yet, so Windows
 SmartScreen and macOS Gatekeeper warn about them. There are no public releases yet.
@@ -100,7 +102,8 @@ any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE).
 Contributions are accepted under the same license: by submitting a contribution you agree that it is
 licensed under AGPL-3.0-or-later. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-TabScoreSync is built with [JUCE](https://juce.com/), used under its AGPLv3 license option. The Windows
+TabScoreSync is built with [JUCE](https://juce.com/), used under its AGPLv3 license option. The standalone
+app also uses Signalsmith Stretch and Signalsmith Linear (MIT) to change the speed of the audio track. The Windows
 standalone app also uses the headers of Steinberg's ASIO® SDK that JUCE bundles, under the SDK's GPLv3 option
 (GPLv3 and AGPLv3 section 13 allow the combination). The full list is in
 [packaging/THIRD_PARTY_NOTICES.txt](packaging/THIRD_PARTY_NOTICES.txt).

@@ -55,6 +55,26 @@ The message in the status bar says why:
 | "out of memory" | Close other programs, or open a smaller score. |
 | "Score file not found: …" | The file has been moved or deleted. Open it again, or use an embedded copy ([Embedding the score](embed.md)). |
 
+## The standalone app sounds late or crackles
+
+The click and the audio track are delayed by the buffer of the audio device. In **Options > Audio/MIDI
+Settings…**, choose a smaller buffer size (for example 256 samples); if the sound then crackles, choose a
+slightly larger one. Windows Audio or ASIO is recommended ([details](standalone.md#audio-settings)).
+
+## The audio track of a score does not play
+
+The **Audio track** section of the practice panel says why:
+
+| Message | What to do |
+|---|---|
+| "Audio needs Tempo: Score" | Choose **Tempo: Score**. |
+| "Audio needs Expand repeats" | Turn **Expand repeats** on. |
+| "This audio format (AAC / M4A) is not supported yet." | The audio is in a format that TabScoreSync cannot read yet. WAV and MP3 are supported. |
+| "This file has no audio track" | The `.gp` file contains no audio. |
+| "The audio of this file's audio track is not embedded in it" | The audio is only linked from the file. Embed the audio in the `.gp` file in the program that made it, and save it again. |
+
+Also check that **Audio track** is switched on and its volume is up ([details](standalone.md#the-audio-track)).
+
 ## The installer says the plug-in is in use
 
 A DAW that has loaded TabScoreSync is still running. Close it, then click **Back** and **Next** in the

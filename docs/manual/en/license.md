@@ -18,7 +18,9 @@ After the trial, TabScoreSync continues to work with the following limitations:
   number in the status bar; a pickup bar does not count). When playback reaches the 33rd bar played, the cursor stops
   at the end of the 32nd and a notice appears over the score, with **Buy...** and **Enter license...**. The rest of
   the song is not followed, even where a repeat or a D.S. goes back to an earlier bar.
-- In the standalone app, playback and the metronome stop at the end of the 32nd bar played.
+- In the standalone app, playback, the metronome and the audio track stop at the end of the 32nd bar played. A range
+  of bars within the first 32 bars can still be repeated, with the count-in and the speed trainer (see
+  [The standalone app](standalone.md#the-trial)).
 - Your DAW projects are not affected: the license state is never saved in a project, so a project opens the same
   with or without a license, and sharing a project shares no license.
 
@@ -124,8 +126,10 @@ affiliated with or endorsed by either company.
 
 ## Third-party software
 
-TabScoreSync is built with JUCE (used under the AGPLv3) and contains the VST 3 SDK (MIT), the Bravura
-music font and the Noto Sans and Noto Serif fonts (SIL Open Font License 1.1), and libraries bundled in
-JUCE. The Windows standalone app also contains the headers of the ASIO SDK (used under the GPLv3). The
+TabScoreSync is built with JUCE (used under the AGPLv3) and contains the VST 3 SDK (MIT), Monocypher (CC0),
+the Bravura music font and the Noto Sans and Noto Serif fonts (SIL Open Font License 1.1), and libraries
+bundled in JUCE. The standalone app also contains Signalsmith Stretch and Signalsmith Linear (MIT), which
+change the speed of the audio track without changing its pitch, and the Windows standalone app the headers
+of the ASIO SDK (used under the GPLv3). The
 full list with the licence texts is installed as `THIRD_PARTY_NOTICES.txt` and shown in the
 **About** box.

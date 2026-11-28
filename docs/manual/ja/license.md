@@ -17,7 +17,8 @@ days left」）。
   **Expand repeats** がオンのときはステータスバーの「Entry」の番号。弱起の小節は数えません）。再生が 33 小節目に
   入るとカーソルは 32 小節目の終わりで止まり、譜面の上に案内と **Buy...**（購入）、**Enter license...**
   （ライセンスを入れる）が出ます。その先は、リピートや D.S. で前の小節に戻っても追従しません。
-- スタンドアロン版の再生とメトロノームは、再生順で 32 小節目の終わりで止まります。
+- スタンドアロン版の再生、メトロノーム、オーディオトラックは、再生順で 32 小節目の終わりで止まります。最初の
+  32 小節の中の区間なら、カウントインやスピードトレーナーと一緒に、何度でもくり返せます（[スタンドアロン版](standalone.md#体験版)）。
 - DAW のプロジェクトには影響しません。ライセンスの状態はプロジェクトに保存されないので、ライセンスの有無で
   プロジェクトの開き方は変わらず、プロジェクトを人に渡してもライセンスは付いていきません。
 
@@ -116,7 +117,8 @@ VST® は Steinberg Media Technologies GmbH の登録商標です。ASIO® は S
 
 ## 第三者のソフトウェア
 
-TabScoreSync は JUCE（AGPLv3 で利用）でできていて、VST 3 SDK（MIT）、Bravura（楽譜の記号のフォント）と
-Noto Sans・Noto Serif（SIL Open Font License 1.1）、JUCE に含まれるライブラリを含みます。Windows の
-スタンドアロン版には、ASIO SDK のヘッダ（GPLv3 で利用）も含まれます。ライセンスの全文
+TabScoreSync は JUCE（AGPLv3 で利用）でできていて、VST 3 SDK（MIT）、Monocypher（CC0）、Bravura（楽譜の記号の
+フォント）と Noto Sans・Noto Serif（SIL Open Font License 1.1）、JUCE に含まれるライブラリを含みます。
+スタンドアロン版には、オーディオトラックの音の高さを変えずに速さを変える Signalsmith Stretch と Signalsmith
+Linear（MIT）も、Windows のスタンドアロン版には ASIO SDK のヘッダ（GPLv3 で利用）も含まれます。ライセンスの全文
 つきの一覧は `THIRD_PARTY_NOTICES.txt` としてインストールされ、**About** にも出ます。

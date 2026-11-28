@@ -23,6 +23,7 @@
 #include "core/state/RestorePathPolicy.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <chrono>
@@ -205,6 +206,54 @@ TrackViewList allTracks(const ScoreModel& score)
     return list;
 }
 
+/** Reports a broken invariant of the audio track and aborts, so that libFuzzer saves the input. */
+[[noreturn]] void audioInvariant(const char* what)
+{
+    std::fprintf(stderr, "AUDIO TRACK INVARIANT: %s\n", what);
+    std::fflush(stderr);
+    std::abort();
+}
+
+/**
+ * What the audio track parts promise for any input: an embedded path is a plain name below Content/Assets/, and the kept sync
+ * points move forward on both axes and are reproduced by the map (the audio of the standalone app is read at score seconds
+ * plus a constant offset, so a broken map would play the audio out of time).
+ */
+void checkAudioSync(const LoadedScore& loaded)
+{
+    if (const auto& bt = loaded.model.backingTrack)
+    {
+        const std::string_view path(bt->embeddedFilePath);
+        if (!path.empty() && (path.rfind("Content/Assets/", 0) != 0 || path.find("..") != std::string_view::npos ||
+                              path.find_first_of("\\:", 0) != std::string_view::npos ||
+                              path.find('/', std::string_view("Content/Assets/").size()) != std::string_view::npos))
+            audioInvariant("embedded path outside Content/Assets");
+    }
+    for (const bool expand : {true, false})
+    {
+        const auto& map = loaded.audioSyncMap(expand);
+        const auto points = map.points();
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            const auto& p = points[i];
+            if (i > 0 && !(p.ppq > points[i - 1].ppq))
+                audioInvariant("sync points not strictly increasing on the timeline");
+            const auto audio = map.audioSecondsAtPpq(p.ppq);
+            if (audio.has_value() != map.audioAligned() || (!expand && map.audioAligned()))
+                audioInvariant("only the play order is aligned with the audio");
+            if (!audio)
+                continue;
+            if (i > 0 && !(p.audioSeconds > points[i - 1].audioSeconds))
+                audioInvariant("sync points not strictly increasing in the audio");
+            if (!std::isfinite(*audio) ||
+                std::abs(*audio - p.audioSeconds) > 1.0e-6 * std::max(1.0, std::abs(p.audioSeconds)))
+                audioInvariant("sync point not reproduced by the map");
+        }
+        if (!map.empty() && loaded.tempoMap(expand).size() != map.tempoMap().size())
+            audioInvariant("the timeline's tempo map is not the sync points' map");
+    }
+}
+
 /** What a successful load leads to: the timelines, tempo maps and click schedules, then the layouts. */
 void runDownstream(LoadResult&& result, std::uint32_t selector, ScoreSource source = {})
 {
@@ -218,6 +267,7 @@ void runDownstream(LoadResult&& result, std::uint32_t selector, ScoreSource sour
     const auto metrics = FontMetrics::nominal();
     (void) loaded->timeline(true).entries().size();
     (void) loaded->timeline(false).entries().size();
+    checkAudioSync(*loaded);
 
     layoutSettingsMatrix(score, firstTabTrackIndex(score), allTracks(score), metrics, selector);
 }

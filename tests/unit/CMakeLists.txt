@@ -11,6 +11,8 @@ include(Catch)
 add_executable(ScoreSyncTests
     AccidentalTests.cpp
     AnacrusisTests.cpp
+    AudioFixtureTests.cpp
+    AudioSyncMapTests.cpp
     BandAllocationTests.cpp
     CircleGroupsTests.cpp
     BarHitTestTests.cpp
@@ -41,6 +43,7 @@ add_executable(ScoreSyncTests
     FuzzRegressionTests.cpp
     # The code path of the fuzz targets (tests/fuzz); the regression test replays committed findings through it.
     ../fuzz/FuzzPipeline.cpp
+    GpifAudioTrackTests.cpp
     GpifFixtureTests.cpp
     GpifRobustnessTests.cpp
     GpifSyntheticTests.cpp

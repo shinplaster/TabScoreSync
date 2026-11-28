@@ -200,6 +200,13 @@ inline std::string describeModel(const ScoreModel& score)
     for (const auto& t : score.tempos)
         o << "tempo|" << t.barIndex << '|' << t.positionRatio << '|' << t.bpmQuarter << '|' << t.referenceUnitRaw << '|'
           << t.linear << '\n';
+    if (const auto& bt = score.backingTrack)
+        o << "backing|" << bt->enabled << '|' << static_cast<int>(bt->source) << '|' << bt->assetId << '|'
+          << bt->framePadding << '|' << bt->semitones << '|' << bt->cents << '|' << bt->solo << '|' << bt->embeddedFilePath
+          << '\n';
+    for (const auto& sp : score.syncPoints)
+        o << "sync|" << sp.barIndex << '|' << sp.positionRatio << '|' << sp.barOccurrence << '|' << sp.frameOffset << '|'
+          << sp.modifiedTempo.value_or(-1.0) << '|' << sp.originalTempo.value_or(-1.0) << '\n';
     return o.str();
 }
 
@@ -230,6 +237,8 @@ struct GpifBuilder
                         "<Beat id=\"3\"><Rhythm ref=\"0\"/><Notes>0 1</Notes></Beat>";
     std::string notes = note(0, 3, 0) + note(1, 3, 2);
     std::string rhythms = "<Rhythm id=\"0\"><NoteValue>Quarter</NoteValue></Rhythm>";
+    /** Extra children of the root (for example BackingTrack and Assets), placed after the master track. */
+    std::string extraRoot;
 
     static std::string note(int id, int string, int fret)
     {
@@ -243,7 +252,7 @@ struct GpifBuilder
         return "<?xml version=\"1.0\" encoding=\"utf-8\"?><GPIF><GPVersion>8.1.5</GPVersion>"
                "<Score><Title><![CDATA[" +
                title + "]]></Title></Score><MasterTrack><Tracks>0</Tracks><Automations>" + automations +
-               "</Automations></MasterTrack><Tracks>" + tracks + "</Tracks><MasterBars>" + masterBars +
+               "</Automations></MasterTrack>" + extraRoot + "<Tracks>" + tracks + "</Tracks><MasterBars>" + masterBars +
                "</MasterBars><Bars>" + bars + "</Bars><Voices>" + voices + "</Voices><Beats>" + beats +
                "</Beats><Notes>" + notes + "</Notes><Rhythms>" + rhythms + "</Rhythms></GPIF>";
     }

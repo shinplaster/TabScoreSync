@@ -78,6 +78,15 @@ public:
     /** A map with a single constant tempo (the bpm is clamped like any other; non-finite gives 120). */
     static TempoMap constant(double bpm);
 
+    /**
+     * A map of steps (no ramps: `linear` and `seconds` of the input are ignored): each tempo holds from its ppq to the next
+     * point. Used for the tempo of the sync points of an audio track (AudioSyncMap). The points are taken in the given order;
+     * a point with a non-finite ppq or bpm is skipped, a ppq that would go backwards is raised to the previous one, and bpms
+     * are clamped. When the first point is not at 0 (or there is none), the first tempo (or 120) also covers the start. At
+     * most kMaxPoints points are kept (truncated()).
+     */
+    static TempoMap fromSteps(std::span<const TempoPoint> steps);
+
     /** Seconds from the start for a position in quarter notes. */
     double ppqToSeconds(double ppq) const noexcept;
     /** Inverse of ppqToSeconds. */

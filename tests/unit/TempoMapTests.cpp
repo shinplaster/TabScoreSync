@@ -434,3 +434,52 @@ TEST_CASE("tempo.gp: the TempoMap of the fixture", "[tempomap][fixture]")
     CHECK(expandedMap.size() == map.size());
     CHECK(expandedMap.ppqToSeconds(30.0) == Approx(map.ppqToSeconds(30.0)));
 }
+
+TEST_CASE("TempoMap::fromSteps holds each tempo until the next point", "[tempomap]")
+{
+    const std::vector<TempoPoint> steps = {{0.0, 120.0, true, 99.0}, {8.0, 60.0, false, 0.0}, {12.0, 240.0, false, 0.0}};
+    const auto map = TempoMap::fromSteps(steps);
+    REQUIRE(map.size() == 3);
+    CHECK_FALSE(map.truncated());
+    CHECK(map.bpmAt(4.0) == 120.0); // the linear flag of the input is ignored
+    CHECK(map.bpmAt(10.0) == 60.0);
+    CHECK(map.bpmAt(100.0) == 240.0);
+    CHECK(map.ppqToSeconds(8.0) == Approx(4.0));
+    CHECK(map.ppqToSeconds(12.0) == Approx(8.0));
+    CHECK(map.ppqToSeconds(16.0) == Approx(9.0));
+    CHECK(map.secondsToPpq(9.0) == Approx(16.0));
+    CHECK(map.points()[1].seconds == Approx(4.0)); // seconds of the input are recomputed
+}
+
+TEST_CASE("TempoMap::fromSteps cleans up its input", "[tempomap]")
+{
+    SECTION("the first tempo covers the start")
+    {
+        const std::vector<TempoPoint> steps = {{4.0, 60.0, false, 0.0}, {8.0, 120.0, false, 0.0}};
+        const auto map = TempoMap::fromSteps(steps);
+        CHECK(map.points()[0].ppq == 0.0);
+        CHECK(map.bpmAt(0.0) == 60.0);
+        CHECK(map.ppqToSeconds(8.0) == Approx(8.0));
+    }
+    SECTION("non-finite points are skipped, backward positions raised, tempos clamped")
+    {
+        const std::vector<TempoPoint> steps = {{0.0, 100.0, false, 0.0},  {kNan, 50.0, false, 0.0}, {4.0, kInf, false, 0.0},
+                                               {6.0, 5000.0, false, 0.0}, {2.0, 0.5, false, 0.0},   {-3.0, 80.0, false, 0.0}};
+        const auto map = TempoMap::fromSteps(steps);
+        REQUIRE(map.size() == 4);
+        CHECK(map.points()[1].ppq == 6.0);
+        CHECK(map.points()[1].bpm == TempoMap::kMaxBpm);
+        CHECK(map.points()[2].ppq == 6.0); // 2.0 would go backwards
+        CHECK(map.points()[2].bpm == TempoMap::kMinBpm);
+        CHECK(map.points()[3].ppq == 6.0); // a negative position is clamped to 0, then raised
+        CHECK(std::isfinite(map.ppqToSeconds(1.0e9)));
+    }
+    SECTION("no usable point gives the constant 120 BPM map")
+    {
+        CHECK(TempoMap::fromSteps({}).bpmAt(3.0) == 120.0);
+        const std::vector<TempoPoint> steps = {{kNan, 80.0, false, 0.0}};
+        const auto map = TempoMap::fromSteps(steps);
+        CHECK(map.empty());
+        CHECK(map.bpmAt(3.0) == 120.0);
+    }
+}

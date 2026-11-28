@@ -8,7 +8,7 @@ are not affected.
 
 | Target | Input | Code |
 | --- | --- | --- |
-| `fuzz_gp_archive` | bytes of a `.gp` file | `loadScore` (ZIP reader, XML pre-scan, GPIF parser), then `buildLoadedScore` (repeat expansion, playback timelines, tempo maps, click schedules) and `layoutScore` for page and horizontal mode, tab / standard / both, one and several tracks, several zoom and width values |
+| `fuzz_gp_archive` | bytes of a `.gp` file | `loadScore` (ZIP reader, XML pre-scan, GPIF parser), then `buildLoadedScore` (repeat expansion, playback timelines, the sync points of an audio track, tempo maps, click schedules) and `layoutScore` for page and horizontal mode, tab / standard / both, one and several tracks, several zoom and width values |
 | `fuzz_gpif_xml` | bytes of a `score.gpif` | `GpifParser::parse`, then the same stages |
 | `fuzz_plugin_state` | bytes of a saved plugin state | `parseStateBytes` (the `setStateInformation` path), the restore helpers (`checkRestorePath`, `persistedRestorePath`, `planRestoreStart`, `sanitizedView`, `resolveShownTracks`, `trackViewsFor`, ...), a save and re-read, and, when the state carries an embedded `.gp`, the load and layout of it |
 
@@ -17,7 +17,9 @@ Only `src/core` is fuzzed (no GUI, no file system). `gpif.dict` is the libFuzzer
 (ZIP magic, XML syntax and the element, attribute and enum names of `GpifParser.cpp`); `fuzz_seedgen` writes valid state
 blobs as seeds for `fuzz_plugin_state`.
 
-Two checks go beyond "does not crash": `fuzz_gpif_xml` (and `fuzz_gp_archive`, after unzipping) compares the XML pre-scan
+Three checks go beyond "does not crash": the audio track of every loaded score must keep its promises (an embedded
+path is a plain name below `Content/Assets/`; the kept sync points move forward and are reproduced by the `AudioSyncMap`;
+a broken one aborts and is saved as a crash), `fuzz_gpif_xml` (and `fuzz_gp_archive`, after unzipping) compares the XML pre-scan
 with `juce::XmlDocument` (when the pre-scan accepts a text and juce parses it, the tree must stay inside the `XmlLimits`
 and inside what the text can hold; a disagreement aborts and is saved as a crash), and `fuzz_plugin_state` treats more than 1 s
 for one input as a failure (a loaded machine can cause a false alarm: re-run the input alone before believing it).

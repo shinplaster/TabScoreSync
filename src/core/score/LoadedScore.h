@@ -8,6 +8,7 @@
 #include "core/model/ScoreModel.h"
 #include "core/state/EmbedPolicy.h"
 #include "core/sync/ClickSchedule.h"
+#include "core/timeline/AudioSyncMap.h"
 #include "core/timeline/PlaybackTimeline.h"
 #include "core/timeline/TempoMap.h"
 
@@ -54,6 +55,11 @@ struct ScoreSource
  * time too, but only when asked for (buildLoadedScore's `withTempoMaps`): a plugin never pays their memory (up to
  * 32 MB each for a hostile file; up to 24 MB per click schedule). Without them they are constant 120 BPM maps and
  * empty schedules.
+ *
+ * A score with an audio track whose sync points can be placed on a timeline takes the tempo of that timeline from the sync
+ * points (AudioSyncMap) instead of the tempo changes of the score: the tempo map and the clicks of that timeline follow the
+ * audio, whether the audio plays or not (decision Q4 of the practice design). This, too, is built only with `withTempoMaps`,
+ * so the plugin build is unchanged.
  */
 struct LoadedScore
 {
@@ -73,7 +79,13 @@ struct LoadedScore
     PlaybackTimeline expandedTimeline;
     /** Every bar once, in score order. */
     PlaybackTimeline flatTimeline;
-    /** The tempo changes of the score placed on expandedTimeline / flatTimeline (see TempoMap). */
+    /** The sync points of the audio track placed on expandedTimeline / flatTimeline (standalone app only; else empty). */
+    AudioSyncMap expandedSyncMap;
+    AudioSyncMap flatSyncMap;
+    /**
+     * The tempo of expandedTimeline / flatTimeline: the sync points' tempo when the AudioSyncMap of that timeline is not
+     * empty, otherwise the tempo changes of the score (see TempoMap).
+     */
     TempoMap expandedTempoMap;
     TempoMap flatTempoMap;
     /** The metronome clicks of expandedTimeline / flatTimeline (standalone app only; empty otherwise, see below). */
@@ -92,6 +104,17 @@ struct LoadedScore
     const TempoMap& tempoMap(bool expandRepeats) const noexcept
     {
         return expandRepeats ? expandedTempoMap : flatTempoMap;
+    }
+
+    const AudioSyncMap& audioSyncMap(bool expandRepeats) const noexcept
+    {
+        return expandRepeats ? expandedSyncMap : flatSyncMap;
+    }
+
+    /** True when tempoMap(expandRepeats) is the tempo of the audio track's sync points. */
+    bool tempoFromSyncPoints(bool expandRepeats) const noexcept
+    {
+        return !audioSyncMap(expandRepeats).empty();
     }
 
     const ClickSchedule& clickSchedule(bool expandRepeats) const noexcept

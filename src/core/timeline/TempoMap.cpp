@@ -63,6 +63,46 @@ TempoMap TempoMap::constant(double bpm)
     return map;
 }
 
+TempoMap TempoMap::fromSteps(std::span<const TempoPoint> steps)
+{
+    TempoMap map;
+    try
+    {
+        std::vector<TempoPoint> points;
+        points.reserve(std::min(kMaxPoints, steps.size() + 1));
+        bool cut = false;
+        for (const auto& step : steps)
+        {
+            if (!std::isfinite(step.ppq) || !std::isfinite(step.bpm))
+                continue;
+            if (points.size() >= kMaxPoints)
+            {
+                cut = true;
+                break;
+            }
+            double ppq = std::clamp(step.ppq, 0.0, kMaxInput);
+            if (!points.empty() && ppq < points.back().ppq)
+                ppq = points.back().ppq;
+            points.push_back(TempoPoint{ppq, clampBpm(step.bpm), false, 0.0});
+        }
+        if (points.empty())
+            return map;
+        // The first tempo also covers the start.
+        points.front().ppq = 0.0;
+
+        map.pointList = std::move(points);
+        map.originIsImplicit = false;
+        map.wasTruncated = cut;
+        for (std::size_t i = 0; i + 1 < map.pointList.size(); ++i)
+            map.pointList[i + 1].seconds = map.pointList[i].seconds + map.secondsIntoSegment(i, map.segmentLength(i));
+    }
+    catch (const std::bad_alloc&)
+    {
+        map = TempoMap();
+    }
+    return map;
+}
+
 TempoMap::TempoMap(const ScoreModel& score, const PlaybackTimeline& timeline)
     : TempoMap()
 {

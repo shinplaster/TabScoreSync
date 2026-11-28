@@ -7,6 +7,8 @@
 #include "core/layout/LayoutResult.h"
 #include "core/score/LoadedScore.h"
 #include "core/state/PluginState.h"
+#include "core/sync/AudioTrackSettings.h"
+#include "core/sync/AudioTrackStatus.h"
 #include "core/sync/CursorEstimator.h"
 #include "core/sync/BarRange.h"
 #include "core/sync/HostSilenceHint.h"
@@ -208,7 +210,15 @@ private:
      * transport (or switches it off). `seekFollows` as for publishMetronome, and the same place to call it from.
      */
     void publishLoop(bool seekFollows);
-    /** publishMetronome and publishLoop together: everything the audio thread needs after a change of the time base. */
+    /**
+     * Standalone: sends how the current score maps to its audio track (the offset of the sync points, whether it may
+     * play, the volume) to the audio track. `seekFollows` as for publishMetronome.
+     */
+    void publishAudio(bool seekFollows);
+    /** What decides whether the audio track may play, from the current settings (rate 1 when `ignoreRate`). */
+    core::AudioConditions audioConditions(bool ignoreRate) const;
+    /** publishMetronome, publishLoop and publishAudio together: everything the audio thread needs after a change of the
+        time base. */
     void publishSchedule(bool seekFollows);
     // ---- Practice (standalone app; design docs/design/standalone-practice.md, sections 3.1, 3.2 and 6) ----
     /** Switches repeat playback (the toolbar toggle, the panel, the L key) and saves it. */
@@ -234,6 +244,11 @@ private:
     std::optional<int> cursorMasterBar() const;
     /** Updates the toolbar toggles, the panel and the band on the score from `practice` and `rangePlacement`. */
     void refreshPracticeViews();
+    /** Updates the Audio track section of the practice panel (cheap when nothing changed: it runs at the frame rate
+        while the panel is shown, to follow the loading). */
+    void refreshAudioPanel();
+    /** The switch or the volume of the Audio track section: stores it and sends it to the audio thread at once. */
+    void setAudioTrackSettingsFromPanel(const core::AudioTrackSettings& next);
     /** The repeat part of the status bar ("Repeat bars 5-10 · Pass 3"), empty while repeat is off. */
     juce::String repeatStatusText() const;
     /** The pass of the repeat range that is playing (1 + the wraps since the pass count started). */
@@ -371,6 +386,8 @@ private:
     // playing started and when it was last seen, and the loop in force at the last wrap (for the latency compensation).
     core::PracticeSettings practice;
     core::StandaloneLoop sentLoop;
+    // The audio track settings the last publishAudio() used (standalone; a change from the processor republishes).
+    core::AudioTrackSettings sentAudioSettings;
     std::uint64_t playStartWrapCount = 0;
     bool playingBefore = false; // playingNow of the previous frame (tickStandalone)
     std::uint64_t seenWrapCount = 0;

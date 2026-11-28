@@ -91,6 +91,8 @@ elseif(APPLE)
 endif()
 
 target_sources(TabScoreSync PRIVATE
+    AudioTrackService.cpp
+    AudioTrackService.h
     LicenseService.cpp
     LicenseService.h
     PluginProcessor.cpp
@@ -146,8 +148,10 @@ endif()
 # the INTERFACE include directory that ScoreSyncCore happens to export.
 target_include_directories(TabScoreSync PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
-# The plugin never reads or writes audio files or WebP images, so the codecs (and the third-party code
-# that JUCE bundles for them: FLAC, Ogg/Vorbis, Opus, libwebp) are not compiled in. This also keeps
+# The standalone app reads the audio embedded in a .gp file: WAV (always part of juce_audio_formats) and MP3
+# (JUCE_USE_MP3AUDIOFORMAT, JUCE's own decoder). Both are JUCE's code, so they need no third-party notice. The plugin
+# formats contain the same code but never call it. The other codecs (and the third-party code that JUCE bundles for
+# them: FLAC, Ogg/Vorbis, Opus, libwebp) and WebP images are not compiled in. This also keeps
 # packaging/THIRD_PARTY_JUCE_LICENSES.txt short: update it if these switches change.
 target_compile_definitions(TabScoreSync PUBLIC
     JUCE_WEB_BROWSER=0
@@ -157,12 +161,13 @@ target_compile_definitions(TabScoreSync PUBLIC
     JUCE_USE_OGGVORBIS=0
     JUCE_USE_OPUS=0
     JUCE_USE_WEBP=0
-    JUCE_USE_MP3AUDIOFORMAT=0
+    JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_USE_WINDOWS_MEDIA_FORMAT=0
 )
 
 tss_link_core(TabScoreSync)
 tss_link_license(TabScoreSync)
+tss_link_audio(TabScoreSync)
 target_link_libraries(TabScoreSync
     PRIVATE
         # The fonts and images are for the UI only; ScoreSyncCore must never link them.

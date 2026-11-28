@@ -11,9 +11,10 @@ are not affected.
 | `fuzz_gp_archive` | bytes of a `.gp` file | `loadScore` (ZIP reader, XML pre-scan, GPIF parser), then `buildLoadedScore` (repeat expansion, playback timelines, the sync points of an audio track, tempo maps, click schedules) and `layoutScore` for page and horizontal mode, tab / standard / both, one and several tracks, several zoom and width values |
 | `fuzz_gpif_xml` | bytes of a `score.gpif` | `GpifParser::parse`, then the same stages |
 | `fuzz_plugin_state` | bytes of a saved plugin state | `parseStateBytes` (the `setStateInformation` path), the restore helpers (`checkRestorePath`, `persistedRestorePath`, `planRestoreStart`, `sanitizedView`, `resolveShownTracks`, `trackViewsFor`, ...), a save and re-read, and, when the state carries an embedded `.gp`, the load and layout of it |
+| `fuzz_audio_decode` | bytes of an embedded audio file (`Content/Assets/...` of a `.gp`) | `audio::decodeEmbeddedAudio` (format sniffing, JUCE's WAV and MP3 decoders, the conversion to the device rate) at 44.1 or 48 kHz; the result must be consistent (abort otherwise). Seeds: the audio of the fixtures that have an audio track |
 
 The code path of the targets is shared (`FuzzPipeline.cpp`) with the regression test (`tests/unit/FuzzRegressionTests.cpp`).
-Only `src/core` is fuzzed (no GUI, no file system). `gpif.dict` is the libFuzzer dictionary for the two GPIF targets
+Only `src/core` (and, for `fuzz_audio_decode`, `src/audio` with JUCE's audio formats) is fuzzed (no GUI, no file system). `gpif.dict` is the libFuzzer dictionary for the two GPIF targets
 (ZIP magic, XML syntax and the element, attribute and enum names of `GpifParser.cpp`); `fuzz_seedgen` writes valid state
 blobs as seeds for `fuzz_plugin_state`.
 
@@ -45,7 +46,7 @@ work directory drive drops below `-MinFreeGB` (default 3).
 pwsh tests/fuzz/run-fuzz.ps1 -WorkDir D:\TabScoreSync-fuzz\local -SecondsPerTarget 3600 -Jobs 4
 ```
 
-Parameters: `-Targets` (default all three: `fuzz_gp_archive`, `fuzz_gpif_xml`, `fuzz_plugin_state`), `-SecondsPerTarget`
+Parameters: `-Targets` (default all four: `fuzz_gp_archive`, `fuzz_gpif_xml`, `fuzz_plugin_state`, `fuzz_audio_decode`), `-SecondsPerTarget`
 (default 600), `-Jobs` (default 4; more than 1 uses libFuzzer's `-fork=N`), `-MinFreeGB`, `-SkipBuild`, `-MaxArtifacts`.
 The script enters the VS 2022 developer shell itself, configures with the `windows-fuzz` preset into `<WorkDir>\build`,
 builds, regenerates the seeds, and runs the targets one after the other.

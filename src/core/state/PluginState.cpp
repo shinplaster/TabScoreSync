@@ -269,6 +269,11 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
         practiceElement->setAttribute("trainerStep", practice.trainerStep);
         practiceElement->setAttribute("trainerEvery", practice.trainerEvery);
         practiceElement->setAttribute("trainerEnd", practice.trainerStopAtEnd ? "stop" : "keep");
+
+        const AudioTrackSettings audioTrack = sanitizedAudioTrack(state.audioTrack);
+        auto* audioElement = root->createNewChildElement("AudioTrack");
+        audioElement->setAttribute("enabled", audioTrack.enabled ? 1 : 0);
+        audioElement->setAttribute("volume", formatDouble(audioTrack.volume));
         return root;
     }
     catch (...)
@@ -413,6 +418,14 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::Stri
             parsed.trainerEvery = readInt(*practice, "trainerEvery", 1, kMinTrainerEvery, kMaxTrainerEvery);
             parsed.trainerStopAtEnd = practice->getStringAttribute("trainerEnd").trim() == "stop";
             state.practice = sanitizedPractice(parsed);
+        }
+
+        if (const auto* audio = xml.getChildByName("AudioTrack"))
+        {
+            AudioTrackSettings parsed;
+            parsed.enabled = readBool(*audio, "enabled", parsed.enabled);
+            parsed.volume = readDouble(*audio, "volume", kDefaultAudioTrackVolume, 0.0, 1.0, true);
+            state.audioTrack = sanitizedAudioTrack(parsed);
         }
 
         return state;

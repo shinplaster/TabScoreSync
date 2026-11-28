@@ -11,6 +11,7 @@ include(Catch)
 add_executable(ScoreSyncTests
     AccidentalTests.cpp
     AnacrusisTests.cpp
+    ArchiveEntryTests.cpp
     AudioFixtureTests.cpp
     AudioSyncMapTests.cpp
     BandAllocationTests.cpp
@@ -73,6 +74,7 @@ add_executable(ScoreSyncTests
     RepeatExpanderTests.cpp
     SpeedTrainerTests.cpp
     StandaloneDeviceSetupTests.cpp
+    StandaloneAudioTrackTests.cpp
     StandaloneMetronomeTests.cpp
     StandaloneRepeatTests.cpp
     StandalonePositionTests.cpp
@@ -106,6 +108,7 @@ add_executable(ScoreSyncTests
     license/LicenseTokenTests.cpp
     license/TrialEvaluatorTests.cpp
     license/TrialLimitTests.cpp
+    ${PROJECT_SOURCE_DIR}/tests/common/NoCrtDialogs.cpp
 )
 
 target_include_directories(ScoreSyncTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)

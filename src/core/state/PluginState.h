@@ -10,6 +10,7 @@
 #include "core/state/EmbedLimits.h"
 #include "core/state/NotationOverrides.h"
 #include "core/state/StateLimits.h"
+#include "core/sync/AudioTrackSettings.h"
 #include "core/sync/MetronomeSettings.h"
 #include "core/sync/PracticeSettings.h"
 #include "core/sync/StandaloneSettings.h"
@@ -119,6 +120,8 @@ struct PluginState
     MetronomeSettings metronome;
     /** The practice settings of the standalone app (repeat); unused by the plugin build, which follows the DAW. */
     PracticeSettings practice;
+    /** The audio track of the standalone app (embedded audio); unused by the plugin build, which plays no audio. */
+    AudioTrackSettings audioTrack;
 
     /** Whether the plugin build writes the score file into the saved state (Phase 3e). Per instance; default on. */
     bool embedEnabled = true;
@@ -172,6 +175,7 @@ bool willWriteEmbeddedScore(const PluginState& state, const StateWriteOptions& o
  *               trainerStep="5" trainerEvery="1" trainerEnd="keep|stop"/>
  *                                 (standalone practice settings; read by the plugin build, too, which ignores them;
  *                                  fromBar and toBar, printed bar numbers, only with a bar range)
+ *     <AudioTrack enabled="1" volume="0.8"/>   (standalone audio track; read by the plugin build, too, which ignores it)
  *   </TabScoreSyncState>
  *
  * The trailer itself is added by serializeState() (core/state/PluginStateBytes.h). Never throws; returns nullptr

@@ -12,7 +12,7 @@ on:
         type: string
         default: "600"
       targets:
-        description: Targets to run, space separated (fuzz_gp_archive fuzz_gpif_xml fuzz_plugin_state), or "all"
+        description: Targets to run, space separated (fuzz_gp_archive fuzz_gpif_xml fuzz_plugin_state fuzz_audio_decode), or "all"
         type: string
         default: all
       jobs:
@@ -57,7 +57,7 @@ jobs:
           $jobs = "$env:JOBS".Trim()
           if ($seconds -notmatch '^\d{1,5}$' -or [int]$seconds -lt 1 -or [int]$seconds -gt 21600) { throw "seconds_per_target must be 1..21600, got '$seconds'" }
           if ($jobs -notmatch '^\d{1,2}$' -or [int]$jobs -lt 1 -or [int]$jobs -gt 16) { throw "jobs must be 1..16, got '$jobs'" }
-          $all = 'fuzz_gp_archive', 'fuzz_gpif_xml', 'fuzz_plugin_state'
+          $all = 'fuzz_gp_archive', 'fuzz_gpif_xml', 'fuzz_plugin_state', 'fuzz_audio_decode'
           $requested = "$env:TARGETS".Trim()
           $targets = if ($requested -in '', 'all') { $all } else { @($requested -split '\s+') }
           foreach ($t in $targets) { if ($t -notin $all) { throw "unknown target: $t" } }

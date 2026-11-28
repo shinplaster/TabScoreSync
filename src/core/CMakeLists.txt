@@ -173,6 +173,10 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StandaloneDeviceSetup.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/AudioTrackSettings.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/AudioTrackSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/AudioTrackStatus.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/AudioTrackStatus.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/ClickSchedule.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/ClickSchedule.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/CursorEstimator.cpp
@@ -195,6 +199,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/PracticeSettings.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/RepeatRange.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/RepeatRange.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneAudioTrack.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneAudioTrack.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SpeedTrainer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/SpeedTrainer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneMetronome.cpp

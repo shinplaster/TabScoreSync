@@ -106,6 +106,7 @@ FetchContent_MakeAvailable(Monocypher)
 
 add_subdirectory(src/core)
 add_subdirectory(src/license)
+add_subdirectory(src/audio)
 if(TSS_BUILD_PLUGIN)
     add_subdirectory(resources)
     add_subdirectory(src/plugin)
@@ -124,6 +125,7 @@ if(TSS_BUILD_TESTS)
 
     enable_testing()
     add_subdirectory(tests/unit)
+    add_subdirectory(tests/audio)
 endif()
 
 # Developer tools. Added after the tests block so that their smoke tests can be registered with

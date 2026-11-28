@@ -51,6 +51,9 @@ Software that is part of the plug-in and the standalone app
      PreSonus Plug-In Extensions   public domain       VST3 plug-in only (headers)
      Apple AudioUnitSDK 1.1.0      Apache-2.0          Audio Unit only (macOS)
 
+   The WAV and MP3 decoders that the Standalone app uses for the audio embedded in a .gp file are
+   part of JUCE itself (no third-party code).
+
    Not included (disabled in the build or not part of the modules that are used): the audio codecs
    FLAC, Ogg Vorbis and Opus (libogg, opusfile, libopusenc), libwebp, LV2, AAX, ARA, ASIO and Oboe
    audio SDKs, Chromium cubic_bezier, CHOC and QuickJS.

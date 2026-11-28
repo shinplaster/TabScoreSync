@@ -20,8 +20,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$WorkDir,
-    [ValidateSet('fuzz_gp_archive', 'fuzz_gpif_xml', 'fuzz_plugin_state')]
-    [string[]]$Targets = @('fuzz_gp_archive', 'fuzz_gpif_xml', 'fuzz_plugin_state'),
+    [ValidateSet('fuzz_gp_archive', 'fuzz_gpif_xml', 'fuzz_plugin_state', 'fuzz_audio_decode')]
+    [string[]]$Targets = @('fuzz_gp_archive', 'fuzz_gpif_xml', 'fuzz_plugin_state', 'fuzz_audio_decode'),
     [ValidateRange(1, 21600)][int]$SecondsPerTarget = 600,
     [ValidateRange(1, 16)][int]$Jobs = 4,
     [double]$MinFreeGB = 3,
@@ -162,7 +162,8 @@ try {
     $gpSeeds = Join-Path $seedDir 'gp'
     $gpifSeeds = Join-Path $seedDir 'gpif'
     $stateSeeds = Join-Path $seedDir 'state'
-    New-Item -ItemType Directory -Force $gpSeeds, $gpifSeeds, $stateSeeds | Out-Null
+    $audioSeeds = Join-Path $seedDir 'audio'
+    New-Item -ItemType Directory -Force $gpSeeds, $gpifSeeds, $stateSeeds, $audioSeeds | Out-Null
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     foreach ($gp in Get-ChildItem $fixtures -Filter *.gp) {
         Copy-Item $gp.FullName $gpSeeds -Force
@@ -172,6 +173,10 @@ try {
                 $entry = $zip.GetEntry('Content/score.gpif')
                 if ($entry) {
                     [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $gpifSeeds ($gp.BaseName + '.gpif')), $true)
+                }
+                # The embedded audio of the fixtures that have an audio track (libFuzzer cuts them to -max_len).
+                foreach ($asset in @($zip.Entries | Where-Object { $_.FullName -like 'Content/Assets/?*' })) {
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($asset, (Join-Path $audioSeeds ($gp.BaseName + '-' + $asset.Name)), $true)
                 }
             }
             finally { $zip.Dispose() }
@@ -185,6 +190,7 @@ try {
         fuzz_gp_archive   = $gpSeeds
         fuzz_gpif_xml     = $gpifSeeds
         fuzz_plugin_state = $stateSeeds
+        fuzz_audio_decode = $audioSeeds
     }
     $dict = Join-Path $PSScriptRoot 'gpif.dict'
 
@@ -215,7 +221,7 @@ try {
             "-artifact_prefix=$artifacts\",
             '-print_final_stats=1'
         )
-        if ($target -ne 'fuzz_plugin_state') { $fuzzerArgs += "-dict=$dict" }
+        if ($target -in 'fuzz_gp_archive', 'fuzz_gpif_xml') { $fuzzerArgs += "-dict=$dict" }
         if ($Jobs -gt 1) { $fuzzerArgs += "-fork=$Jobs"; $fuzzerArgs += '-ignore_crashes=1'; $fuzzerArgs += '-ignore_timeouts=1'; $fuzzerArgs += '-ignore_ooms=1' }
 
         Write-Host ("== {0}: {1} s, {2} job(s), corpus {3}" -f $target, $SecondsPerTarget, $Jobs, $corpus)

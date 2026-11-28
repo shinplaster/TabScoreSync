@@ -83,6 +83,31 @@ void readPartConfiguration(juce::ZipFile& zip, std::string& out, std::string& pr
     out = std::move(buffer);
 }
 
+EntryResult entryError(LoadError error, std::string message)
+{
+    EntryResult result;
+    result.error = error;
+    result.message = std::move(message);
+    return result;
+}
+
+/** Runs `body`, turning every exception into an error result. */
+template<typename Body> EntryResult guardedEntry(Body&& body)
+{
+    try
+    {
+        return body();
+    }
+    catch (const std::bad_alloc&)
+    {
+        return entryError(LoadError::OutOfMemory, "Not enough memory to read the archive.");
+    }
+    catch (...)
+    {
+        return entryError(LoadError::InternalError, "Unexpected error while reading the archive.");
+    }
+}
+
 } // namespace
 
 ArchiveResult GpArchiveReader::readScoreXml(const juce::File& file, const CancellationToken* cancel)
@@ -181,6 +206,95 @@ ArchiveResult GpArchiveReader::readScoreXml(juce::ZipFile& zip, const Cancellati
     ArchiveResult result;
     result.scoreXml = std::move(buffer);
     readPartConfiguration(zip, result.partConfiguration, result.partConfigurationProblem);
+    return result;
+}
+
+EntryResult GpArchiveReader::readEntry(const juce::File& file, const std::string& entryName, std::int64_t maxBytes,
+                                       const CancellationToken* cancel)
+{
+    return guardedEntry(
+        [&]() -> EntryResult
+        {
+            if (isCancelled(cancel))
+                return entryError(LoadError::Cancelled, kCancelledMessage);
+            if (!file.existsAsFile())
+                return entryError(LoadError::FileNotFound, "File not found: " + file.getFullPathName().toStdString());
+            if (file.getSize() > kMaxArchiveSize)
+                return entryError(LoadError::TooLarge, "The file is larger than the supported maximum.");
+            auto stream = file.createInputStream();
+            if (stream == nullptr)
+                return entryError(LoadError::FileNotFound, "Cannot open file: " + file.getFullPathName().toStdString());
+            juce::ZipFile zip(std::move(stream));
+            return readEntry(zip, entryName, maxBytes, cancel);
+        });
+}
+
+EntryResult GpArchiveReader::readEntry(const void* data, std::size_t size, const std::string& entryName,
+                                       std::int64_t maxBytes, const CancellationToken* cancel)
+{
+    return guardedEntry(
+        [&]() -> EntryResult
+        {
+            if (data == nullptr || size == 0)
+                return entryError(LoadError::NotAZip, "The file is empty.");
+            if (static_cast<std::uint64_t>(size) > static_cast<std::uint64_t>(kMaxArchiveSize))
+                return entryError(LoadError::TooLarge, "The file is larger than the supported maximum.");
+            juce::MemoryInputStream stream(data, size, false);
+            juce::ZipFile zip(stream);
+            return readEntry(zip, entryName, maxBytes, cancel);
+        });
+}
+
+EntryResult GpArchiveReader::readEntry(juce::ZipFile& zip, const std::string& entryName, std::int64_t maxBytes,
+                                       const CancellationToken* cancel)
+{
+    if (isCancelled(cancel))
+        return entryError(LoadError::Cancelled, kCancelledMessage);
+    if (zip.getNumEntries() <= 0)
+        return entryError(LoadError::NotAZip, "The file is not a ZIP archive.");
+    if (entryName.empty())
+        return entryError(LoadError::MissingScoreEntry, "The archive entry has no name.");
+
+    const int index = zip.getIndexOfFileName(juce::String::fromUTF8(entryName.data(), static_cast<int>(entryName.size())));
+    const auto* entry = zip.getEntry(index);
+    if (index < 0 || entry == nullptr)
+        return entryError(LoadError::MissingScoreEntry, "The archive does not contain " + entryName + ".");
+    if (maxBytes <= 0 || entry->uncompressedSize > maxBytes)
+        return entryError(LoadError::TooLarge, "The archive entry is larger than the supported maximum.");
+
+    std::unique_ptr<juce::InputStream> in(zip.createStreamForEntry(index));
+    if (in == nullptr)
+        return entryError(LoadError::NotAZip, "The archive entry cannot be read.");
+
+    // As for the score: the declared size is only a hint for one reservation (capped), the limit is enforced on what is
+    // really read.
+    constexpr int kChunk = 1024 * 1024;
+    constexpr std::int64_t kMaxReserveBytes = 64LL * 1024 * 1024;
+    auto block = std::make_shared<juce::MemoryBlock>();
+    if (entry->uncompressedSize > 0)
+        block->ensureSize(static_cast<std::size_t>(std::min(entry->uncompressedSize, kMaxReserveBytes)) + kChunk);
+    std::int64_t total = 0;
+    for (;;)
+    {
+        if (isCancelled(cancel))
+            return entryError(LoadError::Cancelled, kCancelledMessage);
+        if (block->getSize() < static_cast<std::size_t>(total) + kChunk)
+            block->setSize(std::min(std::max(block->getSize() * 2, static_cast<std::size_t>(total) + kChunk),
+                                    static_cast<std::size_t>(maxBytes) + 2 * kChunk),
+                           false);
+        const int got = in->read(static_cast<char*>(block->getData()) + total, kChunk);
+        if (got <= 0)
+            break;
+        total += got;
+        if (total > maxBytes)
+            return entryError(LoadError::TooLarge, "The archive entry is larger than the supported maximum.");
+    }
+    if (total == 0)
+        return entryError(LoadError::MalformedXml, "The archive entry is empty or cannot be decompressed.");
+    block->setSize(static_cast<std::size_t>(total), false);
+
+    EntryResult result;
+    result.bytes = std::move(block);
     return result;
 }
 

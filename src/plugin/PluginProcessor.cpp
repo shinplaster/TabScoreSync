@@ -12,6 +12,7 @@
 #include "ui/PluginEditor.h"
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <optional>
 #include <utility>
@@ -66,6 +67,9 @@ PluginProcessor::PluginProcessor()
 {
     getHostIdentity(); // resolve the host early (the function-local static is initialised once, thread-safely)
     metronome.setAudioRunning(false); // until the first prepareToPlay()
+    audioTrack.setAudioRunning(false);
+    if (isStandaloneWrapper)
+        audioService = std::make_unique<AudioTrackService>(audioTrack);
     loadService.addChangeListener(this);
     startTimerHz(kStatePickupHz);
 }
@@ -76,16 +80,20 @@ PluginProcessor::~PluginProcessor()
     loadService.removeChangeListener(this);
 }
 
-void PluginProcessor::prepareToPlay(double, int)
+void PluginProcessor::prepareToPlay(double sampleRate, int)
 {
     // Before any processBlock() of this run (the standalone player calls this under the lock of its audio callback).
     metronome.setAudioRunning(true);
+    audioTrack.setAudioRunning(true);
+    // The message thread notices a new rate (timerCallback) and has the audio track converted for it.
+    deviceSampleRate.store(std::isfinite(sampleRate) && sampleRate > 0.0 ? sampleRate : 0.0, std::memory_order_relaxed);
 }
 
 void PluginProcessor::releaseResources()
 {
     // No processBlock() runs until the next prepareToPlay(): the metronome may release its retired click arrays.
     metronome.setAudioRunning(false);
+    audioTrack.setAudioRunning(false);
 }
 
 bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -178,9 +186,25 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
         buffer.clear(channel, 0, buffer.getNumSamples());
     }
 
-    // The metronome belongs to the standalone app alone: the plugin formats stay a silent pass-through.
+    // The metronome and the audio track belong to the standalone app alone: the plugin formats stay a pass-through.
     if (isStandaloneWrapper)
+    {
         addMetronome(buffer);
+        addAudioTrack(buffer);
+    }
+}
+
+void PluginProcessor::addAudioTrack(juce::AudioBuffer<float>& buffer) noexcept
+{
+    const auto block = core::MetronomeBlock::fromTransport(standaloneBlock);
+    const int channels = std::min(buffer.getNumChannels(), getTotalNumOutputChannels());
+    const int samples = buffer.getNumSamples();
+    audioTrack.process(block, buffer.getArrayOfWritePointers(), channels, samples, getSampleRate());
+
+    // The audio and the click add up: keep the sum inside the range the device takes.
+    for (int channel = 0; channel < channels; ++channel)
+        juce::FloatVectorOperations::clip(buffer.getWritePointer(channel), buffer.getReadPointer(channel), -1.0f, 1.0f,
+                                          samples);
 }
 
 void PluginProcessor::addMetronome(juce::AudioBuffer<float>& buffer) noexcept
@@ -350,9 +374,14 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
 
 void PluginProcessor::timerCallback()
 {
-    // Standalone: let go of the click schedules that the audio thread has left behind (usually nothing: no allocation).
+    // Standalone: let go of the click schedules and audio buffers that the audio thread has left behind (usually
+    // nothing: no allocation), and follow a new sample rate of the device with the audio track.
     if (isStandaloneWrapper)
+    {
         metronome.collectRetired();
+        audioTrack.collectRetired();
+        refreshAudioTrack();
+    }
 
     // Nothing pending (almost every tick): no allocation at all.
     if (!stateHandoff.hasPending())
@@ -563,6 +592,14 @@ void PluginProcessor::applyRuntimeState(const core::PluginState& state)
     sendChangeMessage();
 }
 
+void PluginProcessor::refreshAudioTrack()
+{
+    if (audioService == nullptr)
+        return;
+    // request() does nothing when neither the score nor the rate changed (the usual case of the timer).
+    audioService->request(loadService.getScore(), deviceSampleRate.load(std::memory_order_relaxed));
+}
+
 void PluginProcessor::markRestored(const std::shared_ptr<const core::LoadedScore>& score)
 {
     if (score == nullptr)
@@ -659,6 +696,7 @@ void PluginProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
     // Remember a successfully loaded file in the state (usually done already by getScore() or here, whichever
     // came first).
     adoptLoadedScore();
+    refreshAudioTrack(); // a new score (or none): its audio track
     bool pathChanged = false;
     {
         const juce::ScopedLock lock(stateLock);
@@ -877,6 +915,25 @@ void PluginProcessor::setPracticeSettings(const core::PracticeSettings& settings
 void PluginProcessor::setOutputLatencySeconds(double seconds) noexcept
 {
     outputLatencySeconds.store(core::sanitizedOutputLatency(seconds), std::memory_order_relaxed);
+}
+
+core::AudioTrackSettings PluginProcessor::getAudioTrackSettings() const
+{
+    const juce::ScopedLock lock(stateLock);
+    return currentState.audioTrack;
+}
+
+void PluginProcessor::setAudioTrackSettings(const core::AudioTrackSettings& settings)
+{
+    const auto clean = core::sanitizedAudioTrack(settings);
+    {
+        const juce::ScopedLock lock(stateLock);
+        if (currentState.audioTrack == clean)
+            return;
+        currentState.audioTrack = clean;
+    }
+    sendChangeMessage();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
 }
 
 core::MetronomeSettings PluginProcessor::getMetronomeSettings() const

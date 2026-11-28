@@ -385,6 +385,18 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     };
     practicePanel.onSetStartAtCursor = [this] { setRangeEdgeAtCursor(true); };
     practicePanel.onSetEndAtCursor = [this] { setRangeEdgeAtCursor(false); };
+    practicePanel.onAudioToggled = [this](bool enabled)
+    {
+        auto next = processor.getAudioTrackSettings();
+        next.enabled = enabled;
+        setAudioTrackSettingsFromPanel(next);
+    };
+    practicePanel.onAudioVolumeChanged = [this](double volume)
+    {
+        auto next = processor.getAudioTrackSettings();
+        next.volume = volume;
+        setAudioTrackSettingsFromPanel(next);
+    };
     controlPanel.onStartRequested = [this] { returnToStart(); };
     controlPanel.onPlayPauseRequested = [this] { togglePlayPause(); };
     controlPanel.onRepeatToggled = [this](bool enabled) { setRepeatEnabled(enabled); };
@@ -686,6 +698,8 @@ void PluginEditor::refreshFromProcessor()
         const auto newStandalone = processor.getStandaloneSettings();
         if (newStandalone != standaloneSettings)
             applyStandaloneSettings(newStandalone, false);
+        if (processor.getAudioTrackSettings() != sentAudioSettings)
+            publishAudio(false); // switched on or off, or a new volume: at once, also while playing
         controlPanel.setMetronomeSettings(processor.getMetronomeSettings());
         const auto newPractice = processor.getPracticeSettings();
         if (newPractice != practice)
@@ -1352,10 +1366,47 @@ void PluginEditor::publishLoop(bool seekFollows)
     reconcileTrainer();
 }
 
+core::AudioConditions PluginEditor::audioConditions(bool ignoreRate) const
+{
+    core::AudioConditions conditions;
+    conditions.enabled = sentAudioSettings.enabled;
+    conditions.tempoFromScore = standaloneSettings.tempoMode == core::TempoMode::Score;
+    conditions.expandRepeats = settings.expandRepeats;
+    conditions.aligned = score != nullptr && score->audioSyncMap(true).audioAligned();
+    conditions.rate = ignoreRate ? 1.0 : effectiveRate(); // the speed trainer's while it runs
+    return conditions;
+}
+
+void PluginEditor::publishAudio(bool seekFollows)
+{
+    if (!isStandalone)
+        return;
+    auto& transportControl = processor.getStandaloneTransport();
+    sentAudioSettings = processor.getAudioTrackSettings();
+
+    core::AudioTrackMapping mapping;
+    mapping.validFromSeekGeneration =
+        core::scheduleValidFromGeneration(seekFollows, transportControl.command().seekGeneration);
+    mapping.gain = core::audioTrackGain(sentAudioSettings.volume);
+    if (score != nullptr)
+    {
+        mapping.scoreToken = reinterpret_cast<std::uintptr_t>(score.get());
+        mapping.offsetSeconds = score->audioSyncMap(true).audioOffsetSeconds();
+        // The audio thread itself keeps it silent at another speed than 100 %, so a change of the rate needs no new
+        // mapping.
+        mapping.playable = core::audioBlocker(audioConditions(true)) == core::AudioBlocker::None;
+        // The limited mode: no audio from the end of the free bars on (the transport stops there, a tick late).
+        if (const auto limit = trialLimitPpqNow())
+            mapping.endSeconds = score->tempoMap(true).ppqToSeconds(*limit);
+    }
+    processor.getAudioTrack().setMapping(mapping);
+}
+
 void PluginEditor::publishSchedule(bool seekFollows)
 {
     publishMetronome(seekFollows);
     publishLoop(seekFollows);
+    publishAudio(seekFollows);
 }
 
 void PluginEditor::setRepeatEnabled(bool enabled)
@@ -1503,11 +1554,41 @@ void PluginEditor::refreshPracticeViews()
                   juce::String::fromUTF8("\xe2\x80\x93") +
                   juce::String(static_cast<juce::int64>(rangePlacement->endEntry) + 1) + " of the playback order";
     practicePanel.setPractice(practice, score != nullptr, tooltip);
+    refreshAudioPanel();
     std::optional<RangeBand> band;
     if (practice.repeatsBars())
         if (const auto range = currentBarRange())
             band = RangeBand{range->fromIndex, range->toIndex, practice.repeat};
     scoreView.setRangeBand(band);
+}
+
+void PluginEditor::refreshAudioPanel()
+{
+    if (!isStandalone)
+        return;
+    AudioTrackView audioView;
+    audioView.settings = processor.getAudioTrackSettings();
+    if (score == nullptr)
+        audioView.state = "No score";
+    else if (auto* audioService = processor.getAudioTrackService())
+    {
+        const auto text = core::audioPanelText(audioService->status(), core::audioBlocker(audioConditions(false)),
+                                               score->audioSyncMap(true).points().size());
+        audioView.available = text.available;
+        audioView.playable = text.playable;
+        audioView.format = juce::String::fromUTF8(text.format.c_str());
+        audioView.state = juce::String::fromUTF8(text.state.c_str());
+        audioView.warning = text.warning;
+    }
+    practicePanel.setAudioTrack(audioView);
+}
+
+void PluginEditor::setAudioTrackSettingsFromPanel(const core::AudioTrackSettings& next)
+{
+    processor.setAudioTrackSettings(next);
+    if (processor.getAudioTrackSettings() != sentAudioSettings)
+        publishAudio(false); // at once, also while playing (the change message would do it a moment later)
+    refreshAudioPanel();
 }
 
 int PluginEditor::currentPass() const
@@ -2187,6 +2268,9 @@ void PluginEditor::tick()
         lastInfoModel = buildInfoModel(position, nowNs);
         infoPanel.setModel(lastInfoModel);
     }
+    // The audio track's loading and its blockers change without a change message of the processor.
+    if (isStandalone && practicePanel.isVisible())
+        refreshAudioPanel();
 
     // Where the cursor goes on the page, and the scrolling that follows it. Auto-scroll that the user
     // suspended by scrolling resumes when the transport starts playing.
@@ -2508,6 +2592,20 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
             add("Repeat", rangeText + ": stops at the end of the free bars", Tone::Warning);
         else
             add("Repeat", "On");
+        if (auto* audioService = processor.getAudioTrackService())
+        {
+            const auto& loadStatus = audioService->status();
+            const auto blocker = core::audioBlocker(audioConditions(false));
+            const auto syncPoints = score != nullptr ? score->audioSyncMap(true).points().size() : 0;
+            juce::String line = juce::String::fromUTF8(core::audioStatusLine(loadStatus, blocker, syncPoints).c_str());
+            const bool problem = loadStatus.state == core::AudioLoadState::Failed ||
+                                 (loadStatus.state == core::AudioLoadState::Ready && blocker != core::AudioBlocker::None &&
+                                  blocker != core::AudioBlocker::SwitchedOff);
+            if (loadStatus.state == core::AudioLoadState::Ready && blocker == core::AudioBlocker::None &&
+                processor.getAudioTrack().isSounding())
+                line << ", playing";
+            add("Audio", line, problem ? Tone::Warning : Tone::Neutral);
+        }
         add("Output latency",
             juce::String(processor.getOutputLatencySeconds() * 1000.0, 1) + " ms (cursor delayed by it)");
     }

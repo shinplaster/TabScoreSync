@@ -251,7 +251,9 @@ void StandaloneMetronome::process(const MetronomeBlock& block, float* const* cha
                 const double time = timeOf(*it);
                 if (!(time < windowEnd))
                     break;
-                clickAt(segment.startSample + (time - segment.startSeconds) / block.rate * sampleRate, it->accent);
+                // The segment's own rate: a wrap may have switched it inside the block (the speed trainer).
+                const double segmentRate = segment.rate > 0.0 && std::isfinite(segment.rate) ? segment.rate : block.rate;
+                clickAt(segment.startSample + (time - segment.startSeconds) / segmentRate * sampleRate, it->accent);
             }
         }
     }

@@ -195,6 +195,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/PracticeSettings.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/RepeatRange.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/RepeatRange.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/SpeedTrainer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/sync/SpeedTrainer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneMetronome.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneLoop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/StandaloneLoop.h

@@ -242,6 +242,29 @@ private:
     bool startWithCountIn(double fromPpq);
     /** Standalone, every frame: the countdown over the score and the status text while a count-in runs. */
     void updateCountIn(std::int64_t nowNs);
+
+    // ---- Speed trainer (design 3.4) ----
+    /** The trainer is on, repeat is on and the transport repeats a range: the trainer drives the speed. */
+    bool trainerShouldRun() const;
+    /** Starts the trainer, or stops it, when trainerShouldRun() changed (no reset while it keeps running). */
+    void reconcileTrainer();
+    /** Starts (or restarts) the trainer at pass 1: the speed of From now, the next change armed for the next wrap. */
+    void startTrainer();
+    /**
+     * The settings changed while the trainer runs: while playing, the current pass goes on and pass 1 starts at the
+     * next wrap (design 3.4); while stopped, at once.
+     */
+    void restartTrainerForNewSettings();
+    /** Stops the trainer: the user's speed again, nothing armed. */
+    void stopTrainer();
+    /** Arms the change at the end of the pass that is playing (the next speed, or the stop of "Stop"). */
+    void armTrainer();
+    /** Every frame: follows the wraps of the transport (next pass, next speed) and the stop of "Stop". */
+    void tickTrainer();
+    /** The speed that plays now: the trainer's while it runs, else the user's. */
+    double effectiveRate() const;
+    /** Shows the trainer's state in the panel and the toolbar. */
+    void refreshTrainerViews();
     void togglePlayPause();
     void returnToStart();
     /** A click on a bar of the score: the transport goes to the start of the bar's first pass. */
@@ -360,6 +383,15 @@ private:
     bool layoutImmediate = false;
     // The status text of a count-in that runs ("Count-in 3 of 4 · Bar 5"), empty otherwise.
     juce::String countInStatusText;
+    // The speed trainer: running, the wrap count when its pass 1 starts, the pass and speed that play now, the wrap
+    // count last seen, whether "Stop" is armed for the end of this pass, and whether it stopped there (finished).
+    bool trainerRunning = false;
+    std::uint64_t trainerBaseWrap = 0;
+    int trainerPass = 1;
+    double trainerRate = 1.0;
+    std::uint64_t trainerSeenWrap = 0;
+    bool trainerStopArmed = false;
+    bool trainerFinished = false;
     bool spaceHeld = false; // Space is down: its auto-repeat must not toggle again
     bool homeHeld = false;  // Home is down: its auto-repeat must not alternate between the range start and the song start
     double liveSeconds = 0.0; // smoothed position of the internal transport, in score seconds

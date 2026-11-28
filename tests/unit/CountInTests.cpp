@@ -492,3 +492,33 @@ TEST_CASE("planCountIn at the start of a range of bars counts in the range's fir
     CHECK(plan->countIn.beats == 3);
     CHECK(plan->countIn.beatSeconds == Approx(0.6));
 }
+
+TEST_CASE("StandaloneMetronome: a click after a wrap that switched the rate sounds at the new rate",
+          "[metronome][trainer]")
+{
+    // A click 2 ms of score after the start of the range.
+    StandaloneMetronome metronome;
+    auto clicks = std::make_shared<std::vector<ClickPoint>>();
+    clicks->push_back(ClickPoint{2.004, 1.002, true});
+    metronome.setSchedule(ClickSource{clicks, clicks->data(), clicks->size()}, false, 120.0, 0);
+    metronome.setSettings(MetronomeSettings{true, 1.0});
+
+    StandaloneTransport transport;
+    transport.setRate(0.5);
+    transport.setLoop(StandaloneLoop{true, 1.0, 2.0, 0});
+    transport.seekAndSetPlaying(1.9975, true); // the wrap at sample 240
+    transport.setAtWrap(0, 2.0, false);
+    std::vector<float> samples(kBlock, 0.0f);
+    float* pointer = samples.data();
+    metronome.process(MetronomeBlock::fromTransport(transport.advanceBlock(kBlock, kSampleRate)), &pointer, 1, kBlock,
+                      kSampleRate);
+    // At rate 2, 2 ms of score is 1 ms of audio: 48 samples after the wrap. The click starts with sin(0) = 0.
+    std::size_t first = samples.size();
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        if (samples[i] != 0.0f)
+        {
+            first = i;
+            break;
+        }
+    CHECK(first == 289);
+}

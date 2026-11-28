@@ -207,6 +207,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     addChildComponent(licenseBadge); // shown during and after the trial (not when licensed)
     addChildComponent(infoPanel); // hidden until the Info button is pressed
     addChildComponent(practicePanel); // standalone: hidden until the Practice button or P
+    addChildComponent(drawerShadow);  // over the practice panel and the Info drawer, under everything below
     addChildComponent(countInOverlay); // standalone: shown during a count-in
     addChildComponent(practiceLockedCard); // standalone after the trial: Practice or P shows it instead of the panel
     addChildComponent(aboutOverlay); // hidden until the About button is pressed; on top of everything
@@ -513,16 +514,7 @@ void PluginEditor::paint(juce::Graphics& g)
 
 void PluginEditor::paintOverChildren(juce::Graphics& g)
 {
-    // The Info drawer lies over the practice panel (owner's decision N1): a soft shadow along its top edge there.
-    if (infoShown && practicePanel.isVisible() && infoPanel.isVisible())
-    {
-        const auto panel = practicePanel.getBounds();
-        const float top = static_cast<float>(panel.getBottom());
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0x00000000), 0.0f, top - 8.0f, juce::Colour(0x66000000), 0.0f,
-                                               top, false));
-        g.fillRect(juce::Rectangle<float>(static_cast<float>(panel.getX()), top - 8.0f,
-                                          static_cast<float>(panel.getWidth()), 8.0f));
-    }
+    // (The shadow of the Info drawer is a child, drawerShadow: drawn here it would cover the About box.)
     if (!dragHighlight)
         return;
 
@@ -567,6 +559,14 @@ void PluginEditor::resized()
     practicePanel.setVisible(practiceShown);
     if (practiceShown)
         practicePanel.setBounds(area.removeFromRight(juce::jmin(PracticePanel::kWidth, area.getWidth() / 2)));
+    // The Info drawer lies over the practice panel (owner's decision N1): a soft shadow along its top edge there.
+    const bool shadowShown = practiceShown && infoShown && infoPanel.isVisible();
+    drawerShadow.setVisible(shadowShown);
+    if (shadowShown)
+    {
+        const auto panel = practicePanel.getBounds();
+        drawerShadow.setBounds(panel.withTop(panel.getBottom() - DrawerShadow::kHeight));
+    }
     scoreView.setBounds(area);
     trialNotice.setBounds(area.withHeight(juce::jmin(TrialNotice::kHeight, area.getHeight())));
     countInOverlay.setBounds(area.withSizeKeepingCentre(juce::jmin(CountInOverlay::kWidth, area.getWidth()),

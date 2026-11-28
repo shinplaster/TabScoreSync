@@ -1151,14 +1151,16 @@ void ControlPanel::commitBpmField()
     const auto value = core::parseTypedNumber(text.toStdString());
     if (!value)
     {
-        setFeedback("Enter a tempo between 20 and 400 BPM.", true);
+        setFieldFeedback(FeedbackField::Bpm, "Enter a tempo between 20 and 400 BPM.", true);
         setBpmFieldText(formatNumber(standaloneSettings.manualBpm));
         return;
     }
 
     const double bpm = std::clamp(*value, core::kMinManualBpm, core::kMaxManualBpm);
     if (bpm != *value)
-        setFeedback("The tempo is limited to 20-400 BPM.", false);
+        setFieldFeedback(FeedbackField::Bpm, "The tempo is limited to 20-400 BPM.", false);
+    else
+        clearFieldFeedback(FeedbackField::Bpm); // a good value: the field's complaint about an earlier one goes
     setBpmFieldText(formatNumber(bpm));
     if (bpm != standaloneSettings.manualBpm)
     {
@@ -1176,14 +1178,16 @@ void ControlPanel::commitRateField()
     const auto value = core::parseTypedNumber(text.toStdString());
     if (!value)
     {
-        setFeedback("Enter a speed between 10 and 200 percent.", true);
+        setFieldFeedback(FeedbackField::Rate, "Enter a speed between 10 and 200 percent.", true);
         setRateFieldText(formatRateText(standaloneSettings.rate));
         return;
     }
 
     const double rate = std::clamp(*value / 100.0, core::kMinPlaybackRate, core::kMaxPlaybackRate);
     if (rate != *value / 100.0)
-        setFeedback("The speed is limited to 10-200%.", false);
+        setFieldFeedback(FeedbackField::Rate, "The speed is limited to 10-200%.", false);
+    else
+        clearFieldFeedback(FeedbackField::Rate);
     setRateFieldText(formatRateText(rate));
     if (rate != standaloneSettings.rate)
     {
@@ -1217,7 +1221,7 @@ void ControlPanel::commitOffsetField()
     const auto value = core::parseDecimalInteger(std::string_view(text.toRawUTF8(), text.getNumBytesAsUTF8()), 16);
     if (!value)
     {
-        setFeedback("Enter whole ms, e.g. -40.", true);
+        setFieldFeedback(FeedbackField::Offset, "Enter whole ms, e.g. -40.", true);
         setOffsetFieldText(formatOffsetText(displayOffsetMs));
         return;
     }
@@ -1225,7 +1229,9 @@ void ControlPanel::commitOffsetField()
     const double wanted = static_cast<double>(*value); // saturated to +-INT64_MAX: far beyond the limit, so it clamps
     const double offset = wholeOffsetMs(wanted);
     if (offset != wanted)
-        setFeedback("Limited to +-2000 ms.", false);
+        setFieldFeedback(FeedbackField::Offset, "Limited to +-2000 ms.", false);
+    else
+        clearFieldFeedback(FeedbackField::Offset);
     applyDisplayOffset(offset);
 }
 
@@ -1247,6 +1253,7 @@ void ControlPanel::stepDisplayOffset(int direction)
     const int step = juce::ModifierKeys::getCurrentModifiers().isShiftDown() ? kOffsetFineStepMs : kOffsetStepMs;
     // From the whole number that the field shows (a restored offset may be a fraction of a millisecond).
     applyDisplayOffset(wholeOffsetMs(displayOffsetMs) + direction * step);
+    clearFieldFeedback(FeedbackField::Offset); // a step lands on a good value
 }
 
 void ControlPanel::setDisplayOffset(double milliseconds)
@@ -1281,6 +1288,7 @@ void ControlPanel::showRateMenu()
                            const double rate = core::kRatePercentSteps[index] / 100.0;
                            safeThis->standaloneSettings.rate = rate;
                            safeThis->setRateFieldText(formatRateText(rate));
+                           safeThis->clearFieldFeedback(FeedbackField::Rate); // a speed from the list is a good one
                            if (safeThis->onRateApplied)
                                safeThis->onRateApplied(rate);
                        });
@@ -1838,8 +1846,22 @@ void ControlPanel::setBarNumberText(const juce::String& text)
         barNumberField.setText(text, false);
 }
 
+void ControlPanel::setFieldFeedback(FeedbackField field, const juce::String& text, bool isError)
+{
+    setFeedback(text, isError);
+    feedbackField = field;
+}
+
+void ControlPanel::clearFieldFeedback(FeedbackField field)
+{
+    // Only the field's own message: a message of another field or of the editor (e.g. "Score bar 1 = DAW bar 5") stays.
+    if (feedbackField == field)
+        setFeedback({}, false);
+}
+
 void ControlPanel::setFeedback(const juce::String& text, bool isError)
 {
+    feedbackField = FeedbackField::None; // whoever calls this owns the message now
     feedbackLabel.setText(text, juce::dontSendNotification);
     feedbackLabel.setTooltip(text);
     feedbackLabel.setColour(juce::Label::textColourId, toneColour(isError ? Tone::Error : Tone::Neutral));

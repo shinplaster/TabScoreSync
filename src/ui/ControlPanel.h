@@ -515,6 +515,18 @@ private:
     void updateVolumeReadout();
     void setRateFieldText(const juce::String& text);
     void commitBpmField();
+    /** The number field whose complaint the message shows (a bad or a clamped value), if any. */
+    enum class FeedbackField
+    {
+        None,
+        Bpm,
+        Rate,
+        Offset
+    };
+    /** Shows a message about what was typed into `field`. */
+    void setFieldFeedback(FeedbackField field, const juce::String& text, bool isError);
+    /** Removes the message if it is `field`'s (the user has since entered a good value there). */
+    void clearFieldFeedback(FeedbackField field);
     void commitRateField();
     void setOffsetFieldText(const juce::String& text);
     /** Commits what the user typed in the offset field (if anything); safe to call at any time, any number of times. */
@@ -601,6 +613,7 @@ private:
     // The user changed the text of the offset field and it is not committed (or dropped) yet. While it is set the field
     // is not rewritten from outside, whether or not it still has the focus (a loss of focus commits late).
     bool offsetEditing = false;
+    FeedbackField feedbackField = FeedbackField::None; // whose message the feedback label shows
     double displayOffsetMs = 0.0; // the offset that the panel stands at (what the callback last reported or was set to)
     std::optional<double> trainerRateShown; // the speed trainer controls the rate (see setTrainerRate)
 

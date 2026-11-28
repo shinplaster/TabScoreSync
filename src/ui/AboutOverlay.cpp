@@ -8,6 +8,9 @@
 #include <TabScoreSyncImages.h>
 
 #include <algorithm>
+#include <cmath>
+#include <memory>
+#include <optional>
 
 namespace tss::ui
 {
@@ -30,6 +33,10 @@ constexpr float kLogoWidth = 64.0f;
 constexpr float kLogoHeight = kLogoWidth * 74.7f / 116.2f;
 constexpr float kLogoGap = 12.0f;
 constexpr int kLogoMinCardWidth = 360;
+// The scroll bar of the text, inside the right margin of the card (kCardPadding) so that it covers no text.
+constexpr int kScrollBarThickness = 8;
+// The viewport of the text starts this far below the top of the card (inside its padding, clear of the rounded corner).
+constexpr int kTextTopInset = 6;
 // The app icon at the top left of the card, beside the title and the build line: the 128 px export of the icon
 // (resources/icon/png), drawn at 48 x 48 logical px (96 physical px on a 2x display, still a reduction). Left out
 // together with the VST logo when the card is narrow.
@@ -77,6 +84,25 @@ juce::TextLayout makeLayout(const juce::String& text, const juce::Font& font, ju
 
 } // namespace
 
+/** The text of the card, with the app icon and the VST logo: the view of the viewport, in card coordinates. */
+class AboutOverlay::Content final : public juce::Component
+{
+public:
+    explicit Content(const AboutOverlay& ownerToDrawFor)
+        : owner(ownerToDrawFor)
+    {
+        makeNonFocusable(*this);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        owner.paintContent(g);
+    }
+
+private:
+    const AboutOverlay& owner;
+};
+
 AboutOverlay::AboutOverlay(const ScoreFonts& fontsToUse)
     : fonts(fontsToUse)
     , vstLogo(juce::Drawable::createFromImageData(tss_images::VST_Compatible_Logo_Steinberg_svg,
@@ -89,6 +115,25 @@ AboutOverlay::AboutOverlay(const ScoreFonts& fontsToUse)
     makeNonFocusable(closeButton);
     addAndMakeVisible(closeButton);
     closeButton.onClick = [this] { close(); };
+
+    // The text scrolls when it does not fit the editor even at the smallest size (a small editor with the Info drawer
+    // open): a vertical scroll bar in the right margin of the card, the mouse wheel and, in the standalone app, the
+    // keys. The Close button stays below it.
+    content = std::make_unique<Content>(*this);
+    viewport.setViewedComponent(content.get(), false);
+    viewport.setScrollBarsShown(true, false);
+    viewport.setScrollBarThickness(kScrollBarThickness);
+    viewport.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, kDimTextColour.withAlpha(0.6f));
+    for (juce::Component* component : {static_cast<juce::Component*>(&viewport),
+                                       static_cast<juce::Component*>(&viewport.getVerticalScrollBar()),
+                                       static_cast<juce::Component*>(&viewport.getHorizontalScrollBar())})
+        makeNonFocusable(*component);
+    addAndMakeVisible(viewport);
+}
+
+AboutOverlay::~AboutOverlay()
+{
+    viewport.setViewedComponent(nullptr, false);
 }
 
 void AboutOverlay::setProductInfo(const juce::String& newVersion, const juce::String& newBuildLine)
@@ -111,6 +156,7 @@ void AboutOverlay::setStatusLine(const juce::String& text)
 void AboutOverlay::open(bool takeKeyboardFocus)
 {
     layoutBlocks();
+    viewport.setViewPosition(0, 0);
     setVisible(true);
     toFront(false);
     if (takeKeyboardFocus)
@@ -218,10 +264,19 @@ void AboutOverlay::layoutBlocks()
         if (static_cast<int>(y) + chrome <= availableHeight)
             break;
     }
-    const int cardHeight = juce::jmin(availableHeight, static_cast<int>(y) + chrome);
+    const int textHeight = static_cast<int>(std::ceil(y));
+    const int cardHeight = juce::jmin(availableHeight, textHeight + chrome);
     card = juce::Rectangle<int>(cardWidth, cardHeight).withCentre(getLocalBounds().getCentre());
     closeButton.setBounds(card.getRight() - kCardPadding - kButtonWidth, card.getBottom() - kCardPadding - kButtonHeight,
                           kButtonWidth, kButtonHeight);
+    // The text above the Close button's row; it scrolls when it is taller (at 10.5 px, in a small editor). Opening the
+    // box shows its top.
+    // Inside the border, and below the rounded corner at the top so that the scroll bar stays within the card.
+    const auto textArea = card.withTrimmedBottom(chrome).withTrimmedTop(kTextTopInset).reduced(1, 0);
+    viewport.setBounds(textArea);
+    content->setSize(textArea.getWidth(), juce::jmax(textHeight - kTextTopInset, textArea.getHeight()));
+    // The blocks and the images are in card coordinates: the content starts at (1, kTextTopInset) of the card.
+    contentOrigin = {-1.0f, -static_cast<float>(kTextTopInset)};
 }
 
 void AboutOverlay::resized()
@@ -237,9 +292,11 @@ void AboutOverlay::paint(juce::Graphics& g)
     g.fillRoundedRectangle(card.toFloat(), 8.0f);
     g.setColour(kCardBorder);
     g.drawRoundedRectangle(card.toFloat().reduced(0.5f), 8.0f, 1.0f);
+}
 
-    g.reduceClipRegion(card.reduced(1));
-    const auto origin = card.getPosition().toFloat();
+void AboutOverlay::paintContent(juce::Graphics& g) const
+{
+    const auto origin = contentOrigin;
     for (const auto& block : blocks)
         block.layout.draw(g, block.bounds + origin);
     if (vstLogo != nullptr && !logoBounds.isEmpty())
@@ -260,9 +317,30 @@ void AboutOverlay::mouseDown(const juce::MouseEvent& event)
 bool AboutOverlay::keyPressed(const juce::KeyPress& key)
 {
     // Only reached while the box has the focus (standalone). It swallows every key, so the editor behind it (Space,
-    // Home) does not act.
+    // Home) does not act. The arrows, PageUp / PageDown, Home and End scroll a text that does not fit.
     if (key == juce::KeyPress::escapeKey)
+    {
         close();
+        return true;
+    }
+    const int y = viewport.getViewPositionY();
+    const int page = juce::jmax(1, viewport.getViewHeight() - 40);
+    const int line = 24;
+    std::optional<int> target;
+    if (key == juce::KeyPress::upKey)
+        target = y - line;
+    else if (key == juce::KeyPress::downKey)
+        target = y + line;
+    else if (key == juce::KeyPress::pageUpKey)
+        target = y - page;
+    else if (key == juce::KeyPress::pageDownKey)
+        target = y + page;
+    else if (key == juce::KeyPress::homeKey)
+        target = 0;
+    else if (key == juce::KeyPress::endKey)
+        target = content->getHeight();
+    if (target)
+        viewport.setViewPosition(0, *target); // the viewport keeps it within the text
     return true;
 }
 

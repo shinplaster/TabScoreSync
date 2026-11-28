@@ -63,10 +63,13 @@ double headTolerancePpq(const ScoreModel& score, const PlaybackTimeline& timelin
     const int bar = timeline.entries()[*index].masterBarIndex;
     if (bar < 0 || static_cast<std::size_t>(bar) >= score.masterBars.size())
         return kPausedTolerancePpq;
-    const int denominator = score.masterBars[static_cast<std::size_t>(bar)].timeSig.denominator;
-    if (denominator <= 0)
+    const auto& timeSig = score.masterBars[static_cast<std::size_t>(bar)].timeSig;
+    if (timeSig.denominator <= 0)
         return 1.0;
-    return std::max(4.0 / static_cast<double>(denominator), kPausedTolerancePpq);
+    // A compound meter (6/8, 9/8, 12/8, 6/16 ...) counts dotted beats: three of its notes.
+    const bool compound = timeSig.denominator >= 8 && timeSig.numerator > 3 && timeSig.numerator % 3 == 0;
+    const double beat = (compound ? 12.0 : 4.0) / static_cast<double>(timeSig.denominator);
+    return std::max(beat, kPausedTolerancePpq);
 }
 
 std::optional<double> nextBarTarget(const PlaybackTimeline& timeline, double currentPpq) noexcept
@@ -184,8 +187,11 @@ std::optional<double> endTarget(const PlaybackTimeline& timeline, std::optional<
     if (rangeEndEntry && *rangeEndEntry < timeline.entries().size())
     {
         const double rangeEnd = entryHead(timeline, *rangeEndEntry);
-        if (!std::isfinite(currentPpq) || std::abs(currentPpq - rangeEnd) > tolerance)
-            return rangeEnd; // the second press goes on to the last bar
+        // At the head of that bar (just past it while playing): the second press goes on to the last bar.
+        const bool atRangeEnd = std::isfinite(currentPpq) && currentPpq >= rangeEnd - kPausedTolerancePpq &&
+                                currentPpq - rangeEnd <= tolerance;
+        if (!atRangeEnd)
+            return rangeEnd;
     }
     return lastBarTarget(timeline);
 }

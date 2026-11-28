@@ -358,6 +358,8 @@ private:
      * follows it if it is off screen). In the limited mode a target past the free bars is refused with the notice.
      */
     void navigateTo(std::optional<double> target);
+    /** The position that the keys of the score start from (see navigationPpq() in the .cpp). */
+    double navigationPpq() const;
     /** C and T: the count-in and the speed trainer on or off (after the trial: the notice only). */
     void toggleCountIn();
     void toggleTrainer();

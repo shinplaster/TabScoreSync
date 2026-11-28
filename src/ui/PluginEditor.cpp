@@ -2048,12 +2048,21 @@ void PluginEditor::navigateTo(std::optional<double> target)
     scoreView.resumeAutoScroll(false);
 }
 
+double PluginEditor::navigationPpq() const
+{
+    // While playing, the position that is heard and shown (the transport runs the output latency ahead of it), so that
+    // the keys act on the bar the cursor is on; a seek that has not been applied yet counts as done.
+    if (!pendingSeek && haveLivePpq && processor.getStandaloneTransport().command().playing)
+        return liveScorePpq;
+    return currentScorePpq();
+}
+
 void PluginEditor::stepBar(int direction)
 {
     if (!isStandalone || score == nullptr)
         return;
     const auto& timeline = score->timeline(settings.expandRepeats);
-    const double here = currentScorePpq();
+    const double here = navigationPpq();
     if (direction > 0)
     {
         navigateTo(core::nextBarTarget(timeline, here));
@@ -2068,7 +2077,7 @@ void PluginEditor::stepSection(int direction)
     if (!isStandalone || score == nullptr)
         return;
     const auto& timeline = score->timeline(settings.expandRepeats);
-    const double here = currentScorePpq();
+    const double here = navigationPpq();
     const bool playing = processor.getStandaloneTransport().command().playing;
     const auto target =
         direction > 0 ? core::nextSectionTarget(score->model, timeline, here)
@@ -2088,7 +2097,10 @@ void PluginEditor::goToEnd()
         return;
     const auto& timeline = score->timeline(settings.expandRepeats);
     const auto rangeEnd = rangePlacement ? std::optional<std::size_t>(rangePlacement->endEntry) : std::nullopt;
-    auto target = core::endTarget(timeline, rangeEnd, currentScorePpq(), 1.0e-4);
+    const double here = navigationPpq();
+    const bool playing = processor.getStandaloneTransport().command().playing;
+    auto target =
+        core::endTarget(timeline, rangeEnd, here, core::headTolerancePpq(score->model, timeline, here, playing));
     if (!target)
         return;
     // The limited mode: as far as the last free bar, with the notice of the limit.

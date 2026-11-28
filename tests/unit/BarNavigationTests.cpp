@@ -97,7 +97,11 @@ TEST_CASE("While playing, the first beat of a bar counts as its head", "[navigat
     auto eighths = bars(2);
     eighths.masterBars[1].timeSig.numerator = 6;
     eighths.masterBars[1].timeSig.denominator = 8;
-    CHECK(headTolerancePpq(eighths, flat(eighths), 4.2, true) == Approx(0.5));
+    CHECK(headTolerancePpq(eighths, flat(eighths), 4.2, true) == Approx(1.5)); // a dotted quarter: the beat of 6/8
+    eighths.masterBars[1].timeSig.numerator = 7;
+    CHECK(headTolerancePpq(eighths, flat(eighths), 4.2, true) == Approx(0.5)); // 7/8: an eighth
+    eighths.masterBars[1].timeSig.numerator = 3;
+    CHECK(headTolerancePpq(eighths, flat(eighths), 4.2, true) == Approx(0.5)); // 3/8: an eighth
 }
 
 TEST_CASE("Right and Left never visit the second pass of a repeat", "[navigation]")
@@ -216,6 +220,9 @@ TEST_CASE("End goes to the last bar of the range, then to the last bar", "[navig
     // A range whose last entry is entry 11 (bar index 7, second pass, at 44).
     CHECK(endTarget(timeline, std::size_t{11}, 0.0, kPaused) == 44.0);
     CHECK(endTarget(timeline, std::size_t{11}, 44.0, kPaused) == 52.0); // the second press
+    CHECK(endTarget(timeline, std::size_t{11}, 44.6, 1.0) == 52.0);     // while playing: within the first beat
+    CHECK(endTarget(timeline, std::size_t{11}, 45.5, 1.0) == 44.0);     // later in that bar: its head again
+    CHECK(endTarget(timeline, std::size_t{11}, 43.5, 1.0) == 44.0);     // before it
     CHECK(endTarget(timeline, std::size_t{99}, 0.0, kPaused) == 52.0);  // no such entry: as without a range
     CHECK(endTarget(PlaybackTimeline(), std::nullopt, 0.0, kPaused) == std::nullopt);
 }

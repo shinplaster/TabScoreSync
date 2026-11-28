@@ -73,7 +73,8 @@ std::optional<double> lastBarTarget(const PlaybackTimeline& timeline) noexcept;
 
 /**
  * End (decision D5, the counterpart of Home): with a bar range, the head of its last bar within the range (the start of
- * `rangeEndEntry`); from there (within `tolerance`), the last bar (lastBarTarget). Without a range, the last bar.
+ * `rangeEndEntry`); from there (at most `tolerance` past it: headTolerancePpq, so that a second press while playing
+ * works), the last bar (lastBarTarget). Without a range, the last bar.
  */
 std::optional<double> endTarget(const PlaybackTimeline& timeline, std::optional<std::size_t> rangeEndEntry,
                                 double currentPpq, double tolerance) noexcept;

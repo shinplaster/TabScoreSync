@@ -414,7 +414,9 @@ void PluginProcessor::timerCallback()
             inFlightSequence = sequence;
         }
 
-        const auto parsed = core::parseStateBytes(block->getData(), block->getSize(), userHomePath());
+        auto parsed = core::parseStateBytes(block->getData(), block->getSize(), userHomePath());
+        if (parsed)
+            forceStandaloneFollow(parsed->sync);
 
         bool installed = false;
         {
@@ -452,6 +454,7 @@ void PluginProcessor::applyStateBytes(const void* data, std::size_t size)
     auto parsed = core::parseStateBytes(data, size, userHomePath());
     if (!parsed)
         return;
+    forceStandaloneFollow(parsed->sync);
 
     {
         // A block that is still pending from an earlier audio-thread call is older than this one and
@@ -964,8 +967,18 @@ core::SyncSettings PluginProcessor::getSyncSettings() const
     return currentState.sync;
 }
 
-void PluginProcessor::setSyncSettings(const core::SyncSettings& settings)
+void PluginProcessor::forceStandaloneFollow(core::SyncSettings& settings) const noexcept
 {
+    // The standalone app has no Follow toggle and always follows its own playback (owner's decision, 2026-11-28): a
+    // saved follow="0" (from a version that had the toggle) is ignored, and the state is saved with follow="1".
+    if (isStandaloneWrapper)
+        settings.followEnabled = true;
+}
+
+void PluginProcessor::setSyncSettings(const core::SyncSettings& requested)
+{
+    auto settings = requested;
+    forceStandaloneFollow(settings);
     {
         const juce::ScopedLock lock(stateLock);
         if (currentState.sync == settings)

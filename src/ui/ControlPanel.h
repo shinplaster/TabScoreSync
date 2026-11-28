@@ -170,6 +170,38 @@ private:
 };
 
 /**
+ * A toolbar button that shows a 14 x 14 monochrome icon instead of a text (the approved toolbar icons, 2026-11-28).
+ * The shapes are the path data of the SVG files, parsed in code (no image files), each path element with the fill rule
+ * of its SVG element. Drawn like the transport buttons: the button text colour, white on the "on" colour while toggled
+ * on, 50% while disabled. The shape does not change with the state. The accessible name and the tooltip are the
+ * owner's to set.
+ */
+class ToolbarIconButton final : public juce::Button
+{
+public:
+    enum class Icon
+    {
+        Open,
+        ZoomOut,
+        ZoomIn,
+        ViewPage,
+        ViewRow,
+        Info,
+        Click,
+        CountIn // keep last: the cache of the parsed paths is sized by it
+    };
+
+    ToolbarIconButton(Icon iconToDraw, const juce::String& accessibleName);
+
+    void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+
+private:
+    Icon icon;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ToolbarIconButton)
+};
+
+/**
  * A loudspeaker drawn in code (no image), beside the click volume slider so that it reads as a volume control. The
  * number of sound waves follows the level (0 to 3; a cross at 0 = silent). Dimmed while the click is off. It only ever
  * draws: no mouse clicks, no keyboard focus.
@@ -193,16 +225,17 @@ private:
 
 /**
  * The toolbar, two compact rows.
- *  - Row 1 (view): Open, the track menu (a checklist, see below), the notation toggles ([TAB] and the treble clef: one
+ *  - Row 1 (view): Open (an icon), the track menu (a checklist, see below), the notation toggles ([TAB] and the treble clef: one
  *    on = that notation only, both on = both; the last one on cannot be turned off; with several tracks they act on all
  *    the shown tracks that can show tablature, and show neither state while those disagree), zoom ([-], the percentage
- *    that opens a list, [+]), the layout (View: Page / Row) and, while the row is chosen, the toggle that pins its
+ *    that opens a list, [+]; icons), the layout (Page / Row, two icons) and, while the row is chosen, the toggle that pins its
  *    header, the auto-scroll mode (Scroll: Page / Smooth), Back to cursor (only while auto-scroll is suspended), and
- *    the Info toggle that shows the diagnostics panel.
+ *    the Info toggle (an icon) that shows the diagnostics panel.
  *  - Row 2 (sync): Expand repeats, Follow, Embed score in project, the sync anchor (button and DAW bar number
  *    field), the display offset ("Offset [ +0 ] ms [-][+]": a whole number of milliseconds, signed; [-] and [+]
  *    step by 5 ms, by 1 ms with Shift held; limited to +-2000 ms), a message about the last action, and the
- *    "Load from network" button (only for a saved score on a network path).
+ *    "Load from network" button (only for a saved score on a network path); at the right end, a slot for the dark
+ *    score toggle.
  *
  * None of the buttons or toggles takes keyboard focus. The bar number field and the offset field have to, while
  * the user types; they give the focus away again on Return, Escape and (the bar number field) Apply. The offset
@@ -220,8 +253,9 @@ private:
  * the other rows are disabled; tracks that cannot be drawn are listed and disabled.
  *
  * The standalone app (`standaloneMode`) has a different row 2, because it has no host transport and no anchor:
- * [Start] [Play/Pause] [Repeat] Tempo: [Score|Manual] [BPM] x[rate field and list], then Expand repeats, Follow and the
- * message. The anchor controls, the display offset (no host latency to make up for) and "Load from network" are
+ * [Start] [Play/Pause] [Repeat] Tempo: [Score|Manual] [BPM] x[rate field and list] [Count-in] [Click] and the click
+ * volume, then Expand repeats, the message and the slot for the dark score toggle. It has no Follow toggle: the app
+ * always follows its own playback. The anchor controls, the display offset (no host latency to make up for) and "Load from network" are
  * hidden. The BPM and rate fields take the keyboard focus while the user types, like the bar number field, and
  * give it back on Return, Escape or a click elsewhere.
  *
@@ -236,25 +270,24 @@ public:
 
     // Widths of the parts of the rows (logical pixels). The minimum width is what the rows need.
     static constexpr int kGap = 8;
-    static constexpr int kOpenWidth = 80;
+    static constexpr int kOpenWidth = 34; // the icon buttons of the toolbar are 34 px wide
     static constexpr int kTrackWidth = 190;
     static constexpr int kZoomStepWidth = 30;
     static constexpr int kZoomValueWidth = 56;
-    static constexpr int kViewLabelWidth = 36;
-    static constexpr int kViewPageWidth = 48;
-    static constexpr int kViewRowWidth = 44;
+    static constexpr int kViewPageWidth = 34;
+    static constexpr int kViewRowWidth = 34;
     static constexpr int kNotationButtonWidth = 30; // [TAB] and [treble clef]: two buttons side by side
     static constexpr int kPinHeaderWidth = 28;      // the pin icon: a toggle, shown only for the row layout
     static constexpr int kScrollLabelWidth = 48;
     static constexpr int kPageWidth = 56;
     static constexpr int kSmoothWidth = 66;
     static constexpr int kBackToCursorWidth = 124;
-    static constexpr int kInfoWidth = 60;
+    static constexpr int kInfoWidth = 34;
     static constexpr int kPracticeWidth = 76; // standalone only, left of Info
     static constexpr int kExpandWidth = 130;
     static constexpr int kFollowWidth = 80;
     static constexpr int kEmbedWidth = 172; // "Embed score in project" (plugin build only)
-    static constexpr int kSetBarWidth = 224;
+    static constexpr int kSetBarWidth = 172; // "Set DAW bar as bar 1"
     static constexpr int kBarLabelWidth = 68;
     static constexpr int kBarFieldWidth = 52; // the same width as the offset field: the two number fields of row 2 match
     static constexpr int kApplyWidth = 60;
@@ -281,8 +314,10 @@ public:
     static constexpr int kRateLabelWidth = 16;
     static constexpr int kRateFieldWidth = 56;
     static constexpr int kRateMenuWidth = 24;
-    /** The metronome (Phase 6d): the [Click] toggle, a loudspeaker icon, the volume slider and its value ("70%"). */
-    static constexpr int kClickWidth = 46;
+    /** The count-in toggle, left of the click (an icon; the same setting as the Count-in check box of the practice panel). */
+    static constexpr int kCountInWidth = 34;
+    /** The metronome (Phase 6d): the click toggle (an icon), a loudspeaker icon, the volume slider and its value ("70%"). */
+    static constexpr int kClickWidth = 34;
     static constexpr int kVolumeIconWidth = 18;
     static constexpr int kVolumeWidth = 80;
     static constexpr int kVolumeValueWidth = 38;
@@ -290,30 +325,37 @@ public:
     static constexpr int kMessageMinWidth = 130;
     /** The message is hidden while the network button leaves it less than this. */
     static constexpr int kMessageShownMinWidth = 60;
+    /** The slot at the right end of row 2, in both builds, for the dark score toggle (after a gap). */
+    static constexpr int kDarkWidth = 34;
 
     static constexpr int kRow1Width = kOpenWidth + kGap + kTrackWidth + kGap + 2 * kNotationButtonWidth + kGap +
-                                      kZoomStepWidth + kZoomValueWidth + kZoomStepWidth + kGap + kViewLabelWidth +
-                                      kViewPageWidth + kViewRowWidth + kGap + kPinHeaderWidth + kGap + kScrollLabelWidth +
+                                      kZoomStepWidth + kZoomValueWidth + kZoomStepWidth + kGap + kViewPageWidth +
+                                      kViewRowWidth + kGap + kPinHeaderWidth + kGap + kScrollLabelWidth +
                                       kPageWidth + kSmoothWidth + kGap + kBackToCursorWidth + kGap + kInfoWidth;
     /** Row 1 of the standalone app: the Practice toggle before Info. */
     static constexpr int kStandaloneRow1Width = kRow1Width + kPracticeWidth + kGap;
     // The message gets whatever is left, at least kMessageMinWidth. The network button (shown only for a saved
-    // score on a network path) is placed in the same slot, from the right; the message gets what remains of it.
+    // score on a network path) is placed in the same slot, from the right; the message gets what remains of it. The
+    // dark score toggle is at the right end.
     static constexpr int kRow2Width = kExpandWidth + kFollowWidth + kEmbedWidth + kGap + kSetBarWidth + kGap +
                                       kBarLabelWidth + kBarFieldWidth + kGap + kApplyWidth + kGap + kOffsetWidth + kGap +
-                                      kMessageMinWidth;
+                                      kMessageMinWidth + kGap + kDarkWidth;
     static_assert(kNetworkWidth <= kMessageMinWidth && kSaveVersionWidth <= kMessageMinWidth,
                   "each of the buttons that take the message's slot must fit the slot at the minimum width");
     static constexpr int kStandaloneMessageMinWidth = 150;
+    // The standalone app has no Follow toggle (it always follows its own playback).
     static constexpr int kStandaloneRow2Width =
         kStartWidth + 4 + kPlayWidth + 4 + kRepeatWidth + kGap + kTempoLabelWidth + kTempoScoreWidth + kTempoManualWidth + kGap +
         kBpmFieldWidth + kBpmUnitWidth + kGap + kRateLabelWidth + kRateFieldWidth + kRateMenuWidth + kGap +
-        kClickWidth + 4 + kVolumeIconWidth + kVolumeWidth + kVolumeValueWidth + kGap + kExpandWidth + kFollowWidth + kGap + kStandaloneMessageMinWidth;
-    /** The narrowest width at which both rows fit (the standalone row 2 is narrower than the plugin one). */
-    static constexpr int kMinWidth = kRow1Width > kRow2Width ? kRow1Width : kRow2Width;
-    static_assert(kRow1Width <= kRow2Width,
-                  "row 1 (with the notation buttons, the View buttons and the pin toggle) must not raise the minimum "
-                  "width");
+        kCountInWidth + 4 + kClickWidth + 4 + kVolumeIconWidth + kVolumeWidth + kVolumeValueWidth + kGap + kExpandWidth +
+        kGap + kStandaloneMessageMinWidth + kGap + kDarkWidth;
+    /**
+     * The narrowest width of the panel. It stays where it was before the toolbar got its icons (1124 px, a window of
+     * 1148 px): every row fits it, the plugin row 2 with 10 px to spare.
+     */
+    static constexpr int kMinWidth = 1124;
+    static_assert(kRow1Width <= kMinWidth, "row 1 must fit the minimum width");
+    static_assert(kRow2Width <= kMinWidth, "the plugin row 2 must fit the minimum width");
     static_assert(kStandaloneRow2Width <= kMinWidth, "the standalone row 2 must fit the same minimum width");
     static_assert(kStandaloneRow1Width <= kMinWidth, "the standalone row 1 must fit the same minimum width");
 
@@ -374,6 +416,8 @@ public:
     std::function<void()> onPlayPauseRequested;
     /** The user switched repeat playback with the toolbar toggle (the new state). */
     std::function<void(bool)> onRepeatToggled;
+    /** The user switched the count-in with the toolbar toggle (the new state). */
+    std::function<void(bool)> onCountInToggled;
     std::function<void(core::TempoMode)> onTempoModeChanged;
     /** A manual tempo that the user typed (already forced into [kMinManualBpm, kMaxManualBpm]). */
     std::function<void(double)> onManualBpmApplied;
@@ -426,6 +470,8 @@ public:
     void setPlaying(bool playing);
     /** Standalone: shows whether repeat playback is on. */
     void setRepeat(bool enabled);
+    /** Standalone: shows whether the count-in is on. */
+    void setCountIn(bool enabled);
     /** Standalone: shows the tempo mode, manual tempo and rate (a field that the user is editing is left alone). */
     void setStandaloneSettings(const core::StandaloneSettings& settings);
     /**
@@ -480,11 +526,11 @@ private:
     class TrackRow;
 
     DropDownButton trackButton;
-    juce::TextButton openButton{"Open..."};
-    juce::TextButton zoomOutButton{"-"};
+    ToolbarIconButton openButton{ToolbarIconButton::Icon::Open, "Open"};
+    ToolbarIconButton zoomOutButton{ToolbarIconButton::Icon::ZoomOut, "Zoom out"};
     juce::TextButton zoomValueButton{"100%"};
-    juce::TextButton zoomInButton{"+"};
-    juce::TextButton setCurrentBarButton{"Set current DAW bar as bar 1"};
+    ToolbarIconButton zoomInButton{ToolbarIconButton::Icon::ZoomIn, "Zoom in"};
+    juce::TextButton setCurrentBarButton{"Set DAW bar as bar 1"};
     juce::TextButton loadNetworkButton{"Load from network"};
     juce::TextButton saveVersionButton{"Save in project"};
     juce::Label barNumberLabel;
@@ -498,9 +544,8 @@ private:
     juce::ToggleButton expandRepeatsToggle{"Expand repeats"};
     juce::ToggleButton followToggle{"Follow"};
     juce::ToggleButton embedToggle{"Embed score in project"};
-    juce::Label viewLabel;
-    juce::TextButton pageViewButton{"Page"};
-    juce::TextButton rowViewButton{"Row"};
+    ToolbarIconButton pageViewButton{ToolbarIconButton::Icon::ViewPage, "View: Page"};
+    ToolbarIconButton rowViewButton{ToolbarIconButton::Icon::ViewRow, "View: Row"};
     GlyphToggleButton tabNotationButton;
     GlyphToggleButton staffNotationButton;
     GlyphToggleButton pinHeaderToggle;
@@ -508,7 +553,7 @@ private:
     juce::TextButton pageScrollButton{"Page"};
     juce::TextButton smoothScrollButton{"Smooth"};
     juce::TextButton backToCursorButton{"Back to cursor"};
-    juce::TextButton infoButton{"Info"};
+    ToolbarIconButton infoButton{ToolbarIconButton::Icon::Info, "Info"};
     juce::TextButton practiceButton{"Practice"}; // standalone only, left of Info
     juce::Label feedbackLabel;
 
@@ -524,7 +569,8 @@ private:
     juce::Label rateLabel;
     NumberField rateField;
     juce::ArrowButton rateMenuButton{"rate", 0.25f, juce::Colour(0xffc8c8d0)};
-    juce::TextButton metronomeButton{"Click"};
+    ToolbarIconButton countInButton{ToolbarIconButton::Icon::CountIn, "Count-in"};
+    ToolbarIconButton metronomeButton{ToolbarIconButton::Icon::Click, "Click"};
     VolumeIcon volumeIcon;
     juce::Slider volumeSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
     juce::Label volumeValueLabel; // always shows the slider position ("70%"); a bubble shows it too while dragging

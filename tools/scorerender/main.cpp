@@ -606,6 +606,7 @@ int main(int argc, char** argv)
             panel.setStandaloneSettings(
                 {scoreTempo ? tss::core::TempoMode::Score : tss::core::TempoMode::Manual, 87.5, 0.75});
             panel.setPlaying(true);
+            panel.setCountIn(true); // the toggle in its "on" state
             // Otherwise a fourth argument turns the click on at that volume in percent (the icon and the value beside
             // the slider); without it the click is off at the default volume.
             if (argc > 4 && !scoreTempo)

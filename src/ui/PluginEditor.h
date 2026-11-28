@@ -253,7 +253,8 @@ private:
     std::optional<int> cursorMasterBar() const;
     /**
      * The bar to keep in place when the width changes at once (the practice panel, the window maximised or restored;
-     * design of the practice panel 6.3): the cursor's bar while playing or following, else empty (the bar at the top).
+     * design of the practice panel 6.3): the cursor's bar while auto-scroll follows it (standalone) or Follow is on
+     * (plugin), else empty (the bar at the top).
      */
     std::optional<int> placeToKeepOnRelayout() const;
     /**

@@ -400,6 +400,13 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     controlPanel.onStartRequested = [this] { returnToStart(); };
     controlPanel.onPlayPauseRequested = [this] { togglePlayPause(); };
     controlPanel.onRepeatToggled = [this](bool enabled) { setRepeatEnabled(enabled); };
+    // The toolbar toggle and the check box of the panel switch the same setting.
+    controlPanel.onCountInToggled = [this](bool enabled)
+    {
+        auto next = practice;
+        next.countIn = enabled;
+        applyPractice(next);
+    };
     controlPanel.onTempoModeChanged = [this](core::TempoMode mode)
     {
         auto next = standaloneSettings;
@@ -568,8 +575,11 @@ bool PluginEditor::isWindowMaximised() const
 
 std::optional<int> PluginEditor::placeToKeepOnRelayout() const
 {
-    const bool playing = isStandalone && processor.getStandaloneTransport().command().playing;
-    return playing || settings.followEnabled ? cursorMasterBar() : std::nullopt;
+    // The standalone app always follows its own playback (it has no Follow toggle): a suspended auto-scroll, after the
+    // user scrolled away, is what keeps the bar at the top. The plugin keeps the cursor's bar while Follow is on.
+    if (isStandalone)
+        return !scoreView.isAutoScrollSuspended() ? cursorMasterBar() : std::nullopt;
+    return settings.followEnabled ? cursorMasterBar() : std::nullopt;
 }
 
 void PluginEditor::cancelKeepPlaceIfNoNewPage()
@@ -1119,12 +1129,14 @@ void PluginEditor::updatePlaceholder()
             scoreView.setPlaceholder("The saved score is on a network location",
                                      pendingNetworkPathText +
                                          (isStandalone
-                                              ? juce::String("\n\nPress Open... to open it. It is never opened automatically.")
+                                              ? juce::String("\n\nPress Open (the folder button) to open it. It is never "
+                                                             "opened automatically.")
                                               : juce::String("\n\nPress \"Load from network\" to open it. It is never opened "
                                                              "automatically.")),
                                      Tone::Warning);
         else
-            scoreView.setPlaceholder("No score", "Press Open... or drop a .gp file here.", Tone::Neutral);
+            scoreView.setPlaceholder("No score", "Press Open (the folder button) or drop a .gp file here.",
+                                     Tone::Neutral);
         return;
     }
 
@@ -1504,7 +1516,7 @@ void PluginEditor::setPracticePanelShown(bool shown, bool store)
     {
         // Design 6.3: the page is laid out again for the new width at once (no debounce; the layout of the width before
         // is kept, see LayoutService), the old page stays until then, and the place on screen is kept: the cursor's bar
-        // while playing or following, else the bar at the top.
+        // while auto-scroll follows it, else the bar at the top (see placeToKeepOnRelayout).
         scoreView.keepPlaceOnNextLayout(placeToKeepOnRelayout());
         practice.panelShown = shown;
         {
@@ -1587,6 +1599,7 @@ void PluginEditor::refreshPracticeViews()
     if (!isStandalone)
         return;
     controlPanel.setRepeat(practice.repeat);
+    controlPanel.setCountIn(practice.countIn);
     controlPanel.setPracticeShown(practice.panelShown);
     juce::String tooltip;
     if (rangePlacement)

@@ -12,10 +12,12 @@
 #include "core/text/ParseInteger.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string_view>
+#include <vector>
 
 namespace tss::ui
 {
@@ -320,6 +322,119 @@ void TransportIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAs
 }
 
 // ------------------------------------------------------------------------------------------------
+// ToolbarIconButton
+// ------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+/** One <path> element of an icon's SVG: its path data and whether its fill rule is evenodd (else nonzero). */
+struct IconPathData
+{
+    const char* data;
+    bool evenOdd;
+};
+
+/**
+ * The path elements of each toolbar icon, copied from the approved SVG files (viewBox 0 0 14 14; otoshigo's
+ * designs/toolbar-icons/ and, for the count-in, designs/polish-review/count-in-sticks-spark-14x14.svg). Each element
+ * keeps its own fill rule, as a browser draws it.
+ */
+std::vector<IconPathData> iconPathData(ToolbarIconButton::Icon icon)
+{
+    using Icon = ToolbarIconButton::Icon;
+    switch (icon)
+    {
+    case Icon::Open: // 03-open-14x14.svg
+        return {{"M 1.0 3.0 Q 1.0 2.0 2.0 2.0 L 5.4 2.0 L 6.8 3.6 L 11.2 3.6 Q 12.2 3.6 12.2 4.6 L 12.2 5.4 L 3.4 5.4 "
+                 "Q 2.4 5.4 2.1 6.4 L 1.0 10.2 Z M 2.7 6.6 L 13.0 6.6 Q 13.6 6.6 13.4 7.3 L 12.1 11.6 "
+                 "Q 11.8 12.4 11.0 12.4 L 1.6 12.4 Q 1.0 12.4 1.2 11.7 Z",
+                 false}};
+    case Icon::ZoomOut: // 05a-zoom-out-14x14.svg
+        return {{"M 2.5 6 L 11.5 6 L 11.5 8 L 2.5 8 Z", false}};
+    case Icon::ZoomIn: // 05b-zoom-in-14x14.svg
+        return {{"M 6 2.5 L 8 2.5 L 8 6 L 11.5 6 L 11.5 8 L 8 8 L 8 11.5 L 6 11.5 L 6 8 L 2.5 8 L 2.5 6 L 6 6 Z", false}};
+    case Icon::ViewPage: // 06a-view-page-14x14.svg
+        return {{"M 2 2 Q 2 1 3 1 L 11 1 Q 12 1 12 2 L 12 12 Q 12 13 11 13 L 3 13 Q 2 13 2 12 Z M 3.5 2.5 L 3.5 11.5 "
+                 "L 10.5 11.5 L 10.5 2.5 Z M 4.5 4.2 L 9.5 4.2 L 9.5 5.8 L 4.5 5.8 Z M 4.5 8.2 L 9.5 8.2 L 9.5 9.8 "
+                 "L 4.5 9.8 Z",
+                 true}};
+    case Icon::ViewRow: // 06b-view-row-14x14.svg
+        return {{"M 1 4 Q 1 3 2 3 L 12 3 Q 13 3 13 4 L 13 10 Q 13 11 12 11 L 2 11 Q 1 11 1 10 Z M 2.5 4.5 L 2.5 9.5 "
+                 "L 4.6 9.5 L 4.6 4.5 Z M 6.0 4.5 L 6.0 9.5 L 8.0 9.5 L 8.0 4.5 Z M 9.4 4.5 L 9.4 9.5 L 11.5 9.5 "
+                 "L 11.5 4.5 Z",
+                 true}};
+    case Icon::Info: // 12-info-14x14.svg
+        return {{"M 7 0.8 A 6.2 6.2 0 1 1 6.99 0.8 Z M 7 2.3 A 4.7 4.7 0 1 0 7.01 2.3 Z M 6.1 3.6 L 7.9 3.6 L 7.9 5.3 "
+                 "L 6.1 5.3 Z M 6.1 6.3 L 7.9 6.3 L 7.9 10.5 L 6.1 10.5 Z",
+                 true}};
+    case Icon::Click: // 01-click-metronome-14x14.svg: the body (evenodd), then the pendulum and its weight (nonzero)
+        return {{"M 5.2 1.2 Q 5.4 0.8 5.9 0.8 L 8.1 0.8 Q 8.6 0.8 8.8 1.2 L 12.2 12.2 Q 12.4 13.0 11.6 13.0 L 2.4 13.0 "
+                 "Q 1.6 13.0 1.8 12.2 Z M 6.2 2.6 L 3.8 10.2 L 10.2 10.2 L 7.8 2.6 Z",
+                 true},
+                {"M 6.3 10.3 L 11.9 1.6 L 13.2 2.4 L 7.6 11.1 Z M 9.5 4.2 A 1.6 1.6 0 1 0 12.7 4.2 "
+                 "A 1.6 1.6 0 1 0 9.5 4.2 Z",
+                 false}};
+    case Icon::CountIn: // count-in-sticks-spark-14x14.svg: two crossed drumsticks and the click spark
+        return {{"M 2.21 13.05 L 10.98 6.23 L 10.22 5.17 L 0.99 11.35 A 1.05 1.05 0 0 0 2.21 13.05 Z "
+                 "M 10.15 4.90 A 1.55 1.55 0 1 0 13.25 4.90 A 1.55 1.55 0 1 0 10.15 4.90 Z "
+                 "M 13.01 11.35 L 9.06 8.71 L 8.03 10.13 L 11.79 13.05 A 1.05 1.05 0 0 0 13.01 11.35 Z "
+                 "M 5.92 6.61 L 3.78 5.17 L 3.02 6.23 L 5.05 7.81 Z "
+                 "M 0.75 4.90 A 1.55 1.55 0 1 0 3.85 4.90 A 1.55 1.55 0 1 0 0.75 4.90 Z "
+                 "M 6.34 1.20 L 6.34 3.70 A 0.66 0.66 0 0 0 7.66 3.70 L 7.66 1.20 A 0.66 0.66 0 0 0 6.34 1.20 Z "
+                 "M 3.96 2.36 L 4.86 4.26 A 0.60 0.60 0 0 0 5.94 3.74 L 5.04 1.84 A 0.60 0.60 0 0 0 3.96 2.36 Z "
+                 "M 8.96 1.84 L 8.06 3.74 A 0.60 0.60 0 0 0 9.14 4.26 L 10.04 2.36 A 0.60 0.60 0 0 0 8.96 1.84 Z",
+                 false}};
+    }
+    return {};
+}
+
+/** The parsed paths of an icon in its 14 x 14 box, parsed once per icon. */
+const std::vector<juce::Path>& iconPaths(ToolbarIconButton::Icon icon)
+{
+    static const auto parsed = []
+    {
+        std::array<std::vector<juce::Path>, static_cast<std::size_t>(ToolbarIconButton::Icon::CountIn) + 1> all;
+        for (std::size_t i = 0; i < all.size(); ++i)
+            for (const auto& element : iconPathData(static_cast<ToolbarIconButton::Icon>(i)))
+            {
+                auto path = juce::Drawable::parseSVGPath(element.data);
+                path.setUsingNonZeroWinding(!element.evenOdd);
+                all[i].push_back(std::move(path));
+            }
+        return all;
+    }();
+    return parsed[static_cast<std::size_t>(icon)];
+}
+
+} // namespace
+
+ToolbarIconButton::ToolbarIconButton(Icon iconToDraw, const juce::String& accessibleName)
+    : juce::Button(accessibleName)
+    , icon(iconToDraw)
+{
+    setTitle(accessibleName);
+    setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
+}
+
+void ToolbarIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
+                                    bool shouldDrawButtonAsDown)
+{
+    const bool on = getToggleState();
+    getLookAndFeel().drawButtonBackground(
+        g, *this, findColour(on ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId),
+        shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+
+    // The 14 x 14 box in the middle of the button, on whole pixels so that the straight edges of the icons stay sharp.
+    const auto box = getLocalBounds().withSizeKeepingCentre(14, 14).toFloat();
+    g.setColour((on ? juce::Colours::white : findColour(juce::TextButton::textColourOffId))
+                    .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f));
+    const auto toBox = juce::AffineTransform::translation(box.getX(), box.getY());
+    for (const auto& path : iconPaths(icon))
+        g.fillPath(path, toBox);
+}
+
+// ------------------------------------------------------------------------------------------------
 // VolumeIcon
 // ------------------------------------------------------------------------------------------------
 
@@ -407,7 +522,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
           static_cast<juce::Component*>(&offsetUnitLabel), static_cast<juce::Component*>(&offsetMinusButton),
           static_cast<juce::Component*>(&offsetPlusButton),
           static_cast<juce::Component*>(&barNumberLabel), static_cast<juce::Component*>(&feedbackLabel),
-          static_cast<juce::Component*>(&viewLabel), static_cast<juce::Component*>(&pageViewButton),
+          static_cast<juce::Component*>(&pageViewButton),
           static_cast<juce::Component*>(&rowViewButton), static_cast<juce::Component*>(&pinHeaderToggle),
           static_cast<juce::Component*>(&scrollLabel), static_cast<juce::Component*>(&pageScrollButton),
           static_cast<juce::Component*>(&smoothScrollButton), static_cast<juce::Component*>(&backToCursorButton),
@@ -445,10 +560,6 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     offsetLabel.setText("Offset", juce::dontSendNotification);
     offsetUnitLabel.setText("ms", juce::dontSendNotification);
 
-    viewLabel.setText("View", juce::dontSendNotification);
-    viewLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
-    viewLabel.setInterceptsMouseClicks(false, false);
-
     scrollLabel.setText("Scroll", juce::dontSendNotification);
     scrollLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc8c8d0));
     scrollLabel.setInterceptsMouseClicks(false, false);
@@ -456,6 +567,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     trackButton.setEnabled(false);
     trackButton.setButtonText("No score");
     trackButton.setTooltip("Choose the tracks to show");
+    openButton.setTooltip("Open a score (.gp file)");
     zoomOutButton.setTooltip("Zoom out");
     zoomInButton.setTooltip("Zoom in");
     zoomOutButton.setConnectedEdges(juce::Button::ConnectedOnRight);
@@ -487,8 +599,8 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     pageViewButton.setConnectedEdges(juce::Button::ConnectedOnRight);
     rowViewButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
     pageViewButton.setToggleState(true, juce::dontSendNotification);
-    pageViewButton.setTooltip("Systems wrapped to the window, scrolled vertically");
-    rowViewButton.setTooltip("One line of bars, scrolled horizontally");
+    pageViewButton.setTooltip("View: Page (systems wrap to the window, scrolled vertically)");
+    rowViewButton.setTooltip("View: Row (all bars in one line, scrolled horizontally)");
     pinHeaderToggle.setToggleState(true, juce::dontSendNotification);
     pinHeaderToggle.setTooltip("Pin header");
 
@@ -503,7 +615,6 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     pinHeaderToggle.setVisible(false); // row layout only
 
     infoButton.setClickingTogglesState(true);
-    infoButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
     infoButton.setTooltip("Show or hide the diagnostics");
     makeNonFocusable(practiceButton);
     addChildComponent(practiceButton);
@@ -587,6 +698,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
                            "then stores that copy");
     saveVersionButton.setTooltip("Copy the score file that is shown into the DAW project, replacing the copy saved there "
                                  "(a restored score is never copied by itself)");
+    setCurrentBarButton.setTooltip("Make the bar where the DAW's playhead is now bar 1 of the score");
     loadNetworkButton.setTooltip("Opens the score file that the saved project points to, on a network location");
 
     // Standalone row 2.
@@ -662,7 +774,8 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
 
     // The metronome: a toggle, a loudspeaker icon, a volume slider and its value. None takes the keyboard focus (NFR-8).
     for (juce::Component* component :
-         {static_cast<juce::Component*>(&metronomeButton), static_cast<juce::Component*>(&volumeIcon),
+         {static_cast<juce::Component*>(&countInButton), static_cast<juce::Component*>(&metronomeButton),
+          static_cast<juce::Component*>(&volumeIcon),
           static_cast<juce::Component*>(&volumeSlider), static_cast<juce::Component*>(&volumeValueLabel)})
     {
         makeNonFocusable(*component);
@@ -673,7 +786,6 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     volumeValueLabel.setBorderSize({1, 2, 1, 1}); // close to the slider, whose track already ends inside its bounds
     volumeValueLabel.setInterceptsMouseClicks(false, false);
     metronomeButton.setClickingTogglesState(true);
-    metronomeButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
     metronomeButton.setTooltip("Metronome click, on every beat of the bar (accent on the first). It follows the score "
                                "tempo or the manual BPM, and the "
                                "playback speed (off by default)");
@@ -694,6 +806,16 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
         updateVolumeReadout();
         if (onMetronomeChanged)
             onMetronomeChanged(core::MetronomeSettings{metronomeButton.getToggleState(), volumeSlider.getValue()});
+    };
+    // The count-in toggle: the same setting as the Count-in check box of the practice panel (the editor keeps it and
+    // shows it on both). The number of bars and "before every pass" are set in the panel only.
+    countInButton.setClickingTogglesState(true);
+    countInButton.setTooltip("Count-in before playing. Bars and options: Practice panel");
+    countInButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onCountInToggled)
+            onCountInToggled(countInButton.getToggleState());
     };
     metronomeButton.onClick = [this, reportMetronome]
     {
@@ -883,9 +1005,12 @@ void ControlPanel::updateRowVisibility()
           static_cast<juce::Component*>(&bpmField),
           static_cast<juce::Component*>(&bpmUnitLabel), static_cast<juce::Component*>(&rateLabel),
           static_cast<juce::Component*>(&rateField), static_cast<juce::Component*>(&rateMenuButton),
-          static_cast<juce::Component*>(&metronomeButton), static_cast<juce::Component*>(&volumeIcon),
-          static_cast<juce::Component*>(&volumeSlider), static_cast<juce::Component*>(&volumeValueLabel)})
+          static_cast<juce::Component*>(&countInButton), static_cast<juce::Component*>(&metronomeButton),
+          static_cast<juce::Component*>(&volumeIcon), static_cast<juce::Component*>(&volumeSlider),
+          static_cast<juce::Component*>(&volumeValueLabel)})
         component->setVisible(standaloneMode);
+    // The standalone app always follows its own playback: no Follow toggle (owner's decision, 2026-11-28).
+    followToggle.setVisible(!standaloneMode);
 }
 
 void ControlPanel::setPlaying(bool playing)
@@ -896,6 +1021,11 @@ void ControlPanel::setPlaying(bool playing)
 void ControlPanel::setRepeat(bool enabled)
 {
     repeatButton.setToggleState(enabled, juce::dontSendNotification);
+}
+
+void ControlPanel::setCountIn(bool enabled)
+{
+    countInButton.setToggleState(enabled, juce::dontSendNotification);
 }
 
 void ControlPanel::setStandaloneSettings(const core::StandaloneSettings& settings)
@@ -1694,7 +1824,6 @@ void ControlPanel::resized()
     zoomValueButton.setBounds(row1.removeFromLeft(CP::kZoomValueWidth));
     zoomInButton.setBounds(row1.removeFromLeft(CP::kZoomStepWidth));
     row1.removeFromLeft(kGap);
-    viewLabel.setBounds(row1.removeFromLeft(CP::kViewLabelWidth));
     pageViewButton.setBounds(row1.removeFromLeft(CP::kViewPageWidth));
     rowViewButton.setBounds(row1.removeFromLeft(CP::kViewRowWidth));
     row1.removeFromLeft(kGap);
@@ -1736,6 +1865,8 @@ void ControlPanel::resized()
         rateField.setBounds(row2.removeFromLeft(CP::kRateFieldWidth));
         rateMenuButton.setBounds(row2.removeFromLeft(CP::kRateMenuWidth).reduced(4, 6));
         row2.removeFromLeft(kGap);
+        countInButton.setBounds(row2.removeFromLeft(CP::kCountInWidth));
+        row2.removeFromLeft(4);
         metronomeButton.setBounds(row2.removeFromLeft(CP::kClickWidth));
         row2.removeFromLeft(4);
         volumeIcon.setBounds(row2.removeFromLeft(CP::kVolumeIconWidth));
@@ -1743,8 +1874,9 @@ void ControlPanel::resized()
         volumeValueLabel.setBounds(row2.removeFromLeft(CP::kVolumeValueWidth));
         row2.removeFromLeft(kGap);
         expandRepeatsToggle.setBounds(row2.removeFromLeft(CP::kExpandWidth));
-        followToggle.setBounds(row2.removeFromLeft(CP::kFollowWidth));
         row2.removeFromLeft(kGap);
+        row2.removeFromRight(CP::kDarkWidth); // reserved for the dark score toggle
+        row2.removeFromRight(kGap);
         feedbackLabel.setBounds(row2);
         feedbackLabel.setVisible(row2.getWidth() >= CP::kMessageShownMinWidth);
         return;
@@ -1768,6 +1900,8 @@ void ControlPanel::resized()
     offsetMinusButton.setBounds(row2.removeFromLeft(CP::kOffsetStepWidth));
     offsetPlusButton.setBounds(row2.removeFromLeft(CP::kOffsetStepWidth));
     row2.removeFromLeft(kGap);
+    row2.removeFromRight(CP::kDarkWidth); // reserved for the dark score toggle
+    row2.removeFromRight(kGap);
     if (loadNetworkButton.isVisible())
     {
         loadNetworkButton.setBounds(row2.removeFromRight(CP::kNetworkWidth));

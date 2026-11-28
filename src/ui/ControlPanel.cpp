@@ -31,6 +31,11 @@ constexpr const char* kRepeatTooltip = "Repeat: at the end, play on from the sta
 constexpr const char* kPracticeTooltip = "Show or hide the practice panel: repeat a range of bars (P)";
 constexpr const char* kCountInTooltip = "Count-in before playing (C). Bars and options: Practice panel";
 
+/** The tooltips of the notation toggles (toolbar and track menu). */
+constexpr const char* kTabTooltip = "Show tablature";
+constexpr const char* kStaffTooltip = "Show standard notation";
+constexpr const char* kMixedNotationTooltip = "Mixed: set per track in the track list";
+
 constexpr int kRowHeight = ControlPanel::kRowHeight;
 constexpr int kGap = ControlPanel::kGap;
 constexpr int kMaxBarDigits = 7;
@@ -192,16 +197,21 @@ void DropDownButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighl
     g.fillPath(arrow);
 }
 
+namespace
+{
+/** Fills the paths of `icon` in the 14 x 14 box in the middle of `bounds` (on whole pixels), in the current colour. */
+void fillToolbarIcon(juce::Graphics& g, ToolbarIconButton::Icon icon, juce::Rectangle<int> bounds);
+} // namespace
+
 // ------------------------------------------------------------------------------------------------
 // GlyphToggleButton
 // ------------------------------------------------------------------------------------------------
 
-GlyphToggleButton::GlyphToggleButton(Face faceToDraw, const ScoreFonts& fontsToUse)
+GlyphToggleButton::GlyphToggleButton(Face faceToDraw)
     : juce::Button({})
     , face(faceToDraw)
-    , fonts(fontsToUse)
 {
-    const char* accessibleName = face == Face::TabText ? "Tablature" : face == Face::TrebleClef ? "Standard notation" : "Pin header";
+    const char* accessibleName = face == Face::Tab ? "Tablature" : face == Face::Staff ? "Standard notation" : "Pin header";
     setName(accessibleName);
     setTitle(accessibleName);
     setClickingTogglesState(true);
@@ -237,21 +247,12 @@ void GlyphToggleButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHi
 
     switch (face)
     {
-    case Face::TabText:
-        g.setFont(fonts.bold(11.0f));
-        g.drawText("TAB", getLocalBounds(), juce::Justification::centred, false);
+    case Face::Tab:
+        fillToolbarIcon(g, ToolbarIconButton::Icon::Tab, getLocalBounds());
         break;
-    case Face::TrebleClef:
-    {
-        // SMuFL gClef (U+E050): the origin is the G line; the glyph reaches 4.392 staff spaces above it and
-        // 2.632 below, and starts at x = 0 with a width of about 2.7 staff spaces. Centre its ink in the button.
-        constexpr float kStaffSpace = 2.9f;
-        g.setFont(fonts.bravura(4.0f * kStaffSpace));
-        const float baseline = bounds.getCentreY() + 0.88f * kStaffSpace;
-        g.drawSingleLineText(juce::String::charToString(0xE050),
-                             juce::roundToInt(bounds.getCentreX() - 1.34f * kStaffSpace), juce::roundToInt(baseline));
+    case Face::Staff:
+        fillToolbarIcon(g, ToolbarIconButton::Icon::Staff, getLocalBounds());
         break;
-    }
     case Face::Pin:
     {
         // A push pin: head, body, flange and needle, tilted.
@@ -391,6 +392,97 @@ std::vector<IconPathData> iconPathData(ToolbarIconButton::Icon icon)
                  "M 3.96 2.36 L 4.86 4.26 A 0.60 0.60 0 0 0 5.94 3.74 L 5.04 1.84 A 0.60 0.60 0 0 0 3.96 2.36 Z "
                  "M 8.96 1.84 L 8.06 3.74 A 0.60 0.60 0 0 0 9.14 4.26 L 10.04 2.36 A 0.60 0.60 0 0 0 8.96 1.84 Z",
                  false}};
+    // The icons of 2026-11-29 (designs/toolbar-icons-v2/): each one path element with the nonzero fill rule (its
+    // outlines run clockwise, the holes counter-clockwise).
+    case Icon::Tab: // tab-a-rails-14x14.svg: a bold TAB between two string lines
+        return {{"M 0.80 1.10 L 13.20 1.10 L 13.20 2.20 L 0.80 2.20 Z"
+                  " M 0.60 3.50 L 4.40 3.50 L 4.40 4.74 L 3.11 4.74 L 3.11 10.50 L 1.89 10.50 L 1.89 4.74 L 0.60 4.74 Z"
+                  " M 6.24 3.50 L 7.66 3.50 L 8.95 10.50 L 7.67 10.50 L 7.33 8.68 L 6.57 8.68 L 6.23 10.50 "
+                  "L 4.95 10.50 Z"
+                  " M 6.95 5.06 L 6.60 7.54 L 7.30 7.54 Z"
+                  " M 9.50 3.50 L 11.57 3.50 A 1.68 1.68 0 0 1 11.57 6.86 L 11.29 6.86 "
+                  "L 11.58 6.86 A 1.82 1.82 0 0 1 11.58 10.50 L 9.50 10.50 Z"
+                  " M 10.62 4.60 L 10.62 6.34 L 12.18 6.34 L 12.18 4.60 Z"
+                  " M 10.62 7.38 L 10.62 9.40 L 12.33 9.40 L 12.33 7.38 Z"
+                  " M 0.80 11.80 L 13.20 11.80 L 13.20 12.90 L 0.80 12.90 Z",
+                 false}};
+    case Icon::Staff: // staff-a-clef-staff-14x14.svg: a bold treble clef on a broken staff
+        return {{"M 0.60 4.10 L 3.30 4.10 L 3.30 5.05 L 0.60 5.05 Z"
+                  " M 10.70 4.10 L 13.40 4.10 L 13.40 5.05 L 10.70 5.05 Z"
+                  " M 0.60 6.70 L 2.70 6.70 L 2.70 7.65 L 0.60 7.65 Z"
+                  " M 11.10 6.70 L 13.40 6.70 L 13.40 7.65 L 11.10 7.65 Z"
+                  " M 0.60 9.30 L 3.30 9.30 L 3.30 10.25 L 0.60 10.25 Z"
+                  " M 10.70 9.30 L 13.40 9.30 L 13.40 10.25 L 10.70 10.25 Z"
+                  " M 7.04 8.98 L 6.55 8.78 L 6.13 8.30 L 5.97 7.69 L 6.06 7.05 L 6.42 6.46 L 7.06 6.01 L 7.95 5.87 "
+                  "L 8.72 6.09 L 9.31 6.58 L 9.68 7.24 L 9.84 7.99 L 9.81 8.79 L 9.60 9.60 L 9.15 10.43 L 8.45 10.99 "
+                  "L 7.71 11.31 L 6.92 11.42 L 6.14 11.34 L 5.40 11.05 L 4.74 10.56 L 4.23 9.89 L 3.90 9.06 "
+                  "L 3.78 8.06 L 3.98 7.11 L 4.47 6.28 L 5.11 5.57 L 5.82 4.93 L 6.53 4.35 L 7.17 3.79 L 7.68 3.26 "
+                  "L 7.99 2.78 L 8.08 2.33 L 8.01 2.13 L 7.94 2.06 L 7.90 2.06 L 7.85 2.06 L 7.76 2.07 L 7.63 2.13 "
+                  "L 7.47 2.31 L 7.32 2.67 L 7.29 3.19 L 7.32 3.83 L 7.40 4.55 "
+                  "L 7.51 5.33 A 0.61 0.61 0 0 1 6.30 5.50 L 6.19 4.70 L 6.11 3.92 L 6.07 3.18 L 6.12 2.47 "
+                  "L 6.24 1.77 L 6.59 1.17 L 7.12 0.74 L 7.75 0.56 L 8.40 0.66 L 8.96 1.03 L 9.31 1.62 L 9.40 2.35 "
+                  "L 9.21 3.26 L 8.74 4.06 L 8.12 4.75 L 7.42 5.38 L 6.73 5.98 L 6.10 6.55 L 5.61 7.11 L 5.32 7.61 "
+                  "L 5.22 8.12 L 5.30 8.70 L 5.49 9.17 L 5.76 9.52 L 6.10 9.77 L 6.49 9.92 L 6.90 9.97 L 7.32 9.92 "
+                  "L 7.73 9.75 L 8.06 9.52 L 8.29 9.08 L 8.43 8.57 L 8.47 8.10 L 8.40 7.70 L 8.26 7.42 L 8.09 7.25 "
+                  "L 7.85 7.17 L 7.51 7.20 L 7.30 7.32 L 7.18 7.48 L 7.13 7.66 L 7.15 7.81 L 7.20 7.91 "
+                  "L 7.43 8.00 A 0.53 0.53 0 0 1 7.04 8.98 Z"
+                  " M 7.45 2.06 L 7.41 2.97 L 7.44 4.03 L 7.52 5.21 L 7.64 6.47 L 7.78 7.76 L 7.93 9.04 L 8.07 10.27 "
+                  "L 8.20 11.45 L 8.12 12.29 L 7.70 12.99 L 7.05 13.38 L 6.31 13.45 L 5.60 13.14 "
+                  "L 5.17 12.61 A 0.59 0.59 0 0 1 6.10 11.90 L 6.32 12.22 L 6.49 12.29 L 6.69 12.27 L 6.87 12.16 "
+                  "L 7.00 11.94 L 7.03 11.47 L 6.91 10.40 L 6.77 9.18 L 6.62 7.89 L 6.48 6.59 L 6.35 5.30 "
+                  "L 6.27 4.09 L 6.24 2.97 L 6.27 2.02 A 0.59 0.59 0 0 1 7.45 2.06 Z"
+                  " M 4.94 11.96 A 0.79 0.79 0 1 1 6.52 11.96 A 0.79 0.79 0 1 1 4.94 11.96 Z",
+                 false}};
+    case Icon::Practice: // practice-a-centered-14x14.svg: a gauge with its needle
+        return {{"M 1.25 11.22 A 6.20 6.20 0 1 1 12.75 11.22 L 11.17 10.59 A 4.50 4.50 0 1 0 2.83 10.59 Z"
+                  " M 7.41 7.46 L 9.43 6.15 A 0.42 0.42 0 0 1 9.99 6.77 L 8.48 8.64 A 1.50 1.50 0 1 1 7.41 7.46 Z",
+                 false}};
+    case Icon::ExpandRepeats: // expand-a-pair-14x14.svg: an opening and a closing repeat barline, |: :|
+        return {{"M 0.60 1.50 L 2.40 1.50 L 2.40 12.50 L 0.60 12.50 Z"
+                  " M 3.10 1.50 L 3.95 1.50 L 3.95 12.50 L 3.10 12.50 Z"
+                  " M 4.55 4.90 A 0.90 0.90 0 1 1 6.35 4.90 A 0.90 0.90 0 1 1 4.55 4.90 Z"
+                  " M 4.55 9.10 A 0.90 0.90 0 1 1 6.35 9.10 A 0.90 0.90 0 1 1 4.55 9.10 Z"
+                  " M 7.65 4.90 A 0.90 0.90 0 1 1 9.45 4.90 A 0.90 0.90 0 1 1 7.65 4.90 Z"
+                  " M 7.65 9.10 A 0.90 0.90 0 1 1 9.45 9.10 A 0.90 0.90 0 1 1 7.65 9.10 Z"
+                  " M 10.05 1.50 L 10.90 1.50 L 10.90 12.50 L 10.05 12.50 Z"
+                  " M 11.60 1.50 L 13.40 1.50 L 13.40 12.50 L 11.60 12.50 Z",
+                 false}};
+    // designs/toolbar-icons-v3/, the same rule.
+    case Icon::ScrollPage: // scroll-a-page-14x14.svg: two screens and an arrow that jumps from one to the other
+        return {{"M 1.40 5.40 L 5.10 5.40 Q 5.80 5.40 5.80 6.10 L 5.80 12.10 Q 5.80 12.80 5.10 12.80 "
+                  "L 1.40 12.80 Q 0.70 12.80 0.70 12.10 L 0.70 6.10 Q 0.70 5.40 1.40 5.40 Z"
+                  " M 1.85 6.55 L 1.85 11.65 L 4.65 11.65 L 4.65 6.55 Z"
+                  " M 8.90 5.40 L 12.60 5.40 Q 13.30 5.40 13.30 6.10 L 13.30 12.10 Q 13.30 12.80 12.60 12.80 "
+                  "L 8.90 12.80 Q 8.20 12.80 8.20 12.10 L 8.20 6.10 Q 8.20 5.40 8.90 5.40 Z"
+                  " M 9.35 6.55 L 9.35 11.65 L 12.15 11.65 L 12.15 6.55 Z"
+                  " M 2.59 3.89 L 3.25 3.22 L 3.94 2.63 L 4.62 2.14 L 5.32 1.74 L 6.02 1.45 L 6.72 1.27 L 7.43 1.20 "
+                  "L 8.14 1.24 L 8.83 1.41 L 9.51 1.69 L 10.15 2.07 L 10.74 2.53 L 9.86 3.67 L 9.34 3.26 L 8.86 2.97 "
+                  "L 8.39 2.78 L 7.93 2.67 L 7.46 2.64 L 6.98 2.68 L 6.48 2.81 L 5.95 3.03 L 5.40 3.35 L 4.83 3.76 "
+                  "L 4.24 4.28 L 3.61 4.91 A 0.72 0.72 0 0 1 2.59 3.89 Z"
+                  " M 11.45 1.75 L 11.55 4.45 L 8.85 3.95 Z",
+                 false}};
+    case Icon::ScrollSmooth: // scroll-a-smooth-14x14.svg: a cursor that stays in the middle, the score gliding by
+        return {{"M 4.60 0.80 L 9.40 0.80 L 7.75 3.30 L 7.75 13.10 L 6.25 13.10 L 6.25 3.30 Z"
+                  " M 0.70 4.90 L 5.10 4.90 L 5.10 6.05 L 0.70 6.05 Z"
+                  " M 8.90 4.90 L 13.30 4.90 L 13.30 6.05 L 8.90 6.05 Z"
+                  " M 0.70 11.60 L 5.10 11.60 L 5.10 12.75 L 0.70 12.75 Z"
+                  " M 8.90 11.60 L 13.30 11.60 L 13.30 12.75 L 8.90 12.75 Z"
+                  " M 0.70 8.05 L 5.10 8.05 L 5.10 9.60 L 0.70 9.60 Z"
+                  " M 8.90 8.05 L 10.30 8.05 L 10.30 6.55 L 13.45 8.82 L 10.30 11.10 L 10.30 9.60 L 8.90 9.60 Z",
+                 false}};
+    case Icon::TempoScore: // tempo-a-score-14x14.svg: a sheet with a quarter note
+        return {{"M 2.10 0.80 L 8.70 0.80 L 12.10 4.20 L 12.10 12.40 Q 12.10 13.20 11.30 13.20 "
+                  "L 2.10 13.20 Q 1.30 13.20 1.30 12.40 L 1.30 1.60 Q 1.30 0.80 2.10 0.80 Z"
+                  " M 2.60 2.10 L 2.60 11.90 L 10.80 11.90 L 10.80 4.60 L 8.30 4.60 L 8.30 2.10 Z"
+                  " M 6.35 3.60 L 7.60 3.60 L 7.60 9.55 A 1.85 1.35 0 1 1 6.35 8.27 Z",
+                 false}};
+    case Icon::TempoManual: // tempo-a-manual-14x14.svg: a field and a pencil
+        return {{"M 1.60 3.20 L 6.70 3.20 L 6.70 4.55 L 2.15 4.55 L 2.15 11.65 L 9.25 11.65 L 9.25 7.70 "
+                  "L 10.60 7.70 L 10.60 12.20 Q 10.60 13.00 9.80 13.00 L 1.60 13.00 Q 0.80 13.00 0.80 12.20 "
+                  "L 0.80 4.00 Q 0.80 3.20 1.60 3.20 Z"
+                  " M 10.15 1.85 L 12.15 3.85 L 7.45 8.55 L 4.75 9.25 L 5.45 6.55 Z"
+                  " M 11.35 0.65 L 13.35 2.65 L 12.60 3.40 L 10.60 1.40 Z",
+                 false}};
     case Icon::DarkScore: // 13a-dark-mode-moon-14x14.svg: a crescent
         return {{"M 6.73 1.21 A 5.8 5.8 0 1 0 12.67 8.23 A 4.6 4.6 0 1 1 6.73 1.21 Z", false}};
     }
@@ -415,6 +507,15 @@ const std::vector<juce::Path>& iconPaths(ToolbarIconButton::Icon icon)
     return parsed[static_cast<std::size_t>(icon)];
 }
 
+void fillToolbarIcon(juce::Graphics& g, ToolbarIconButton::Icon icon, juce::Rectangle<int> bounds)
+{
+    // On whole pixels so that the straight edges of the icons stay sharp.
+    const auto box = bounds.withSizeKeepingCentre(14, 14).toFloat();
+    const auto toBox = juce::AffineTransform::translation(box.getX(), box.getY());
+    for (const auto& path : iconPaths(icon))
+        g.fillPath(path, toBox);
+}
+
 } // namespace
 
 ToolbarIconButton::ToolbarIconButton(Icon iconToDraw, const juce::String& accessibleName)
@@ -433,13 +534,52 @@ void ToolbarIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHi
         g, *this, findColour(on ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId),
         shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
 
-    // The 14 x 14 box in the middle of the button, on whole pixels so that the straight edges of the icons stay sharp.
-    const auto box = getLocalBounds().withSizeKeepingCentre(14, 14).toFloat();
+    // The 14 x 14 box in the middle of the button.
     g.setColour((on ? juce::Colours::white : findColour(juce::TextButton::textColourOffId))
                     .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f));
-    const auto toBox = juce::AffineTransform::translation(box.getX(), box.getY());
-    for (const auto& path : iconPaths(icon))
-        g.fillPath(path, toBox);
+    fillToolbarIcon(g, icon, getLocalBounds());
+}
+
+// ------------------------------------------------------------------------------------------------
+// IconTextButton
+// ------------------------------------------------------------------------------------------------
+
+IconTextButton::IconTextButton(ToolbarIconButton::Icon iconToDraw, const juce::String& text)
+    : juce::TextButton(text)
+    , icon(iconToDraw)
+{
+    setTitle(text);
+    setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
+}
+
+void IconTextButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown)
+{
+    auto& look = getLookAndFeel();
+    const bool on = getToggleState();
+    look.drawButtonBackground(
+        g, *this, findColour(on ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId),
+        shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+
+    const auto font = look.getTextButtonFont(*this, getHeight());
+    const auto buttonText = getButtonText();
+    if (buttonText != measuredText || !juce::approximatelyEqual(font.getHeight(), measuredFontHeight))
+    {
+        measuredText = buttonText;
+        measuredFontHeight = font.getHeight();
+        measuredTextWidth = textWidthOf(font, buttonText);
+    }
+
+    // The icon and the text, centred together; a text too long for the button is cut with an ellipsis.
+    constexpr int kIconSize = 14;
+    const int contentWidth = kIconSize + kIconTextGap + measuredTextWidth;
+    auto area = getLocalBounds().reduced(kPadding, 0);
+    area = area.withSizeKeepingCentre(std::min(contentWidth, area.getWidth()), area.getHeight());
+    g.setColour(findColour(on ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
+                    .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f));
+    fillToolbarIcon(g, icon, area.removeFromLeft(kIconSize));
+    area.removeFromLeft(kIconTextGap);
+    g.setFont(font);
+    g.drawText(buttonText, area, juce::Justification::centredLeft, true);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -511,9 +651,9 @@ void VolumeIcon::paint(juce::Graphics& g)
 
 ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     : trackButton(fontsToUse)
-    , tabNotationButton(GlyphToggleButton::Face::TabText, fontsToUse)
-    , staffNotationButton(GlyphToggleButton::Face::TrebleClef, fontsToUse)
-    , pinHeaderToggle(GlyphToggleButton::Face::Pin, fontsToUse)
+    , tabNotationButton(GlyphToggleButton::Face::Tab)
+    , staffNotationButton(GlyphToggleButton::Face::Staff)
+    , pinHeaderToggle(GlyphToggleButton::Face::Pin)
     , standaloneMode(standalone)
     , fonts(fontsToUse)
 {
@@ -525,7 +665,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
           static_cast<juce::Component*>(&zoomOutButton), static_cast<juce::Component*>(&zoomValueButton),
           static_cast<juce::Component*>(&zoomInButton), static_cast<juce::Component*>(&setCurrentBarButton),
           static_cast<juce::Component*>(&loadNetworkButton), static_cast<juce::Component*>(&saveVersionButton), static_cast<juce::Component*>(&applyButton),
-          static_cast<juce::Component*>(&expandRepeatsToggle), static_cast<juce::Component*>(&followToggle),
+          static_cast<juce::Component*>(&expandRepeatsButton), static_cast<juce::Component*>(&followToggle),
           static_cast<juce::Component*>(&embedToggle), static_cast<juce::Component*>(&offsetLabel),
           static_cast<juce::Component*>(&offsetUnitLabel), static_cast<juce::Component*>(&offsetMinusButton),
           static_cast<juce::Component*>(&offsetPlusButton),
@@ -594,8 +734,9 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     pageScrollButton.setConnectedEdges(juce::Button::ConnectedOnRight);
     smoothScrollButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
     pageScrollButton.setToggleState(true, juce::dontSendNotification);
-    pageScrollButton.setTooltip("Jump so that the cursor's line is at the top when it reaches the bottom");
-    smoothScrollButton.setTooltip("Keep the cursor's line near the middle of the view");
+    pageScrollButton.setTooltip("Scroll: Page (turn a screen at a time: when the cursor reaches the bottom, its line "
+                                "goes to the top)");
+    smoothScrollButton.setTooltip("Scroll: Smooth (keep the cursor in place, near the middle of the view)");
 
     // The layout: Page (systems wrapped to the window, vertical scrolling) or Row (one line, horizontal scrolling).
     for (auto* button : {&pageViewButton, &rowViewButton})
@@ -613,8 +754,8 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     pinHeaderToggle.setTooltip("Pin header");
 
     // The notation toggles of the shown track; they are enabled once a track with a staff is shown.
-    tabNotationButton.setTooltip("Tablature");
-    staffNotationButton.setTooltip("Standard notation");
+    tabNotationButton.setTooltip(kTabTooltip);
+    staffNotationButton.setTooltip(kStaffTooltip);
     tabNotationButton.setConnectedEdges(juce::Button::ConnectedOnRight);
     staffNotationButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
     tabNotationButton.setToggleState(true, juce::dontSendNotification);
@@ -623,6 +764,9 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     pinHeaderToggle.setVisible(false); // row layout only
 
     infoButton.setClickingTogglesState(true);
+    // Expand repeats: an icon toggle (|: :|), on in blue like the other toggles.
+    expandRepeatsButton.setClickingTogglesState(true);
+    expandRepeatsButton.setTooltip("Expand repeats: follow the playback order (off: the bars as printed)");
     // The dark score: only the paper of the score is drawn dark (the toolbar and the panels are dark already). The key
     // D is the standalone app's (a plugin editor takes no keys).
     darkScoreButton.setClickingTogglesState(true);
@@ -632,7 +776,6 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     addChildComponent(practiceButton);
     practiceButton.setVisible(standaloneMode);
     practiceButton.setClickingTogglesState(true);
-    practiceButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
     practiceButton.setTooltip(kPracticeTooltip);
 
     backToCursorButton.setVisible(false);
@@ -738,8 +881,8 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     scoreTempoButton.setConnectedEdges(juce::Button::ConnectedOnRight);
     manualTempoButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
     scoreTempoButton.setToggleState(true, juce::dontSendNotification);
-    scoreTempoButton.setTooltip("Play at the tempo of the score");
-    manualTempoButton.setTooltip("Play at one tempo that you type");
+    scoreTempoButton.setTooltip("Tempo: Score (follow the tempo written in the score)");
+    manualTempoButton.setTooltip("Tempo: Manual (use the BPM you type)");
 
     // The two number fields take the keyboard focus while the user types and give it back on Return, Escape or a
     // click elsewhere (the focus home of the standalone app, or nobody in the plugin build).
@@ -920,11 +1063,11 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
             onLoadFromNetwork();
     };
     applyButton.onClick = [this] { applyBarNumber(); };
-    expandRepeatsToggle.onClick = [this]
+    expandRepeatsButton.onClick = [this]
     {
         releaseKeyboardFocus();
         if (onExpandRepeatsChanged)
-            onExpandRepeatsChanged(expandRepeatsToggle.getToggleState());
+            onExpandRepeatsChanged(expandRepeatsButton.getToggleState());
     };
     followToggle.onClick = [this]
     {
@@ -1322,8 +1465,8 @@ public:
         : juce::PopupMenu::CustomComponent(false)
         , panel(&owner)
         , index(trackIndex)
-        , tabButton(GlyphToggleButton::Face::TabText, owner.fonts)
-        , staffButton(GlyphToggleButton::Face::TrebleClef, owner.fonts)
+        , tabButton(GlyphToggleButton::Face::Tab)
+        , staffButton(GlyphToggleButton::Face::Staff)
     {
         makeNonFocusable(*this);
         for (auto* button : {&tabButton, &staffButton})
@@ -1333,6 +1476,8 @@ public:
         }
         tabButton.setConnectedEdges(juce::Button::ConnectedOnRight);
         staffButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
+        tabButton.setTooltip(kTabTooltip);
+        staffButton.setTooltip(kStaffTooltip);
         tabButton.onClick = [this] { notationClicked(tabButton); };
         staffButton.onClick = [this] { notationClicked(staffButton); };
         refresh();
@@ -1761,7 +1906,7 @@ void ControlPanel::mouseDown(const juce::MouseEvent&)
 
 void ControlPanel::setExpandRepeats(bool enabled)
 {
-    expandRepeatsToggle.setToggleState(enabled, juce::dontSendNotification);
+    expandRepeatsButton.setToggleState(enabled, juce::dontSendNotification);
 }
 
 void ControlPanel::setFollow(bool enabled)
@@ -1803,8 +1948,8 @@ void ControlPanel::setNotation(core::NotationMode mode, bool available, bool mix
     staffNotationButton.setToggleState(!mixed && core::standardToggleOn(mode), juce::dontSendNotification);
     tabNotationButton.setIndeterminate(mixed);
     staffNotationButton.setIndeterminate(mixed);
-    tabNotationButton.setTooltip(mixed ? "Mixed: set per track in the track list" : "Tablature");
-    staffNotationButton.setTooltip(mixed ? "Mixed: set per track in the track list" : "Standard notation");
+    tabNotationButton.setTooltip(mixed ? kMixedNotationTooltip : kTabTooltip);
+    staffNotationButton.setTooltip(mixed ? kMixedNotationTooltip : kStaffTooltip);
 }
 
 void ControlPanel::notationButtonClicked(GlyphToggleButton& clicked)
@@ -1934,7 +2079,7 @@ void ControlPanel::resized()
         volumeSlider.setBounds(row2.removeFromLeft(CP::kVolumeWidth));
         volumeValueLabel.setBounds(row2.removeFromLeft(CP::kVolumeValueWidth));
         row2.removeFromLeft(kGap);
-        expandRepeatsToggle.setBounds(row2.removeFromLeft(CP::kExpandWidth));
+        expandRepeatsButton.setBounds(row2.removeFromLeft(CP::kExpandWidth));
         row2.removeFromLeft(kGap);
         darkScoreButton.setBounds(row2.removeFromRight(CP::kDarkWidth));
         row2.removeFromRight(kGap);
@@ -1944,7 +2089,8 @@ void ControlPanel::resized()
     }
 
     // Row 2 (sync): playback options, anchor, message, network button.
-    expandRepeatsToggle.setBounds(row2.removeFromLeft(CP::kExpandWidth));
+    expandRepeatsButton.setBounds(row2.removeFromLeft(CP::kExpandWidth));
+    row2.removeFromLeft(kGap);
     followToggle.setBounds(row2.removeFromLeft(CP::kFollowWidth));
     embedToggle.setBounds(row2.removeFromLeft(CP::kEmbedWidth));
     row2.removeFromLeft(kGap);

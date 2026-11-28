@@ -11,16 +11,19 @@ left:
 
 - **Open** (the folder icon): open a `.gp` file. You can also drag a `.gp` file onto the window.
 - The **track** button: the tracks to show (see [Tracks](#tracks)).
-- The two **notation** buttons: tablature and standard notation.
+- The two **notation** buttons: tablature (the "TAB" icon) and standard notation (the treble clef icon).
 - **Zoom out** and **zoom in** (the **−** and **+** icons), with the zoom percentage between them.
 - **Page** and **Row** view (the two layout icons; see [Layout](#layout-page-or-row)).
-- **Scroll**: **Page** or **Smooth**.
-- At the right end: **Info** (the "i" icon), and in the standalone app **Practice** left of it.
+- **Scroll**: **Page** or **Smooth** (two icons after the word Scroll; see
+  [Scrolling](#scrolling-page-or-smooth)).
+- At the right end: **Info** (the "i" icon), and in the standalone app **Practice** (a gauge icon and the
+  word Practice) left of it.
 
 The second row holds the transport and the practice controls in the standalone app
 ([details](standalone.md)), and the anchor, the offset and the embedding in the plug-in
-([details](sync.md)). The **dark score** button (the moon icon) is at the right end of the second row in
-both.
+([details](sync.md)). Both have the **Expand repeats** button (the icon of two repeat signs, |: :|; blue
+while on; see [Expand repeats](sync.md#repeats-expand-repeats)), and the **dark score** button (the moon
+icon) at the right end of the second row.
 
 ## Notation: tablature, standard notation or both
 
@@ -28,8 +31,9 @@ The two notation buttons in the toolbar switch the tablature and the standard no
 track on and off; with both on, the standard notation is drawn above the tablature. A track without
 strings (for example a piano) is always shown in standard notation, and drums in drum notation.
 
-When several tracks are shown, the notation is set per track in the track list (the buttons then say
-"Mixed").
+When several tracks are shown, the notation is set per track in the track list, which has the same two
+buttons on each track. While the shown tracks differ, the toolbar buttons are outlined and their tooltip
+says "Mixed".
 
 ## Layout: Page or Row
 
@@ -40,9 +44,11 @@ When several tracks are shown, the notation is set per track in the track list (
 
 ## Scrolling: Page or Smooth
 
-- **Page** (Scroll): when the cursor reaches the bottom (or right edge) of the view, the view jumps so
-  that the cursor's line is at the top. The music you are about to play stays still while you read it.
-- **Smooth** (Scroll): the view scrolls continuously and keeps the cursor's line near the middle.
+- **Page** (the first icon after Scroll: two screens and an arrow that jumps between them): when the cursor
+  reaches the bottom (or right edge) of the view, the view turns a screen, so that the cursor's line is at
+  the top. The music you are about to play stays still while you read it.
+- **Smooth** (the second icon: a cursor that stays in the middle while the score moves by): the view scrolls
+  continuously and keeps the cursor's line near the middle.
 
 ## Zoom
 

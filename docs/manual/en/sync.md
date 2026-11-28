@@ -53,8 +53,8 @@ before the anchor bar.
 
 ## Repeats: Expand repeats
 
-**Expand repeats** (on by default) follows the score in its playing order, with repeats and jumps
-played out.
+**Expand repeats** (the button with two repeat signs, |: :|, in the second row of the toolbar; on
+by default, shown blue) follows the score in its playing order, with repeats and jumps played out.
 
 Turn it off only if your DAW project plays the bars of the score straight through, in written order and
 each bar once (for example when you have written the repeats out in the arrangement of the DAW and use a

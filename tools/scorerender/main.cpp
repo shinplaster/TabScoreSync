@@ -632,6 +632,7 @@ int main(int argc, char** argv)
         panel.setScrollMode(tss::core::AutoScrollMode::Smooth);
         panel.setLayoutMode(tss::core::LayoutMode::Horizontal); // shows the pin toggle
         panel.setBackToCursorVisible(true);
+        panel.setExpandRepeats(true); // the icon toggle in its "on" state (the default)
         // A fourth argument shows the network button, or the "Save in project" button when it is "save".
         const bool saveShown = argc > 4 && std::string(argv[4]) == "save";
         panel.setNetworkLoadVisible(argc > 4 && !saveShown && !mixed);

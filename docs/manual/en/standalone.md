@@ -34,12 +34,15 @@ track that is embedded in the `.gp` file.
   the cursor again.
 - The standalone app has no anchor, offset or embedding: the score simply starts at the start of the
   transport.
-- Repeats and jumps are played in the score's playback order (turn off **Expand repeats** to go
-  through the bars as printed).
+- Repeats and jumps are played in the score's playback order (turn off **Expand repeats**, the |: :|
+  button in the second row of the toolbar, to go through the bars as printed).
 - A score with a pickup bar starts with the missing beats of the pickup bar as a rest, then the pickup
   notes.
 
 ## Tempo and speed
+
+The two icons after the word **Tempo** in the second row of the toolbar choose the tempo: **Score** (a sheet
+with a note) and **Manual** (a field with a pencil).
 
 - **Tempo: Score** plays at the tempo of the score, with its tempo changes. A score with an audio track
   plays at the tempo of the audio instead (see [The audio track](#the-audio-track)).
@@ -66,8 +69,8 @@ The metronome exists only in the standalone app: the plug-in never makes a sound
 
 ## The practice panel
 
-**Practice** (in the top row of the toolbar, left of **Info**) or the **P** key shows and hides the
-practice panel at the right of the score. The score gets narrower while the panel is open and is laid out
+**Practice** (the button with the gauge icon in the top row of the toolbar, left of **Info**) or the **P**
+key shows and hides the practice panel at the right of the score. The score gets narrower while the panel is open and is laid out
 again for the new width; the window keeps its size. When **Info** is open as well, the panel ends at the
 top of the Info area and scrolls.
 

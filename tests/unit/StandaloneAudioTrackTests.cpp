@@ -607,6 +607,13 @@ TEST_CASE("audioBlocker and audioStatusLine", "[audiotrack]")
     CHECK(audioStatusLine({AudioLoadState::Failed, "This audio format (AAC / M4A) is not supported yet."},
                           AudioBlocker::None, 0) == "This audio format (AAC / M4A) is not supported yet.");
 
+    CHECK(audioStatusLine({AudioLoadState::NeedsLicense, {}}, AudioBlocker::None, 0) ==
+          "The audio track needs a license (the trial has ended)");
+    const auto locked = audioPanelText({AudioLoadState::NeedsLicense, {}}, AudioBlocker::None, 0);
+    CHECK_FALSE(locked.available);
+    CHECK_FALSE(locked.playable);
+    CHECK(locked.warning);
+
     CHECK(formatAudioDuration(238.4) == "3:58");
     CHECK(formatAudioDuration(3725.0) == "1:02:05");
     CHECK(formatAudioDuration(-1.0) == "0:00");

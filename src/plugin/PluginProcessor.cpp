@@ -596,8 +596,14 @@ void PluginProcessor::refreshAudioTrack()
 {
     if (audioService == nullptr)
         return;
-    // request() does nothing when neither the score nor the rate changed (the usual case of the timer).
-    audioService->request(loadService.getScore(), deviceSampleRate.load(std::memory_order_relaxed));
+    // The audio track is part of the full version (standalone polish, decision D1): after the trial it is not decoded,
+    // and until the license records are read it waits. The timer asks again, so a change of the license reaches it.
+    const auto limited = licenseService->limited();
+    const auto access = !limited   ? AudioTrackAccess::Pending
+                        : *limited ? AudioTrackAccess::Locked
+                                   : AudioTrackAccess::Allowed;
+    // request() does nothing when neither the score, the rate nor the access changed (the usual case of the timer).
+    audioService->request(loadService.getScore(), deviceSampleRate.load(std::memory_order_relaxed), access);
 }
 
 void PluginProcessor::markRestored(const std::shared_ptr<const core::LoadedScore>& score)

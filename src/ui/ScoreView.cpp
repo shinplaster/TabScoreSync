@@ -226,6 +226,11 @@ void ScoreView::setRangeEditing(bool enabled)
     canvas->setRangeEditing(enabled);
 }
 
+void ScoreView::setRangeLocked(bool locked)
+{
+    canvas->setRangeLocked(locked);
+}
+
 void ScoreView::keepPlaceOnNextLayout(std::optional<int> masterBarIndex)
 {
     keepPlace = true;

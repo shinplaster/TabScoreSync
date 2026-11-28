@@ -137,6 +137,12 @@ public:
     void setRangeBand(const std::optional<RangeBand>& band);
     /** Whether the range can be chosen and changed with the mouse (the standalone app). Off by default. */
     void setRangeEditing(bool enabled);
+    /**
+     * Range editing while bar ranges are locked (the standalone app after the trial): a drag draws no band and does not
+     * scroll; on release it counts as a click on the bar where it started (onBarClicked: a seek), and onBarsSelected
+     * still reports it so that the owner can say why nothing was chosen.
+     */
+    void setRangeLocked(bool locked);
 
     /** Range editing: a drag from bar `first` to bar `last` (in the order of the drag; not equal). */
     std::function<void(int first, int last)> onBarsSelected;
@@ -202,6 +208,7 @@ private:
     // Repeat range.
     std::optional<RangeBand> rangeBand;
     bool rangeEditing = false;
+    bool rangeLocked = false;
     Marker hoverMarker = Marker::None;
     Marker draggedMarker = Marker::None; // a marker is being dragged (from the press on)
     std::optional<int> pressedBar;       // the bar under the press (a click or the start of a selection)

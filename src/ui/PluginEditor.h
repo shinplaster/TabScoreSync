@@ -5,6 +5,7 @@
 
 #include "core/layout/EditorSize.h"
 #include "core/layout/LayoutResult.h"
+#include "core/license/PracticeLock.h"
 #include "core/score/LoadedScore.h"
 #include "core/state/PluginState.h"
 #include "core/sync/AudioTrackSettings.h"
@@ -27,6 +28,7 @@
 #include "ui/InfoPanel.h"
 #include "ui/LayoutService.h"
 #include "ui/LicensePanel.h"
+#include "ui/PracticeLockedCard.h"
 #include "ui/PracticePanel.h"
 #include "plugin/LicenseService.h"
 #include "ui/ScoreFonts.h"
@@ -237,8 +239,45 @@ private:
      * panel and the band on the score, and saves them. A new range or repeat switch starts the pass count again.
      */
     void applyPractice(const core::PracticeSettings& next);
-    /** Shows or hides the practice panel (the Practice toggle, P); `store` saves it (false: a restored state). */
+    /**
+     * Shows or hides the practice panel (the Practice toggle, P); `store` saves it (false: a restored state). While the
+     * practice lock holds the panel stays hidden: a request from the user (`store`) opens or closes the card instead.
+     */
     void setPracticePanelShown(bool shown, bool store);
+    /**
+     * Standalone after the trial (core::license::practiceLocked): repeat, bar ranges, the count-in, the speed trainer,
+     * the audio track and the practice panel do not work (standalone polish 2.8). The saved `practice` and audio
+     * settings are kept as they are.
+     */
+    bool practiceLocked() const noexcept
+    {
+        return core::license::practiceLocked(isStandalone, licenseLimited);
+    }
+    /** The practice settings that take effect now: `practice`, or with the lock its features off. */
+    core::PracticeSettings activePractice() const noexcept
+    {
+        return core::license::effectivePractice(practice, practiceLocked());
+    }
+    /**
+     * True when the practice panel is on screen: standalone, saved as shown, and not locked. It waits for the license
+     * records (read in the background at the start), so that a panel saved as open never shows after the trial.
+     */
+    bool practicePanelVisible() const noexcept
+    {
+        return isStandalone && licenseEvaluated && activePractice().panelShown;
+    }
+    /** Lays the editor out again after the practice panel appeared or went (design 6.3: at once, keeping the place). */
+    void relayoutForPracticePanel();
+    /** Says in the status bar that the lock refuses `feature` (the key or the mouse did nothing). */
+    void showPracticeLockedNotice(core::license::PracticeFeature feature);
+    /** The practice lock began or ended (a license was removed, entered, or the trial ran out while open). */
+    void practiceLockChanged();
+    /** Opens or closes the card of the practice lock below the Practice button. */
+    void setPracticeLockedCardOpen(bool open);
+    /** A short notice in the status bar, in the notice colour, for a few seconds (kFlashNoticeNs). */
+    void flashNotice(const juce::String& text);
+    /** True when `loadedScore` has an embedded audio track (one that the trial's end keeps silent). */
+    static bool hasEmbeddedAudio(const core::LoadedScore& loadedScore);
     /**
      * Makes the bars `first`..`last` (master bar indices, any order) the repeat range: the limited mode keeps it within
      * the free bars (with a message when it was cut), the range mode becomes Bars, and `turnRepeatOn` switches repeat on
@@ -456,14 +495,19 @@ private:
     InfoPanel infoPanel;
     PracticePanel practicePanel; // standalone only: the column at the right of the score
     TrialNotice trialNotice;   // over the top of the score while the cursor is held at the limit
+    PracticeLockedCard practiceLockedCard; // standalone after the trial: below the Practice button instead of the panel
     CountInOverlay countInOverlay; // standalone: the countdown over the score during a count-in
     juce::TextButton licenseBadge; // right end of the status bar: "Trial: 12 days left", "Trial ended"
     LicensePanel licensePanel; // covers the editor while open
     AboutOverlay aboutOverlay; // covers the editor while the About box is open (only the license panel is above it)
     // The license state of this process (shared by every editor and the processor, see LicenseService).
     juce::SharedResourcePointer<plugin::LicenseService> licenseService;
-    bool licenseLimited = false;      // the limited mode applies now (cached from licenseService on every change)
-    bool standaloneLimitHit = false;  // standalone: play stopped or refused at the limit (shows the notice)
+    bool licenseLimited = false;     // the limited mode applies now (cached from licenseService on every change)
+    bool licenseEvaluated = false;   // the license records have been read (cached likewise)
+    bool standaloneLimitHit = false; // standalone: play stopped or refused at the limit (shows the notice)
+    // A short notice in the status bar (a refused practice key, a file with audio after the trial) until this time.
+    juce::String flashText;
+    std::int64_t flashUntilNs = 0;
     juce::String licenseMessage;      // the result of the last activation or deactivation
     Tone licenseMessageTone = Tone::Neutral;
     InfoModel lastInfoModel;   // what the info panel shows now (for "Copy diagnostics")

@@ -70,6 +70,8 @@ public:
     void setRangeBand(const std::optional<RangeBand>& band);
     /** Whether the range can be chosen with the mouse (the standalone app); see ScoreCanvas. */
     void setRangeEditing(bool enabled);
+    /** Bar ranges locked (the standalone app after the trial); see ScoreCanvas::setRangeLocked. */
+    void setRangeLocked(bool locked);
     /** Range editing on the score (see ScoreCanvas): a drag across bars, a Shift + click, a dragged marker. */
     std::function<void(int first, int last)> onBarsSelected;
     std::function<void(int masterBarIndex)> onBarShiftClicked;

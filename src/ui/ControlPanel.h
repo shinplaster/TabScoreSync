@@ -416,6 +416,18 @@ public:
     void setPlaying(bool playing);
     /** Standalone: shows whether repeat playback is on. */
     void setRepeat(bool enabled);
+    /**
+     * Standalone, after the trial (core::license::practiceLocked): the toolbar's practice toggles are dimmed and refuse
+     * clicks, with a tooltip that says why; the Practice button stays usable (it opens the card that explains the lock)
+     * with its own tooltip. Every toolbar control of a practice feature (Repeat, and the Count-in toggle) is greyed
+     * here.
+     */
+    void setPracticeLocked(bool locked);
+    /** Standalone: the Practice button, under which the editor shows the card of the practice lock. */
+    juce::Component& getPracticeButton() noexcept
+    {
+        return practiceButton;
+    }
     /** Standalone: shows the tempo mode, manual tempo and rate (a field that the user is editing is left alone). */
     void setStandaloneSettings(const core::StandaloneSettings& settings);
     /**
@@ -499,6 +511,7 @@ private:
     juce::TextButton smoothScrollButton{"Smooth"};
     juce::TextButton backToCursorButton{"Back to cursor"};
     juce::TextButton infoButton{"Info"};
+    bool practiceLocked = false;
     juce::TextButton practiceButton{"Practice"}; // standalone only, left of Info
     juce::Label feedbackLabel;
 

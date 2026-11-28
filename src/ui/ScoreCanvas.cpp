@@ -176,6 +176,11 @@ void ScoreCanvas::setRangeEditing(bool enabled)
     rangeEditing = enabled;
 }
 
+void ScoreCanvas::setRangeLocked(bool locked)
+{
+    rangeLocked = locked;
+}
+
 void ScoreCanvas::repaintVisible()
 {
     repaint(visibleArea.isEmpty() ? getLocalBounds() : visibleArea.expanded(2));
@@ -245,6 +250,13 @@ void ScoreCanvas::mouseDrag(const juce::MouseEvent& event)
     const auto point = pagePoint(event.position);
     if (draggedMarker == Marker::None && !pressedBar)
         return; // the press was not on a bar or a marker: nothing to drag
+    if (rangeLocked && draggedMarker == Marker::None)
+    {
+        // Locked: no band and no scrolling, only whether the pointer left the bar it was pressed on.
+        if (const auto bar = core::hitTestBar(*layout, point.x, point.y); bar && *bar != *pressedBar)
+            selecting = true;
+        return;
+    }
     if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
     {
         // Near an edge of the view the page scrolls along, so that a range can reach bars off screen.
@@ -311,6 +323,16 @@ void ScoreCanvas::mouseUp(const juce::MouseEvent& event)
         if (band && rangeBand && (band->fromIndex != rangeBand->fromIndex || band->toIndex != rangeBand->toIndex) &&
             onRangeMarkersMoved)
             onRangeMarkersMoved(band->fromIndex, band->toIndex);
+        return;
+    }
+    if (wasSelecting && !band && pressed && rangeEditing && rangeLocked)
+    {
+        // Locked: the drag is a click on the bar where it started, and the owner hears of the refused range.
+        const auto released = core::hitTestBar(*layout, pagePoint(event.position).x, pagePoint(event.position).y);
+        if (onBarClicked)
+            onBarClicked(*pressed);
+        if (onBarsSelected && released && *released != *pressed)
+            onBarsSelected(*pressed, *released);
         return;
     }
     if (wasSelecting && band && pressed && rangeEditing)

@@ -20,7 +20,12 @@ enum class AudioLoadState
     NotLocal,
     Loading,
     Ready,
-    Failed
+    Failed,
+    /**
+     * Standalone: the score has an embedded audio track, but it is not decoded because the trial has ended (owner's
+     * decision D1 of the standalone polish: the audio track is part of the full version).
+     */
+    NeedsLicense
 };
 
 struct AudioLoadStatus

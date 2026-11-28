@@ -1526,24 +1526,44 @@ void PluginEditor::togglePlayPause()
         return;
     }
 
-    const auto position = mapStandalonePpq(currentScorePpq());
-    if (position && position->status == core::SyncStatus::AfterEnd)
+    const double here = currentScorePpq();
+    // Where playing starts when it is not here: in the repeat range of bars (from outside it, at its start: owner's
+    // request of 2026-11-28; the range lies within the free bars), or at the start when the score has run out.
+    std::optional<double> jump;
+    if (practice.repeat && practice.repeatsBars() && rangePlacement && sentLoop.enabled)
     {
-        // Play again from the start when the score has run out (with the count-in before it, when it is on).
-        if (!(practice.countIn && startWithCountIn(0.0)))
-            seekToPpq(0.0, true);
-        return;
+        const double start = core::repeatPlayStartPpq(rangePlacement->ppq, here, core::kBoundaryEpsilonPpq);
+        if (start != here)
+            jump = start;
     }
-    // The limited mode plays the free bars only: from the limit on, the notice instead of playing.
-    if (const auto limit = trialLimitPpqNow(); limit && currentScorePpq() >= *limit - kTrialLimitEpsilonPpq)
+    else if (const auto position = mapStandalonePpq(here); position && position->status == core::SyncStatus::AfterEnd)
+    {
+        jump = 0.0;
+    }
+    // The limited mode plays the free bars only: from the limit on, the notice instead of playing. (A jump always goes
+    // below the limit: the range repeats only when it ends within the free bars, and 0 is the start.)
+    if (const auto limit = trialLimitPpqNow(); !jump && limit && here >= *limit - kTrialLimitEpsilonPpq)
     {
         standaloneLimitHit = true;
         return;
     }
     standaloneLimitHit = false;
-    // The count-in goes back to the start of the bar first (owner's decision Q8).
-    if (practice.countIn && startWithCountIn(currentScorePpq()))
+    if (jump)
+    {
+        passBaseWrapCount = transport.wrapCount;
+        scoreView.resumeAutoScroll(true); // the start of the range may be off screen
+    }
+    // The count-in starts at the head of the bar that playing starts in (owner's decision Q8): the start of the range
+    // after a jump.
+    if (practice.countIn && startWithCountIn(jump.value_or(here)))
         return;
+    if (jump)
+    {
+        seekToPpq(*jump, true);
+        displayPpq = *jump;
+        haveDisplayPpq = true;
+        return;
+    }
     transportControl.setPlaying(true);
 }
 

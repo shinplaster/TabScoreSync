@@ -39,6 +39,14 @@ std::optional<RepeatRangePpq> repeatRangeWithinLimit(const RepeatRangePpq& range
                                                      std::optional<double> limitPpq) noexcept;
 
 /**
+ * Where playing starts while repeat holds a range of bars (owner's request, 2026-11-28): from a position outside the
+ * range (before it, after it, or at its end) at the start of the range; from a position inside it ([start, end), with
+ * `tolerancePpq` of slack at both ends for rounding) where it is. A range that is not in order, or a non-finite
+ * position, gives the start of the range.
+ */
+double repeatPlayStartPpq(const RepeatRangePpq& range, double positionPpq, double tolerancePpq) noexcept;
+
+/**
  * The loop to send to the standalone transport for `range` (or none: a disabled loop) with `tempoMap` (the active map:
  * the score's or the manual tempo), valid from `validFromSeekGeneration`.
  */

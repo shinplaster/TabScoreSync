@@ -7,6 +7,7 @@
 #include "TestSupport.h"
 
 #include "core/sync/CountInPlan.h"
+#include "core/sync/RepeatRange.h"
 #include "core/sync/StandaloneMetronome.h"
 #include "core/sync/StandaloneTransport.h"
 #include "core/sync/TransportSnapshot.h"
@@ -471,4 +472,23 @@ TEST_CASE("StandaloneMetronome: a count-in before every pass clicks at every wra
     CHECK(clicks >= 2 * (wraps > 0 ? wraps - 1 : 0));
     CHECK(clicks <= 2 * (wraps + 1));
     CHECK(wraps >= 15);
+}
+
+TEST_CASE("planCountIn at the start of a range of bars counts in the range's first bar", "[sync][countin][repeat]")
+{
+    // Repeat bars 5-6 of a score whose bar 5 is 3/4: playing from bar 2 jumps to bar 5, and the count-in that goes
+    // before it counts bar 5 (three beats), with the play head waiting at its start.
+    auto score = barsOf(8);
+    score.masterBars[4].timeSig.numerator = 3;
+    const PlaybackTimeline timeline(score, identityExpansion(score).bars);
+    const auto map = TempoMap::constant(100.0);
+    const RepeatRangePpq range{timeline.entries()[4].startPpq, timeline.entries()[5].startPpq + timeline.entries()[5].lengthPpq};
+    const double start = repeatPlayStartPpq(range, 5.0, 1.0e-6);
+    REQUIRE(start == 16.0);
+    const auto plan = planCountIn(timeline, score, map, start, 1, true);
+    REQUIRE(plan.has_value());
+    CHECK(plan->startPpq == 16.0);
+    CHECK(plan->masterBarIndex == 4);
+    CHECK(plan->countIn.beats == 3);
+    CHECK(plan->countIn.beatSeconds == Approx(0.6));
 }

@@ -165,6 +165,10 @@ target_compile_definitions(TabScoreSync PUBLIC
     JUCE_USE_WINDOWS_MEDIA_FORMAT=0
 )
 
+# ASIO audio devices for the Windows Standalone app (see tss_enable_asio in the top-level CMakeLists.txt; the SDK is used
+# under its GPLv3 option, item 9 of packaging/THIRD_PARTY_NOTICES.txt). No effect on macOS.
+tss_enable_asio(TabScoreSync PUBLIC)
+
 tss_link_core(TabScoreSync)
 tss_link_license(TabScoreSync)
 tss_link_audio(TabScoreSync)

@@ -90,6 +90,24 @@ TEST_CASE("The same device as input and output keeps the output", "[standalone][
     CHECK_FALSE(xml->hasAttribute("audioInputDeviceName"));
 }
 
+TEST_CASE("An ASIO setup keeps its driver, rate and buffer size", "[standalone][devicesetup]")
+{
+    // ASIO has one device for both directions: JUCE's audio settings write the driver as the input too. JUCE's ASIO
+    // type opens the driver from the output name alone, so the input name can go like any other.
+    const auto xml = parse("<DEVICESETUP deviceType=\"ASIO\" audioOutputDeviceName=\"Interface ASIO Driver\" "
+                           "audioInputDeviceName=\"Interface ASIO Driver\" audioDeviceRate=\"96000.0\" "
+                           "audioDeviceBufferSize=\"128\"/>");
+    REQUIRE(xml != nullptr);
+
+    CHECK(makeDeviceSetupOutputOnly(*xml) == DeviceSetupCleanup::Cleaned);
+
+    CHECK(xml->getStringAttribute("deviceType") == "ASIO");
+    CHECK(xml->getStringAttribute("audioOutputDeviceName") == "Interface ASIO Driver");
+    CHECK_FALSE(xml->hasAttribute("audioInputDeviceName"));
+    CHECK(xml->getStringAttribute("audioDeviceRate") == "96000.0");
+    CHECK(xml->getIntAttribute("audioDeviceBufferSize") == 128);
+}
+
 TEST_CASE("A setup that is output-only already is left unchanged", "[standalone][devicesetup]")
 {
     // This is what JUCE writes when no input is open: the input name is there but empty.

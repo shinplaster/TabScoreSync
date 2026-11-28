@@ -43,10 +43,12 @@ const char* const kTrademarks =
     "must use a different name and icon.";
 // Attribution of the third-party trademarks named by the product (as in THIRD_PARTY_NOTICES.txt). Steinberg's VST
 // usage guidelines ask for this sentence in the credits, next to the VST Compatible logo, and for the registered sign
-// on the first "VST" (UTF-8: \xc2\xae is U+00AE).
-const char* const kOtherTrademarks = "VST\xc2\xae is a registered trademark of Steinberg Media Technologies GmbH. Guitar "
-                                     "Pro is a trademark of Arobas Music. TabScoreSync is not affiliated with either "
-                                     "company.";
+// on the first "VST" (UTF-8: \xc2\xae is U+00AE). Steinberg's ASIO usage guidelines (section 15) ask the same for
+// "ASIO" (the ASIO SDK credit below; the ASIO devices of the Windows standalone app).
+const char* const kOtherTrademarks = "VST\xc2\xae is a registered trademark of Steinberg Media Technologies GmbH. "
+                                     "ASIO\xc2\xae is a registered trademark of Steinberg Media Technologies GmbH. "
+                                     "Guitar Pro is a trademark of Arobas Music. TabScoreSync is not affiliated with "
+                                     "either company.";
 const char* const kSourceUrl = "https://github.com/shinplaster/TabScoreSync";
 // The only support channel (owner's decision, 2026-11-26): questions and bug reports go to GitHub Issues.
 const char* const kSupportUrl = "https://github.com/shinplaster/TabScoreSync/issues";

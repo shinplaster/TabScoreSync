@@ -29,7 +29,9 @@ enum class DeviceSetupCleanup
  *  - "audioDeviceName" (the legacy name that sets both devices) is moved to "audioOutputDeviceName" when that is
  *    missing or empty, and removed when it is not empty. When both are present, audioOutputDeviceName wins (JUCE
  *    itself prefers the legacy name, but it never writes both, so the case only arises in a hand-made file);
- *  - a non-empty "audioInputDeviceName" is removed (an empty one is what JUCE itself writes and is kept);
+ *  - a non-empty "audioInputDeviceName" is removed (an empty one is what JUCE itself writes and is kept). For ASIO
+ *    (Windows), which has one device for both directions, JUCE writes the driver as the input too; its ASIO type opens
+ *    the driver from the output name alone;
  *  - "audioDeviceInChans" is removed.
  * Every other attribute and all children (the output device, rate, buffer size, output channels, MIDI entries) are
  * kept. The tag name is not checked: only the attributes matter.

@@ -100,7 +100,10 @@ any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE).
 Contributions are accepted under the same license: by submitting a contribution you agree that it is
 licensed under AGPL-3.0-or-later. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-TabScoreSync is built with [JUCE](https://juce.com/), used under its AGPLv3 license option.
+TabScoreSync is built with [JUCE](https://juce.com/), used under its AGPLv3 license option. The Windows
+standalone app also uses the headers of Steinberg's ASIO® SDK that JUCE bundles, under the SDK's GPLv3 option
+(GPLv3 and AGPLv3 section 13 allow the combination). The full list is in
+[packaging/THIRD_PARTY_NOTICES.txt](packaging/THIRD_PARTY_NOTICES.txt).
 
 ## Trademarks
 
@@ -112,4 +115,5 @@ distribute as your own product, must use a different name and must replace the l
 
 Guitar Pro is a trademark of Arobas Music. This project is not affiliated with or endorsed by Arobas Music.
 
-VST® is a registered trademark of Steinberg Media Technologies GmbH.
+VST® is a registered trademark of Steinberg Media Technologies GmbH. ASIO is a registered trademark of
+Steinberg Media Technologies GmbH.

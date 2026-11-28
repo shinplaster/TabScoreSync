@@ -115,6 +115,9 @@ Appendix C: Licences of the libraries bundled in JUCE
 
 ' "$rule" "$rule"
     cat "$repo_root/packaging/THIRD_PARTY_JUCE_LICENSES.txt"
+    # The ASIO SDK is part of the Windows app only, but the notices file (item 9) is shared and refers to this text.
+    printf '\n\n%s\nAppendix D: GNU General Public License, version 3 (the licence of the ASIO SDK)\n%s\n\n' "$rule" "$rule"
+    cat "$repo_root/packaging/GPL-3.0.txt"
 } > "$stage/root-docs/THIRD_PARTY_NOTICES.txt"
 sed "s/@VERSION@/$version/g" "$script_dir/INSTALLED_README.txt" > "$stage/root-docs/README.txt"
 

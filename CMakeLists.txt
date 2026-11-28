@@ -93,6 +93,46 @@ if(NOT tssJuceProjectLine MATCHES "^project\\(JUCE VERSION ${TSS_JUCE_VERSION}[ 
                         "Update TSS_JUCE_VERSION together with the pinned commit.")
 endif()
 
+# ASIO SDK (Steinberg; dual licence, used under its GPLv3 option): the Windows Standalone app offers ASIO audio devices.
+# The SDK headers that JUCE needs come bundled in the JUCE archive above (modules/juce_audio_devices/native/asio), so
+# they are pinned and hash-checked with it; nothing else is downloaded. The files below are byte for byte those of
+# Steinberg's ASIO-SDK_2.3.4_2025-10-15.zip (https://www.steinberg.net/asiosdk). The check makes a JUCE update that
+# changes them fail here, so that TSS_ASIO_SDK_VERSION, packaging/THIRD_PARTY_NOTICES.txt (item 9),
+# packaging/THIRD_PARTY_JUCE_LICENSES.txt and src/core/Credits.cpp are updated with them.
+set(TSS_ASIO_SDK_VERSION 2.3.4)
+set(tssAsioSdkFiles
+    "asio.h=93d2f80d49b4ac9c963514e7c1307ab5111d8104246192233745beb058534ea1"
+    "asiosys.h=f44a1ed0fd7c056ff047aeebc4c05a8c185f0585a24d8debc55c70107777dbef"
+    "iasiodrv.h=86ad4788452c74823653cf57d4bd557c48bb6542d7e6eb7fff80102c705a066d"
+    "LICENSE.txt=61e56814f24b32216884b2db0b4dcc317111a5ab354d54d19dd9fc13d71b1c7a"
+)
+foreach(tssAsioEntry IN LISTS tssAsioSdkFiles)
+    string(REPLACE "=" ";" tssAsioPair "${tssAsioEntry}")
+    list(GET tssAsioPair 0 tssAsioName)
+    list(GET tssAsioPair 1 tssAsioExpected)
+    set(tssAsioPath "${juce_SOURCE_DIR}/modules/juce_audio_devices/native/asio/${tssAsioName}")
+    if(NOT EXISTS "${tssAsioPath}")
+        message(FATAL_ERROR "The ASIO SDK file ${tssAsioName} is missing from the fetched JUCE (${tssAsioPath}).")
+    endif()
+    file(SHA256 "${tssAsioPath}" tssAsioActual)
+    if(NOT tssAsioActual STREQUAL tssAsioExpected)
+        message(FATAL_ERROR "The ASIO SDK file ${tssAsioName} bundled in JUCE is not the one of ASIO SDK "
+                            "${TSS_ASIO_SDK_VERSION} (SHA-256 ${tssAsioActual}). Check its licence and update "
+                            "TSS_ASIO_SDK_VERSION, the hashes and the third-party notices together.")
+    endif()
+endforeach()
+
+# Turns on JUCE's ASIO device type (Windows only; JUCE_ASIO is ignored elsewhere, but it is not even set there). It
+# goes on the targets that compile juce_audio_devices for the Standalone app: the plug-in's shared code (src/plugin)
+# and the test that checks the device type list (tests/audio). JUCE compiles its modules once into the shared code of
+# all plug-in formats, so the VST3 module is built with the same setting; it never creates an AudioDeviceManager, and
+# the linker drops the unreferenced ASIO code from it.
+function(tss_enable_asio target scope)
+    if(WIN32)
+        target_compile_definitions(${target} ${scope} JUCE_ASIO=1)
+    endif()
+endfunction()
+
 # Monocypher (dual-licensed CC0-1.0 / BSD-2-Clause; used under CC0): the Ed25519 signature checks of the license
 # tokens. It is a plain C library without a CMake project; src/core/CMakeLists.txt builds the files that are needed.
 FetchContent_Declare(

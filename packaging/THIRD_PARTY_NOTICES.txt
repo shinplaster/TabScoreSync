@@ -24,7 +24,8 @@ Each release is tagged with its version (for example v1.0.0 for version 1.0.0), 
 of the plug-in and the app shows the commit that the build was made from.
 
 Guitar Pro is a trademark of Arobas Music. VST is a registered trademark of Steinberg Media
-Technologies GmbH. TabScoreSync is not affiliated with or endorsed by either company.
+Technologies GmbH. ASIO® is a registered trademark of Steinberg Media Technologies GmbH.
+TabScoreSync is not affiliated with or endorsed by either company.
 
 
 Software that is part of the plug-in and the standalone app
@@ -54,8 +55,10 @@ Software that is part of the plug-in and the standalone app
    The WAV and MP3 decoders that the Standalone app uses for the audio embedded in a .gp file are
    part of JUCE itself (no third-party code).
 
+   The ASIO SDK headers that JUCE bundles are listed separately as item 9 (another licence).
+
    Not included (disabled in the build or not part of the modules that are used): the audio codecs
-   FLAC, Ogg Vorbis and Opus (libogg, opusfile, libopusenc), libwebp, LV2, AAX, ARA, ASIO and Oboe
+   FLAC, Ogg Vorbis and Opus (libogg, opusfile, libopusenc), libwebp, LV2, AAX, ARA and Oboe
    audio SDKs, Chromium cubic_bezier, CHOC and QuickJS.
 
 3. Bravura music font 1.482 (https://github.com/steinbergmedia/bravura)
@@ -101,6 +104,20 @@ The fonts are embedded in the plug-in and the app; they are not installed as sys
    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
    DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
    OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+9. ASIO SDK 2.3.4 (https://www.steinberg.net/asiosdk)
+   Windows standalone app only: lets it play through ASIO audio devices. The SDK headers asio.h,
+   asiosys.h and iasiodrv.h, as bundled in JUCE 9.0.5 (modules/juce_audio_devices/native/asio;
+   byte for byte the files of Steinberg's ASIO-SDK_2.3.4_2025-10-15.zip).
+   Copyright (c) 2025, Steinberg Media Technologies GmbH.
+   Steinberg offers the SDK under its proprietary ASIO licence or under the GNU General Public
+   License, version 3. TabScoreSync uses it under the GPLv3 (the SDK's licence file is in Appendix C,
+   the text of the GPLv3 in Appendix D). Section 13 of the AGPLv3 and section 13 of the GPLv3 allow
+   this combination: the GPLv3 continues to apply to the ASIO SDK files, and the AGPLv3 (including
+   its section 13) to the combined work. The source of the files is part of the JUCE source code
+   that TabScoreSync is built with (the exact version is pinned in CMakeLists.txt) and is available
+   from Steinberg at the address above.
+   ASIO is a registered trademark of Steinberg Media Technologies GmbH.
 
 Catch2 (BSL-1.0) is used only to run the unit tests of the source code. It is not part of the
 installed software.

@@ -41,6 +41,14 @@ The metronome is played through the audio output device chosen in **Options > Au
 (the button at the top of the window). The standalone app does not open any audio input, so it does not
 ask for microphone access.
 
+On Windows, choose **Windows Audio** or **ASIO®** as the audio device type:
+
+- **Windows Audio** works with every sound device and needs no extra driver.
+- **ASIO** gives the lowest latency. It needs an ASIO driver: the one that comes with your audio
+  interface, or a generic driver such as ASIO4ALL or FlexASIO. Choose the driver under **Device**; the
+  sample rate and the buffer size are those that the driver offers (a smaller buffer means less latency).
+- Avoid **DirectSound**: its large latency makes the click and the audio of the score sound late.
+
 If the status bar shows "Audio device is not running", choose a working output device in the audio
 settings.
 

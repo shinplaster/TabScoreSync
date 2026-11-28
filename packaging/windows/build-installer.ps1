@@ -168,6 +168,9 @@ $notices += "`n`n$sep`nAppendix B: Noto Sans and Noto Serif font licence (SIL Op
 $notices += Read-Text (Join-Path $repoRoot 'resources\fonts\NotoSans-OFL.txt')
 $notices += "`n`n$sep`nAppendix C: Licences of the libraries bundled in JUCE`n$sep`n`n"
 $notices += $juceLicenses
+# The ASIO SDK (Windows Standalone app, item 9 of the notices) is used under the GPLv3, whose text must come with it.
+$notices += "`n`n$sep`nAppendix D: GNU General Public License, version 3 (the licence of the ASIO SDK)`n$sep`n`n"
+$notices += Read-Text (Join-Path $repoRoot 'packaging\GPL-3.0.txt')
 Write-Text (Join-Path $stageDir 'THIRD_PARTY_NOTICES.txt') $notices
 
 # --- Compile ------------------------------------------------------------------------------------

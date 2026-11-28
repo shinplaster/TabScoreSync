@@ -385,6 +385,8 @@ std::vector<IconPathData> iconPathData(ToolbarIconButton::Icon icon)
                  "M 3.96 2.36 L 4.86 4.26 A 0.60 0.60 0 0 0 5.94 3.74 L 5.04 1.84 A 0.60 0.60 0 0 0 3.96 2.36 Z "
                  "M 8.96 1.84 L 8.06 3.74 A 0.60 0.60 0 0 0 9.14 4.26 L 10.04 2.36 A 0.60 0.60 0 0 0 8.96 1.84 Z",
                  false}};
+    case Icon::DarkScore: // 13a-dark-mode-moon-14x14.svg: a crescent
+        return {{"M 6.73 1.21 A 5.8 5.8 0 1 0 12.67 8.23 A 4.6 4.6 0 1 1 6.73 1.21 Z", false}};
     }
     return {};
 }
@@ -394,7 +396,7 @@ const std::vector<juce::Path>& iconPaths(ToolbarIconButton::Icon icon)
 {
     static const auto parsed = []
     {
-        std::array<std::vector<juce::Path>, static_cast<std::size_t>(ToolbarIconButton::Icon::CountIn) + 1> all;
+        std::array<std::vector<juce::Path>, static_cast<std::size_t>(ToolbarIconButton::Icon::DarkScore) + 1> all;
         for (std::size_t i = 0; i < all.size(); ++i)
             for (const auto& element : iconPathData(static_cast<ToolbarIconButton::Icon>(i)))
             {
@@ -526,7 +528,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
           static_cast<juce::Component*>(&rowViewButton), static_cast<juce::Component*>(&pinHeaderToggle),
           static_cast<juce::Component*>(&scrollLabel), static_cast<juce::Component*>(&pageScrollButton),
           static_cast<juce::Component*>(&smoothScrollButton), static_cast<juce::Component*>(&backToCursorButton),
-          static_cast<juce::Component*>(&infoButton)})
+          static_cast<juce::Component*>(&infoButton), static_cast<juce::Component*>(&darkScoreButton)})
     {
         makeNonFocusable(*component);
         addAndMakeVisible(*component);
@@ -615,6 +617,10 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     pinHeaderToggle.setVisible(false); // row layout only
 
     infoButton.setClickingTogglesState(true);
+    // The dark score: only the paper of the score is drawn dark (the toolbar and the panels are dark already). The key
+    // D is the standalone app's (a plugin editor takes no keys).
+    darkScoreButton.setClickingTogglesState(true);
+    darkScoreButton.setTooltip(standaloneMode ? "Dark score (D)" : "Dark score");
     infoButton.setTooltip("Show or hide the diagnostics");
     makeNonFocusable(practiceButton);
     addChildComponent(practiceButton);
@@ -970,6 +976,12 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
         if (onInfoToggled)
             onInfoToggled(infoButton.getToggleState());
     };
+    darkScoreButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onDarkScoreToggled)
+            onDarkScoreToggled(darkScoreButton.getToggleState());
+    };
     practiceButton.onClick = [this]
     {
         releaseKeyboardFocus();
@@ -1026,6 +1038,11 @@ void ControlPanel::setRepeat(bool enabled)
 void ControlPanel::setCountIn(bool enabled)
 {
     countInButton.setToggleState(enabled, juce::dontSendNotification);
+}
+
+void ControlPanel::setDarkScore(bool enabled)
+{
+    darkScoreButton.setToggleState(enabled, juce::dontSendNotification);
 }
 
 void ControlPanel::setStandaloneSettings(const core::StandaloneSettings& settings)
@@ -1875,7 +1892,7 @@ void ControlPanel::resized()
         row2.removeFromLeft(kGap);
         expandRepeatsToggle.setBounds(row2.removeFromLeft(CP::kExpandWidth));
         row2.removeFromLeft(kGap);
-        row2.removeFromRight(CP::kDarkWidth); // reserved for the dark score toggle
+        darkScoreButton.setBounds(row2.removeFromRight(CP::kDarkWidth));
         row2.removeFromRight(kGap);
         feedbackLabel.setBounds(row2);
         feedbackLabel.setVisible(row2.getWidth() >= CP::kMessageShownMinWidth);
@@ -1900,7 +1917,7 @@ void ControlPanel::resized()
     offsetMinusButton.setBounds(row2.removeFromLeft(CP::kOffsetStepWidth));
     offsetPlusButton.setBounds(row2.removeFromLeft(CP::kOffsetStepWidth));
     row2.removeFromLeft(kGap);
-    row2.removeFromRight(CP::kDarkWidth); // reserved for the dark score toggle
+    darkScoreButton.setBounds(row2.removeFromRight(CP::kDarkWidth));
     row2.removeFromRight(kGap);
     if (loadNetworkButton.isVisible())
     {

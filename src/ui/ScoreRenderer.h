@@ -4,6 +4,8 @@
 #pragma once
 
 #include "core/layout/LayoutResult.h"
+#include "core/state/PluginState.h"
+#include "ui/DisplayModel.h"
 #include "ui/ScoreFonts.h"
 
 #include <cstddef>
@@ -13,7 +15,11 @@
 namespace tss::ui
 {
 
-/** Colours of the score page. */
+/**
+ * Colours of the score page: what the renderer draws into the system images, and what the canvas and the view draw over
+ * them (the cursor, the repeat range, the text of an empty page). The default is the light paper; dark() is the dark
+ * score (only the paper part of the window: the toolbar and the panels are dark either way).
+ */
 struct ScorePalette
 {
     juce::Colour paper{0xfffbfaf4};
@@ -22,6 +28,44 @@ struct ScorePalette
     /** Cursor line and bar highlight. */
     juce::Colour cursor{0xffe8590c};
     juce::Colour highlight{0x30e8590c};
+    /** The repeat range: the band over its bars and the line along their top, while repeat is on and while it is off. */
+    juce::Colour rangeFill{0x1f3d6fb5};
+    juce::Colour rangeLine{0xff3d6fb5};
+    juce::Colour rangeFillOff{0x103d6fb5};
+    juce::Colour rangeLineOff{0x663d6fb5};
+    /** The range markers: the body as it rests, under the pointer and while dragged. */
+    juce::Colour marker{0xff3d6fb5};
+    juce::Colour markerHover{0xff4d82cc};
+    juce::Colour markerDrag{0xff2b5ca3};
+    /** The guide line of a marker along the bar line: at rest (faint), under the pointer and while dragged. */
+    juce::Colour guide{0x8c3d6fb5};
+    juce::Colour guideHover{0xcc4d82cc};
+    juce::Colour guideDrag{0xff2b5ca3};
+    /** The halo stroked around a marker under the pointer and while dragged. */
+    juce::Colour haloHover{0x574d82cc};
+    juce::Colour haloDrag{0x853d6fb5};
+    /** The text of an empty page (no score, loading, an error), by tone. */
+    juce::Colour textGood{0xff1b7a43};
+    juce::Colour textWarning{0xff9a5f00};
+    juce::Colour textError{0xffb3261e};
+    juce::Colour textNeutral{0xff4a4a55};
+
+    /** The light paper (the default). */
+    static ScorePalette light()
+    {
+        return {};
+    }
+    /** The dark score (colours checked by the designer for contrast on the dark paper, 2026-11-28). */
+    static ScorePalette dark();
+    static ScorePalette forPaper(core::PaperMode paper)
+    {
+        return paper == core::PaperMode::Dark ? dark() : light();
+    }
+
+    /** The text colour of an empty page for `tone`. */
+    juce::Colour text(Tone tone) const noexcept;
+
+    bool operator==(const ScorePalette& other) const = default;
 };
 
 /**
@@ -90,6 +134,14 @@ public:
     const ScorePalette& palette() const noexcept
     {
         return colours;
+    }
+    /**
+     * Draws with other colours from now on. The images already drawn keep the old ones: the canvas compares the palette
+     * with the one its cached images were drawn with and drops them (no new layout is needed).
+     */
+    void setPalette(const ScorePalette& newPalette)
+    {
+        colours = newPalette;
     }
 
 private:

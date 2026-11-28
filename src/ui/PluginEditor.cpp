@@ -272,6 +272,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         next.pinHeader = pinned;
         changeView(next, false);
     };
+    controlPanel.onDarkScoreToggled = [this](bool dark) { setDarkScore(dark); };
     controlPanel.onNotationChanged = [this](core::NotationMode mode) { chooseNotation(mode); };
     controlPanel.onTrackSelected = [this](int index) { chooseTrack(index); };
     controlPanel.onTrackToggled = [this](int index, bool on) { toggleTrack(index, on); };
@@ -687,6 +688,11 @@ bool PluginEditor::keyPressed(const juce::KeyPress& key)
         setPracticePanelShown(!practice.panelShown, true);
         return true;
     }
+    if (key.getKeyCode() == 'D' || key.getKeyCode() == 'd')
+    {
+        setDarkScore(view.paper != core::PaperMode::Dark);
+        return true;
+    }
     return false;
 }
 
@@ -866,6 +872,14 @@ void PluginEditor::applyViewToControls()
     controlPanel.setScrollMode(view.scrollMode);
     controlPanel.setLayoutMode(view.layoutMode);
     controlPanel.setPinHeader(view.pinHeader);
+    controlPanel.setDarkScore(view.paper == core::PaperMode::Dark);
+    // The paper: new colours, no new layout. The canvas draws its cached systems again with them (it compares the
+    // palette with the one they were drawn with).
+    if (const auto palette = ScorePalette::forPaper(view.paper); palette != renderer.palette())
+    {
+        renderer.setPalette(palette);
+        scoreView.repaint();
+    }
     scoreView.setAutoScrollMode(view.scrollMode);
     scoreView.setHeaderPinned(view.pinHeader);
     resolvedTracks.clear();
@@ -890,6 +904,13 @@ void PluginEditor::applyViewToControls()
     {
         controlPanel.setNotation(core::NotationMode::Tab, false);
     }
+}
+
+void PluginEditor::setDarkScore(bool dark)
+{
+    auto next = view;
+    next.paper = dark ? core::PaperMode::Dark : core::PaperMode::Light;
+    changeView(next, false); // saved with the view: per project in the plugin, in the settings file of the app
 }
 
 void PluginEditor::chooseNotation(core::NotationMode mode)

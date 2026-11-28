@@ -364,9 +364,10 @@ void ScoreCanvas::paintRange(juce::Graphics& g, const juce::Rectangle<int>& clip
     if (!band || layout == nullptr)
         return;
     const bool active = band->active;
+    const auto& palette = renderer.palette();
     // Design 9: the band and its top line (full while repeat is on, faint while it is off).
-    const juce::Colour fill(active ? 0x1f3d6fb5u : 0x103d6fb5u);
-    const juce::Colour line(active ? 0xff3d6fb5u : 0x663d6fb5u);
+    const juce::Colour fill = active ? palette.rangeFill : palette.rangeFillOff;
+    const juce::Colour line = active ? palette.rangeLine : palette.rangeLineOff;
 
     const auto [firstIndex, endIndex] = systemsIn(clip);
     for (std::size_t i = firstIndex; i < endIndex; ++i)
@@ -406,7 +407,7 @@ void ScoreCanvas::paintRange(juce::Graphics& g, const juce::Rectangle<int>& clip
         {
             const float lineX = marker == Marker::Start ? place->barRect.x : place->barRect.right();
             const float width = dragged || hovered ? 2.0f : 1.5f;
-            const juce::Colour guide(dragged ? 0xff2b5ca3u : hovered ? 0xcc4d82ccu : 0x8c3d6fb5u);
+            const juce::Colour guide = dragged ? palette.guideDrag : hovered ? palette.guideHover : palette.guide;
             g.setColour(guide.withMultipliedAlpha(alpha));
             g.fillRect(juce::Rectangle<float>(lineX - width * 0.5f, place->barRect.y, width, place->barRect.h));
         }
@@ -416,15 +417,15 @@ void ScoreCanvas::paintRange(juce::Graphics& g, const juce::Rectangle<int>& clip
         shape.applyTransform(juce::AffineTransform::translation(rect.getX(), rect.getY()));
         if (dragged)
         {
-            g.setColour(juce::Colour(0x853d6fb5u));
+            g.setColour(palette.haloDrag);
             g.strokePath(shape, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved));
         }
         else if (hovered)
         {
-            g.setColour(juce::Colour(0x574d82ccu));
+            g.setColour(palette.haloHover);
             g.strokePath(shape, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved));
         }
-        const juce::Colour body(dragged ? 0xff2b5ca3u : hovered ? 0xff4d82ccu : 0xff3d6fb5u);
+        const juce::Colour body = dragged ? palette.markerDrag : hovered ? palette.markerHover : palette.marker;
         g.setColour(body.withMultipliedAlpha(alpha));
         g.fillPath(shape);
     }
@@ -441,7 +442,8 @@ void ScoreCanvas::paint(juce::Graphics& g)
     float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
     // std::clamp passes NaN through: a broken scale counts as 1.
     scale = std::isfinite(scale) ? std::clamp(std::round(scale * 8.0f) / 8.0f, 0.5f, 8.0f) : 1.0f;
-    if (scale != cacheScale)
+    // The images keep the colours they were drawn with: a new scale or a new palette (the dark score) draws them again.
+    if (scale != cacheScale || palette != cachePalette)
     {
         cache.clear();
         failed.clear();
@@ -449,6 +451,7 @@ void ScoreCanvas::paint(juce::Graphics& g)
         headerFailed = false;
         cacheBytes = 0;
         cacheScale = scale;
+        cachePalette = palette;
     }
 
     // Sub-pixel scrolling: the content is drawn shifted left by the offset, everything below in page coordinates. (The

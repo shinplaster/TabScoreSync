@@ -625,6 +625,49 @@ TEST_CASE("The row layout and the pinned header have defaults, round-trip and re
     CHECK(mixed.scrollMode == AutoScrollMode::Smooth);
 }
 
+TEST_CASE("The paper of the score has a default, round-trips and is read tolerantly", "[state][view][paper]")
+{
+    // The light paper by default, written as such.
+    const ViewState defaults;
+    CHECK(defaults.paper == PaperMode::Light);
+    const auto lightXml = toXml(PluginState{});
+    REQUIRE(lightXml != nullptr);
+    CHECK(lightXml->getChildByName("View")->getStringAttribute("paper") == "light");
+
+    PluginState state;
+    state.view.paper = PaperMode::Dark;
+    state.view.zoom = 1.5;
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    CHECK(xml->getChildByName("View")->getStringAttribute("paper") == "dark");
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->view == state.view);
+    CHECK(read->view.paper == PaperMode::Dark);
+
+    const auto readView = [](const std::string& attributes)
+    {
+        const auto parsed = parseText("<TabScoreSyncState version=\"2\"><View " + attributes + "/></TabScoreSyncState>");
+        REQUIRE(parsed.has_value());
+        return parsed->view;
+    };
+    // A state written before the dark score has no attribute: the light paper.
+    CHECK(readView("track=\"1\" zoom=\"1.5\"").paper == PaperMode::Light);
+    CHECK(readView("paper=\"dark\"").paper == PaperMode::Dark);
+    CHECK(readView("paper=\" dark \"").paper == PaperMode::Dark);
+    for (const char* other : {"light", "Dark", "DARK", "", "sepia", "1", "true"})
+    {
+        CAPTURE(other);
+        CHECK(readView(std::string("paper=\"") + other + "\"").paper == PaperMode::Light);
+    }
+    // The paper does not touch the other values.
+    const auto mixed = readView("track=\"2\" zoom=\"2\" layout=\"horizontal\" pinHeader=\"0\" paper=\"dark\"");
+    CHECK(mixed.trackIndex == 2);
+    CHECK(mixed.zoom == 2.0);
+    CHECK(mixed.layoutMode == LayoutMode::Horizontal);
+    CHECK_FALSE(mixed.pinHeader);
+}
+
 TEST_CASE("Reading the view is tolerant", "[state][view]")
 {
     const auto readView = [](const std::string& attributes)
@@ -1033,15 +1076,15 @@ TEST_CASE("A state of one track keeps its one-track form: no <Shown> element", "
     const auto before = toXml(state);
     REQUIRE(before != nullptr);
     // What the serializer writes for this state, on one line (no line wrapping to get in the way): the form of before
-    // Phase 6b (no <Shown>), plus the <Metronome> element that Phase 6d always writes and the <Practice> element of the
-    // practice features.
+    // Phase 6b (no <Shown>), plus the <Metronome> element that Phase 6d always writes, the <Practice> element of the
+    // practice features and the paper of the dark score.
     const std::string expected =
         "<TabScoreSyncState version=\"2\">"
         "<Embed enabled=\"1\"/>"
         "<Sync anchorPpq=\"0.000000000000\" expandRepeats=\"1\" displayOffsetMs=\"0.000000000000\" follow=\"1\"/>"
         "<Editor width=\"0\" height=\"0\"/>"
         "<View track=\"2\" trackName=\"Lead\" zoom=\"1.250000000000\" scroll=\"smooth\" layout=\"page\" "
-        "pinHeader=\"1\">"
+        "pinHeader=\"1\" paper=\"light\">"
         "<Notation track=\"2\" trackName=\"Lead\" mode=\"standard\"/>"
         "</View>"
         "<Transport mode=\"score\" bpm=\"120.000000000000\" rate=\"1.000000000000\"/>"

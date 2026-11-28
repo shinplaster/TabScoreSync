@@ -133,11 +133,11 @@ bool StandaloneAudioTrack::readRecord(Record& out) const noexcept
         copy.samples = samplesPointer.load(std::memory_order_relaxed);
         copy.frames = static_cast<std::size_t>(framesValue.load(std::memory_order_relaxed));
         copy.bufferRate = std::bit_cast<double>(bufferRateBits.load(std::memory_order_relaxed));
-        copy.bufferToken = static_cast<std::uintptr_t>(bufferTokenValue.load(std::memory_order_relaxed));
+        copy.bufferToken = static_cast<std::uint64_t>(bufferTokenValue.load(std::memory_order_relaxed));
         copy.playable = playableValue.load(std::memory_order_relaxed) != 0;
         copy.offsetSeconds = std::bit_cast<double>(offsetBits.load(std::memory_order_relaxed));
         copy.gain = static_cast<float>(std::bit_cast<double>(gainBits.load(std::memory_order_relaxed)));
-        copy.mappingToken = static_cast<std::uintptr_t>(mappingTokenValue.load(std::memory_order_relaxed));
+        copy.mappingToken = static_cast<std::uint64_t>(mappingTokenValue.load(std::memory_order_relaxed));
         copy.validFromSeekGeneration = validFromValue.load(std::memory_order_relaxed);
         copy.endSeconds = std::bit_cast<double>(endBits.load(std::memory_order_relaxed));
         copy.stretch = stretchPointer.load(std::memory_order_relaxed);

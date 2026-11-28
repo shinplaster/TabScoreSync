@@ -14,10 +14,12 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace tss;
@@ -380,4 +382,105 @@ TEST_CASE("decodeEmbeddedAudio: a WAV starts at its first sample", "[audiodecode
     while (first < r.audio->frames && std::abs(r.audio->samples[2 * first]) < 0.02 * 32768)
         ++first;
     CHECK(std::abs(static_cast<double>(first) - 24000.0) <= 48.0);
+}
+
+namespace
+{
+
+/** The bytes of a WAV with a chunk of `extra` (id + body) inserted right before its data chunk. */
+juce::MemoryBlock withChunkBeforeData(const juce::MemoryBlock& wav, const std::string& extra)
+{
+    const std::string text(static_cast<const char*>(wav.getData()), wav.getSize());
+    const auto data = text.find("data");
+    REQUIRE(data != std::string::npos);
+    std::string out = text.substr(0, data) + extra + text.substr(data);
+    const auto riff = static_cast<std::uint32_t>(out.size() - 8);
+    for (int i = 0; i < 4; ++i)
+        out[4 + static_cast<std::size_t>(i)] = static_cast<char>((riff >> (8 * i)) & 0xFF);
+    return juce::MemoryBlock(out.data(), out.size());
+}
+
+std::string le32(std::uint32_t v)
+{
+    std::string s(4, '\0');
+    for (int i = 0; i < 4; ++i)
+        s[static_cast<std::size_t>(i)] = static_cast<char>((v >> (8 * i)) & 0xFF);
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("decodeEmbeddedAudio: a WAV full of metadata decodes at once (JUCE never sees the metadata)",
+          "[audiodecoder][robustness]")
+{
+    // A LIST/adtl chunk of 16 MiB of minimal "labl" sub-chunks: JUCE's own reader turned each into map entries
+    // (millions, gigabytes, seconds, not cancellable). Security review of 2026-11-28.
+    const auto wav = makeWav(8000.0, 1, 16, 8000, [](int, int n) { return n == 100 ? 0.5f : 0.0f; });
+    std::string adtl = "adtl";
+    const std::string label = std::string("labl") + le32(4) + le32(0);
+    while (adtl.size() < (16u << 20))
+        adtl += label;
+    const auto bomb = withChunkBeforeData(wav, "LIST" + le32(static_cast<std::uint32_t>(adtl.size())) + adtl);
+    // Many small chunks as well.
+    std::string many;
+    for (int i = 0; i < 200000; ++i)
+        many += std::string("junk") + le32(0);
+    const auto chunky = withChunkBeforeData(wav, many);
+
+    for (const auto* input : {&bomb, &chunky})
+    {
+        const auto start = std::chrono::steady_clock::now();
+        const auto r = decode(*input, 8000.0);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        REQUIRE(r.status == audio::DecodeStatus::Ok);
+        CHECK(r.audio->frames == 8000);
+        CHECK(leftAt(*r.audio, 100) == Approx(0.5f).margin(1.0e-3));
+        CHECK(seconds < 1.0);
+    }
+}
+
+TEST_CASE("decodeEmbeddedAudio: RF64 WAV", "[audiodecoder]")
+{
+    // An RF64 file made from a plain one: "RF64", a ds64 chunk with the sizes, a data chunk that says 0xFFFFFFFF.
+    const auto wav = makeWav(8000.0, 2, 16, 4000, [](int c, int n) { return c == 0 ? (n % 100) / 200.0f : 0.25f; });
+    const std::string text(static_cast<const char*>(wav.getData()), wav.getSize());
+    const auto fmt = text.find("fmt ");
+    const auto data = text.find("data");
+    REQUIRE((fmt != std::string::npos && data != std::string::npos));
+    const std::string fmtChunk = text.substr(fmt, data - fmt);
+    const std::string samples = text.substr(data + 8);
+    std::string ds64 = "ds64" + le32(28) + le32(0) + le32(0) + le32(static_cast<std::uint32_t>(samples.size())) +
+                       le32(0) + le32(4000) + le32(0) + le32(0);
+    const std::string rf64 =
+        "RF64" + le32(0xFFFFFFFFu) + "WAVE" + ds64 + fmtChunk + "data" + le32(0xFFFFFFFFu) + samples;
+    const auto r = decode(juce::MemoryBlock(rf64.data(), rf64.size()), 8000.0);
+    REQUIRE(r.status == audio::DecodeStatus::Ok);
+    CHECK(r.audio->frames == 4000);
+    CHECK(rightAt(*r.audio, 10) == Approx(0.25f).margin(1.0e-3));
+
+    // A chunk after the data (iXML, LIST): the data ends where ds64 says, the chunk is never played as audio.
+    const std::string trailing = rf64 + "LIST" + le32(4000) + std::string(4000, '\x7F');
+    const auto withTrailing = decode(juce::MemoryBlock(trailing.data(), trailing.size()), 8000.0);
+    REQUIRE(withTrailing.status == audio::DecodeStatus::Ok);
+    CHECK(withTrailing.audio->frames == 4000);
+}
+
+TEST_CASE("decodeEmbeddedAudio reacts to cancel at once, also on a long file", "[audiodecoder][robustness]")
+{
+    // 10 minutes at 8 kHz converted to 96 kHz: seconds of work; a cancel 20 ms in must end it within a fraction of
+    // that.
+    const auto wav = makeWav(8000.0, 1, 16, 8000 * 600, [](int, int n) { return (n % 80) / 160.0f; });
+    core::CancellationToken cancel;
+    std::thread canceller(
+        [&]
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            cancel.cancel();
+        });
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = decode(wav, 96000.0, &cancel);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    canceller.join();
+    CHECK(r.status == audio::DecodeStatus::Cancelled);
+    CHECK(seconds < 1.0);
 }

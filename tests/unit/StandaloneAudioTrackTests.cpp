@@ -41,7 +41,7 @@ namespace
 
 constexpr double kRate = 48000.0;
 constexpr int kFade = 240; // kFadeSeconds at 48 kHz
-constexpr std::uintptr_t kToken = 0x1234;
+constexpr std::uint64_t kToken = 0x1234;
 
 /** A stereo buffer whose left sample at frame n is n (mod 30000) and whose right sample is its negative. */
 struct Pcm
@@ -59,7 +59,7 @@ struct Pcm
     }
 };
 
-AudioTrackBuffer bufferOf(const std::shared_ptr<const Pcm>& pcm, double rate = kRate, std::uintptr_t token = kToken)
+AudioTrackBuffer bufferOf(const std::shared_ptr<const Pcm>& pcm, double rate = kRate, std::uint64_t token = kToken)
 {
     AudioTrackBuffer buffer;
     buffer.owner = pcm;
@@ -70,7 +70,7 @@ AudioTrackBuffer bufferOf(const std::shared_ptr<const Pcm>& pcm, double rate = k
     return buffer;
 }
 
-AudioTrackMapping mappingOf(double offset = 0.0, float gain = 1.0f, std::uintptr_t token = kToken)
+AudioTrackMapping mappingOf(double offset = 0.0, float gain = 1.0f, std::uint64_t token = kToken)
 {
     AudioTrackMapping mapping;
     mapping.playable = true;

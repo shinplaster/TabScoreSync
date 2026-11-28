@@ -6,6 +6,7 @@
 #include "core/CancellationToken.h"
 #include "core/layout/FontMetrics.h"
 #include "core/layout/LayoutEngine.h"
+#include "core/layout/RecentLayouts.h"
 #include "core/score/LoadedScore.h"
 
 #include <atomic>
@@ -41,10 +42,12 @@ namespace tss::ui
  * job reports it: busy ends, hasFailed() becomes true and the previous result (if any) is kept. The
  * next request with the same settings is NOT swallowed after a failure; it tries again.
  *
- * Two widths (design of the practice panel, 6.3): the result that a newer result of the SAME score replaces is kept
- * as the "alternate", with its settings. A request whose settings equal those of the alternate (the panel was closed
- * again, so the width is the one before) swaps it in at once, without a job; a request equal to the settings of the
- * current result while another layout is running cancels that layout. A different score or clear() drops it.
+ * Recent widths (design of the practice panel, 6.3; of the standalone polish, 2.1): a result that a newer result of the
+ * SAME score replaces is kept with its settings (core::RecentLayouts, three of them besides the current result: the
+ * practice panel open or closed, times the window maximised or not). A request whose settings equal those of a kept
+ * result (the panel was closed again, the window restored, so the width is one from before) swaps it in at once,
+ * without a job; a request equal to the settings of the current result while another layout is running cancels that
+ * layout. A different score or clear() drops them.
  *
  * The service is a ChangeBroadcaster: it sends a change message whenever the result or the busy
  * flag changes.
@@ -100,7 +103,7 @@ private:
     void cancelRunningJob();
     void finish(std::uint64_t generation, std::shared_ptr<const core::LayoutResult> outcome,
                 const core::LayoutSettings& settings);
-    /** Shows `layout` (laid out with `settings`) at once and ends whatever runs: the two-widths cache. */
+    /** Shows `layout` (laid out with `settings`) at once and ends whatever runs: the recent-widths cache. */
     void adoptCached(std::shared_ptr<const core::LayoutResult> layout, const core::LayoutSettings& settings);
     void finishFailed(std::uint64_t generation);
 
@@ -112,9 +115,8 @@ private:
     core::FontMetrics requestedMetrics;
     std::shared_ptr<const core::LayoutResult> result;
     core::LayoutSettings resultSettings; // the settings `result` was laid out with
-    // The result before the current one, of the same score (the two-widths cache).
-    std::shared_ptr<const core::LayoutResult> alternate;
-    core::LayoutSettings alternateSettings;
+    // The results before the current one, of the same score (the recent-widths cache).
+    core::RecentLayouts recent;
     bool busy = false;
     bool failed = false;
 

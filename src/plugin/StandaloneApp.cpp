@@ -10,7 +10,11 @@
 //    are no input channels, and the device setup that the holder ends up with is checked once more. The standalone app
 //    never opens an audio input: opening one makes macOS show the microphone permission dialog (see
 //    makeDeviceSetupOutputOnly());
-//  - the kiosk mode and the iOS / Android code paths are left out.
+//  - the kiosk mode and the iOS / Android code paths are left out;
+//  - the title bar has a maximise button, and the app keeps whether the window was maximised in its settings
+//    ("windowMaximized", next to JUCE's "windowX" and "windowY"), so that the next launch maximises it again. The
+//    position that is saved is the one the window returns to (see WindowStateKeeper). The JUCE window class itself is
+//    used as it is.
 //
 // When JUCE is upgraded, diff this file against StandaloneFilterApp in juce_audio_plugin_client_Standalone.cpp (and
 // the StandalonePluginHolder in juce_StandaloneFilterWindow.h) and carry over what changed.
@@ -41,11 +45,13 @@
 
 #include "core/Version.h"
 #include "core/state/StandaloneDeviceSetup.h"
+#include "core/state/StandaloneWindowState.h"
 #include "core/sync/OutputLatency.h"
 #include "plugin/OutputLatencySink.h"
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace tss::plugin
 {
@@ -141,6 +147,99 @@ private:
     juce::StandalonePluginHolder* watched = nullptr;
 };
 
+/**
+ * Keeps "the window was maximised" for the next launch (owner's decision D7 of the standalone polish, 2026-11-28).
+ * Message thread only.
+ *
+ * - restore(): maximises the window when the settings say that it was maximised. The window must be visible first,
+ *   with its saved size and position: JUCE then remembers those as the bounds to return to.
+ * - While the app runs it follows the window's moves and resizes and keeps the last state that it saw while the window
+ *   was not minimised: a maximised window that is minimised reports neither state as maximised.
+ * - save(), right after the window is deleted (JUCE's destructor writes "windowX" and "windowY" from the bounds of the
+ *   window, which are those of the maximised window while it is maximised): writes "windowMaximized" and overwrites
+ *   the position with the one that the window returns to when it is no longer maximised (from
+ *   ResizableWindow::getWindowStateAsString(), read before the window goes).
+ *
+ * The size of the window is not kept here: it follows the editor, whose size is saved in the plugin state, and the
+ * editor does not save the size of a maximised window (PluginEditor::resized()).
+ */
+class WindowStateKeeper final : private juce::ComponentListener
+{
+public:
+    WindowStateKeeper() = default;
+
+    ~WindowStateKeeper() override
+    {
+        stopWatching();
+    }
+
+    /** Maximises `window` when it was maximised when the app was closed, and starts following it. */
+    void restore(juce::ResizableWindow& window, juce::PropertySet* settings)
+    {
+        if (settings != nullptr && settings->getBoolValue(core::kWindowMaximisedKey, false))
+            window.setFullScreen(true);
+        watched = &window;
+        window.addComponentListener(this);
+        noteState();
+    }
+
+    /** Reads the state of the window that is about to be deleted. */
+    void captureBeforeClose()
+    {
+        if (watched == nullptr)
+            return;
+        noteState();
+        maximisedAtClose = core::windowWasMaximised(watched->isFullScreen(), watched->isMinimised(), lastSeenMaximised);
+        boundsAtClose = core::restoredWindowBounds(watched->getWindowStateAsString());
+        stopWatching();
+        captured = true;
+    }
+
+    /** Writes what captureBeforeClose() read, after JUCE has written its own values. */
+    void save(juce::PropertySet* settings) const
+    {
+        if (!captured || settings == nullptr)
+            return;
+        settings->setValue(core::kWindowMaximisedKey, maximisedAtClose);
+        if (boundsAtClose)
+        {
+            settings->setValue("windowX", boundsAtClose->x);
+            settings->setValue("windowY", boundsAtClose->y);
+        }
+    }
+
+private:
+    void noteState()
+    {
+        if (watched != nullptr && !watched->isMinimised())
+            lastSeenMaximised = watched->isFullScreen();
+    }
+
+    void stopWatching()
+    {
+        if (watched != nullptr)
+            watched->removeComponentListener(this);
+        watched = nullptr;
+    }
+
+    // Component is a macro for juce::Component here (juce_IncludeModuleHeaders.h): spelled without the namespace.
+    void componentMovedOrResized(Component&, bool, bool) override
+    {
+        noteState();
+    }
+
+    void componentBeingDeleted(Component&) override
+    {
+        watched = nullptr; // deleted without captureBeforeClose(): nothing is saved
+    }
+
+    juce::ResizableWindow* watched = nullptr;
+    bool lastSeenMaximised = false;
+    bool captured = false;
+    bool maximisedAtClose = false;
+    std::optional<core::WindowBounds> boundsAtClose;
+};
+
 } // namespace
 
 class StandaloneApp final : public juce::JUCEApplication
@@ -190,10 +289,22 @@ public:
             return nullptr;
         }
 
-        return std::make_unique<juce::StandaloneFilterWindow>(
+        auto window = std::make_unique<juce::StandaloneFilterWindow>(
             getApplicationName() + " " + core::versionString(), // the title shows the version
             juce::LookAndFeel::getDefaultLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId),
             createPluginHolder());
+
+        // The maximise button in JUCE's own title bar (the native title bar would leave no room for the Options
+        // button). setTitleBarButtonsRequired() only makes the buttons; the platform window keeps the style flags that
+        // it was created with (it answers the maximise button's hit test and its click, and shows the snap layouts of
+        // Windows 11 there, only with windowHasMaximiseButton). setResizable() creates the platform window again with
+        // the flags of the window, as the constructor of StandaloneFilterWindow does at its end (it is not visible
+        // yet).
+        window->setTitleBarButtonsRequired(juce::DocumentWindow::minimiseButton | juce::DocumentWindow::maximiseButton |
+                                               juce::DocumentWindow::closeButton,
+                                           false);
+        window->setResizable(window->isResizable(), false);
+        return window;
     }
 
     std::unique_ptr<juce::StandalonePluginHolder> createPluginHolder()
@@ -219,9 +330,14 @@ public:
         mainWindow = createWindow();
 
         if (mainWindow != nullptr)
-            mainWindow->setVisible(true);
+        {
+            mainWindow->setVisible(true); // with the saved size and position first: the bounds to return to
+            windowState.restore(*mainWindow, appProperties.getUserSettings());
+        }
         else
+        {
             pluginHolder = createPluginHolder();
+        }
 
         latencyWatcher = std::make_unique<OutputLatencyWatcher>(
             [this]() -> juce::StandalonePluginHolder*
@@ -236,7 +352,9 @@ public:
     {
         latencyWatcher = nullptr; // before the holder (and the device manager that it listens to) goes
         pluginHolder = nullptr;
-        mainWindow = nullptr;
+        windowState.captureBeforeClose();
+        mainWindow = nullptr;                              // writes JUCE's windowX and windowY
+        windowState.save(appProperties.getUserSettings()); // after that: the position to return to, and "maximised"
         appProperties.saveIfNeeded();
     }
 
@@ -317,6 +435,7 @@ private:
     }
 
     juce::ApplicationProperties appProperties;
+    WindowStateKeeper windowState; // declared before the window: it is deleted after it
     std::unique_ptr<juce::StandaloneFilterWindow> mainWindow;
     std::unique_ptr<juce::StandalonePluginHolder> pluginHolder;
     std::unique_ptr<OutputLatencyWatcher> latencyWatcher;

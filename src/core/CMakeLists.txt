@@ -110,6 +110,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/PaintBudget.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/PrimitiveBounds.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/PrimitiveBounds.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/RecentLayouts.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/layout/RecentLayouts.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/RowScrollAnchor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/RowScrollAnchor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/layout/ScrollPolicy.cpp
@@ -171,6 +173,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/state/RestorePathPolicy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StandaloneDeviceSetup.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StandaloneDeviceSetup.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/StandaloneWindowState.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/state/StandaloneWindowState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/state/StateHandoff.h
     ${CMAKE_CURRENT_SOURCE_DIR}/sync/AudioTrackSettings.cpp

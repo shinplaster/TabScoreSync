@@ -73,21 +73,21 @@ void LayoutService::request(std::shared_ptr<const core::LoadedScore> score, cons
     if (unchanged)
         return;
 
-    // The two-widths cache: back to the settings of the current result (a layout for others is running), or to those
-    // of the result before it.
+    // The recent-widths cache: back to the settings of the current result (a layout for others is running), or to
+    // those of a result before it.
     if (sameScore && result != nullptr && settings == resultSettings)
     {
         adoptCached(result, resultSettings);
         return;
     }
-    if (sameScore && alternate != nullptr && settings == alternateSettings)
+    if (sameScore)
     {
-        auto previous = std::move(result);
-        auto previousSettings = resultSettings;
-        adoptCached(std::move(alternate), alternateSettings);
-        alternate = std::move(previous);
-        alternateSettings = previousSettings;
-        return;
+        if (auto kept = recent.take(settings))
+        {
+            recent.remember(std::move(result), resultSettings); // the page shown now becomes a recent one
+            adoptCached(std::move(kept), settings);
+            return;
+        }
     }
 
     // Whatever is running or queued is outdated now.
@@ -96,7 +96,7 @@ void LayoutService::request(std::shared_ptr<const core::LoadedScore> score, cons
     cancelRunningJob();
 
     if (!sameScore)
-        alternate.reset();
+        recent.clear();
     if (!sameScore && result != nullptr)
     {
         result.reset(); // a layout of another score must never be shown
@@ -181,13 +181,12 @@ void LayoutService::finish(std::uint64_t generation, std::shared_ptr<const core:
     if (latestGeneration->load() != generation)
         return;
 
-    // The result that this one replaces stays as the alternate (the score has not changed: request() clears the
-    // result when it does).
+    // The result that this one replaces stays as a recent one (the score has not changed: request() clears the result
+    // when it does). One with the same settings as the new result is outdated (dropped first, so that it never pushes
+    // out an older one that is still useful).
+    recent.take(settings);
     if (result != nullptr && !(resultSettings == settings))
-    {
-        alternate = std::move(result);
-        alternateSettings = resultSettings;
-    }
+        recent.remember(std::move(result), resultSettings);
     result = std::move(outcome);
     resultSettings = settings;
     busy = false;
@@ -229,7 +228,7 @@ void LayoutService::clear()
     cancelRunningJob();
     const bool changed = result != nullptr || busy || currentScore != nullptr;
     result.reset();
-    alternate.reset();
+    recent.clear();
     currentScore.reset();
     busy = false;
     failed = false;

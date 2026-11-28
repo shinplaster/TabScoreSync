@@ -516,6 +516,19 @@ void PluginEditor::paintOverChildren(juce::Graphics& g)
 
 void PluginEditor::resized()
 {
+    // Standalone: maximising the window or restoring it changes the width a lot at once. Like the practice panel
+    // (design 6.3, standalone polish 2.1) the page is laid out again at once (no debounce; the layouts of recent widths
+    // are kept, see LayoutService), the old page stays until then, and the place on screen is kept.
+    const bool maximised = isWindowMaximised();
+    const bool maximiseToggled = maximised != windowMaximised;
+    windowMaximised = maximised;
+    std::optional<juce::ScopedValueSetter<bool>> immediateLayout;
+    if (maximiseToggled)
+    {
+        scoreView.keepPlaceOnNextLayout(placeToKeepOnRelayout());
+        immediateLayout.emplace(layoutImmediate, true);
+    }
+
     auto area = getLocalBounds();
     controlPanel.setBounds(area.removeFromTop(kToolbarHeight).reduced(kMargin, kToolbarPadding));
     statusBar.setBounds(area.removeFromBottom(StatusBar::kHeight));
@@ -541,9 +554,40 @@ void PluginEditor::resized()
     licensePanel.setBounds(getLocalBounds());
     layoutLicenseBadge();
 
-    if (internalResizeDepth == 0)
-        saveEditorSize(); // a resize from outside (the user, the host)
+    if (maximiseToggled)
+        cancelKeepPlaceIfNoNewPage();
+
+    // A resize from outside (the user, the host) is saved, but not the size of a maximised window, nor the step back
+    // from it (the size from before, which the window returns to): the app keeps "maximised" apart, in its own
+    // settings (StandaloneApp), and the next launch maximises a window of the saved size.
+    if (internalResizeDepth == 0 && !maximised && !maximiseToggled)
+        saveEditorSize();
     previousWidth = getWidth();
+}
+
+bool PluginEditor::isWindowMaximised() const
+{
+    if (!isStandalone)
+        return false;
+    if (const auto* window = findParentComponentOfClass<juce::ResizableWindow>())
+        return window->isFullScreen();
+    return false;
+}
+
+std::optional<int> PluginEditor::placeToKeepOnRelayout() const
+{
+    // The standalone app always follows its own playback (it has no Follow toggle): a suspended auto-scroll, after the
+    // user scrolled away, is what keeps the bar at the top. The plugin keeps the cursor's bar while Follow is on.
+    if (isStandalone)
+        return !scoreView.isAutoScrollSuspended() ? cursorMasterBar() : std::nullopt;
+    return settings.followEnabled ? cursorMasterBar() : std::nullopt;
+}
+
+void PluginEditor::cancelKeepPlaceIfNoNewPage()
+{
+    if (scoreView.getLayout() == nullptr ||
+        (!layoutService.isBusy() && layoutService.getResult() == scoreView.getLayout()))
+        scoreView.cancelKeepPlace();
 }
 
 void PluginEditor::rememberForcedHeight(int height)
@@ -1493,20 +1537,15 @@ void PluginEditor::setPracticePanelShown(bool shown, bool store)
     {
         // Design 6.3: the page is laid out again for the new width at once (no debounce; the layout of the width before
         // is kept, see LayoutService), the old page stays until then, and the place on screen is kept: the cursor's bar
-        // while auto-scroll follows it, else the bar at the top. (The standalone app always follows: it has no Follow
-        // toggle, so a suspended auto-scroll, after the user scrolled away, is what keeps the bar at the top.)
-        scoreView.keepPlaceOnNextLayout(!scoreView.isAutoScrollSuspended() ? cursorMasterBar() : std::nullopt);
+        // while auto-scroll follows it, else the bar at the top (see placeToKeepOnRelayout).
+        scoreView.keepPlaceOnNextLayout(placeToKeepOnRelayout());
         practice.panelShown = shown;
         {
             const juce::ScopedValueSetter<bool> immediate(layoutImmediate, true);
             InternalResize internal(*this, true); // our own relayout: not a size to save
             resized();
         }
-        // No new page is coming (a row does not depend on the width, the page of this width is the one shown, or there
-        // is none yet): the request must not apply to a later, unrelated layout.
-        if (scoreView.getLayout() == nullptr ||
-            (!layoutService.isBusy() && layoutService.getResult() == scoreView.getLayout()))
-            scoreView.cancelKeepPlace();
+        cancelKeepPlaceIfNoNewPage();
         if (store)
             processor.setPracticeSettings(practice);
     }

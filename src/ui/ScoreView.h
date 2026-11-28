@@ -8,6 +8,7 @@
 #include "core/layout/RowScrollAnchor.h"
 #include "core/layout/ScrollPolicy.h"
 #include "ui/DisplayModel.h"
+#include "ui/ScoreCanvas.h"
 #include "ui/ScoreRenderer.h"
 
 #include <functional>
@@ -20,7 +21,6 @@
 namespace tss::ui
 {
 
-class ScoreCanvas;
 class ScoreViewport;
 
 /**
@@ -64,6 +64,28 @@ public:
     void setBarClickEnabled(bool enabled) noexcept
     {
         barClickEnabled = enabled;
+    }
+
+    /** The repeat range drawn on the score (empty: none); see ScoreCanvas. */
+    void setRangeBand(const std::optional<RangeBand>& band);
+    /** Whether the range can be chosen with the mouse (the standalone app); see ScoreCanvas. */
+    void setRangeEditing(bool enabled);
+    /** Range editing on the score (see ScoreCanvas): a drag across bars, a Shift + click, a dragged marker. */
+    std::function<void(int first, int last)> onBarsSelected;
+    std::function<void(int masterBarIndex)> onBarShiftClicked;
+    std::function<void(int fromIndex, int toIndex)> onRangeMarkersMoved;
+
+    /**
+     * Makes the NEXT setLayout() that replaces a layout keep the place on screen (design 6.3): the system of
+     * `masterBarIndex` (empty: the bar at the top of the view) stays at the same height in the view, instead of the
+     * top bar moving to the top. Used when the practice panel changes the width.
+     */
+    void keepPlaceOnNextLayout(std::optional<int> masterBarIndex);
+    /** Drops a keepPlaceOnNextLayout() request (no new layout is coming for it). */
+    void cancelKeepPlace() noexcept
+    {
+        keepPlace = false;
+        keepPlaceBar.reset();
     }
 
     /**
@@ -148,6 +170,8 @@ private:
     bool suspended = false;
     bool barClickEnabled = false;
     bool forcePageScroll = false;
+    bool keepPlace = false;          // see keepPlaceOnNextLayout
+    std::optional<int> keepPlaceBar; // the bar to keep in place (empty: the top bar)
     bool programmaticScroll = false;
     bool headerPinned = core::kDefaultPinHeader;
     int lastViewX = 0;

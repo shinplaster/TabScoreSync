@@ -1044,7 +1044,7 @@ TEST_CASE("A state of one track keeps its one-track form: no <Shown> element", "
         "</View>"
         "<Transport mode=\"score\" bpm=\"120.000000000000\" rate=\"1.000000000000\"/>"
         "<Metronome enabled=\"0\" volume=\"0.700000000000\"/>"
-        "<Practice repeat=\"0\"/>"
+        "<Practice panel=\"0\" repeat=\"0\" range=\"whole\"/>"
         "<AudioTrack enabled=\"1\" volume=\"0.800000000000\"/>"
         "</TabScoreSyncState>";
     CHECK(before->toString(plainFormat).toStdString() == expected);
@@ -1332,4 +1332,86 @@ TEST_CASE("PluginState: the audio track settings", "[state][audiotrack]")
     REQUIRE(clamped.has_value());
     CHECK(clamped->audioTrack.volume == 1.0);
     CHECK(clamped->audioTrack.enabled); // an unreadable switch keeps the default
+}
+
+TEST_CASE("PluginState: the panel and the bar range round-trip and read tolerantly", "[state][practice]")
+{
+    PluginState state;
+    state.practice.panelShown = true;
+    state.practice.rangeMode = RepeatRangeMode::Bars;
+    state.practice.hasBars = true;
+    state.practice.fromBar = 5;
+    state.practice.toBar = 10;
+    const auto xml = toXml(state);
+    REQUIRE(xml != nullptr);
+    const auto* element = xml->getChildByName("Practice");
+    REQUIRE(element != nullptr);
+    CHECK(element->getStringAttribute("panel") == "1");
+    CHECK(element->getStringAttribute("range") == "bars");
+    CHECK(element->getStringAttribute("fromBar") == "5");
+    CHECK(element->getStringAttribute("toBar") == "10");
+    const auto read = roundTrip(state);
+    REQUIRE(read.has_value());
+    CHECK(read->practice == state.practice);
+
+    // Without a range the numbers are not written.
+    PluginState whole;
+    const auto wholeXml = toXml(whole);
+    REQUIRE(wholeXml != nullptr);
+    CHECK_FALSE(wholeXml->getChildByName("Practice")->hasAttribute("fromBar"));
+
+    const auto parse = [](const std::string& attributes)
+    { return parseText("<TabScoreSyncState version=\"2\"><Practice " + attributes + "/></TabScoreSyncState>"); };
+    SECTION("numbers in the wrong order or out of range are put right")
+    {
+        const auto swapped = parse("range=\"bars\" fromBar=\"12\" toBar=\"3\"");
+        REQUIRE(swapped.has_value());
+        CHECK(swapped->practice.repeatsBars());
+        CHECK(swapped->practice.fromBar == 3);
+        CHECK(swapped->practice.toBar == 12);
+        const auto huge = parse("range=\"bars\" fromBar=\"-4\" toBar=\"99999999999999999999\"");
+        REQUIRE(huge.has_value());
+        CHECK(huge->practice.fromBar == 0);
+        CHECK(huge->practice.toBar == kMaxPracticeBarNumber);
+    }
+    SECTION("bars without both numbers is the whole song; an unknown range too")
+    {
+        for (const char* attributes : {"range=\"bars\"", "range=\"bars\" fromBar=\"3\"", "range=\"loop\" fromBar=\"3\" toBar=\"4\""})
+        {
+            const auto state2 = parse(attributes);
+            REQUIRE(state2.has_value());
+            CHECK_FALSE(state2->practice.repeatsBars());
+        }
+    }
+    SECTION("text that is not a number gives the default")
+    {
+        const auto text = parse("range=\"bars\" fromBar=\"five\" toBar=\"7\"");
+        REQUIRE(text.has_value());
+        CHECK(text->practice.fromBar == 1);
+        CHECK(text->practice.toBar == 7);
+    }
+}
+
+TEST_CASE("practiceAfterLoadingFile drops the bar range for another file", "[state][practice]")
+{
+    PracticeSettings practice;
+    practice.repeat = true;
+    practice.panelShown = true;
+    practice.rangeMode = RepeatRangeMode::Bars;
+    practice.hasBars = true;
+    practice.fromBar = 5;
+    practice.toBar = 10;
+
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory);
+    const auto song = folder.getChildFile("practice-song.gp");
+    const auto other = folder.getChildFile("practice-other.gp");
+
+    const auto same = practiceAfterLoadingFile(practice, song.getFullPathName(), song);
+    CHECK(same == practice);
+
+    const auto changed = practiceAfterLoadingFile(practice, song.getFullPathName(), other);
+    CHECK_FALSE(changed.hasBars);
+    CHECK_FALSE(changed.repeatsBars());
+    CHECK(changed.repeat);      // the switches carry over
+    CHECK(changed.panelShown);
 }

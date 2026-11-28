@@ -10,6 +10,7 @@
 #include "core/sync/AudioTrackSettings.h"
 #include "core/sync/AudioTrackStatus.h"
 #include "core/sync/CursorEstimator.h"
+#include "core/sync/BarRange.h"
 #include "core/sync/HostSilenceHint.h"
 #include "core/sync/PracticeSettings.h"
 #include "core/sync/StandaloneLoop.h"
@@ -25,6 +26,7 @@
 #include "ui/InfoPanel.h"
 #include "ui/LayoutService.h"
 #include "ui/LicensePanel.h"
+#include "ui/PracticePanel.h"
 #include "plugin/LicenseService.h"
 #include "ui/ScoreFonts.h"
 #include "ui/ScoreRenderer.h"
@@ -74,8 +76,8 @@ namespace tss::ui
  * bar's first pass in the new order) by computing its seconds in the new time base and seeking there. A seek
  * stays "pending" (the position shown is the target) until the audio thread reports that it applied it, so a
  * click on a bar answers at once even while the audio device is not running. The editor takes the keyboard
- * focus in this mode only (Space plays and pauses, Home returns to the start, L switches repeat); a plugin editor never
- * does.
+ * focus in this mode only (Space plays and pauses, Home returns to the start, L switches repeat, P shows the practice
+ * panel, [ and ] put the cursor bar at the start or the end of the repeat range); a plugin editor never does.
  */
 class PluginEditor final : public juce::AudioProcessorEditor,
                            public juce::FileDragAndDropTarget,
@@ -89,7 +91,7 @@ public:
     void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& event) override;
-    /** Standalone app only: Space plays and pauses, Home returns to the start, L switches repeat. */
+    /** Standalone app only: Space, Home, L, P, [ and ] (see the class comment). */
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
     void focusLost(FocusChangeType cause) override;
@@ -217,8 +219,34 @@ private:
     /** publishMetronome, publishLoop and publishAudio together: everything the audio thread needs after a change of the
         time base. */
     void publishSchedule(bool seekFollows);
-    /** Standalone: switches repeat playback (the toolbar toggle, the L key) and saves it. */
+    // ---- Practice (standalone app; design docs/design/standalone-practice.md, sections 3.1, 3.2 and 6) ----
+    /** Switches repeat playback (the toolbar toggle, the panel, the L key) and saves it. */
     void setRepeatEnabled(bool enabled);
+    /**
+     * Takes over practice settings changed by the user: sanitizes them, sends the repeat range, updates the toolbar, the
+     * panel and the band on the score, and saves them. A new range or repeat switch starts the pass count again.
+     */
+    void applyPractice(const core::PracticeSettings& next);
+    /** Shows or hides the practice panel (the Practice toggle, P); `store` saves it (false: a restored state). */
+    void setPracticePanelShown(bool shown, bool store);
+    /**
+     * Makes the bars `first`..`last` (master bar indices, any order) the repeat range: the limited mode keeps it within
+     * the free bars (with a message when it was cut), the range mode becomes Bars, and `turnRepeatOn` switches repeat on
+     * (a drag on the score, Shift + click, [ and ]: owner's decision Q9).
+     */
+    void chooseBars(int first, int last, bool turnRepeatOn);
+    /** [ or ]: the bar of the cursor becomes the start (or the end) of the range. */
+    void setRangeEdgeAtCursor(bool start);
+    /** The bar range of the settings on the current score (master bar indices), or empty. */
+    std::optional<core::BarRange> currentBarRange() const;
+    /** The master bar that the cursor is on, or empty without a score. */
+    std::optional<int> cursorMasterBar() const;
+    /** Updates the toolbar toggles, the panel and the band on the score from `practice` and `rangePlacement`. */
+    void refreshPracticeViews();
+    /** The repeat part of the status bar ("Repeat bars 5-10 · Pass 3"), empty while repeat is off. */
+    juce::String repeatStatusText() const;
+    /** The pass of the repeat range that is playing (1 + the wraps since the pass count started). */
+    int currentPass() const;
     void togglePlayPause();
     void returnToStart();
     /** A click on a bar of the score: the transport goes to the start of the bar's first pass. */
@@ -331,7 +359,14 @@ private:
     bool playingBefore = false; // playingNow of the previous frame (tickStandalone)
     std::uint64_t seenWrapCount = 0;
     core::StandaloneLoop wrapLoop;
+    // Where the bar range of `practice` lies in the playback order (empty: whole song, or not placeable).
+    std::optional<core::BarRangePlacement> rangePlacement;
+    // The wrap count of the transport when the pass count started (the status bar's "Pass n").
+    std::uint64_t passBaseWrapCount = 0;
+    // A relayout requested while this is set starts at once (the practice panel changes the width: design 6.3).
+    bool layoutImmediate = false;
     bool spaceHeld = false; // Space is down: its auto-repeat must not toggle again
+    bool homeHeld = false;  // Home is down: its auto-repeat must not alternate between the range start and the song start
     double liveSeconds = 0.0; // smoothed position of the internal transport, in score seconds
     bool haveLiveSeconds = false;
     double liveScorePpq = 0.0; // the same in quarter notes (after the tempo map)
@@ -354,6 +389,7 @@ private:
     ControlPanel controlPanel;
     StatusBar statusBar;
     InfoPanel infoPanel;
+    PracticePanel practicePanel; // standalone only: the column at the right of the score
     TrialNotice trialNotice;   // over the top of the score while the cursor is held at the limit
     juce::TextButton licenseBadge; // right end of the status bar: "Trial: 12 days left", "Trial ended"
     LicensePanel licensePanel; // covers the editor while open

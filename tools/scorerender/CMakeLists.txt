@@ -9,6 +9,7 @@ add_executable(scorerender
     ${PROJECT_SOURCE_DIR}/src/ui/AboutOverlay.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/InfoPanel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ControlPanel.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/PracticePanel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreCanvas.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreFonts.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/ScoreRenderer.cpp

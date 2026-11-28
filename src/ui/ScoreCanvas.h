@@ -23,6 +23,17 @@
 namespace tss::ui
 {
 
+/** The repeat range drawn on the score (standalone app): master bars fromIndex..toIndex. */
+struct RangeBand
+{
+    int fromIndex = 0;
+    int toIndex = 0;
+    /** Repeat is on: the full colours. Off (the range is remembered): a faint band. */
+    bool active = true;
+
+    bool operator==(const RangeBand& other) const noexcept = default;
+};
+
 /**
  * The page (or, in the row view, the row) inside the viewport: the cached system images (drawn by ScoreRenderer at the physical
  * pixel resolution of the display) with the bar highlight and the cursor line on top.
@@ -36,6 +47,13 @@ namespace tss::ui
  * Row view (a layout in LayoutMode::Horizontal): the "systems" are the segments of the row, side by side; they are
  * culled by x instead of y. With the header pinned, a strip with the clefs, the tuning names and the capo (LayoutResult::pinnedHeader)
  * is drawn at the left edge of the visible area, over the score, whenever the row is scrolled.
+ *
+ * Repeat range (standalone app, design 3.2 and 9): a light blue band over the bars of the range (across systems) with a
+ * line along its top, and the start and end markers (12 x 16 px whatever the zoom) standing on the top of the first
+ * and the last bar line. While range editing is enabled: a press on a bar and a release on another selects the bars
+ * in between (onBarsSelected; the band follows the pointer while dragging); Shift + click reports onBarShiftClicked
+ * instead of onBarClicked; a marker can be dragged and snaps to bar lines (onRangeMarkersMoved on release). The
+ * markers light up under the pointer (hover) and while dragged, with a guide line along their bar line.
  */
 class ScoreCanvas final : public juce::Component
 {
@@ -115,8 +133,27 @@ public:
      */
     std::function<void(int masterBarIndex)> onBarClicked;
 
+    /** The repeat range to draw (empty: none). */
+    void setRangeBand(const std::optional<RangeBand>& band);
+    /** Whether the range can be chosen and changed with the mouse (the standalone app). Off by default. */
+    void setRangeEditing(bool enabled);
+
+    /** Range editing: a drag from bar `first` to bar `last` (in the order of the drag; not equal). */
+    std::function<void(int first, int last)> onBarsSelected;
+    /** Range editing: a Shift + click on a bar. */
+    std::function<void(int masterBarIndex)> onBarShiftClicked;
+    /** Range editing: a marker was dragged; the new range (fromIndex <= toIndex). */
+    std::function<void(int fromIndex, int toIndex)> onRangeMarkersMoved;
+
+    /** Width and height of a range marker in logical pixels (design 9, icon 2). */
+    static constexpr float kMarkerWidth = 12.0f;
+    static constexpr float kMarkerHeight = 16.0f;
+
     void mouseDown(const juce::MouseEvent& event) override;
+    void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
+    void mouseMove(const juce::MouseEvent& event) override;
+    void mouseExit(const juce::MouseEvent& event) override;
     void paint(juce::Graphics& g) override;
 
 private:
@@ -126,6 +163,24 @@ private:
     bool isRow() const noexcept;
     /** The strip of the pinned header in page coordinates, or an empty rectangle when there is none to draw now. */
     juce::Rectangle<float> pinnedHeaderRect() const;
+
+    enum class Marker
+    {
+        None,
+        Start,
+        End
+    };
+    /** The band that is drawn now: the one being dragged or selected, else the one that was set. */
+    std::optional<RangeBand> shownBand() const;
+    /** The rectangle of a marker of `band` in page coordinates (empty when its bar is not in the layout). */
+    juce::Rectangle<float> markerRect(const RangeBand& band, Marker marker) const;
+    /** The marker under a point of the page (with a few pixels of slack), for the band that was set. */
+    Marker markerAt(juce::Point<float> position) const;
+    /** The point of the page under a mouse position of the component (the sub-pixel offset added). */
+    juce::Point<float> pagePoint(juce::Point<float> position) const noexcept;
+    void paintRange(juce::Graphics& g, const juce::Rectangle<int>& clip) const;
+    /** Repaints the visible part of the page (the band can reach over several systems). */
+    void repaintVisible();
 
     const ScoreRenderer& renderer;
     std::shared_ptr<const core::LayoutResult> layout;
@@ -143,6 +198,15 @@ private:
     bool pending = false;
     bool leftButtonPressed = false; // the press that is going on was made with the left button only
     PaintStats lastPaint;
+
+    // Repeat range.
+    std::optional<RangeBand> rangeBand;
+    bool rangeEditing = false;
+    Marker hoverMarker = Marker::None;
+    Marker draggedMarker = Marker::None; // a marker is being dragged (from the press on)
+    std::optional<int> pressedBar;       // the bar under the press (a click or the start of a selection)
+    std::optional<RangeBand> dragBand;   // the band while a marker is dragged or bars are selected
+    bool selecting = false;              // the drag has left the bar it started on
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ScoreCanvas)
 };

@@ -59,6 +59,21 @@ ScoreView::ScoreView(const ScoreRenderer& rendererToUse)
         if (barClickEnabled && onBarClicked)
             onBarClicked(masterBarIndex);
     };
+    canvas->onBarsSelected = [this](int first, int last)
+    {
+        if (onBarsSelected)
+            onBarsSelected(first, last);
+    };
+    canvas->onBarShiftClicked = [this](int masterBarIndex)
+    {
+        if (onBarShiftClicked)
+            onBarShiftClicked(masterBarIndex);
+    };
+    canvas->onRangeMarkersMoved = [this](int fromIndex, int toIndex)
+    {
+        if (onRangeMarkersMoved)
+            onRangeMarkersMoved(fromIndex, toIndex);
+    };
     canvas->setHeaderPinned(headerPinned); // one source of truth: the view's flag, whatever the canvas defaults to
     viewport->setVisible(false);
     addAndMakeVisible(*viewport);
@@ -73,6 +88,12 @@ ScoreView::~ScoreView()
     viewport->onVisibleAreaChanged = nullptr;
     viewport->onZoomWheel = nullptr;
     canvas->onBarClicked = nullptr;
+    canvas->onBarsSelected = nullptr;
+    canvas->onBarShiftClicked = nullptr;
+    canvas->onRangeMarkersMoved = nullptr;
+    onBarsSelected = nullptr;
+    onBarShiftClicked = nullptr;
+    onRangeMarkersMoved = nullptr;
     onAutoScrollSuspendedChanged = nullptr;
     onLayoutWidthChanged = nullptr;
     onZoomStepsRequested = nullptr;
@@ -195,6 +216,22 @@ int ScoreView::topBarOfView() const
     return layout->systems.back().bars.empty() ? -1 : layout->systems.back().bars.front().masterBarIndex;
 }
 
+void ScoreView::setRangeBand(const std::optional<RangeBand>& band)
+{
+    canvas->setRangeBand(band);
+}
+
+void ScoreView::setRangeEditing(bool enabled)
+{
+    canvas->setRangeEditing(enabled);
+}
+
+void ScoreView::keepPlaceOnNextLayout(std::optional<int> masterBarIndex)
+{
+    keepPlace = true;
+    keepPlaceBar = masterBarIndex;
+}
+
 void ScoreView::setHeaderPinned(bool pinned)
 {
     if (headerPinned == pinned)
@@ -211,8 +248,19 @@ void ScoreView::setLayout(std::shared_ptr<const core::LayoutResult> next)
 
     const juce::ScopedValueSetter<bool> guard(programmaticScroll, true);
 
-    // The bar at the top of the view (the left of it in a row), to keep it there when the page reflows.
-    const int anchorBar = (layout != nullptr && next != nullptr) ? topBarOfView() : -1;
+    // The bar at the top of the view (the left of it in a row), to keep it there when the page reflows. When asked to keep
+    // the place (keepPlaceOnNextLayout), the chosen bar keeps its height in the view instead of going to the top.
+    const bool keepHeight = keepPlace && layout != nullptr && next != nullptr && !isRow();
+    int anchorBar = (layout != nullptr && next != nullptr) ? topBarOfView() : -1;
+    double anchorOffset = 0.0; // the top of the anchor's system minus the top of the view
+    if (keepHeight)
+    {
+        if (keepPlaceBar && *keepPlaceBar >= 0)
+            anchorBar = *keepPlaceBar;
+        if (const auto old = core::locateCursor(*layout, anchorBar, 0.0))
+            anchorOffset = static_cast<double>(old->systemBounds.y) - static_cast<double>(viewport->getViewPositionY());
+    }
+    cancelKeepPlace(); // used up (or not applicable): never for a later, unrelated layout
     // A row keeps its vertical position (a window lower than the row scrolls vertically): the same part of the row,
     // scaled by the change of the zoom.
     const bool wasRow = isRow();
@@ -248,7 +296,18 @@ void ScoreView::setLayout(std::shared_ptr<const core::LayoutResult> next)
                 newX = left > 0.0 ? snapScroll(std::floor(left)) : 0;
             }
             else
-                newY = snapScroll(std::floor(placement->systemBounds.y));
+            {
+                if (keepHeight)
+                {
+                    const double top = static_cast<double>(placement->systemBounds.y) - anchorOffset;
+                    const int maxY = std::max(0, canvas->getHeight() - viewport->getViewHeight());
+                    newY = std::clamp(snapScroll(std::floor(top)), 0, maxY);
+                }
+                else
+                {
+                    newY = snapScroll(std::floor(placement->systemBounds.y));
+                }
+            }
         }
         else if (!layout->systems.empty())
         {

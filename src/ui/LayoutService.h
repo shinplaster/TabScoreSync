@@ -41,6 +41,11 @@ namespace tss::ui
  * job reports it: busy ends, hasFailed() becomes true and the previous result (if any) is kept. The
  * next request with the same settings is NOT swallowed after a failure; it tries again.
  *
+ * Two widths (design of the practice panel, 6.3): the result that a newer result of the SAME score replaces is kept
+ * as the "alternate", with its settings. A request whose settings equal those of the alternate (the panel was closed
+ * again, so the width is the one before) swaps it in at once, without a job; a request equal to the settings of the
+ * current result while another layout is running cancels that layout. A different score or clear() drops it.
+ *
  * The service is a ChangeBroadcaster: it sends a change message whenever the result or the busy
  * flag changes.
  */
@@ -93,7 +98,10 @@ private:
     void timerCallback() override;
     void startJob();
     void cancelRunningJob();
-    void finish(std::uint64_t generation, std::shared_ptr<const core::LayoutResult> outcome);
+    void finish(std::uint64_t generation, std::shared_ptr<const core::LayoutResult> outcome,
+                const core::LayoutSettings& settings);
+    /** Shows `layout` (laid out with `settings`) at once and ends whatever runs: the two-widths cache. */
+    void adoptCached(std::shared_ptr<const core::LayoutResult> layout, const core::LayoutSettings& settings);
     void finishFailed(std::uint64_t generation);
 
     std::shared_ptr<std::atomic<std::uint64_t>> latestGeneration;
@@ -103,6 +111,10 @@ private:
     core::LayoutSettings requestedSettings;
     core::FontMetrics requestedMetrics;
     std::shared_ptr<const core::LayoutResult> result;
+    core::LayoutSettings resultSettings; // the settings `result` was laid out with
+    // The result before the current one, of the same score (the two-widths cache).
+    std::shared_ptr<const core::LayoutResult> alternate;
+    core::LayoutSettings alternateSettings;
     bool busy = false;
     bool failed = false;
 

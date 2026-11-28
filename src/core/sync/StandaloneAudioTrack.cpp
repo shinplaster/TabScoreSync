@@ -290,14 +290,11 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
     const bool haveRecord = readRecord(record);
     const int fadeSamples = std::max(1, static_cast<int>(std::lround(kFadeSeconds * sampleRate)));
 
-    // Rate 1 reads directly; any other rate needs the buffer's stretchers.
-    const double rate = std::isfinite(block.rate) ? block.rate : 0.0;
-    const bool stretched = std::abs(rate - 1.0) >= 1.0e-9;
+    // The rate is the segment's (below); rate 1 reads directly, any other rate needs the buffer's stretchers.
     const bool active = haveRecord && record.playable && record.samples != nullptr && record.frames > 0 &&
                         record.bufferToken != 0 && record.bufferToken == record.mappingToken &&
                         std::abs(record.bufferRate - sampleRate) <= kRateTolerance && block.playing &&
-                        block.appliedSeekGeneration >= record.validFromSeekGeneration && rate > 0.0 &&
-                        rate <= AudioStretchKit::kMaxRate && (!stretched || record.stretch != nullptr);
+                        block.appliedSeekGeneration >= record.validFromSeekGeneration;
 
     // The end of the free bars as a frame of the audio (the offset is the same for every segment).
     std::int64_t endFrame = std::numeric_limits<std::int64_t>::max();
@@ -328,7 +325,7 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
         tail.fadeLength = fadeSamples;
         main.active = false;
     };
-    const auto startMain = [&](double position)
+    const auto startMain = [&](double position, double rate, bool stretched)
     {
         retireMain();
         main.samples = record.samples;
@@ -381,7 +378,13 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
             to = std::clamp(static_cast<int>(std::lround(std::clamp(next, 0.0, double(numSamples)))), from, numSamples);
         }
 
-        if (active)
+        // Only a segment that moves the play head reads the audio: a count-in keeps it silent (design decision Q6). It
+        // reads at the segment's own rate: a wrap of the speed trainer may switch the rate inside the block.
+        const double blockRate = std::isfinite(block.rate) ? block.rate : 0.0;
+        const double rate = segment.rate > 0.0 && std::isfinite(segment.rate) ? segment.rate : blockRate;
+        const bool stretched = std::abs(rate - 1.0) >= 1.0e-9;
+        if (active && segment.moves() && rate > 0.0 && rate <= AudioStretchKit::kMaxRate &&
+            (!stretched || record.stretch != nullptr))
         {
             const double expected = (segment.startSeconds + record.offsetSeconds) * record.bufferRate;
             // Stretched reading goes on only at the rate it was started with: another rate is a jump (a crossfade onto
@@ -394,7 +397,11 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
                 sameWay && (stretched ? std::abs(main.position - expected) <= static_cast<double>(kContinuityFrames)
                                       : std::abs(main.frame - frameOf(expected)) <= kContinuityFrames);
             if (!continuous)
-                startMain(expected);
+                startMain(expected, rate, stretched);
+        }
+        else
+        {
+            retireMain();
         }
 
         // A tail of a buffer that is no longer safe to read stops at once (only after a change of score).

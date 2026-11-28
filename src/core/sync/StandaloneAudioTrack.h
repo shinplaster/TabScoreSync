@@ -78,18 +78,21 @@ struct AudioTrackMapping
  * count as the "previous block" a fading tail may rely on).
  *
  * Playing. The audio plays when the mapping is playable, the buffer belongs to the same score (scoreToken), its sample
- * rate is the device's, the transport plays and has applied the seek the record waits for. For every segment of the
- * block (a wrap of the repeat range starts a new one at the sample of the wrap) the position in the audio is
- * (segment start seconds + offset) * sampleRate, and it advances by `rate` frames per sample. Frames outside the audio
- * (before its start, after its end, after the end of the free bars) are silence.
+ * rate is the device's and the transport plays and has applied the seek the record waits for; then every segment of
+ * the block that moves the play head (TransportSegment::moves()) reads the audio at the segment's own rate (a wrap of
+ * the speed trainer may switch it inside a block). A wrap of the repeat range starts a new segment at the sample of
+ * the wrap; there the position in the audio is (segment start seconds + offset) * sampleRate, and it advances by
+ * `rate` frames per sample. Frames outside the audio (before its start, after its end, after the end of the free bars)
+ * are silence. A segment that does not move (a count-in: only the clicks sound there, design decision Q6) fades the
+ * audio out.
  *  - At rate 1 the audio is read directly, one frame per sample.
  *  - At any other rate it goes through a TimeStretcher of the buffer's AudioStretchKit (pitch kept), in chunks of
  *    AudioStretchKit::kChunkSamples. Its latencies are taken out: after a jump to position P the stretcher is start()ed
  *    on the audio from P (it forgets what it had and computes its pre-roll, so its next output is the audio at P), and
  *    every chunk feeds it the input up to (position at the end of the chunk) + outputLatency * rate + inputLatency.
  *    A buffer without a kit is silent at other rates.
- *  - Going from rate 1 to another rate (or back), and from one stretched rate to another, is a jump, with the
- *    crossfade below (the latency taken out depends on the rate).
+ *  - Going from rate 1 to another rate (or back), and from one stretched rate to another (also at a wrap of the speed
+ *    trainer), is a jump, with the crossfade below (the latency taken out depends on the rate).
  *  - Cost: a stretched jump computes the stretcher's pre-roll in its block (about 1.5-1.8 ms on an i5-12400F: 60 % of a
  *    128-sample block, 17 % of 512); a repeat range shorter than a block could make up to kMaxBlockSegments jumps in
  *    one (real ranges are at least a beat long).

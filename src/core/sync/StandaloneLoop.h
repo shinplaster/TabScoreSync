@@ -11,6 +11,31 @@ namespace tss::core
 /** Shortest repeat range that the standalone transport accepts, in score seconds (a shorter one is ignored). */
 inline constexpr double kMinLoopSeconds = 1.0e-3;
 
+/** Most clicks of one count-in (8 bars of the longest bar that the transport counts). */
+inline constexpr int kMaxCountInBeats = 8 * 64;
+/** Most beats of a bar of a count-in, and the shortest and longest beat in score seconds. */
+inline constexpr int kMaxCountInBeatsPerBar = 64;
+inline constexpr double kMinCountInBeatSeconds = 1.0e-3;
+inline constexpr double kMaxCountInBeatSeconds = 60.0;
+
+/**
+ * A count-in (design 3.3): `beats` clicks, evenly spaced, before the play head starts to move. The first click of every
+ * `beatsPerBar` clicks is an accent. `beatSeconds` is the beat in SCORE seconds (rate not applied): the transport
+ * divides it by its rate, so a count-in follows the playback speed (and the speed after a wrap, for a count-in before
+ * every pass). The message thread plans it from the bar that playing starts at (core::planCountIn).
+ */
+struct CountIn
+{
+    int beats = 0;
+    int beatsPerBar = 4;
+    double beatSeconds = 0.5;
+
+    bool operator==(const CountIn& other) const noexcept = default;
+};
+
+/** True when the transport can play `countIn`: 1..kMaxCountInBeats beats, 1..kMaxCountInBeatsPerBar per bar, a finite beat in range. */
+bool isUsableCountIn(const CountIn& countIn) noexcept;
+
 /**
  * The repeat range of the standalone transport, in score seconds (the seconds of StandaloneTransport: at the tempo
  * of the score or the manual tempo, the rate NOT applied). The message thread computes it from a range in PPQ with
@@ -30,6 +55,8 @@ struct StandaloneLoop
      * moves the play head into the new base, so a block never mixes the old position with the new range.
      */
     std::uint64_t validFromSeekGeneration = 0;
+    /** The count-in before every pass ("Before every pass"): played at every wrap, the play head waiting at `start`. */
+    CountIn passCountIn;
 
     bool operator==(const StandaloneLoop& other) const noexcept = default;
 };

@@ -260,6 +260,15 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
             practiceElement->setAttribute("fromBar", practice.fromBar);
             practiceElement->setAttribute("toBar", practice.toBar);
         }
+        practiceElement->setAttribute("countIn", practice.countIn ? 1 : 0);
+        practiceElement->setAttribute("countInBars", practice.countInBars);
+        practiceElement->setAttribute("countInEveryPass", practice.countInEveryPass ? 1 : 0);
+        practiceElement->setAttribute("trainer", practice.trainer ? 1 : 0);
+        practiceElement->setAttribute("trainerFrom", practice.trainerFrom);
+        practiceElement->setAttribute("trainerTo", practice.trainerTo);
+        practiceElement->setAttribute("trainerStep", practice.trainerStep);
+        practiceElement->setAttribute("trainerEvery", practice.trainerEvery);
+        practiceElement->setAttribute("trainerEnd", practice.trainerStopAtEnd ? "stop" : "keep");
 
         const AudioTrackSettings audioTrack = sanitizedAudioTrack(state.audioTrack);
         auto* audioElement = root->createNewChildElement("AudioTrack");
@@ -398,6 +407,16 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::Stri
             parsed.hasBars = practice->hasAttribute("fromBar") && practice->hasAttribute("toBar");
             parsed.fromBar = readInt(*practice, "fromBar", 1, 0, kMaxPracticeBarNumber);
             parsed.toBar = readInt(*practice, "toBar", 1, 0, kMaxPracticeBarNumber);
+            parsed.countIn = readBool(*practice, "countIn", false);
+            parsed.countInBars =
+                readInt(*practice, "countInBars", kDefaultCountInBars, kMinCountInBars, kMaxCountInBars);
+            parsed.countInEveryPass = readBool(*practice, "countInEveryPass", false);
+            parsed.trainer = readBool(*practice, "trainer", false);
+            parsed.trainerFrom = readInt(*practice, "trainerFrom", 60, kMinTrainerPercent, kMaxTrainerPercent);
+            parsed.trainerTo = readInt(*practice, "trainerTo", 100, kMinTrainerPercent, kMaxTrainerPercent);
+            parsed.trainerStep = readInt(*practice, "trainerStep", 5, kMinTrainerStep, kMaxTrainerStep);
+            parsed.trainerEvery = readInt(*practice, "trainerEvery", 1, kMinTrainerEvery, kMaxTrainerEvery);
+            parsed.trainerStopAtEnd = practice->getStringAttribute("trainerEnd").trim() == "stop";
             state.practice = sanitizedPractice(parsed);
         }
 

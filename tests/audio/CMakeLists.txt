@@ -11,6 +11,7 @@ add_executable(TabScoreSyncAudioTests
     AllocationCounter.h
     AudioDecoderTests.cpp
     TimeStretchTests.cpp
+    ${PROJECT_SOURCE_DIR}/tests/common/NoCrtDialogs.cpp
 )
 
 target_include_directories(TabScoreSyncAudioTests PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/src)

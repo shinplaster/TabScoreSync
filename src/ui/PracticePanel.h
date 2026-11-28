@@ -9,6 +9,7 @@
 #include "ui/ScoreFonts.h"
 
 #include <functional>
+#include <optional>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -55,7 +56,8 @@ struct AudioTrackView
  * gradient at the bottom shows that more is below).
  *
  * The Repeat section: the repeat switch (L), the range (Whole song, or Bars [from] - [to] with the two buttons that put
- * the cursor bar at the start or the end, [ and ]), and a line that explains the mouse. The bar numbers are the
+ * the cursor bar at the start or the end, [ and ]), and a line that explains the mouse. The Count-in section: the
+ * switch, Bars [n] with a menu of 1 / 2 / 4, and "Before every pass". The bar numbers are the
  * printed ones. The fields take the keyboard focus while the user types and give it back on Return, Escape or a click
  * elsewhere, like the number fields of the toolbar (NFR-8); a field commits on Return and when it loses the focus.
  *
@@ -84,6 +86,14 @@ public:
     std::function<void(bool)> onAudioToggled;
     /** The volume slider moved (a position in [0, 1]). */
     std::function<void(double)> onAudioVolumeChanged;
+    /** The Count-in section: the switch, the number of bars (1-8, typed or chosen from 1 / 2 / 4), "Before every pass". */
+    std::function<void(bool)> onCountInToggled;
+    std::function<void(int)> onCountInBarsChosen;
+    std::function<void(bool)> onCountInEveryPassToggled;
+    /** The Speed trainer section: the switch, the settings (From, To, Step in percent, every n passes, Stop at the end) and Restart. */
+    std::function<void(bool)> onTrainerToggled;
+    std::function<void(int from, int to, int step, int every, bool stopAtEnd)> onTrainerSettingsChanged;
+    std::function<void()> onTrainerRestart;
 
     /**
      * Shows the settings. `hasScore` false disables the range controls. `rangeTooltip` describes the range in the
@@ -93,6 +103,11 @@ public:
 
     /** Shows the audio track; the same view again does nothing (it is set at the frame rate). */
     void setAudioTrack(const AudioTrackView& view);
+    /**
+     * The progress of the speed trainer: "Pass 3 · 70%" and a gauge of `steps` segments with `step` + 1 filled while it
+     * runs (`running`); `text` replaces the line otherwise ("Off", "Done", "Needs repeat"...).
+     */
+    void setTrainerProgress(bool running, int pass, double rate, int step, int steps, const juce::String& text);
 
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;
@@ -103,6 +118,8 @@ private:
     class Content;
 
     void commitBars();
+    void commitCountInBars();
+    void commitTrainer(std::optional<bool> chosenStopAtEnd = std::nullopt);
     /** The bottom gradient follows the scroll position. */
     void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
 

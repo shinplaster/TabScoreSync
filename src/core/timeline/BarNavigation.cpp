@@ -69,7 +69,9 @@ double headTolerancePpq(const ScoreModel& score, const PlaybackTimeline& timelin
     // A compound meter (6/8, 9/8, 12/8, 6/16 ...) counts dotted beats: three of its notes.
     const bool compound = timeSig.denominator >= 8 && timeSig.numerator > 3 && timeSig.numerator % 3 == 0;
     const double beat = (compound ? 12.0 : 4.0) / static_cast<double>(timeSig.denominator);
-    return std::max(beat, kPausedTolerancePpq);
+    // A bar (a pickup) that is not longer than a beat: half of it, so that Left can still go back to its head.
+    const double length = timeline.entries()[*index].lengthPpq;
+    return std::max(std::min(beat, length / 2.0), kPausedTolerancePpq);
 }
 
 std::optional<double> nextBarTarget(const PlaybackTimeline& timeline, double currentPpq) noexcept

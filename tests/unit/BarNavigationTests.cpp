@@ -102,6 +102,10 @@ TEST_CASE("While playing, the first beat of a bar counts as its head", "[navigat
     CHECK(headTolerancePpq(eighths, flat(eighths), 4.2, true) == Approx(0.5)); // 7/8: an eighth
     eighths.masterBars[1].timeSig.numerator = 3;
     CHECK(headTolerancePpq(eighths, flat(eighths), 4.2, true) == Approx(0.5)); // 3/8: an eighth
+
+    // A pickup of one quarter in 4/4: half of it (so that Left can go back to its head while playing).
+    const auto pickup = bars(2, true);
+    CHECK(headTolerancePpq(pickup, flat(pickup), 3.2, true) == Approx(0.5));
 }
 
 TEST_CASE("Right and Left never visit the second pass of a repeat", "[navigation]")

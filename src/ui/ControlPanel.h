@@ -106,20 +106,21 @@ private:
 };
 
 /**
- * A compact toggle button with a drawn face (Phase 4c): the text "TAB", the treble clef of the music font, or a
- * pin. It clicks like a toggle (the owner sees the new state in onClick) and is shown pressed while on.
+ * A compact toggle button with a drawn face (Phase 4c): the TAB icon, the treble clef icon (both 14 x 14 toolbar icons,
+ * the approved designs of 2026-11-29, also used by the rows of the track menu), or a pin. It clicks like a toggle (the
+ * owner sees the new state in onClick) and is shown pressed while on.
  */
 class GlyphToggleButton final : public juce::Button
 {
 public:
     enum class Face
     {
-        TabText,
-        TrebleClef,
+        Tab,
+        Staff,
         Pin
     };
 
-    GlyphToggleButton(Face faceToDraw, const ScoreFonts& fontsToUse);
+    explicit GlyphToggleButton(Face faceToDraw);
 
     /**
      * Shows the button in neither state ("mixed": several tracks that disagree): drawn off, dimmed, with an outline in
@@ -131,7 +132,6 @@ public:
 
 private:
     Face face;
-    const ScoreFonts& fonts;
     bool indeterminate = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GlyphToggleButton)
@@ -170,11 +170,11 @@ private:
 };
 
 /**
- * A toolbar button that shows a 14 x 14 monochrome icon instead of a text (the approved toolbar icons, 2026-11-28).
- * The shapes are the path data of the SVG files, parsed in code (no image files), each path element with the fill rule
- * of its SVG element. Drawn like the transport buttons: the button text colour, white on the "on" colour while toggled
- * on, 50% while disabled. The shape does not change with the state. The accessible name and the tooltip are the
- * owner's to set.
+ * A toolbar button that shows a 14 x 14 monochrome icon instead of a text (the approved toolbar icons, 2026-11-28 and
+ * 2026-11-29). The shapes are the path data of the SVG files, parsed in code (no image files), each path element with
+ * the fill rule of its SVG element. Drawn like the transport buttons: the button text colour, white on the "on" colour
+ * while toggled on, 50% while disabled. The shape does not change with the state. The accessible name and the tooltip
+ * are the owner's to set.
  */
 class ToolbarIconButton final : public juce::Button
 {
@@ -189,6 +189,18 @@ public:
         Info,
         Click,
         CountIn,
+        Tab,           // the notation toggles (GlyphToggleButton)
+        Staff,
+        Practice,      // with its text (IconTextButton)
+        ExpandRepeats,
+        ScrollPage,
+        ScrollSmooth,
+        TempoScore,
+        TempoManual,
+        Follow,  // the plugin row 2
+        Embed,
+        SetBar1, // with its text (IconTextButton)
+        Apply,
         DarkScore // keep last: the cache of the parsed paths is sized by it
     };
 
@@ -200,6 +212,38 @@ private:
     Icon icon;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ToolbarIconButton)
+};
+
+/**
+ * A toolbar button that shows a 14 x 14 icon (one of ToolbarIconButton::Icon) followed by its text, the two centred
+ * together: Practice (standalone) and Set bar 1 (plugin). A text button otherwise: the look and feel's background
+ * and text font and colours (the icon takes the text colour), 50% while disabled. widthFor() gives the width such a button needs.
+ */
+class IconTextButton final : public juce::TextButton
+{
+public:
+    IconTextButton(ToolbarIconButton::Icon iconToDraw, const juce::String& text);
+
+    void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+
+    /** The room between the icon and the text, and between the button's edges and the two of them (at least). */
+    static constexpr int kIconTextGap = 5;
+    static constexpr int kPadding = 8;
+    static constexpr int kIconSize = 14;
+    /** The width of such a button whose text is `textWidth` pixels wide. */
+    static constexpr int widthFor(int textWidth)
+    {
+        return 2 * kPadding + kIconSize + kIconTextGap + textWidth;
+    }
+
+private:
+    ToolbarIconButton::Icon icon;
+    // The width of the text as of the last paint (measuring shapes the text, so it is done once per change).
+    juce::String measuredText;
+    float measuredFontHeight = 0.0f;
+    int measuredTextWidth = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(IconTextButton)
 };
 
 /**
@@ -226,17 +270,17 @@ private:
 
 /**
  * The toolbar, two compact rows.
- *  - Row 1 (view): Open (an icon), the track menu (a checklist, see below), the notation toggles ([TAB] and the treble clef: one
- *    on = that notation only, both on = both; the last one on cannot be turned off; with several tracks they act on all
- *    the shown tracks that can show tablature, and show neither state while those disagree), zoom ([-], the percentage
- *    that opens a list, [+]; icons), the layout (Page / Row, two icons) and, while the row is chosen, the toggle that pins its
- *    header, the auto-scroll mode (Scroll: Page / Smooth), Back to cursor (only while auto-scroll is suspended), and
- *    the Info toggle (an icon) that shows the diagnostics panel.
- *  - Row 2 (sync): Expand repeats, Follow, Embed score in project, the sync anchor (button and DAW bar number
- *    field), the display offset ("Offset [ +0 ] ms [-][+]": a whole number of milliseconds, signed; [-] and [+]
- *    step by 5 ms, by 1 ms with Shift held; limited to +-2000 ms), a message about the last action, and the
- *    "Load from network" button (only for a saved score on a network path); at the right end, the dark score toggle
- *    (a moon).
+ *  - Row 1 (view): Open (an icon), the track menu (a checklist, see below), the notation toggles (the TAB and treble
+ *    clef icons: one on = that notation only, both on = both; the last one on cannot be turned off; with several tracks
+ *    they act on all the shown tracks that can show tablature, and show neither state while those disagree), zoom ([-],
+ *    the percentage that opens a list, [+]; icons), the layout (Page / Row, two icons) and, while the row is chosen,
+ *    the toggle that pins its header, the auto-scroll mode (Scroll: Page / Smooth, two icons), Back to cursor (only
+ *    while auto-scroll is suspended), and the Info toggle (an icon) that shows the diagnostics panel.
+ *  - Row 2 (sync): three icon toggles, Expand repeats, Follow and Embed score in project; the sync anchor ("Set bar 1"
+ *    with an icon, the DAW bar number field and Apply, a check mark), the display offset ("Offset [ +0 ] ms [-][+]": a
+ *    whole number of milliseconds, signed; [-] and [+], the zoom icons, step by 5 ms, by 1 ms with Shift held; limited
+ *    to +-2000 ms), a message about the last action, and the "Load from network" button (only for a saved score on a
+ *    network path); at the right end, the dark score toggle (a moon).
  *
  * None of the buttons or toggles takes keyboard focus. The bar number field and the offset field have to, while
  * the user types; they give the focus away again on Return, Escape and (the bar number field) Apply. The offset
@@ -246,19 +290,20 @@ private:
  * onClick, and a click on the blank part of the panel does the same (NFR-8). The pop-up menus (track, zoom)
  * are JUCE PopupMenus, whose windows never take the keyboard focus.
  *
- * The track menu is a checklist (Phase 6b): one row per track with a check box, the name, and its own [TAB] and treble
- * clef toggles. The rows are custom menu components that are not triggered by a click, so the menu stays open while the
- * user ticks tracks and chooses notations; each change is reported at once (onTrackToggled, onTrackNotationChanged) and
- * the editor answers with setTracks(), which updates the open rows. A click on a name shows that track only
- * (onTrackSelected) and closes the menu. The last shown track cannot be unticked; at core::kMaxShownTracks shown tracks
- * the other rows are disabled; tracks that cannot be drawn are listed and disabled.
+ * The track menu is a checklist (Phase 6b): one row per track with a check box, the name, and its own TAB and treble
+ * clef toggles (the same icons as the toolbar's). The rows are custom menu components that are not triggered by a
+ * click, so the menu stays open while the user ticks tracks and chooses notations; each change is reported at once
+ * (onTrackToggled, onTrackNotationChanged) and the editor answers with setTracks(), which updates the open rows. A
+ * click on a name shows that track only (onTrackSelected) and closes the menu. The last shown track cannot be
+ * unticked; at core::kMaxShownTracks shown tracks the other rows are disabled; tracks that cannot be drawn are listed
+ * and disabled.
  *
  * The standalone app (`standaloneMode`) has a different row 2, because it has no host transport and no anchor:
- * [Start] [Play/Pause] [Repeat] Tempo: [Score|Manual] [BPM] x[rate field and list] [Count-in] [Click] and the click
- * volume, then Expand repeats, the message and the dark score toggle. It has no Follow toggle: the app
- * always follows its own playback. The anchor controls, the display offset (no host latency to make up for) and "Load from network" are
- * hidden. The BPM and rate fields take the keyboard focus while the user types, like the bar number field, and
- * give it back on Return, Escape or a click elsewhere.
+ * [Start] [Play/Pause] [Repeat] Tempo: [Score|Manual] (two icons) [BPM] x[rate field and list] [Count-in] [Click] and
+ * the click volume, then Expand repeats (an icon toggle), the message and the dark score toggle. It has no Follow
+ * toggle: the app always follows its own playback. The anchor controls, the display offset (no host latency to make
+ * up for) and "Load from network" are hidden. The BPM and rate fields take the keyboard focus while the user types,
+ * like the bar number field, and give it back on Return, Escape or a click elsewhere.
  *
  * The panel owns no state: the editor sets the values and reacts to the callbacks.
  */
@@ -277,28 +322,36 @@ public:
     static constexpr int kZoomValueWidth = 56;
     static constexpr int kViewPageWidth = 34;
     static constexpr int kViewRowWidth = 34;
-    static constexpr int kNotationButtonWidth = 30; // [TAB] and [treble clef]: two buttons side by side
+    static constexpr int kNotationButtonWidth = 30; // the TAB and treble clef icons: two buttons side by side
     static constexpr int kPinHeaderWidth = 28;      // the pin icon: a toggle, shown only for the row layout
+    // Scroll: Page / Smooth are two icons after the label "Scroll" (and Tempo: Score / Manual after "Tempo").
     static constexpr int kScrollLabelWidth = 48;
-    static constexpr int kPageWidth = 56;
-    static constexpr int kSmoothWidth = 66;
+    static constexpr int kPageWidth = 34;
+    static constexpr int kSmoothWidth = 34;
     static constexpr int kBackToCursorWidth = 124;
     static constexpr int kInfoWidth = 34;
-    static constexpr int kPracticeWidth = 76; // standalone only, left of Info
-    static constexpr int kExpandWidth = 130;
-    static constexpr int kFollowWidth = 80;
-    static constexpr int kEmbedWidth = 172; // "Embed score in project" (plugin build only)
-    static constexpr int kSetBarWidth = 172; // "Set DAW bar as bar 1"
+    /**
+     * Standalone only, left of Info: the gauge icon and "Practice" (about 51 px wide in the button font, 16 px, on
+     * Windows), with room to spare for a font that measures wider.
+     */
+    static constexpr int kPracticeWidth = IconTextButton::widthFor(62);
+    static constexpr int kExpandWidth = 34; // the Expand repeats toggle (an icon)
+    // The plugin row 2 starts with three toggles (icons, 4 px apart): Expand repeats, Follow, Embed score in project.
+    static constexpr int kToggleGap = 4;
+    static constexpr int kFollowWidth = 34;
+    static constexpr int kEmbedWidth = 34; // plugin build only
+    /** The flag icon and "Set bar 1" (about 60 px wide in the button font), with room to spare. */
+    static constexpr int kSetBarWidth = IconTextButton::widthFor(68);
     static constexpr int kBarLabelWidth = 68;
     static constexpr int kBarFieldWidth = 52; // the same width as the offset field: the two number fields of row 2 match
-    static constexpr int kApplyWidth = 60;
+    static constexpr int kApplyWidth = 34; // a check mark
     static constexpr int kNetworkWidth = 130; // "Load from network"
     static constexpr int kSaveVersionWidth = 112; // "Save in project"
     // The display offset (plugin build only): "Offset [ +0 ] ms [-][+]".
     static constexpr int kOffsetLabelWidth = 44;
     static constexpr int kOffsetFieldWidth = kBarFieldWidth; // "-2000" fits
     static constexpr int kOffsetUnitWidth = 24;
-    static constexpr int kOffsetStepWidth = 24; // [-] and [+]: two buttons side by side
+    static constexpr int kOffsetStepWidth = 24; // [-] and [+]: two buttons side by side (the zoom icons)
     static constexpr int kOffsetWidth = kOffsetLabelWidth + kOffsetFieldWidth + kOffsetUnitWidth + 2 * kOffsetStepWidth;
     /** The step of [-] and [+] in milliseconds, and the step with Shift held. */
     static constexpr int kOffsetStepMs = 5;
@@ -308,8 +361,8 @@ public:
     static constexpr int kPlayWidth = 40;
     static constexpr int kRepeatWidth = 34; // the repeat toggle (an icon, like Start)
     static constexpr int kTempoLabelWidth = 48;
-    static constexpr int kTempoScoreWidth = 54;
-    static constexpr int kTempoManualWidth = 64;
+    static constexpr int kTempoScoreWidth = 34; // Score and Manual: two icons
+    static constexpr int kTempoManualWidth = 34;
     static constexpr int kBpmFieldWidth = 54;
     static constexpr int kBpmUnitWidth = 36;
     static constexpr int kRateLabelWidth = 16;
@@ -338,21 +391,21 @@ public:
     // The message gets whatever is left, at least kMessageMinWidth. The network button (shown only for a saved
     // score on a network path) is placed in the same slot, from the right; the message gets what remains of it. The
     // dark score toggle is at the right end.
-    static constexpr int kRow2Width = kExpandWidth + kFollowWidth + kEmbedWidth + kGap + kSetBarWidth + kGap +
-                                      kBarLabelWidth + kBarFieldWidth + kGap + kApplyWidth + kGap + kOffsetWidth + kGap +
-                                      kMessageMinWidth + kGap + kDarkWidth;
+    static constexpr int kRow2Width = kExpandWidth + kToggleGap + kFollowWidth + kToggleGap + kEmbedWidth + kGap +
+                                      kSetBarWidth + kGap + kBarLabelWidth + kBarFieldWidth + kGap + kApplyWidth + kGap +
+                                      kOffsetWidth + kGap + kMessageMinWidth + kGap + kDarkWidth;
     static_assert(kNetworkWidth <= kMessageMinWidth && kSaveVersionWidth <= kMessageMinWidth,
                   "each of the buttons that take the message's slot must fit the slot at the minimum width");
     static constexpr int kStandaloneMessageMinWidth = 150;
     // The standalone app has no Follow toggle (it always follows its own playback).
     static constexpr int kStandaloneRow2Width =
-        kStartWidth + 4 + kPlayWidth + 4 + kRepeatWidth + kGap + kTempoLabelWidth + kTempoScoreWidth + kTempoManualWidth + kGap +
-        kBpmFieldWidth + kBpmUnitWidth + kGap + kRateLabelWidth + kRateFieldWidth + kRateMenuWidth + kGap +
+        kStartWidth + 4 + kPlayWidth + 4 + kRepeatWidth + kGap + kTempoLabelWidth + kTempoScoreWidth + kTempoManualWidth +
+        kGap + kBpmFieldWidth + kBpmUnitWidth + kGap + kRateLabelWidth + kRateFieldWidth + kRateMenuWidth + kGap +
         kCountInWidth + 4 + kClickWidth + 4 + kVolumeIconWidth + kVolumeWidth + kVolumeValueWidth + kGap + kExpandWidth +
         kGap + kStandaloneMessageMinWidth + kGap + kDarkWidth;
     /**
      * The narrowest width of the panel. It stays where it was before the toolbar got its icons (1124 px, a window of
-     * 1148 px): every row fits it, the plugin row 2 with 10 px to spare.
+     * 1148 px): every row fits it.
      */
     static constexpr int kMinWidth = 1124;
     static_assert(kRow1Width <= kMinWidth, "row 1 must fit the minimum width");
@@ -559,32 +612,32 @@ private:
     ToolbarIconButton zoomOutButton{ToolbarIconButton::Icon::ZoomOut, "Zoom out"};
     juce::TextButton zoomValueButton{"100%"};
     ToolbarIconButton zoomInButton{ToolbarIconButton::Icon::ZoomIn, "Zoom in"};
-    juce::TextButton setCurrentBarButton{"Set DAW bar as bar 1"};
+    IconTextButton setCurrentBarButton{ToolbarIconButton::Icon::SetBar1, "Set bar 1"};
     juce::TextButton loadNetworkButton{"Load from network"};
     juce::TextButton saveVersionButton{"Save in project"};
     juce::Label barNumberLabel;
     NumberField barNumberField;
-    juce::TextButton applyButton{"Apply"};
+    ToolbarIconButton applyButton{ToolbarIconButton::Icon::Apply, "Apply"};
     juce::Label offsetLabel;
     NumberField offsetField;
     juce::Label offsetUnitLabel;
-    juce::TextButton offsetMinusButton{"-"};
-    juce::TextButton offsetPlusButton{"+"};
-    juce::ToggleButton expandRepeatsToggle{"Expand repeats"};
-    juce::ToggleButton followToggle{"Follow"};
-    juce::ToggleButton embedToggle{"Embed score in project"};
+    ToolbarIconButton offsetMinusButton{ToolbarIconButton::Icon::ZoomOut, "Offset minus"};
+    ToolbarIconButton offsetPlusButton{ToolbarIconButton::Icon::ZoomIn, "Offset plus"};
+    ToolbarIconButton expandRepeatsButton{ToolbarIconButton::Icon::ExpandRepeats, "Expand repeats"};
+    ToolbarIconButton followToggle{ToolbarIconButton::Icon::Follow, "Follow"};
+    ToolbarIconButton embedToggle{ToolbarIconButton::Icon::Embed, "Embed score in project"};
     ToolbarIconButton pageViewButton{ToolbarIconButton::Icon::ViewPage, "View: Page"};
     ToolbarIconButton rowViewButton{ToolbarIconButton::Icon::ViewRow, "View: Row"};
     GlyphToggleButton tabNotationButton;
     GlyphToggleButton staffNotationButton;
     GlyphToggleButton pinHeaderToggle;
     juce::Label scrollLabel;
-    juce::TextButton pageScrollButton{"Page"};
-    juce::TextButton smoothScrollButton{"Smooth"};
+    ToolbarIconButton pageScrollButton{ToolbarIconButton::Icon::ScrollPage, "Scroll: Page"};
+    ToolbarIconButton smoothScrollButton{ToolbarIconButton::Icon::ScrollSmooth, "Scroll: Smooth"};
     juce::TextButton backToCursorButton{"Back to cursor"};
     ToolbarIconButton infoButton{ToolbarIconButton::Icon::Info, "Info"};
     bool practiceLocked = false;
-    juce::TextButton practiceButton{"Practice"}; // standalone only, left of Info
+    IconTextButton practiceButton{ToolbarIconButton::Icon::Practice, "Practice"}; // standalone only, left of Info
     juce::Label feedbackLabel;
 
     // Standalone row 2.
@@ -592,8 +645,8 @@ private:
     TransportIconButton playPauseButton{TransportIconButton::Icon::Play};
     TransportIconButton repeatButton{TransportIconButton::Icon::Repeat};
     juce::Label tempoLabel;
-    juce::TextButton scoreTempoButton{"Score"};
-    juce::TextButton manualTempoButton{"Manual"};
+    ToolbarIconButton scoreTempoButton{ToolbarIconButton::Icon::TempoScore, "Tempo: Score"};
+    ToolbarIconButton manualTempoButton{ToolbarIconButton::Icon::TempoManual, "Tempo: Manual"};
     NumberField bpmField;
     juce::Label bpmUnitLabel;
     juce::Label rateLabel;

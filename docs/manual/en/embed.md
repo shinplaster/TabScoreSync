@@ -8,7 +8,8 @@ project on another computer, the score is missing.
 
 ## Embed score in project
 
-Turn on **Embed score in project** to save a copy of the score inside the DAW project:
+Turn on **Embed score in project** (the button with an arrow into a box in the second row of the toolbar;
+blue while on) to save a copy of the score inside the DAW project:
 
 - Turning it on copies the score that is shown now into the project; saving the project then stores
   that copy.

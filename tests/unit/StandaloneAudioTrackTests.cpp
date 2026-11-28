@@ -221,6 +221,103 @@ TEST_CASE("StandaloneAudioTrack: a wrap of the repeat range starts the range at 
     CHECK(frameFromSample(out.left[100 + kFade + 10]) == at(24000 + kFade + 10));
 }
 
+TEST_CASE("StandaloneAudioTrack: a count-in is silent, the audio starts with the play head", "[audiotrack]")
+{
+    auto pcm = std::make_shared<const Pcm>(96000);
+    StandaloneAudioTrack track;
+    track.setBuffer(bufferOf(pcm));
+    track.setMapping(mappingOf());
+
+    // Started with a count-in at 0.5 s: the play head waits there for a whole block, then for 300 samples of the next
+    // one, and moves from there (design decision Q6: only the clicks sound during a count-in).
+    TransportSegment countIn{0.5, 0.5, 0.0};
+    countIn.countIn = true;
+    countIn.countInStartBeat = 0.0;
+    countIn.countInEndBeat = 0.5;
+    countIn.samplesPerBeat = 1024.0;
+    countIn.countInBeats = 4;
+    MetronomeBlock waiting = playing(0.5, 512);
+    waiting.segments[0] = countIn;
+    waiting.segments[0].endSeconds = 0.5;
+    Output first(512);
+    track.process(waiting, first.pointers(), 2, 512, kRate);
+    for (float value : first.left)
+        REQUIRE(value == 0.0f);
+    CHECK_FALSE(track.isSounding());
+
+    MetronomeBlock block = playing(0.5, 1024);
+    block.segmentCount = 2;
+    block.segments[0] = countIn;
+    block.segments[0].countInStartBeat = 0.5;
+    block.segments[0].countInEndBeat = 0.5 + 300.0 / 1024.0;
+    block.segments[1] = TransportSegment{0.5, 0.5 + 724 / kRate, 300.0, 1.0};
+    Output out(1024);
+    track.process(block, out.pointers(), 2, 1024, kRate);
+    for (int i = 0; i < 300; ++i)
+        REQUIRE(out.left[static_cast<std::size_t>(i)] == 0.0f);
+    // The play head's position fades in from the end of the count-in.
+    CHECK(frameFromSample(out.left[300 + kFade + 10]) == at(24000 + kFade + 10));
+    CHECK(track.isSounding());
+}
+
+TEST_CASE("StandaloneAudioTrack: a count-in before a pass of the range fades the audio out", "[audiotrack]")
+{
+    auto pcm = std::make_shared<const Pcm>(96000);
+    StandaloneAudioTrack track;
+    track.setBuffer(bufferOf(pcm));
+    track.setMapping(mappingOf());
+    run(track, 1.0 - 4 * 256 / kRate, 4); // up to 1.0 s, playing steadily
+
+    // "Before every pass": the range ends after 100 samples, then the play head waits at its start for the count-in.
+    MetronomeBlock block = playing(1.0, 512);
+    block.segmentCount = 2;
+    block.segments[0] = TransportSegment{1.0, 1.0 + 100 / kRate, 0.0, 1.0};
+    block.segments[1] = TransportSegment{0.5, 0.5, 100.0};
+    block.segments[1].countIn = true;
+    block.segments[1].countInEndBeat = 412.0 / 1024.0;
+    block.segments[1].samplesPerBeat = 1024.0;
+    block.segments[1].countInBeats = 4;
+    Output out(512);
+    track.process(block, out.pointers(), 2, 512, kRate);
+    for (int i = 0; i < 100; ++i)
+        CHECK(frameFromSample(out.left[static_cast<std::size_t>(i)]) == at(48000 + i));
+    CHECK(std::abs(out.left[100 + kFade / 2]) < (48100.0f - 30000.0f + kFade) / 32768.0f);
+    for (int i = 100 + kFade + 1; i < 512; ++i)
+        REQUIRE(out.left[static_cast<std::size_t>(i)] == 0.0f);
+    CHECK_FALSE(track.isSounding());
+}
+
+TEST_CASE("StandaloneAudioTrack: a wrap that changes the rate (the speed trainer) takes the segment's rate",
+          "[audiotrack]")
+{
+    auto pcm = std::make_shared<const Pcm>(96000);
+    StandaloneAudioTrack track;
+    track.setBuffer(bufferOf(pcm));
+    track.setMapping(mappingOf());
+
+    // From 90 % up to 100 % at the wrap: silent before it (this build reads only at rate 1), the range start after it.
+    MetronomeBlock up = playing(1.0, 512, 0.9);
+    up.segmentCount = 2;
+    up.segments[0] = TransportSegment{1.0, 1.0 + 100 * 0.9 / kRate, 0.0, 0.9};
+    up.segments[1] = TransportSegment{0.5, 0.5 + 412 / kRate, 100.0, 1.0};
+    Output out(512);
+    track.process(up, out.pointers(), 2, 512, kRate);
+    for (int i = 0; i < 100; ++i)
+        REQUIRE(out.left[static_cast<std::size_t>(i)] == 0.0f);
+    CHECK(frameFromSample(out.left[100 + kFade + 10]) == at(24000 + kFade + 10));
+
+    // And back down to 90 % at the next wrap: the audio fades out there.
+    MetronomeBlock down = playing(0.5 + 412 / kRate, 512);
+    down.segmentCount = 2;
+    down.segments[0] = TransportSegment{0.5 + 412 / kRate, 0.5 + 512 / kRate, 0.0, 1.0};
+    down.segments[1] = TransportSegment{0.5, 0.5 + 412 * 0.9 / kRate, 100.0, 0.9};
+    Output next(512);
+    track.process(down, next.pointers(), 2, 512, kRate);
+    CHECK(frameFromSample(next.left[50]) == at(24000 + 412 + 50));
+    for (int i = 100 + kFade + 1; i < 512; ++i)
+        REQUIRE(next.left[static_cast<std::size_t>(i)] == 0.0f);
+}
+
 TEST_CASE("StandaloneAudioTrack: stopping fades out instead of cutting", "[audiotrack]")
 {
     auto pcm = std::make_shared<const Pcm>(48000);

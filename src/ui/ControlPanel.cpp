@@ -886,8 +886,31 @@ void ControlPanel::setStandaloneSettings(const core::StandaloneSettings& setting
     bpmField.setEnabled(manual);
     if (!bpmField.hasKeyboardFocus(false))
         setBpmFieldText(formatNumber(standaloneSettings.manualBpm));
-    if (!rateField.hasKeyboardFocus(false))
+    if (!rateField.hasKeyboardFocus(false) && !trainerRateShown)
         setRateFieldText(formatRateText(standaloneSettings.rate));
+}
+
+void ControlPanel::setTrainerRate(std::optional<double> trainerRate)
+{
+    if (trainerRateShown == trainerRate)
+        return;
+    const bool locked = trainerRate.has_value();
+    const bool wasLocked = trainerRateShown.has_value();
+    trainerRateShown = trainerRate;
+    if (locked && !wasLocked && rateField.hasKeyboardFocus(false))
+        releaseKeyboardFocus(); // what was being typed is dropped: the trainer has the speed now
+    rateField.setReadOnly(locked);
+    rateField.setWantsKeyboardFocus(!locked);
+    rateField.setMouseClickGrabsKeyboardFocus(!locked);
+    rateMenuButton.setEnabled(!locked);
+    rateField.setColour(juce::TextEditor::outlineColourId,
+                        locked ? juce::Colour(0xff3d6fb5) : getLookAndFeel().findColour(juce::TextEditor::outlineColourId));
+    rateField.setColour(juce::TextEditor::focusedOutlineColourId,
+                        locked ? juce::Colour(0xff3d6fb5)
+                               : getLookAndFeel().findColour(juce::TextEditor::focusedOutlineColourId));
+    rateField.setTooltip(locked ? "Speed trainer is controlling the speed" : "Playback speed in percent (10-200)");
+    setRateFieldText(formatRateText(locked ? *trainerRate : standaloneSettings.rate));
+    rateField.repaint();
 }
 
 void ControlPanel::setMetronomeSettings(const core::MetronomeSettings& settings)
@@ -948,7 +971,7 @@ void ControlPanel::commitBpmField()
 void ControlPanel::commitRateField()
 {
     const auto text = rateField.getText();
-    if (text == rateShownText)
+    if (text == rateShownText || trainerRateShown)
         return;
     const auto value = core::parseTypedNumber(text.toStdString());
     if (!value)

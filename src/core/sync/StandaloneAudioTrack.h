@@ -73,10 +73,12 @@ struct AudioTrackMapping
  * count as the "previous block" a fading tail may rely on).
  *
  * Playing. The audio plays when the mapping is playable, the buffer belongs to the same score (scoreToken), its sample
- * rate is the device's, the transport plays at rate 1 and has applied the seek the record waits for. For every segment
- * of the block (a wrap of the repeat range starts a new one at the sample of the wrap) the frame of the audio is
- * round((segment start seconds + offset) * sampleRate), and it advances by one frame per sample. Frames outside the
- * audio (before its start, after its end) are silence.
+ * rate is the device's and the transport plays and has applied the seek the record waits for; then every segment of
+ * the block that moves the play head (TransportSegment::moves()) at rate 1 (its own rate: a wrap of the speed trainer
+ * may switch it inside a block) reads the audio. A wrap of the repeat range starts a new segment at the sample of the
+ * wrap; there the frame of the audio is round((segment start seconds + offset) * sampleRate), and it advances by one
+ * frame per sample. Frames outside the audio (before its start, after its end) are silence. A segment that does not
+ * move (a count-in: only the clicks sound there, design decision Q6) or moves at another rate fades the audio out.
  *
  * Without clicks. Every jump of the read position (start, seek, a wrap of the repeat range, a new buffer) fades the new
  * position in over kFadeSeconds, and the old position, if it was playing, goes on for the same time while it fades

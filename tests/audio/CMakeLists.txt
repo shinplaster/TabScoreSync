@@ -8,6 +8,7 @@ include(Catch)
 # juce_audio_formats (WAV, MP3) like the standalone app.
 add_executable(TabScoreSyncAudioTests
     AudioDecoderTests.cpp
+    ${PROJECT_SOURCE_DIR}/tests/common/NoCrtDialogs.cpp
 )
 
 target_include_directories(TabScoreSyncAudioTests PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/src)

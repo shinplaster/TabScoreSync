@@ -11,6 +11,13 @@
 namespace tss::core
 {
 
+bool isUsableCountIn(const CountIn& countIn) noexcept
+{
+    return countIn.beats >= 1 && countIn.beats <= kMaxCountInBeats && countIn.beatsPerBar >= 1 &&
+           countIn.beatsPerBar <= kMaxCountInBeatsPerBar && std::isfinite(countIn.beatSeconds) &&
+           countIn.beatSeconds >= kMinCountInBeatSeconds && countIn.beatSeconds <= kMaxCountInBeatSeconds;
+}
+
 bool isUsableLoop(const StandaloneLoop& loop, double maxSeconds) noexcept
 {
     return loop.enabled && std::isfinite(loop.startSeconds) && std::isfinite(loop.endSeconds) &&

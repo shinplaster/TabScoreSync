@@ -14,7 +14,9 @@
 #include "core/state/NotationOverrides.h"
 #include "core/state/RestorePathPolicy.h"
 #include "core/sync/OutputLatency.h"
+#include "core/sync/CountInPlan.h"
 #include "core/sync/RepeatRange.h"
+#include "core/sync/SpeedTrainer.h"
 #include "core/sync/StandaloneTransport.h"
 #include "core/sync/SyncAnchor.h"
 #include "core/sync/TimeSigMismatch.h"
@@ -174,6 +176,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     , infoPanel(fonts)
     , practicePanel(fonts)
     , trialNotice(fonts)
+    , countInOverlay(fonts)
     , licensePanel(fonts)
     , aboutOverlay(fonts)
     , vblank(this, [this] { tick(); })
@@ -199,6 +202,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     addChildComponent(licenseBadge); // shown during and after the trial (not when licensed)
     addChildComponent(infoPanel); // hidden until the Info button is pressed
     addChildComponent(practicePanel); // standalone: hidden until the Practice button or P
+    addChildComponent(countInOverlay); // standalone: shown during a count-in
     addChildComponent(aboutOverlay); // hidden until the About button is pressed; on top of everything
     addChildComponent(licensePanel); // hidden until opened from the badge, the notice or the Info panel
 
@@ -340,6 +344,45 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
         if (const auto range = core::barRangeFromPrinted(score->model, fromBar, toBar))
             chooseBars(range->fromIndex, range->toIndex, false);
     };
+    practicePanel.onCountInToggled = [this](bool enabled)
+    {
+        auto next = practice;
+        next.countIn = enabled;
+        applyPractice(next);
+    };
+    practicePanel.onCountInBarsChosen = [this](int bars)
+    {
+        auto next = practice;
+        next.countInBars = bars;
+        applyPractice(next);
+    };
+    practicePanel.onCountInEveryPassToggled = [this](bool enabled)
+    {
+        auto next = practice;
+        next.countInEveryPass = enabled;
+        applyPractice(next);
+    };
+    practicePanel.onTrainerToggled = [this](bool enabled)
+    {
+        auto next = practice;
+        next.trainer = enabled;
+        applyPractice(next);
+    };
+    practicePanel.onTrainerSettingsChanged = [this](int from, int to, int step, int every, bool stopAtEnd)
+    {
+        auto next = practice;
+        next.trainerFrom = from;
+        next.trainerTo = to;
+        next.trainerStep = step;
+        next.trainerEvery = every;
+        next.trainerStopAtEnd = stopAtEnd;
+        applyPractice(next);
+    };
+    practicePanel.onTrainerRestart = [this]
+    {
+        if (trainerShouldRun())
+            startTrainer();
+    };
     practicePanel.onSetStartAtCursor = [this] { setRangeEdgeAtCursor(true); };
     practicePanel.onSetEndAtCursor = [this] { setRangeEdgeAtCursor(false); };
     practicePanel.onAudioToggled = [this](bool enabled)
@@ -398,7 +441,7 @@ PluginEditor::PluginEditor(plugin::PluginProcessor& owner)
     layoutService.addChangeListener(this);
     refreshFromProcessor();
     if (isStandalone)
-        processor.getStandaloneTransport().setRate(standaloneSettings.rate);
+        processor.getStandaloneTransport().setRate(effectiveRate()); // the trainer's when a restored state started it
 
     // The saved size is read first, and nothing that resizes the editor in here is saved: setResizeLimits() ends with
     // setBoundsConstrained(getBounds()), which grows the 0 x 0 editor to the minimum and calls resized() at once (JUCE
@@ -484,6 +527,8 @@ void PluginEditor::resized()
         practicePanel.setBounds(area.removeFromRight(juce::jmin(PracticePanel::kWidth, area.getWidth() / 2)));
     scoreView.setBounds(area);
     trialNotice.setBounds(area.withHeight(juce::jmin(TrialNotice::kHeight, area.getHeight())));
+    countInOverlay.setBounds(area.withSizeKeepingCentre(juce::jmin(CountInOverlay::kWidth, area.getWidth()),
+                                                        juce::jmin(CountInOverlay::kHeight, area.getHeight())));
     aboutOverlay.setBounds(getLocalBounds());
     licensePanel.setBounds(getLocalBounds());
     layoutLicenseBadge();
@@ -666,8 +711,15 @@ void PluginEditor::refreshFromProcessor()
                 newPractice.hasBars != practice.hasBars || newPractice.fromBar != practice.fromBar ||
                 newPractice.toBar != practice.toBar)
                 passBaseWrapCount = transport.wrapCount;
+            const bool trainerSettingsChanged =
+                newPractice.trainerFrom != practice.trainerFrom || newPractice.trainerTo != practice.trainerTo ||
+                newPractice.trainerStep != practice.trainerStep || newPractice.trainerEvery != practice.trainerEvery ||
+                newPractice.trainerStopAtEnd != practice.trainerStopAtEnd;
+            const bool wasRunning = trainerRunning;
             practice = newPractice;
             publishLoop(false);
+            if (wasRunning && trainerRunning && trainerSettingsChanged)
+                restartTrainerForNewSettings(); // a restored state with other trainer settings
         }
         refreshPracticeViews();
     }
@@ -747,6 +799,8 @@ void PluginEditor::refreshFromProcessor()
             // wait for that seek.
             passBaseWrapCount = transport.wrapCount;
             publishSchedule(true);
+            if (trainerRunning)
+                startTrainer(); // another file: the trainer starts again (design 3.4)
             seekToPpq(0.0, false);
             displayPpq = 0.0;
             haveDisplayPpq = true;
@@ -1232,7 +1286,13 @@ void PluginEditor::rebaseStandalone(const std::function<void()>& change, bool ti
     // and waits for the seek below.
     publishSchedule(target.has_value());
     if (target)
-        seekToPpq(*target);
+    {
+        // A seek ends a count-in; one that was running when the time base changed starts again at the new place.
+        const bool countingIn =
+            haveTransport && transport.countingIn && processor.getStandaloneTransport().command().playing;
+        if (!(countingIn && practice.countIn && startWithCountIn(*target)))
+            seekToPpq(*target);
+    }
 }
 
 void PluginEditor::publishMetronome(bool seekFollows)
@@ -1295,8 +1355,15 @@ void PluginEditor::publishLoop(bool seekFollows)
             range = core::repeatRangeWithinLimit(*wanted, trialLimitPpqNow());
     }
     sentLoop = core::loopForRange(range, activeTempoMap(), validFrom);
+    // "Before every pass": the count-in of the bar the range starts in, without the missing beats of a pickup (the play
+    // head waits at the start of the range, which holds them).
+    if (sentLoop.enabled && range && practice.countIn && practice.countInEveryPass)
+        if (const auto plan = core::planCountIn(score->timeline(settings.expandRepeats), score->model, activeTempoMap(),
+                                                range->startPpq, practice.countInBars, false))
+            sentLoop.passCountIn = plan->countIn;
     transportControl.setLoop(sentLoop);
     refreshPracticeViews();
+    reconcileTrainer();
 }
 
 core::AudioConditions PluginEditor::audioConditions(bool ignoreRate) const
@@ -1306,7 +1373,7 @@ core::AudioConditions PluginEditor::audioConditions(bool ignoreRate) const
     conditions.tempoFromScore = standaloneSettings.tempoMode == core::TempoMode::Score;
     conditions.expandRepeats = settings.expandRepeats;
     conditions.aligned = score != nullptr && score->audioSyncMap(true).audioAligned();
-    conditions.rate = ignoreRate ? 1.0 : standaloneSettings.rate;
+    conditions.rate = ignoreRate ? 1.0 : effectiveRate(); // the speed trainer's while it runs
     return conditions;
 }
 
@@ -1353,7 +1420,12 @@ void PluginEditor::applyPractice(const core::PracticeSettings& requested)
 {
     if (!isStandalone)
         return;
-    const auto next = core::sanitizedPractice(requested);
+    auto next = core::sanitizedPractice(requested);
+    // The trainer runs on top of repeat: switching it on switches repeat on, switching repeat off stops it.
+    if (next.trainer && !practice.trainer)
+        next.repeat = true;
+    if (!next.repeat)
+        next.trainer = false;
     if (next == practice)
     {
         refreshPracticeViews(); // a control may show something else (a radio button that was clicked)
@@ -1362,10 +1434,20 @@ void PluginEditor::applyPractice(const core::PracticeSettings& requested)
     const bool rangeChanged = next.repeat != practice.repeat || next.rangeMode != practice.rangeMode ||
                               next.hasBars != practice.hasBars || next.fromBar != practice.fromBar ||
                               next.toBar != practice.toBar;
+    const bool trainerSettingsChanged = next.trainerFrom != practice.trainerFrom || next.trainerTo != practice.trainerTo ||
+                                        next.trainerStep != practice.trainerStep ||
+                                        next.trainerEvery != practice.trainerEvery ||
+                                        next.trainerStopAtEnd != practice.trainerStopAtEnd;
+    const bool trainerToggled = next.trainer != practice.trainer;
     if (rangeChanged)
         passBaseWrapCount = transport.wrapCount;
     practice = next;
-    publishLoop(false); // takes effect at once, also while playing
+    publishLoop(false); // takes effect at once, also while playing; starts or stops the trainer as needed
+    // A new range, or new settings, start the trainer's passes again (design 3.4). Switching it on starts it in
+    // reconcileTrainer() (from publishLoop).
+    if (trainerRunning && !trainerToggled && (trainerSettingsChanged || rangeChanged))
+        restartTrainerForNewSettings();
+    refreshTrainerViews();
     processor.setPracticeSettings(practice);
 }
 
@@ -1484,21 +1566,21 @@ void PluginEditor::refreshAudioPanel()
 {
     if (!isStandalone)
         return;
-    AudioTrackView view;
-    view.settings = processor.getAudioTrackSettings();
+    AudioTrackView audioView;
+    audioView.settings = processor.getAudioTrackSettings();
     if (score == nullptr)
-        view.state = "No score";
+        audioView.state = "No score";
     else if (auto* audioService = processor.getAudioTrackService())
     {
         const auto text = core::audioPanelText(audioService->status(), core::audioBlocker(audioConditions(false)),
                                                score->audioSyncMap(true).points().size());
-        view.available = text.available;
-        view.playable = text.playable;
-        view.format = juce::String::fromUTF8(text.format.c_str());
-        view.state = juce::String::fromUTF8(text.state.c_str());
-        view.warning = text.warning;
+        audioView.available = text.available;
+        audioView.playable = text.playable;
+        audioView.format = juce::String::fromUTF8(text.format.c_str());
+        audioView.state = juce::String::fromUTF8(text.state.c_str());
+        audioView.warning = text.warning;
     }
-    practicePanel.setAudioTrack(view);
+    practicePanel.setAudioTrack(audioView);
 }
 
 void PluginEditor::setAudioTrackSettingsFromPanel(const core::AudioTrackSettings& next)
@@ -1525,7 +1607,10 @@ juce::String PluginEditor::repeatStatusText() const
             text = "Repeat bars " + juce::String(core::printedBarNumber(score->model, range->fromIndex)) +
                    juce::String::fromUTF8("\xe2\x80\x93") +
                    juce::String(core::printedBarNumber(score->model, range->toIndex));
-    if (sentLoop.enabled)
+    if (sentLoop.enabled && trainerRunning && trainerPass >= 1)
+        text << juce::String::fromUTF8(" \xc2\xb7 Pass ") << trainerPass << juce::String::fromUTF8(" \xc2\xb7 ")
+             << juce::roundToInt(trainerRate * 100.0) << "%";
+    else if (sentLoop.enabled)
         text << juce::String::fromUTF8(" \xc2\xb7 Pass ") << currentPass();
     else if (licenseLimited)
         text << ": stops at the end of the free bars";
@@ -1553,7 +1638,7 @@ void PluginEditor::applyStandaloneSettings(const core::StandaloneSettings& reque
     else
         apply();
 
-    if (next.rate != previous.rate)
+    if (next.rate != previous.rate && !trainerRunning) // the trainer has the speed while it runs
         processor.getStandaloneTransport().setRate(next.rate);
     controlPanel.setStandaloneSettings(next);
     if (store)
@@ -1572,20 +1657,110 @@ void PluginEditor::togglePlayPause()
         return;
     }
 
-    const auto position = mapStandalonePpq(currentScorePpq());
-    if (position && position->status == core::SyncStatus::AfterEnd)
+    // The trainer stopped at its end ("Stop"): playing again starts it again from its first speed.
+    if (trainerFinished && trainerShouldRun())
+        startTrainer();
+    const double here = currentScorePpq();
+    // Where playing starts when it is not here: in the repeat range of bars (from outside it, at its start: owner's
+    // request of 2026-11-28; the range lies within the free bars), or at the start when the score has run out.
+    std::optional<double> jump;
+    if (practice.repeat && practice.repeatsBars() && rangePlacement && sentLoop.enabled)
     {
-        seekToPpq(0.0, true); // play again from the start when the score has run out
-        return;
+        const double start = core::repeatPlayStartPpq(rangePlacement->ppq, here, core::kBoundaryEpsilonPpq);
+        if (start != here)
+            jump = start;
     }
-    // The limited mode plays the free bars only: from the limit on, the notice instead of playing.
-    if (const auto limit = trialLimitPpqNow(); limit && currentScorePpq() >= *limit - kTrialLimitEpsilonPpq)
+    else if (const auto position = mapStandalonePpq(here); position && position->status == core::SyncStatus::AfterEnd)
+    {
+        jump = 0.0;
+    }
+    // The limited mode plays the free bars only: from the limit on, the notice instead of playing. (A jump always goes
+    // below the limit: the range repeats only when it ends within the free bars, and 0 is the start.)
+    if (const auto limit = trialLimitPpqNow(); !jump && limit && here >= *limit - kTrialLimitEpsilonPpq)
     {
         standaloneLimitHit = true;
         return;
     }
     standaloneLimitHit = false;
+    if (jump)
+    {
+        passBaseWrapCount = transport.wrapCount;
+        scoreView.resumeAutoScroll(true); // the start of the range may be off screen
+    }
+    // The count-in starts at the head of the bar that playing starts in (owner's decision Q8): the start of the range
+    // after a jump.
+    if (practice.countIn && startWithCountIn(jump.value_or(here)))
+        return;
+    if (jump)
+    {
+        seekToPpq(*jump, true);
+        displayPpq = *jump;
+        haveDisplayPpq = true;
+        return;
+    }
     transportControl.setPlaying(true);
+}
+
+bool PluginEditor::startWithCountIn(double fromPpq)
+{
+    if (score == nullptr)
+        return false;
+    const auto plan = core::planCountIn(score->timeline(settings.expandRepeats), score->model, activeTempoMap(), fromPpq,
+                                        practice.countInBars, true);
+    if (!plan || !core::isUsableCountIn(plan->countIn))
+        return false;
+    const double seconds = std::clamp(activeTempoMap().ppqToSeconds(plan->startPpq), 0.0, core::kMaxStandaloneSeconds);
+    const auto generation = processor.getStandaloneTransport().startWithCountIn(seconds, plan->countIn);
+    // Shown at the start of the bar until the audio thread reports the seek (see tickStandalone).
+    pendingSeek = core::PendingSeek{generation, seconds};
+    liveSeconds = seconds;
+    haveLiveSeconds = true;
+    estimator.reset();
+    displayPpq = plan->startPpq;
+    haveDisplayPpq = true;
+    return true;
+}
+
+void PluginEditor::updateCountIn(std::int64_t nowNs)
+{
+    countInStatusText.clear();
+    const bool running = haveTransport && transport.hasSeconds && transport.countingIn && !pendingSeek &&
+                         staleSeconds <= kStaleAfterSeconds && processor.getStandaloneTransport().command().playing &&
+                         score != nullptr && transport.countInBeats > 0;
+    if (running)
+    {
+        // The beat that is being HEARD: from the start of the block on at the speed of the count-in, the output latency
+        // later (the clicks come out of the speakers after it).
+        const double secondsPerBeat = transport.countInSecondsPerBeat;
+        double beat = transport.countInBeat;
+        if (secondsPerBeat > 0.0 && std::isfinite(secondsPerBeat))
+        {
+            const double elapsed = std::clamp(static_cast<double>(nowNs - transport.wallTimeNs) * 1.0e-9, 0.0, 0.2);
+            beat += (elapsed - processor.getOutputLatencySeconds()) / secondsPerBeat;
+        }
+        const int total = transport.countInBeats;
+        const int index = juce::jlimit(0, total - 1, static_cast<int>(std::floor(beat)));
+        const int perBar = juce::jmax(1, transport.countInBeatsPerBar);
+
+        juce::String detail;
+        int barNumber = 1;
+        if (const auto where = mapStandalonePpq(liveScorePpq))
+        {
+            barNumber = where->barNumber;
+            const double rate = effectiveRate();
+            detail = "Bar " + juce::String(barNumber) + juce::String::fromUTF8(" \xc2\xb7 ") +
+                     formatTimeSignature(where->timeSig.numerator, where->timeSig.denominator) +
+                     juce::String::fromUTF8(" \xc2\xb7 ") +
+                     juce::String(juce::roundToInt(activeTempoMap().bpmAt(liveScorePpq) * rate)) + " BPM";
+            if (std::abs(rate - 1.0) > 1.0e-9)
+                detail << " (" << juce::roundToInt(rate * 100.0) << "%)";
+        }
+        countInOverlay.setContent(index % perBar + 1, detail);
+        countInStatusText = "Count-in " + juce::String(index + 1) + " of " + juce::String(total) +
+                            juce::String::fromUTF8(" \xc2\xb7 Bar ") + juce::String(barNumber);
+    }
+    if (countInOverlay.isVisible() != running)
+        countInOverlay.setVisible(running);
 }
 
 void PluginEditor::returnToStart()
@@ -1762,7 +1937,9 @@ void PluginEditor::tickStandalone(std::int64_t nowNs)
     // the user hears is the one to agree with: while playing, the cursor is drawn where the sound is, not where the
     // transport is. Not while stopped or while a seek is pending (the target is shown); never before the place that the
     // playing started from (see core::compensatedSeconds).
-    const bool playingNow = !pendingSeek && haveTransport && transport.hasSeconds && transport.isPlaying;
+    // (A count-in is not playing: the play head waits at the start of the bar, and the cursor with it.)
+    const bool playingNow =
+        !pendingSeek && haveTransport && transport.hasSeconds && transport.isPlaying && !transport.countingIn;
     if (!playingNow)
         playStartSeconds = liveSeconds; // the last seek target, or where it is paused
     else if (!playingBefore)
@@ -1806,12 +1983,137 @@ void PluginEditor::tickStandalone(std::int64_t nowNs)
         }
     }
 
+    updateCountIn(nowNs);
+    tickTrainer();
     controlPanel.setPlaying(processor.getStandaloneTransport().command().playing);
+}
+
+bool PluginEditor::trainerShouldRun() const
+{
+    return isStandalone && practice.trainer && practice.repeat && sentLoop.enabled && score != nullptr;
+}
+
+void PluginEditor::reconcileTrainer()
+{
+    if (!isStandalone)
+        return;
+    if (!practice.trainer)
+        trainerFinished = false;
+    if (trainerShouldRun() && !trainerRunning)
+        startTrainer();
+    else if (!trainerShouldRun() && trainerRunning)
+        stopTrainer();
+    refreshTrainerViews();
+}
+
+void PluginEditor::startTrainer()
+{
+    trainerRunning = true;
+    trainerFinished = false;
+    trainerBaseWrap = transport.wrapCount;
+    trainerSeenWrap = transport.wrapCount;
+    trainerPass = 1;
+    trainerRate = core::trainerRateOfPass(practice, 1);
+    processor.getStandaloneTransport().setRate(trainerRate);
+    armTrainer();
+    refreshTrainerViews();
+}
+
+void PluginEditor::restartTrainerForNewSettings()
+{
+    if (!processor.getStandaloneTransport().command().playing)
+    {
+        startTrainer();
+        return;
+    }
+    // The pass that plays goes on at its speed; pass 1 of the new settings starts at the next wrap.
+    trainerFinished = false;
+    trainerBaseWrap = transport.wrapCount + 1;
+    trainerPass = 0;
+    trainerStopArmed = false;
+    processor.getStandaloneTransport().setAtWrap(transport.wrapCount, core::trainerRateOfPass(practice, 1), false);
+    refreshTrainerViews();
+}
+
+void PluginEditor::stopTrainer()
+{
+    trainerRunning = false;
+    trainerStopArmed = false;
+    auto& transportControl = processor.getStandaloneTransport();
+    // (Disarming also lets go of a stop at a wrap that the audio thread may have made just now: playing goes on.)
+    transportControl.clearAtWrap();
+    transportControl.setRate(standaloneSettings.rate); // the speed from before the trainer
+    refreshTrainerViews();
+}
+
+void PluginEditor::armTrainer()
+{
+    // The pass that plays now has wrap count base + pass - 1; the change happens at its wrap.
+    const auto atWrap = trainerBaseWrap + static_cast<std::uint64_t>(std::max(trainerPass, 1) - 1);
+    const auto finalPass = core::trainerFinalPass(practice);
+    trainerStopArmed = finalPass && trainerPass >= *finalPass;
+    processor.getStandaloneTransport().setAtWrap(atWrap, trainerStopArmed ? 0.0 : core::trainerRateOfPass(practice, trainerPass + 1),
+                                                 trainerStopArmed);
+}
+
+void PluginEditor::tickTrainer()
+{
+    if (!trainerRunning || !haveTransport || !transport.hasSeconds)
+        return;
+    auto& transportControl = processor.getStandaloneTransport();
+    // "Stop": the wrap after the last pass stopped the play head at the start of the range.
+    if (trainerStopArmed && transportControl.command().playing && !transport.isPlaying &&
+        transport.wrapCount > trainerBaseWrap + static_cast<std::uint64_t>(trainerPass - 1))
+    {
+        transportControl.setPlaying(false);
+        trainerFinished = true;
+        stopTrainer();
+        return;
+    }
+    if (transport.wrapCount == trainerSeenWrap)
+        return;
+    trainerSeenWrap = transport.wrapCount;
+    if (transport.wrapCount < trainerBaseWrap)
+        return; // still the pass before the trainer's pass 1 (new settings while playing)
+    const int pass = static_cast<int>(std::min<std::uint64_t>(transport.wrapCount - trainerBaseWrap, 1000000)) + 1;
+    if (pass == trainerPass)
+        return;
+    trainerPass = pass;
+    trainerRate = core::trainerRateOfPass(practice, pass);
+    transportControl.setRate(trainerRate); // the speed that the wrap switched to (it holds until this)
+    armTrainer();
+    refreshTrainerViews();
+}
+
+double PluginEditor::effectiveRate() const
+{
+    return trainerRunning ? trainerRate : standaloneSettings.rate;
+}
+
+void PluginEditor::refreshTrainerViews()
+{
+    if (!isStandalone)
+        return;
+    controlPanel.setTrainerRate(trainerRunning ? std::optional<double>(trainerRate) : std::nullopt);
+    juce::String text = "Off";
+    if (practice.trainer && !practice.repeat)
+        text = "Needs repeat";
+    else if (practice.trainer && !sentLoop.enabled)
+        text = licenseLimited ? "Not past the free bars" : "Needs a range to repeat";
+    else if (trainerFinished)
+        text = "Done: press Play to start again";
+    else if (trainerRunning && trainerPass < 1)
+        text = "Starts again at the next pass";
+    else if (practice.trainer)
+        text = "Ready";
+    practicePanel.setTrainerProgress(trainerRunning && trainerPass >= 1, trainerPass, trainerRate,
+                                     core::trainerStepOfPass(practice, std::max(trainerPass, 1)),
+                                     core::trainerStepCount(practice), text);
 }
 
 juce::String PluginEditor::standaloneTempoText() const
 {
-    const double rate = standaloneSettings.rate;
+    const double rate = effectiveRate();
     const double bpm = activeTempoMap().bpmAt(currentScorePpq()) * rate;
     juce::String text = "Tempo " + juce::String(bpm, 1) + " BPM";
     if (std::abs(rate - 1.0) > 1.0e-9)
@@ -2064,6 +2366,11 @@ PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePo
         {
             model.status = "End of score";
         }
+        else if (countInStatusText.isNotEmpty())
+        {
+            model.status = countInStatusText; // "Count-in 3 of 4 · Bar 5"
+            model.statusTone = Tone::Good;
+        }
         else if (processor.getStandaloneTransport().command().playing)
         {
             model.status = "Playing";
@@ -2269,7 +2576,10 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
         else
             add("Transport", juce::String(processor.getStandaloneTransport().command().playing ? "Playing" : "Paused") +
                                  ", internal");
-        add("Rate", juce::String(standaloneSettings.rate * 100.0, 1) + " %");
+        add("Rate", juce::String(effectiveRate() * 100.0, 1) + " %" + (trainerRunning ? " (trainer)" : ""));
+        add("Count-in", !practice.countIn ? juce::String("Off")
+                                          : juce::String(practice.countInBars) + (practice.countInBars == 1 ? " bar" : " bars") +
+                                                (practice.countInEveryPass ? ", before every pass" : ""));
         const juce::String rangeText = practice.repeatsBars()
                                            ? "Bars " + juce::String(practice.fromBar) + juce::String::fromUTF8("\xe2\x80\x93") +
                                                  juce::String(practice.toBar)

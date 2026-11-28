@@ -220,8 +220,7 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
     const bool active = haveRecord && record.playable && record.samples != nullptr && record.frames > 0 &&
                         record.bufferToken != 0 && record.bufferToken == record.mappingToken &&
                         std::abs(record.bufferRate - sampleRate) <= kRateTolerance && block.playing &&
-                        block.appliedSeekGeneration >= record.validFromSeekGeneration &&
-                        std::abs(block.rate - 1.0) < 1.0e-9;
+                        block.appliedSeekGeneration >= record.validFromSeekGeneration;
 
     // A buffer may be read in this block only if the record still holds it or the previous block read it.
     const auto held = [&](const std::int16_t* samples)
@@ -286,13 +285,20 @@ void StandaloneAudioTrack::process(const MetronomeBlock& block, float* const* ch
             to = std::clamp(static_cast<int>(std::lround(std::clamp(next, 0.0, double(numSamples)))), from, numSamples);
         }
 
-        if (active)
+        // Only a segment that moves the play head at rate 1 reads the audio: a count-in keeps it silent (design
+        // decision Q6), and a wrap of the speed trainer may switch the rate inside the block (the segment's own rate).
+        const double segmentRate = segment.rate > 0.0 && std::isfinite(segment.rate) ? segment.rate : block.rate;
+        if (active && segment.moves() && std::abs(segmentRate - 1.0) < 1.0e-9)
         {
             const std::int64_t frame = frameOf((segment.startSeconds + record.offsetSeconds) * record.bufferRate);
             const bool continuous =
                 main.active && main.samples == record.samples && std::abs(main.frame - frame) <= kContinuityFrames;
             if (!continuous)
                 startMain(frame);
+        }
+        else
+        {
+            retireMain();
         }
 
         // A tail of a buffer that is no longer safe to read stops at once (only after a change of score).

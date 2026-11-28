@@ -47,6 +47,7 @@
 #include "core/sync/AudioTrackStatus.h"
 #include "ui/AboutOverlay.h"
 #include "ui/ControlPanel.h"
+#include "ui/CountInOverlay.h"
 #include "ui/PracticePanel.h"
 #include "ui/InfoPanel.h"
 #include "ui/ScoreCanvas.h"
@@ -650,9 +651,9 @@ int main(int argc, char** argv)
     {
         // Developer check of the practice panel of the standalone app:
         // "--practice-panel out.png [HEIGHT] [whole|bars] [AUDIO]" draws it at its width and the given height (default
-        // 400; a low one shows the scrolling gradient) with the bar range 5-10 and repeat on, or the whole song. AUDIO
+        // 620; a low one shows the scrolling gradient) with the bar range 5-10 and repeat on, or the whole song. AUDIO
         // is the state of the Audio track section: ready (default), off, notempo, loading, none or failed.
-        const int height = argc > 3 ? std::atoi(argv[3]) : 400;
+        const int height = argc > 3 ? std::atoi(argv[3]) : 620;
         const bool whole = argc > 4 && std::string(argv[4]) == "whole";
         const std::string audioState = argc > 5 ? argv[5] : "ready";
         const tss::ui::ScoreFonts panelFonts;
@@ -664,7 +665,12 @@ int main(int argc, char** argv)
         practice.fromBar = 5;
         practice.toBar = 10;
         practice.rangeMode = whole ? tss::core::RepeatRangeMode::WholeSong : tss::core::RepeatRangeMode::Bars;
+        practice.countIn = true;
+        practice.countInBars = 2;
+        practice.countInEveryPass = true;
+        practice.trainer = true;
         panel.setPractice(practice, true, "Entries 5-13 of the playback order");
+        panel.setTrainerProgress(true, 3, 0.70, 2, 9, {});
         {
             using namespace tss::core;
             AudioLoadStatus status{AudioLoadState::Ready, "WAV \xC2\xB7 48 kHz \xC2\xB7 3:58"};
@@ -700,6 +706,30 @@ int main(int argc, char** argv)
         if (!stream.openedOk() || !png.writeImageToStream(image, stream))
             return 1;
         std::printf("%s: practice panel %d x %d\n", argv[2], image.getWidth(), image.getHeight());
+        return 0;
+    }
+
+    if (std::string(argv[1]) == "--countin-overlay")
+    {
+        // Developer check of the countdown that the standalone app shows over the score during a count-in.
+        const tss::ui::ScoreFonts overlayFonts;
+        tss::ui::CountInOverlay overlay(overlayFonts);
+        overlay.setContent(3, juce::String::fromUTF8("Bar 5 \xc2\xb7 4/4 \xc2\xb7 84 BPM (70%)"));
+        overlay.setBounds(0, 0, tss::ui::CountInOverlay::kWidth, tss::ui::CountInOverlay::kHeight);
+        const juce::Image snapshot = overlay.createComponentSnapshot(overlay.getLocalBounds(), false, 2.0f);
+        juce::Image image(juce::Image::RGB, snapshot.getWidth(), snapshot.getHeight(), true);
+        {
+            juce::Graphics g(image);
+            g.fillAll(juce::Colour(0xfffbfaf4)); // the paper of the score
+            g.drawImageAt(snapshot, 0, 0);
+        }
+        const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        juce::PNGImageFormat png;
+        if (!stream.openedOk() || !png.writeImageToStream(image, stream))
+            return 1;
+        std::printf("%s: count-in overlay\n", argv[2]);
         return 0;
     }
 

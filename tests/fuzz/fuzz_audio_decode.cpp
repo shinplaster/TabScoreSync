@@ -154,9 +154,28 @@ void fuzzTrack(const std::uint8_t* data, std::size_t size)
             auto block = tss::core::MetronomeBlock::continuous(start, start + samples * rate / 48000.0, rate,
                                                                (flags & 1) != 0, flags % 4);
             block.segmentCount = 1 + (flags >> 1) % tss::core::kMaxBlockSegments;
+            // Later segments as the transport makes them: a wrap (moving, with its own rate, 0 = the block's: the
+            // speed trainer) or a count-in (the play head waits); the sample positions need not be in order.
             for (int s = 1; s < block.segmentCount; ++s)
-                block.segments[static_cast<std::size_t>(s)] =
-                    tss::core::TransportSegment{in.s16() / 100.0, 0.0, static_cast<double>(in.u16() % 5000)};
+            {
+                const double segmentStart = in.s16() / 100.0;
+                const double startSample = static_cast<double>(in.u16() % 5000);
+                const auto kind = in.u8();
+                tss::core::TransportSegment segment{segmentStart, segmentStart, startSample};
+                if (kind & 1)
+                {
+                    segment.countIn = true;
+                    segment.countInEndBeat = (kind >> 1) / 16.0;
+                    segment.samplesPerBeat = 1024.0;
+                    segment.countInBeats = 4;
+                }
+                else
+                {
+                    segment.rate = (kind >> 1) / 50.0;
+                    segment.endSeconds = segmentStart + samples * (segment.rate > 0.0 ? segment.rate : rate) / 48000.0;
+                }
+                block.segments[static_cast<std::size_t>(s)] = segment;
+            }
             std::fill(left.begin(), left.end(), 0.0f);
             std::fill(right.begin(), right.end(), 0.0f);
             float* channels[2] = {left.data(), right.data()};

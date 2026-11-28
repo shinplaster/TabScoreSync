@@ -21,6 +21,7 @@
 #include "core/sync/SyncAnchor.h"
 #include "core/sync/TimeSigMismatch.h"
 #include "core/text/ExternalText.h"
+#include "core/timeline/BarNavigation.h"
 #include "core/timeline/BarSeek.h"
 #include "plugin/PluginProcessor.h"
 #include "ui/LicenseText.h"
@@ -642,6 +643,8 @@ bool PluginEditor::keyStateChanged(bool)
         spaceHeld = false;
     if (isStandalone && homeHeld && !juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::homeKey))
         homeHeld = false;
+    if (isStandalone && endHeld && !juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::endKey))
+        endHeld = false;
     return false;
 }
 
@@ -649,6 +652,7 @@ void PluginEditor::focusLost(FocusChangeType)
 {
     spaceHeld = false; // the release may go to another component
     homeHeld = false;
+    endHeld = false;
 }
 
 void PluginEditor::mouseDown(const juce::MouseEvent&)
@@ -709,6 +713,52 @@ bool PluginEditor::keyPressed(const juce::KeyPress& key)
     }
     if (modifiers.isCommandDown() || modifiers.isCtrlDown() || modifiers.isAltDown())
         return false;
+
+    // The keys of the score (standalone polish 2.7). A number field that is being typed in keeps them (it uses the
+    // arrows, End and the page keys itself; a key it does not take must not move the score either).
+    const int code = key.getKeyCode();
+    const bool scoreKey = code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey ||
+                          code == juce::KeyPress::upKey || code == juce::KeyPress::downKey ||
+                          code == juce::KeyPress::pageUpKey || code == juce::KeyPress::pageDownKey ||
+                          code == juce::KeyPress::endKey;
+    if (scoreKey && textFieldHasFocus())
+        return false;
+    if (code == juce::KeyPress::endKey)
+    {
+        // Once per press, like Home: a second press goes on from the range end to the last bar.
+        if (!endHeld)
+        {
+            endHeld = true;
+            goToEnd();
+        }
+        return true;
+    }
+    // The arrows and the page keys repeat while held.
+    if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)
+    {
+        stepBar(code == juce::KeyPress::rightKey ? 1 : -1);
+        return true;
+    }
+    if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
+    {
+        stepSection(code == juce::KeyPress::downKey ? 1 : -1);
+        return true;
+    }
+    if (code == juce::KeyPress::pageUpKey || code == juce::KeyPress::pageDownKey)
+    {
+        scoreView.scrollByPage(code == juce::KeyPress::pageDownKey ? 1 : -1);
+        return true;
+    }
+    if (code == 'C' || code == 'c')
+    {
+        toggleCountIn();
+        return true;
+    }
+    if (code == 'T' || code == 't')
+    {
+        toggleTrainer();
+        return true;
+    }
     if (key.getKeyCode() == 'L' || key.getKeyCode() == 'l')
     {
         if (practiceLocked())
@@ -2018,6 +2068,127 @@ void PluginEditor::seekToBar(int masterBarIndex)
     haveDisplayPpq = true;
     // The page does not move (the bar is on screen); it follows the cursor again from here on.
     scoreView.resumeAutoScroll(false);
+}
+
+void PluginEditor::navigateTo(std::optional<double> target)
+{
+    if (!isStandalone || score == nullptr || !target)
+        return;
+    // The limited mode: like a click on a bar after the limit, the transport does not go there (the notice says why).
+    if (const auto limit = trialLimitPpqNow(); limit && *target >= *limit - kTrialLimitEpsilonPpq)
+    {
+        standaloneLimitHit = true;
+        return;
+    }
+    seekToPpq(*target); // the play state stays, as for a click on a bar
+    standaloneLimitHit = false;
+    passBaseWrapCount = transport.wrapCount;
+    displayPpq = *target;
+    haveDisplayPpq = true;
+    // The page follows the cursor again: it moves only when the cursor is off screen.
+    scoreView.resumeAutoScroll(false);
+}
+
+double PluginEditor::navigationPpq() const
+{
+    // While playing, the position that is heard and shown (the transport runs the output latency ahead of it), so that
+    // the keys act on the bar the cursor is on; a seek that has not been applied yet counts as done.
+    if (!pendingSeek && haveLivePpq && processor.getStandaloneTransport().command().playing)
+        return liveScorePpq;
+    return currentScorePpq();
+}
+
+void PluginEditor::stepBar(int direction)
+{
+    if (!isStandalone || score == nullptr)
+        return;
+    const auto& timeline = score->timeline(settings.expandRepeats);
+    const double here = navigationPpq();
+    if (direction > 0)
+    {
+        navigateTo(core::nextBarTarget(timeline, here));
+        return;
+    }
+    const bool playing = processor.getStandaloneTransport().command().playing;
+    navigateTo(core::previousBarTarget(timeline, here, core::headTolerancePpq(score->model, timeline, here, playing)));
+}
+
+void PluginEditor::stepSection(int direction)
+{
+    if (!isStandalone || score == nullptr)
+        return;
+    const auto& timeline = score->timeline(settings.expandRepeats);
+    const double here = navigationPpq();
+    const bool playing = processor.getStandaloneTransport().command().playing;
+    const auto target =
+        direction > 0 ? core::nextSectionTarget(score->model, timeline, here)
+                      : core::previousSectionTarget(score->model, timeline, here,
+                                                    core::headTolerancePpq(score->model, timeline, here, playing));
+    if (target.noSections)
+    {
+        flashNotice("This score has no sections");
+        return;
+    }
+    navigateTo(target.ppq);
+}
+
+void PluginEditor::goToEnd()
+{
+    if (!isStandalone || score == nullptr)
+        return;
+    const auto& timeline = score->timeline(settings.expandRepeats);
+    const auto rangeEnd = rangePlacement ? std::optional<std::size_t>(rangePlacement->endEntry) : std::nullopt;
+    const double here = navigationPpq();
+    const bool playing = processor.getStandaloneTransport().command().playing;
+    auto target =
+        core::endTarget(timeline, rangeEnd, here, core::headTolerancePpq(score->model, timeline, here, playing));
+    if (!target)
+        return;
+    // The limited mode: as far as the last free bar, with the notice of the limit.
+    bool clamped = false;
+    if (licenseLimited)
+    {
+        const double limited =
+            core::endTargetWithinLimit(timeline, *target, core::license::trialLimitEntry(timeline, score->model));
+        clamped = limited != *target;
+        target = limited;
+    }
+    navigateTo(target);
+    if (clamped)
+        standaloneLimitHit = true;
+}
+
+void PluginEditor::toggleCountIn()
+{
+    if (!isStandalone)
+        return;
+    if (practiceLocked())
+    {
+        showPracticeLockedNotice(core::license::PracticeFeature::CountIn);
+        return;
+    }
+    auto next = practice;
+    next.countIn = !practice.countIn;
+    applyPractice(next); // the same as the check box of the panel (a count-in that runs is left alone)
+}
+
+void PluginEditor::toggleTrainer()
+{
+    if (!isStandalone)
+        return;
+    if (practiceLocked())
+    {
+        showPracticeLockedNotice(core::license::PracticeFeature::SpeedTrainer);
+        return;
+    }
+    auto next = practice;
+    next.trainer = !practice.trainer;
+    applyPractice(next); // switching it on switches repeat on (applyPractice), as the check box of the panel does
+}
+
+bool PluginEditor::textFieldHasFocus()
+{
+    return dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
 }
 
 void PluginEditor::stopAtEnd()

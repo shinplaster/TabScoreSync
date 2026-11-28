@@ -132,6 +132,12 @@ public:
      * leaves it (a click on a bar that is on screen must not move the page).
      */
     void resumeAutoScroll(bool bringIntoView = true);
+    /**
+     * PageDown (`direction` > 0) or PageUp: scrolls the page by one screen (core::pageScrollStep), down in Page view,
+     * right in a row; the cursor stays. It counts as the user's scroll, like the mouse wheel: auto-scroll is suspended
+     * ("Back to cursor"). Stops at the ends.
+     */
+    void scrollByPage(int direction);
 
     /** Width in layout units that the layout should be computed for (0 before the first resize). */
     int getLayoutWidth() const noexcept

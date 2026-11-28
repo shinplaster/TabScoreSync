@@ -212,8 +212,8 @@ view scrolls to the cursor if it is off screen.
   of that pass); pressed at the start of a bar (while playing: during its first beat), it goes to the
   previous bar.
 - **↑ / ↓** go to the section marks of the score (the boxed names above the staff, such as "A Verse"),
-  also in the order of the bars. **↑** goes back to the start of the current section first. In a score
-  without section marks, the status bar says "This score has no sections".
+  also in the order of the bars. **↑** goes back to the start of the current section first, and before the
+  first section mark to the start of the song. In a score without section marks, the status bar says "This score has no sections".
 - **End** goes to the start of the last bar, not to the very end of the song.
 - **PageUp / PageDown** work like the mouse wheel: the view stops following the cursor and **Back to
   cursor** appears.

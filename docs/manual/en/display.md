@@ -12,7 +12,7 @@ left:
 - **Open** (the folder icon): open a `.gp` file. You can also drag a `.gp` file onto the window.
 - The **track** button: the tracks to show (see [Tracks](#tracks)).
 - The two **notation** buttons: tablature and standard notation.
-- **Zoom out** and **zoom in** (the magnifier icons), with the zoom percentage between them.
+- **Zoom out** and **zoom in** (the **−** and **+** icons), with the zoom percentage between them.
 - **Page** and **Row** view (the two layout icons; see [Layout](#layout-page-or-row)).
 - **Scroll**: **Page** or **Smooth**.
 - At the right end: **Info** (the "i" icon), and in the standalone app **Practice** left of it.
@@ -46,7 +46,7 @@ When several tracks are shown, the notation is set per track in the track list (
 
 ## Zoom
 
-Use the **zoom out** and **zoom in** buttons (the magnifier icons), choose a value from the zoom menu (the
+Use the **zoom out** and **zoom in** buttons (**−** and **+**), choose a value from the zoom menu (the
 percentage between them), or hold **Ctrl** and turn the mouse wheel over the score.
 
 ## Dark score
@@ -97,5 +97,5 @@ the playhead position in the DAW and in the score, the DAW's tempo and time sign
 offset, the host, and the plug-in version and build. **Copy diagnostics** copies them for a support request
 (see [Getting help](support.md)), and **About** shows the TabScoreSync icon, the version, the licence and
 the third-party software. When the window is short, the text of the About box scrolls (with the mouse
-wheel, and in the standalone app also with the arrow keys, PageUp, PageDown, Home and End); **Close** or
-Escape closes it.
+wheel, and in the standalone app also with the arrow keys, PageUp, PageDown, Home and End). **Close**, a
+click outside the box, or (in the standalone app) Escape closes it.

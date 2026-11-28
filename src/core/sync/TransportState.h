@@ -52,6 +52,18 @@ struct TransportState
      * reset; see "Repeat" in StandaloneTransport), counted up to the start of this block. Only when hasSeconds.
      */
     std::uint64_t wrapCount = 0;
+    /**
+     * A count-in was running at the start of this block (see "Count-in" in StandaloneTransport): the play head waits at
+     * `seconds`. `countInBeat` beats of `countInBeats` had passed (accents every `countInBeatsPerBar`), one beat takes
+     * `countInSecondsPerBeat` seconds of audio (the rate applied). Only when hasSeconds. This describes the START of the
+     * block (for the countdown and the cursor): a count-in may end or begin inside a block, so whatever produces sound
+     * per sample (the metronome, an audio track) must go by StandaloneBlock::segments instead.
+     */
+    bool countingIn = false;
+    double countInBeat = 0.0;
+    int countInBeats = 0;
+    int countInBeatsPerBar = 4;
+    double countInSecondsPerBeat = 0.0;
 };
 
 } // namespace tss::core

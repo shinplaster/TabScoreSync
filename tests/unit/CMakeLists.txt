@@ -21,6 +21,7 @@ add_executable(ScoreSyncTests
     CancellationTests.cpp
     ClickScheduleTests.cpp
     ChordLayoutTests.cpp
+    CountInTests.cpp
     CursorEstimatorTests.cpp
     DisplayTextTests.cpp
     EditorSizeTests.cpp

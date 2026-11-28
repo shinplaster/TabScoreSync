@@ -260,6 +260,9 @@ std::unique_ptr<juce::XmlElement> toXml(const PluginState& state, const StateWri
             practiceElement->setAttribute("fromBar", practice.fromBar);
             practiceElement->setAttribute("toBar", practice.toBar);
         }
+        practiceElement->setAttribute("countIn", practice.countIn ? 1 : 0);
+        practiceElement->setAttribute("countInBars", practice.countInBars);
+        practiceElement->setAttribute("countInEveryPass", practice.countInEveryPass ? 1 : 0);
         return root;
     }
     catch (...)
@@ -393,6 +396,10 @@ std::optional<PluginState> fromXml(const juce::XmlElement& xml, const juce::Stri
             parsed.hasBars = practice->hasAttribute("fromBar") && practice->hasAttribute("toBar");
             parsed.fromBar = readInt(*practice, "fromBar", 1, 0, kMaxPracticeBarNumber);
             parsed.toBar = readInt(*practice, "toBar", 1, 0, kMaxPracticeBarNumber);
+            parsed.countIn = readBool(*practice, "countIn", false);
+            parsed.countInBars =
+                readInt(*practice, "countInBars", kDefaultCountInBars, kMinCountInBars, kMaxCountInBars);
+            parsed.countInEveryPass = readBool(*practice, "countInEveryPass", false);
             state.practice = sanitizedPractice(parsed);
         }
 

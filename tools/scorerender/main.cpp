@@ -46,6 +46,7 @@
 #include "core/score/LoadedScore.h"
 #include "ui/AboutOverlay.h"
 #include "ui/ControlPanel.h"
+#include "ui/CountInOverlay.h"
 #include "ui/PracticePanel.h"
 #include "ui/InfoPanel.h"
 #include "ui/ScoreCanvas.h"
@@ -661,6 +662,9 @@ int main(int argc, char** argv)
         practice.fromBar = 5;
         practice.toBar = 10;
         practice.rangeMode = whole ? tss::core::RepeatRangeMode::WholeSong : tss::core::RepeatRangeMode::Bars;
+        practice.countIn = true;
+        practice.countInBars = 2;
+        practice.countInEveryPass = true;
         panel.setPractice(practice, true, "Entries 5-13 of the playback order");
         panel.setBounds(0, 0, tss::ui::PracticePanel::kWidth, height);
         const juce::Image image = panel.createComponentSnapshot(panel.getLocalBounds(), false, 2.0f);
@@ -671,6 +675,30 @@ int main(int argc, char** argv)
         if (!stream.openedOk() || !png.writeImageToStream(image, stream))
             return 1;
         std::printf("%s: practice panel %d x %d\n", argv[2], image.getWidth(), image.getHeight());
+        return 0;
+    }
+
+    if (std::string(argv[1]) == "--countin-overlay")
+    {
+        // Developer check of the countdown that the standalone app shows over the score during a count-in.
+        const tss::ui::ScoreFonts overlayFonts;
+        tss::ui::CountInOverlay overlay(overlayFonts);
+        overlay.setContent(3, juce::String::fromUTF8("Bar 5 \xc2\xb7 4/4 \xc2\xb7 84 BPM (70%)"));
+        overlay.setBounds(0, 0, tss::ui::CountInOverlay::kWidth, tss::ui::CountInOverlay::kHeight);
+        const juce::Image snapshot = overlay.createComponentSnapshot(overlay.getLocalBounds(), false, 2.0f);
+        juce::Image image(juce::Image::RGB, snapshot.getWidth(), snapshot.getHeight(), true);
+        {
+            juce::Graphics g(image);
+            g.fillAll(juce::Colour(0xfffbfaf4)); // the paper of the score
+            g.drawImageAt(snapshot, 0, 0);
+        }
+        const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        out.deleteFile();
+        juce::FileOutputStream stream(out);
+        juce::PNGImageFormat png;
+        if (!stream.openedOk() || !png.writeImageToStream(image, stream))
+            return 1;
+        std::printf("%s: count-in overlay\n", argv[2]);
         return 0;
     }
 

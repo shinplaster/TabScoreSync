@@ -13,6 +13,11 @@ enum class RepeatRangeMode
     Bars
 };
 
+/** Count-in bars that the practice panel offers (design 3.3: 1 to 8, default 1). */
+inline constexpr int kMinCountInBars = 1;
+inline constexpr int kMaxCountInBars = 8;
+inline constexpr int kDefaultCountInBars = 1;
+
 /** Largest printed bar number that the practice settings keep (a score has far fewer bars). */
 inline constexpr int kMaxPracticeBarNumber = 100000;
 
@@ -36,6 +41,11 @@ struct PracticeSettings
     bool hasBars = false;
     int fromBar = 1;
     int toBar = 1;
+    /** Count-in (design 3.3): clicks before playing starts, `countInBars` bars (1..8). */
+    bool countIn = false;
+    int countInBars = kDefaultCountInBars;
+    /** "Before every pass": a count-in at every wrap of the repeat range too. */
+    bool countInEveryPass = false;
 
     bool operator==(const PracticeSettings& other) const noexcept = default;
 
@@ -48,7 +58,7 @@ struct PracticeSettings
 
 /**
  * The settings with the bar numbers forced into [0, kMaxPracticeBarNumber] and in order (fromBar <= toBar); without a
- * bar range the mode is the whole song and the numbers are 1.
+ * bar range the mode is the whole song and the numbers are 1. The count-in bars are forced into 1..8.
  */
 PracticeSettings sanitizedPractice(PracticeSettings settings) noexcept;
 

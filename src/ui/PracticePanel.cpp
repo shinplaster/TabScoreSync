@@ -103,13 +103,15 @@ public:
              {static_cast<juce::Component*>(&repeatToggle), static_cast<juce::Component*>(&keyLabel),
               static_cast<juce::Component*>(&wholeRadio), static_cast<juce::Component*>(&barsRadio),
               static_cast<juce::Component*>(&dashLabel), static_cast<juce::Component*>(&setStartButton),
-              static_cast<juce::Component*>(&setEndButton), static_cast<juce::Component*>(&noteLabel)})
+              static_cast<juce::Component*>(&setEndButton), static_cast<juce::Component*>(&noteLabel),
+              static_cast<juce::Component*>(&countInToggle), static_cast<juce::Component*>(&countInBarsLabel),
+              static_cast<juce::Component*>(&countInMenuButton), static_cast<juce::Component*>(&everyPassToggle)})
         {
             makeNonFocusable(*component);
             addAndMakeVisible(*component);
         }
         for (auto* toggle : {static_cast<juce::ToggleButton*>(&repeatToggle), static_cast<juce::ToggleButton*>(&wholeRadio),
-                             static_cast<juce::ToggleButton*>(&barsRadio)})
+                             static_cast<juce::ToggleButton*>(&barsRadio), &countInToggle, &everyPassToggle})
         {
             toggle->setColour(juce::ToggleButton::textColourId, juce::Colour(kTextColour));
             toggle->setColour(juce::ToggleButton::tickColourId, juce::Colour(kTextColour));
@@ -137,9 +139,16 @@ public:
         }
         keyLabel.setFont(fonts.regular(12.0f));
         noteLabel.setFont(fonts.regular(12.0f));
+        countInBarsLabel.setText("Bars", juce::dontSendNotification);
+        countInBarsLabel.setColour(juce::Label::textColourId, juce::Colour(kDimTextColour));
+        countInBarsLabel.setInterceptsMouseClicks(false, false);
+        countInToggle.setTooltip("Count-in: clicks before playing starts, at the time signature and tempo of the bar it "
+                                 "starts in (also with the click off)");
+        countInMenuButton.setTooltip("Choose the number of count-in bars");
+        everyPassToggle.setTooltip("Count in again before every pass of the repeat range");
         dashLabel.setColour(juce::Label::textColourId, juce::Colour(kTextColour));
 
-        for (auto* field : {&fromField, &toField})
+        for (auto* field : {&fromField, &toField, &countInField})
         {
             field->setWantsKeyboardFocus(true);
             field->setMouseClickGrabsKeyboardFocus(true);
@@ -153,6 +162,8 @@ public:
             field->setColour(juce::TextEditor::textColourId, juce::Colour(kTextColour));
             addAndMakeVisible(*field);
         }
+        countInField.setInputRestrictions(1, "12345678");
+        countInField.setTooltip("Count-in bars (1-8)");
         fromField.setTooltip("First bar of the range (the bar number as printed)");
         toField.setTooltip("Last bar of the range (the bar number as printed)");
         setStartButton.setTooltip("Start the range at the bar of the cursor ([)");
@@ -161,7 +172,7 @@ public:
 
     int preferredHeight() const
     {
-        return kSectionMargin + sectionHeight() + kSectionMargin;
+        return kSectionMargin + sectionHeight() + kSectionMargin + countInSectionHeight() + kSectionMargin;
     }
 
     static int sectionHeight()
@@ -169,17 +180,36 @@ public:
         return kSectionPadding + 3 * kRowHeight + 3 * kRowGap + kNoteHeight + kSectionPadding;
     }
 
+    static int countInSectionHeight()
+    {
+        return kSectionPadding + 2 * kRowHeight + kRowGap + kSectionPadding;
+    }
+
     void paint(juce::Graphics& g) override
     {
-        const auto box = sectionBounds().toFloat();
-        g.setColour(juce::Colour(kSectionColour));
-        g.fillRoundedRectangle(box, 5.0f);
-        g.setColour(juce::Colour(kSectionBorderColour));
-        g.drawRoundedRectangle(box.reduced(0.5f), 5.0f, 1.0f);
+        for (const auto& bounds : {sectionBounds(), countInSectionBounds()})
+        {
+            const auto box = bounds.toFloat();
+            g.setColour(juce::Colour(kSectionColour));
+            g.fillRoundedRectangle(box, 5.0f);
+            g.setColour(juce::Colour(kSectionBorderColour));
+            g.drawRoundedRectangle(box.reduced(0.5f), 5.0f, 1.0f);
+        }
     }
 
     void resized() override
     {
+        auto countArea = countInSectionBounds().reduced(kSectionPadding);
+        countInToggle.setBounds(countArea.removeFromTop(kRowHeight).removeFromLeft(120));
+        countArea.removeFromTop(kRowGap);
+        auto countRow = countArea.removeFromTop(kRowHeight);
+        countInBarsLabel.setBounds(countRow.removeFromLeft(40));
+        countInField.setBounds(countRow.removeFromLeft(36).reduced(0, 1));
+        countRow.removeFromLeft(2);
+        countInMenuButton.setBounds(countRow.removeFromLeft(22).reduced(4, 6));
+        countRow.removeFromLeft(12);
+        everyPassToggle.setBounds(countRow.removeFromLeft(150));
+
         auto area = sectionBounds().reduced(kSectionPadding);
         auto row = area.removeFromTop(kRowHeight);
         repeatToggle.setBounds(row.removeFromLeft(84));
@@ -205,6 +235,11 @@ public:
         return getLocalBounds().reduced(kSectionMargin, 0).withTop(kSectionMargin).withHeight(sectionHeight());
     }
 
+    juce::Rectangle<int> countInSectionBounds() const
+    {
+        return sectionBounds().withY(sectionBounds().getBottom() + kSectionMargin).withHeight(countInSectionHeight());
+    }
+
     const ScoreFonts& fonts;
     juce::ToggleButton repeatToggle{"Repeat"};
     juce::Label keyLabel;
@@ -222,6 +257,15 @@ public:
     juce::String toShown;
     bool fromEdited = false;
     bool toEdited = false;
+
+    // The Count-in section.
+    juce::ToggleButton countInToggle{"Count-in"};
+    juce::Label countInBarsLabel;
+    NumberField countInField;
+    juce::ArrowButton countInMenuButton{"countInBars", 0.25f, juce::Colour(kTextColour)};
+    juce::ToggleButton everyPassToggle{"Before every pass"};
+    juce::String countInShown;
+    bool countInEdited = false;
 
     void mouseDown(const juce::MouseEvent&) override
     {
@@ -277,6 +321,48 @@ PracticePanel::PracticePanel(const ScoreFonts& fontsToUse)
         releaseKeyboardFocus();
         if (onSetEndAtCursor)
             onSetEndAtCursor();
+    };
+    c.countInToggle.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onCountInToggled)
+            onCountInToggled(content->countInToggle.getToggleState());
+    };
+    c.everyPassToggle.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onCountInEveryPassToggled)
+            onCountInEveryPassToggled(content->everyPassToggle.getToggleState());
+    };
+    c.countInMenuButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        juce::PopupMenu menu;
+        for (const int bars : {1, 2, 4})
+            menu.addItem(bars, juce::String(bars) + (bars == 1 ? " bar" : " bars"));
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&content->countInMenuButton),
+                           [safe = juce::Component::SafePointer<PracticePanel>(this)](int chosen)
+                           {
+                               if (safe != nullptr && chosen > 0 && safe->onCountInBarsChosen)
+                                   safe->onCountInBarsChosen(chosen);
+                           });
+    };
+    c.countInField.onTextChange = [this] { content->countInEdited = true; };
+    c.countInField.onReturnKey = [this]
+    {
+        releaseKeyboardFocus();
+        commitCountInBars();
+    };
+    c.countInField.onEscapeKey = [this]
+    {
+        content->countInEdited = false;
+        content->countInField.setText(content->countInShown, false);
+        releaseKeyboardFocus();
+    };
+    c.countInField.onFocusLost = [this]
+    {
+        if (!content->countInField.hasKeyboardFocus(false))
+            commitCountInBars();
     };
     c.fromField.onTextChange = [this] { content->fromEdited = true; };
     c.toField.onTextChange = [this] { content->toEdited = true; };
@@ -339,6 +425,19 @@ void PracticePanel::commitBars()
     }
 }
 
+void PracticePanel::commitCountInBars()
+{
+    auto& c = *content;
+    if (!c.countInEdited)
+        return;
+    c.countInEdited = false;
+    const int bars = barNumberOf(c.countInField.getText(), barNumberOf(c.countInShown, 1));
+    if (onCountInBarsChosen)
+        onCountInBarsChosen(std::clamp(bars, 1, 8));
+    if (!c.countInField.hasKeyboardFocus(false))
+        c.countInField.setText(c.countInShown, false); // what is set (the answer, if any, wrote it already)
+}
+
 void PracticePanel::setPractice(const core::PracticeSettings& settings, bool hasScore, const juce::String& rangeTooltip)
 {
     auto& c = *content;
@@ -353,6 +452,11 @@ void PracticePanel::setPractice(const core::PracticeSettings& settings, bool has
 
     c.fromShown = settings.hasBars ? juce::String(settings.fromBar) : juce::String();
     c.toShown = settings.hasBars ? juce::String(settings.toBar) : juce::String();
+    c.countInToggle.setToggleState(settings.countIn, juce::dontSendNotification);
+    c.everyPassToggle.setToggleState(settings.countInEveryPass, juce::dontSendNotification);
+    c.countInShown = juce::String(settings.countInBars);
+    if (!c.countInEdited && !c.countInField.hasKeyboardFocus(false))
+        c.countInField.setText(c.countInShown, false);
     if (!c.fromEdited && !c.fromField.hasKeyboardFocus(false))
         c.fromField.setText(c.fromShown, false);
     if (!c.toEdited && !c.toField.hasKeyboardFocus(false))
@@ -396,7 +500,7 @@ void PracticePanel::resized()
     const int width = std::max(1, area.getWidth() - viewport.getScrollBarThickness());
     content->setSize(width, content->preferredHeight());
     // A field being typed in stays in view when the panel gets shorter (the Info drawer opens).
-    for (auto* field : {&content->fromField, &content->toField})
+    for (auto* field : {&content->fromField, &content->toField, &content->countInField})
         if (field->hasKeyboardFocus(false))
         {
             const auto bounds = field->getBounds();

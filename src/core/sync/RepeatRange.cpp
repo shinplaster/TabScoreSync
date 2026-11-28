@@ -25,6 +25,14 @@ std::optional<RepeatRangePpq> repeatRangeWithinLimit(const RepeatRangePpq& range
     return range;
 }
 
+double repeatPlayStartPpq(const RepeatRangePpq& range, double positionPpq, double tolerancePpq) noexcept
+{
+    const double tolerance = std::isfinite(tolerancePpq) && tolerancePpq > 0.0 ? tolerancePpq : 0.0;
+    const bool inside = std::isfinite(positionPpq) && range.endPpq > range.startPpq &&
+                        positionPpq >= range.startPpq - tolerance && positionPpq < range.endPpq - tolerance;
+    return inside ? positionPpq : range.startPpq;
+}
+
 StandaloneLoop loopForRange(const std::optional<RepeatRangePpq>& range, const TempoMap& tempoMap,
                             std::uint64_t validFromSeekGeneration) noexcept
 {

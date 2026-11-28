@@ -140,9 +140,10 @@ void LicensePanel::resized()
         return static_cast<int>(std::ceil(layout.getHeight()));
     };
     int textHeight = measure("License", fonts.bold(kTitleSize)) + kGap;
-    textHeight += measure(model.evaluated ? licenseExplanation(model.status) : juce::String("Checking..."),
-                          fonts.regular(kBodySize)) +
-                  kGap;
+    textHeight +=
+        measure(model.evaluated ? licenseExplanation(model.status, model.standalone) : juce::String("Checking..."),
+                fonts.regular(kBodySize)) +
+        kGap;
     if (model.message.isNotEmpty())
         textHeight += measure(model.message, fonts.regular(kBodySize)) + kGap;
 
@@ -192,8 +193,8 @@ void LicensePanel::paint(juce::Graphics& g)
         area.removeFromTop(kGap);
     };
     draw("License", fonts.bold(kTitleSize), kTextColour);
-    draw(model.evaluated ? licenseExplanation(model.status) : juce::String("Checking..."), fonts.regular(kBodySize),
-         kTextColour);
+    draw(model.evaluated ? licenseExplanation(model.status, model.standalone) : juce::String("Checking..."),
+         fonts.regular(kBodySize), kTextColour);
     if (model.message.isNotEmpty())
         draw(model.message, fonts.regular(kBodySize), toneColour(model.messageTone));
 

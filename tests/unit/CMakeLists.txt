@@ -18,6 +18,7 @@ add_executable(ScoreSyncTests
     CircleGroupsTests.cpp
     BarHitTestTests.cpp
     BarSeekTests.cpp
+    BarNavigationTests.cpp
     BothLayoutTests.cpp
     PinnedHeaderTests.cpp
     BeamGroupingTests.cpp
@@ -108,6 +109,7 @@ add_executable(ScoreSyncTests
     license/LicenseStorageTests.cpp
     license/LicenseSyncTests.cpp
     license/LicenseTokenTests.cpp
+    license/PracticeLockTests.cpp
     license/TrialEvaluatorTests.cpp
     license/TrialLimitTests.cpp
     ${PROJECT_SOURCE_DIR}/tests/common/NoCrtDialogs.cpp

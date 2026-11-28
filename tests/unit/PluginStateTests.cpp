@@ -1522,3 +1522,36 @@ TEST_CASE("PluginState: the speed trainer round-trips and reads tolerantly", "[s
     CHECK(defaults->practice.trainerStep == 5);
     CHECK(defaults->practice.trainerEvery == 1);
 }
+
+TEST_CASE("PluginState: practice and audio settings saved while the practice lock holds round-trip unchanged",
+          "[state][practice][license]")
+{
+    // The lock after the trial never writes the settings (effectivePractice() only hides them): whatever the user had
+    // on comes back from the saved state, so that a license brings it all back (standalone polish 2.8).
+    PluginState state;
+    state.practice.repeat = true;
+    state.practice.panelShown = true;
+    state.practice.rangeMode = RepeatRangeMode::Bars;
+    state.practice.hasBars = true;
+    state.practice.fromBar = 5;
+    state.practice.toBar = 8;
+    state.practice.countIn = true;
+    state.practice.countInBars = 2;
+    state.practice.countInEveryPass = true;
+    state.practice.trainer = true;
+    state.practice.trainerFrom = 70;
+    state.practice.trainerTo = 110;
+    state.practice.trainerStep = 4;
+    state.practice.trainerEvery = 2;
+    state.practice.trainerStopAtEnd = true;
+    state.audioTrack.enabled = true;
+    state.audioTrack.volume = 0.6;
+
+    const auto once = roundTrip(state);
+    REQUIRE(once.has_value());
+    const auto twice = roundTrip(*once);
+    REQUIRE(twice.has_value());
+    CHECK(twice->practice == state.practice);
+    CHECK(twice->audioTrack.enabled);
+    CHECK(twice->audioTrack.volume == Catch::Approx(0.6));
+}

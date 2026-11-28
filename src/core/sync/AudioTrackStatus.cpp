@@ -53,6 +53,8 @@ std::string notReadyLine(const AudioLoadStatus& status)
         return status.detail.empty() ? std::string("Loading the audio track\xE2\x80\xA6") : status.detail;
     case AudioLoadState::Failed:
         return status.detail.empty() ? std::string("The audio track cannot be read") : status.detail;
+    case AudioLoadState::NeedsLicense:
+        return "The audio track needs a license (the trial has ended)";
     case AudioLoadState::Ready:
         break;
     }
@@ -122,6 +124,7 @@ AudioPanelText audioPanelText(const AudioLoadStatus& status, AudioBlocker blocke
     case AudioLoadState::NotEmbedded:
     case AudioLoadState::NotLocal:
     case AudioLoadState::Failed:
+    case AudioLoadState::NeedsLicense:
         text.state = notReadyLine(status);
         text.warning = true;
         return text;

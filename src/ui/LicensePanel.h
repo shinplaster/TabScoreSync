@@ -22,6 +22,7 @@ struct LicensePanelModel
     juce::String machineId; // for an offline activation request
     juce::String message;   // the result of the last action
     Tone messageTone = Tone::Neutral;
+    bool standalone = false; // the explanation names the practice features of the standalone app
 };
 
 /**

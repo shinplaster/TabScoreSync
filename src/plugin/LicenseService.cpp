@@ -61,6 +61,14 @@ LicenseService::Snapshot LicenseService::snapshot() const
     return state;
 }
 
+std::optional<bool> LicenseService::limited() const
+{
+    std::lock_guard guard(stateMutex);
+    if (!state.evaluated)
+        return std::nullopt;
+    return !state.status.unlimited();
+}
+
 void LicenseService::publish(const core::license::LicenseStatus& status)
 {
     {

@@ -66,6 +66,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/license/LicenseToken.h
     ${CMAKE_CURRENT_SOURCE_DIR}/license/MachineHash.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/license/MachineHash.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/PracticeLock.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/PracticeLock.h
     ${CMAKE_CURRENT_SOURCE_DIR}/license/StoredRecords.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/license/StoredRecords.h
     ${CMAKE_CURRENT_SOURCE_DIR}/license/TrialEvaluator.cpp
@@ -230,6 +232,8 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/text/ParseInteger.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/AudioSyncMap.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/AudioSyncMap.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/BarNavigation.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/timeline/BarNavigation.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/BarSeek.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/BarSeek.h
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline/PlaybackTimeline.cpp

@@ -116,6 +116,8 @@ target_sources(TabScoreSync PRIVATE
     ${PROJECT_SOURCE_DIR}/src/ui/LicenseText.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/LicenseText.h
     ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/PracticeLockedCard.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/PracticeLockedCard.h
     ${PROJECT_SOURCE_DIR}/src/ui/PracticePanel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/PracticePanel.h
     ${PROJECT_SOURCE_DIR}/src/ui/PluginEditor.h

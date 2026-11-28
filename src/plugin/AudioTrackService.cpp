@@ -118,18 +118,20 @@ void AudioTrackService::setStatus(core::AudioLoadStatus status)
     sendChangeMessage();
 }
 
-void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, double deviceSampleRate)
+void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, double deviceSampleRate,
+                                AudioTrackAccess access)
 {
     jassert(juce::MessageManager::existsAndIsCurrentThread());
     const double rate = std::isfinite(deviceSampleRate) && deviceSampleRate > 0.0 ? deviceSampleRate : 0.0;
-    if (score == requestedScore && rate == requestedRate)
+    if (score == requestedScore && rate == requestedRate && access == requestedAccess)
         return;
     const bool scoreChanges = score != requestedScore;
+    const bool allowed = access == AudioTrackAccess::Allowed;
     // Back to the rate the published buffer already has (the device went to another rate and back before the job for it
     // finished, or a rate of 0 while the device restarted): keep it, nothing to decode.
     const auto& published = track.buffer();
-    if (!scoreChanges && score != nullptr && rate > 0.0 && published.samples != nullptr &&
-        published.scoreToken == score->loadId && published.sampleRate == rate)
+    if (allowed && requestedAccess == AudioTrackAccess::Allowed && !scoreChanges && score != nullptr && rate > 0.0 &&
+        published.samples != nullptr && published.scoreToken == score->loadId && published.sampleRate == rate)
     {
         latestGeneration->fetch_add(1);
         cancelRunningJob();
@@ -140,6 +142,7 @@ void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, 
     }
     requestedScore = score;
     requestedRate = rate;
+    requestedAccess = access;
 
     // A new request supersedes the running job.
     const std::uint64_t generation = latestGeneration->fetch_add(1) + 1;
@@ -147,7 +150,8 @@ void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, 
 
     // The old buffer stops at once for another score (its token no longer matches anyway); for a new device rate it
     // stays until the new one is ready (it cannot play at the wrong rate: the audio thread checks the rate).
-    if (scoreChanges)
+    // Without access nothing may play or stay in memory: released at once (retired; collectRetired() frees it).
+    if (scoreChanges || !allowed)
         track.setBuffer({});
 
     const auto* backing = score != nullptr && score->model.backingTrack ? &*score->model.backingTrack : nullptr;
@@ -164,6 +168,16 @@ void AudioTrackService::request(std::shared_ptr<const core::LoadedScore> score, 
     if (backing->embeddedFilePath.empty() || (score->fileBytes == nullptr && score->file == juce::File()))
     {
         setStatus({core::AudioLoadState::NotEmbedded, {}});
+        return;
+    }
+    if (access == AudioTrackAccess::Locked)
+    {
+        setStatus({core::AudioLoadState::NeedsLicense, {}});
+        return;
+    }
+    if (access == AudioTrackAccess::Pending)
+    {
+        setStatus({core::AudioLoadState::Loading, "Checking the license"});
         return;
     }
     if (rate <= 0.0)

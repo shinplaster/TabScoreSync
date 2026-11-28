@@ -182,10 +182,11 @@ void LayoutService::finish(std::uint64_t generation, std::shared_ptr<const core:
         return;
 
     // The result that this one replaces stays as a recent one (the score has not changed: request() clears the result
-    // when it does). One with the same settings as the new result is outdated.
+    // when it does). One with the same settings as the new result is outdated (dropped first, so that it never pushes
+    // out an older one that is still useful).
+    recent.take(settings);
     if (result != nullptr && !(resultSettings == settings))
         recent.remember(std::move(result), resultSettings);
-    recent.take(settings);
     result = std::move(outcome);
     resultSettings = settings;
     busy = false;

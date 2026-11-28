@@ -197,6 +197,10 @@ public:
         ScrollSmooth,
         TempoScore,
         TempoManual,
+        Follow,  // the plugin row 2
+        Embed,
+        SetBar1, // with its text (IconTextButton)
+        Apply,
         DarkScore // keep last: the cache of the parsed paths is sized by it
     };
 
@@ -272,9 +276,10 @@ private:
  *    the percentage that opens a list, [+]; icons), the layout (Page / Row, two icons) and, while the row is chosen,
  *    the toggle that pins its header, the auto-scroll mode (Scroll: Page / Smooth, two icons), Back to cursor (only
  *    while auto-scroll is suspended), and the Info toggle (an icon) that shows the diagnostics panel.
- *  - Row 2 (sync): Expand repeats (an icon toggle), Follow, Embed score in project, the sync anchor (button and DAW bar
- *    number field), the display offset ("Offset [ +0 ] ms [-][+]": a whole number of milliseconds, signed; [-] and [+]
- *    step by 5 ms, by 1 ms with Shift held; limited to +-2000 ms), a message about the last action, and the
+ *  - Row 2 (sync): three icon toggles, Expand repeats, Follow and Embed score in project; the sync anchor ("Set bar 1"
+ *    with an icon, the DAW bar number field and Apply, a check mark), the display offset ("Offset [ +0 ] ms [-][+]": a
+ *    whole number of milliseconds, signed; [-] and [+], the zoom icons, step by 5 ms, by 1 ms with Shift held; limited
+ *    to +-2000 ms), a message about the last action, and the
  *    "Load from network" button (only for a saved score on a network path); at the right end, the dark score toggle
  *    (a moon).
  *
@@ -327,24 +332,27 @@ public:
     static constexpr int kBackToCursorWidth = 124;
     static constexpr int kInfoWidth = 34;
     /**
-     * Standalone only, left of Info: the gauge icon and "Practice" (58 px wide in the button font, 16 px, on Windows),
-     * with 4 px to spare for a font that measures wider.
+     * Standalone only, left of Info: the gauge icon and "Practice" (about 51 px wide in the button font, 16 px, on
+     * Windows), with room to spare for a font that measures wider.
      */
-    static constexpr int kPracticeWidth = IconTextButton::widthFor(58 + 4);
+    static constexpr int kPracticeWidth = IconTextButton::widthFor(62);
     static constexpr int kExpandWidth = 34; // the Expand repeats toggle (an icon)
-    static constexpr int kFollowWidth = 80;
-    static constexpr int kEmbedWidth = 172; // "Embed score in project" (plugin build only)
-    static constexpr int kSetBarWidth = 172; // "Set DAW bar as bar 1"
+    // The plugin row 2 starts with three toggles (icons, 4 px apart): Expand repeats, Follow, Embed score in project.
+    static constexpr int kToggleGap = 4;
+    static constexpr int kFollowWidth = 34;
+    static constexpr int kEmbedWidth = 34; // plugin build only
+    /** The flag icon and "Set bar 1" (about 60 px wide in the button font), with room to spare. */
+    static constexpr int kSetBarWidth = IconTextButton::widthFor(68);
     static constexpr int kBarLabelWidth = 68;
     static constexpr int kBarFieldWidth = 52; // the same width as the offset field: the two number fields of row 2 match
-    static constexpr int kApplyWidth = 60;
+    static constexpr int kApplyWidth = 34; // a check mark
     static constexpr int kNetworkWidth = 130; // "Load from network"
     static constexpr int kSaveVersionWidth = 112; // "Save in project"
     // The display offset (plugin build only): "Offset [ +0 ] ms [-][+]".
     static constexpr int kOffsetLabelWidth = 44;
     static constexpr int kOffsetFieldWidth = kBarFieldWidth; // "-2000" fits
     static constexpr int kOffsetUnitWidth = 24;
-    static constexpr int kOffsetStepWidth = 24; // [-] and [+]: two buttons side by side
+    static constexpr int kOffsetStepWidth = 24; // [-] and [+]: two buttons side by side (the zoom icons)
     static constexpr int kOffsetWidth = kOffsetLabelWidth + kOffsetFieldWidth + kOffsetUnitWidth + 2 * kOffsetStepWidth;
     /** The step of [-] and [+] in milliseconds, and the step with Shift held. */
     static constexpr int kOffsetStepMs = 5;
@@ -384,9 +392,9 @@ public:
     // The message gets whatever is left, at least kMessageMinWidth. The network button (shown only for a saved
     // score on a network path) is placed in the same slot, from the right; the message gets what remains of it. The
     // dark score toggle is at the right end.
-    static constexpr int kRow2Width = kExpandWidth + kGap + kFollowWidth + kEmbedWidth + kGap + kSetBarWidth + kGap +
-                                      kBarLabelWidth + kBarFieldWidth + kGap + kApplyWidth + kGap + kOffsetWidth + kGap +
-                                      kMessageMinWidth + kGap + kDarkWidth;
+    static constexpr int kRow2Width = kExpandWidth + kToggleGap + kFollowWidth + kToggleGap + kEmbedWidth + kGap +
+                                      kSetBarWidth + kGap + kBarLabelWidth + kBarFieldWidth + kGap + kApplyWidth + kGap +
+                                      kOffsetWidth + kGap + kMessageMinWidth + kGap + kDarkWidth;
     static_assert(kNetworkWidth <= kMessageMinWidth && kSaveVersionWidth <= kMessageMinWidth,
                   "each of the buttons that take the message's slot must fit the slot at the minimum width");
     static constexpr int kStandaloneMessageMinWidth = 150;
@@ -605,20 +613,20 @@ private:
     ToolbarIconButton zoomOutButton{ToolbarIconButton::Icon::ZoomOut, "Zoom out"};
     juce::TextButton zoomValueButton{"100%"};
     ToolbarIconButton zoomInButton{ToolbarIconButton::Icon::ZoomIn, "Zoom in"};
-    juce::TextButton setCurrentBarButton{"Set DAW bar as bar 1"};
+    IconTextButton setCurrentBarButton{ToolbarIconButton::Icon::SetBar1, "Set bar 1"};
     juce::TextButton loadNetworkButton{"Load from network"};
     juce::TextButton saveVersionButton{"Save in project"};
     juce::Label barNumberLabel;
     NumberField barNumberField;
-    juce::TextButton applyButton{"Apply"};
+    ToolbarIconButton applyButton{ToolbarIconButton::Icon::Apply, "Apply"};
     juce::Label offsetLabel;
     NumberField offsetField;
     juce::Label offsetUnitLabel;
-    juce::TextButton offsetMinusButton{"-"};
-    juce::TextButton offsetPlusButton{"+"};
+    ToolbarIconButton offsetMinusButton{ToolbarIconButton::Icon::ZoomOut, "Offset minus"};
+    ToolbarIconButton offsetPlusButton{ToolbarIconButton::Icon::ZoomIn, "Offset plus"};
     ToolbarIconButton expandRepeatsButton{ToolbarIconButton::Icon::ExpandRepeats, "Expand repeats"};
-    juce::ToggleButton followToggle{"Follow"};
-    juce::ToggleButton embedToggle{"Embed score in project"};
+    ToolbarIconButton followToggle{ToolbarIconButton::Icon::Follow, "Follow"};
+    ToolbarIconButton embedToggle{ToolbarIconButton::Icon::Embed, "Embed score in project"};
     ToolbarIconButton pageViewButton{ToolbarIconButton::Icon::ViewPage, "View: Page"};
     ToolbarIconButton rowViewButton{ToolbarIconButton::Icon::ViewRow, "View: Row"};
     GlyphToggleButton tabNotationButton;

@@ -24,11 +24,12 @@ bar shows a warning such as "Time signature: DAW 3/4, score 4/4". (6/8 against 3
 
 The anchor tells TabScoreSync which DAW bar is bar 1 of the score: "score bar 1 = DAW bar N".
 
-- Type the DAW bar number into the **DAW bar** field and press Enter (or click **Apply**). Negative
+- Type the DAW bar number into the **DAW bar** field and press Enter (or click **Apply**, the check mark
+  next to the field). Negative
   numbers and 0 are accepted for DAWs that count bars that way. The bar number is converted with the
   DAW's current time signature.
-- Or move the DAW's playhead into the bar where the song starts and click **Set DAW bar as bar 1** (it
-  makes the bar where the DAW's playhead is now bar 1 of the score).
+- Or move the DAW's playhead into the bar where the song starts and click **Set bar 1** (the button with
+  a flag and "1"; it makes the bar where the DAW's playhead is now bar 1 of the score).
 
 The message next to the toolbar confirms the result, for example "Score bar 1 = DAW bar 5". The anchor
 is saved in the DAW project.
@@ -75,7 +76,8 @@ no offset (it has no host latency to make up for).
 
 ## Pausing the follow
 
-- **Follow** (plug-in only, on by default): turn it off to stop the cursor and the view from following the DAW, for
+- **Follow** (plug-in only, the button with a pin and an arrow in the second row of the toolbar; on by
+  default, shown blue): turn it off to stop the cursor and the view from following the DAW, for
   example to look at another part of the song while the DAW plays. The status bar shows "Follow
   paused". Turn it on again to jump back to the playhead.
 - When you scroll the view yourself during playback, the view stops scrolling with the cursor for a

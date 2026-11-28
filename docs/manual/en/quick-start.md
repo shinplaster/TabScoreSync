@@ -10,7 +10,7 @@
 3. **Open a score**: click **Open** (the folder icon at the left of the toolbar) and choose a `.gp` file, or drag a `.gp` file onto the
    TabScoreSync window.
 4. **Set the anchor**: type the DAW bar where bar 1 of the score starts into the **DAW bar** field and
-   press Enter. (Or move the DAW's playhead to that bar and click **Set DAW bar as bar 1**.)
+   press Enter. (Or move the DAW's playhead to that bar and click **Set bar 1**.)
 5. **Press play in the DAW.** The cursor follows the playback, and the view scrolls with it.
 
 <!-- TODO(screenshot): the plug-in window with a score, the toolbar and the cursor -->

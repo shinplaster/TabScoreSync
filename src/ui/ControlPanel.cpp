@@ -463,6 +463,22 @@ std::vector<IconPathData> iconPathData(ToolbarIconButton::Icon icon)
                   " M 10.1 1.6 L 12.4 3.9 L 7.6 8.7 L 4.7 9.3 L 5.3 6.4 Z"
                   " M 11.3 0.4 L 13.6 2.7 L 12.8 3.5 L 10.5 1.2 Z",
                  false}};
+    // The plugin row 2 (designs/toolbar-icons-v4/, the same rule). Offset [-] and [+] use the zoom icons.
+    case Icon::Follow: // plugin-follow-a-pin-arrow-14x14.svg: a playhead pin and an arrow that chases it
+        return {{"M 1 1 L 7 1 L 7 3 L 5 5.5 L 5 13 L 3 13 L 3 5.5 L 1 3 Z"
+                  " M 7 7 L 10 7 L 10 5 L 14 8 L 10 11 L 10 9 L 7 9 Z",
+                 false}};
+    case Icon::Embed: // plugin-embed-a-inbox-14x14.svg: an arrow into a box
+        return {{"M 1 7 L 3 7 L 3 11 L 11 11 L 11 7 L 13 7 L 13 13 L 1 13 Z"
+                  " M 6 1 L 8 1 L 8 6 L 10.5 6 L 7 9.8 L 3.5 6 L 6 6 Z",
+                 false}};
+    case Icon::SetBar1: // plugin-set-bar1-14x14.svg: a start flag and the digit 1
+        return {{"M 1 1 L 3 1 L 3 5 L 6 7 L 3 9 L 3 13 L 1 13 Z"
+                  " M 9 2 L 11 2 L 11 11 L 13 11 L 13 13 L 7 13 L 7 11 L 9 11 L 9 4.5 L 7.2 5.5 L 7.2 3.5 Z",
+                 false}};
+    case Icon::Apply: // plugin-apply-a-check-14x14.svg: a check mark
+        return {{"M 2.24 6.76 L 5.45 10.45 L 11.69 2.33 A 1.05 1.05 0 0 1 13.31 3.67 L 5.55 12.55 L 0.76 8.24 A 1.05 1.05 0 0 1 2.24 6.76 Z",
+                 false}};
     case Icon::DarkScore: // 13a-dark-mode-moon-14x14.svg: a crescent
         return {{"M 6.73 1.21 A 5.8 5.8 0 1 0 12.67 8.23 A 4.6 4.6 0 1 1 6.73 1.21 Z", false}};
     }
@@ -827,9 +843,14 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     };
     setOffsetFieldText(formatOffsetText(displayOffsetMs));
 
-    embedToggle.setTooltip("Save a copy of the score in the DAW project, so that it opens even when the file is gone or "
-                           "moved. Turning this on copies the score shown now into the project; saving the project "
-                           "then stores that copy");
+    // Follow and Embed: icon toggles, on in blue like the other toggles.
+    for (auto* toggle : {&followToggle, &embedToggle})
+        toggle->setClickingTogglesState(true);
+    followToggle.setTooltip("Follow the DAW playhead (off: the cursor stops)");
+    embedToggle.setTooltip("Embed score in project: save a copy of the score in the DAW project, so that it opens even "
+                           "when the file is gone or moved. Turning this on copies the score shown now into the project; "
+                           "saving the project then stores that copy");
+    applyButton.setTooltip("Apply: the typed DAW bar becomes bar 1 of the score");
     saveVersionButton.setTooltip("Copy the score file that is shown into the DAW project, replacing the copy saved there "
                                  "(a restored score is never copied by itself)");
     setCurrentBarButton.setTooltip("Make the bar where the DAW's playhead is now bar 1 of the score");
@@ -2069,8 +2090,9 @@ void ControlPanel::resized()
 
     // Row 2 (sync): playback options, anchor, message, network button.
     expandRepeatsButton.setBounds(row2.removeFromLeft(CP::kExpandWidth));
-    row2.removeFromLeft(kGap);
+    row2.removeFromLeft(CP::kToggleGap);
     followToggle.setBounds(row2.removeFromLeft(CP::kFollowWidth));
+    row2.removeFromLeft(CP::kToggleGap);
     embedToggle.setBounds(row2.removeFromLeft(CP::kEmbedWidth));
     row2.removeFromLeft(kGap);
     setCurrentBarButton.setBounds(row2.removeFromLeft(CP::kSetBarWidth));

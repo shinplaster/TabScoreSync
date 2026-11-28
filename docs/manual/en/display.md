@@ -20,8 +20,11 @@ left:
   word Practice) left of it.
 
 The second row holds the transport and the practice controls in the standalone app
-([details](standalone.md)), and the anchor, the offset and the embedding in the plug-in
-([details](sync.md)). Both have the **Expand repeats** button (the icon of two repeat signs, |: :|; blue
+([details](standalone.md)). In the plug-in it starts with three buttons with icons, **Expand repeats**,
+**Follow** (a pin and an arrow; [details](sync.md#pausing-the-follow)) and **Embed score in project** (an
+arrow into a box; [details](embed.md)), followed by the anchor (**Set bar 1**, the **DAW bar** field and
+the check mark that applies it) and the offset ([details](sync.md)). These toggles are blue while on. Both
+versions have the **Expand repeats** button (the icon of two repeat signs, |: :|; blue
 while on; see [Expand repeats](sync.md#repeats-expand-repeats)), and the **dark score** button (the moon
 icon) at the right end of the second row.
 

@@ -346,6 +346,24 @@ private:
     /** Stops at the end of the score (called when playback runs past the last bar). */
     void stopAtEnd();
 
+    // ---- Keys of the score (standalone polish 2.7; the targets are worked out in core/timeline/BarNavigation) ----
+    /** Left / Right: one bar in printed order (`direction` -1 or +1). */
+    void stepBar(int direction);
+    /** Up / Down: one section mark in printed order; a score without sections says so. */
+    void stepSection(int direction);
+    /** End: the last bar of the range, then the last bar (the trial: within the free bars). */
+    void goToEnd();
+    /**
+     * Moves the play head to `target` like a click on a bar (the play state stays, the cursor goes there and the page
+     * follows it if it is off screen). In the limited mode a target past the free bars is refused with the notice.
+     */
+    void navigateTo(std::optional<double> target);
+    /** C and T: the count-in and the speed trainer on or off (after the trial: the notice only). */
+    void toggleCountIn();
+    void toggleTrainer();
+    /** True while a text field (a number field of the toolbar or the panel) has the keyboard focus. */
+    static bool textFieldHasFocus();
+
     // ---- License (the limited mode after the trial) ----
     /** Takes over the state of the license service: badge, panel, About line, metronome range. */
     void refreshLicense();
@@ -471,6 +489,8 @@ private:
     bool trainerFinished = false;
     bool spaceHeld = false; // Space is down: its auto-repeat must not toggle again
     bool homeHeld = false;  // Home is down: its auto-repeat must not alternate between the range start and the song start
+    // End is down: likewise for the range end and the last bar.
+    bool endHeld = false;
     double liveSeconds = 0.0; // smoothed position of the internal transport, in score seconds
     bool haveLiveSeconds = false;
     double liveScorePpq = 0.0; // the same in quarter notes (after the tempo map)

@@ -6,6 +6,8 @@
 #include "ui/ScoreCanvas.h"
 #include "ui/ScoreViewport.h"
 
+#include "core/timeline/BarNavigation.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -401,6 +403,25 @@ void ScoreView::resumeAutoScroll(bool bringIntoView)
 {
     forcePageScroll = bringIntoView;
     setSuspended(false);
+}
+
+void ScoreView::scrollByPage(int direction)
+{
+    if (layout == nullptr || direction == 0)
+        return;
+    const bool row = isRow();
+    const double pinned = row && headerPinned
+                              ? core::effectivePinnedHeaderWidth(static_cast<double>(layout->pinnedHeaderWidth),
+                                                                 static_cast<double>(viewport->getViewWidth()))
+                              : 0.0;
+    const int step = core::pageScrollStep(row, viewport->getViewWidth(), viewport->getViewHeight(), pinned) *
+                     (direction > 0 ? 1 : -1);
+    // Not programmatic: handleVisibleAreaChanged() suspends auto-scroll as for the wheel. The viewport keeps the
+    // position within the page (it stops at the ends).
+    if (row)
+        viewport->setViewPosition(viewport->getViewPositionX() + step, viewport->getViewPositionY());
+    else
+        viewport->setViewPosition(viewport->getViewPositionX(), viewport->getViewPositionY() + step);
 }
 
 void ScoreView::update(const std::optional<core::CursorPlacement>& cursorPlace, double nowSeconds)

@@ -201,8 +201,8 @@ public:
         countInBarsLabel.setText("Bars", juce::dontSendNotification);
         countInBarsLabel.setColour(juce::Label::textColourId, juce::Colour(kDimTextColour));
         countInBarsLabel.setInterceptsMouseClicks(false, false);
-        countInToggle.setTooltip("Count-in: clicks before playing starts, at the time signature and tempo of the bar it "
-                                 "starts in (also with the click off)");
+        countInToggle.setTooltip("Count-in (C): clicks before playing starts, at the time signature and tempo of "
+                                 "the bar it starts in (also with the click off)");
         countInMenuButton.setTooltip("Choose the number of count-in bars");
         everyPassToggle.setTooltip("Count in again before every pass of the repeat range");
         dashLabel.setColour(juce::Label::textColourId, juce::Colour(kTextColour));
@@ -237,7 +237,7 @@ public:
         }
         trainerToggle.setColour(juce::ToggleButton::textColourId, juce::Colour(kTextColour));
         trainerToggle.setColour(juce::ToggleButton::tickColourId, juce::Colour(kTextColour));
-        trainerToggle.setTooltip("Speed trainer: repeat and raise the speed step by step (turns repeat on)");
+        trainerToggle.setTooltip("Speed trainer (T): repeat and raise the speed step by step (turns repeat on)");
         const std::pair<juce::Label*, const char*> labels[] = {{&fromLabel, "From"}, {&toLabel, "to"},
                                                                {&stepLabel, "Step"}, {&everyLabel, "every"},
                                                                {&passLabel, "pass"}, {&endLabel, "At the end"}};
@@ -544,7 +544,7 @@ public:
     bool toEdited = false;
 
     // The Count-in section.
-    juce::ToggleButton countInToggle{"Count-in"};
+    juce::ToggleButton countInToggle{"Count-in (C)"};
     juce::Label countInBarsLabel;
     NumberField countInField;
     juce::ArrowButton countInMenuButton{"countInBars", 0.25f, juce::Colour(kTextColour)};
@@ -560,7 +560,7 @@ public:
         juce::String shown;
         bool edited = false;
     };
-    juce::ToggleButton trainerToggle{"Speed trainer"};
+    juce::ToggleButton trainerToggle{"Speed trainer (T)"};
     juce::Label fromLabel;
     TrainerField trainerFrom;
     juce::Label toLabel;

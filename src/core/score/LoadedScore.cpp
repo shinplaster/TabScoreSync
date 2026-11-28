@@ -5,6 +5,7 @@
 
 #include "core/timeline/RepeatExpander.h"
 
+#include <atomic>
 #include <new>
 #include <string>
 #include <utility>
@@ -32,6 +33,8 @@ std::shared_ptr<const LoadedScore> buildLoadedScore(const juce::File& file, Load
     try
     {
         auto loaded = std::make_shared<LoadedScore>();
+        static std::atomic<std::uint64_t> nextLoadId{1};
+        loaded->loadId = nextLoadId.fetch_add(1, std::memory_order_relaxed);
         // An embedded score never carries a path: nothing may stat or open it later (it may be a network path).
         loaded->file = source.origin == ScoreOrigin::Embedded ? juce::File() : file;
         loaded->origin = source.origin;

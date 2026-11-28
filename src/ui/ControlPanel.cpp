@@ -810,7 +810,7 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     // The count-in toggle: the same setting as the Count-in check box of the practice panel (the editor keeps it and
     // shows it on both). The number of bars and "before every pass" are set in the panel only.
     countInButton.setClickingTogglesState(true);
-    countInButton.setTooltip("Count-in before playing. Bars and options: Practice panel");
+    countInButton.setTooltip("Count-in before playing (C). Bars and options: Practice panel");
     countInButton.onClick = [this]
     {
         releaseKeyboardFocus();

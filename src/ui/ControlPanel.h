@@ -239,6 +239,7 @@ public:
     static constexpr int kSmoothWidth = 66;
     static constexpr int kBackToCursorWidth = 124;
     static constexpr int kInfoWidth = 60;
+    static constexpr int kPracticeWidth = 76; // standalone only, left of Info
     static constexpr int kExpandWidth = 130;
     static constexpr int kFollowWidth = 80;
     static constexpr int kEmbedWidth = 172; // "Embed score in project" (plugin build only)
@@ -283,6 +284,8 @@ public:
                                       kZoomStepWidth + kZoomValueWidth + kZoomStepWidth + kGap + kViewLabelWidth +
                                       kViewPageWidth + kViewRowWidth + kGap + kPinHeaderWidth + kGap + kScrollLabelWidth +
                                       kPageWidth + kSmoothWidth + kGap + kBackToCursorWidth + kGap + kInfoWidth;
+    /** Row 1 of the standalone app: the Practice toggle before Info. */
+    static constexpr int kStandaloneRow1Width = kRow1Width + kPracticeWidth + kGap;
     // The message gets whatever is left, at least kMessageMinWidth. The network button (shown only for a saved
     // score on a network path) is placed in the same slot, from the right; the message gets what remains of it.
     static constexpr int kRow2Width = kExpandWidth + kFollowWidth + kEmbedWidth + kGap + kSetBarWidth + kGap +
@@ -301,6 +304,7 @@ public:
                   "row 1 (with the notation buttons, the View buttons and the pin toggle) must not raise the minimum "
                   "width");
     static_assert(kStandaloneRow2Width <= kMinWidth, "the standalone row 2 must fit the same minimum width");
+    static_assert(kStandaloneRow1Width <= kMinWidth, "the standalone row 1 must fit the same minimum width");
 
     /** `standaloneMode` selects the row 2 of the standalone app (see above). */
     ControlPanel(const ScoreFonts& fontsToUse, bool standaloneMode);
@@ -338,6 +342,8 @@ public:
     std::function<void(core::NotationMode)> onNotationChanged;
     std::function<void()> onBackToCursor;
     std::function<void(bool)> onInfoToggled;
+    /** Standalone: the Practice toggle (shows or hides the practice panel). */
+    std::function<void(bool)> onPracticeToggled;
     /**
      * The user clicked the name of a track: show that track only (an index into the list given to
      * setTracks, always a selectable one).
@@ -401,6 +407,8 @@ public:
     /** Shows the "Back to cursor" button while auto-scroll is suspended. */
     void setBackToCursorVisible(bool visible);
     void setInfoShown(bool shown);
+    /** Standalone: shows whether the practice panel is open. */
+    void setPracticeShown(bool shown);
     /** Sets the number field unless the user is editing it right now. */
     void setBarNumberText(const juce::String& text);
     /** Standalone: shows the play button as "pause" while playing. */
@@ -485,6 +493,7 @@ private:
     juce::TextButton smoothScrollButton{"Smooth"};
     juce::TextButton backToCursorButton{"Back to cursor"};
     juce::TextButton infoButton{"Info"};
+    juce::TextButton practiceButton{"Practice"}; // standalone only, left of Info
     juce::Label feedbackLabel;
 
     // Standalone row 2.

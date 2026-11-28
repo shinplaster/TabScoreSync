@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Shin-plaster
+
+#pragma once
+
+#include "core/sync/PracticeSettings.h"
+#include "ui/ControlPanel.h"
+#include "ui/ScoreFonts.h"
+
+#include <functional>
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace tss::ui
+{
+
+/** A small button that draws a 12 x 12 icon from an SVG path (icon 4 of the practice design), in the text colour. */
+class PathIconButton final : public juce::Button
+{
+public:
+    /** `svgPath` is in a 12 x 12 box. */
+    explicit PathIconButton(const juce::String& svgPath);
+
+    void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+
+private:
+    juce::Path icon;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PathIconButton)
+};
+
+/**
+ * The practice panel of the standalone app (design 6): a column of fixed width at the right of the score, shown and
+ * hidden with the Practice button of the toolbar or the P key. A heading that never scrolls ("Practice", "P to show /
+ * hide"), then the sections in a vertical viewport (the panel is cut at the top of the Info drawer and scrolls; a thin
+ * gradient at the bottom shows that more is below).
+ *
+ * The Repeat section: the repeat switch (L), the range (Whole song, or Bars [from] - [to] with the two buttons that put
+ * the cursor bar at the start or the end, [ and ]), and a line that explains the mouse. The bar numbers are the
+ * printed ones. The fields take the keyboard focus while the user types and give it back on Return, Escape or a click
+ * elsewhere, like the number fields of the toolbar (NFR-8); a field commits on Return and when it loses the focus.
+ *
+ * The panel owns no state: the editor sets the values and reacts to the callbacks. Message thread only.
+ */
+class PracticePanel final : public juce::Component, private juce::ScrollBar::Listener
+{
+public:
+    /** Width of the column (owner's decision N3). */
+    static constexpr int kWidth = 300;
+    static constexpr int kHeadingHeight = 30;
+
+    explicit PracticePanel(const ScoreFonts& fonts);
+    ~PracticePanel() override;
+
+    std::function<void(bool)> onRepeatToggled;
+    std::function<void(core::RepeatRangeMode)> onRangeModeChosen;
+    /** The user typed bar numbers (printed numbers, in the order of the fields). */
+    std::function<void(int fromBar, int toBar)> onBarsTyped;
+    std::function<void()> onSetStartAtCursor;
+    std::function<void()> onSetEndAtCursor;
+
+    /**
+     * Shows the settings. `hasScore` false disables the range controls. `rangeTooltip` describes the range in the
+     * playback order ("Entries 5-13"); empty for none. A field that the user is editing is left alone.
+     */
+    void setPractice(const core::PracticeSettings& settings, bool hasScore, const juce::String& rangeTooltip);
+
+    void paint(juce::Graphics& g) override;
+    void paintOverChildren(juce::Graphics& g) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent& event) override;
+
+private:
+    class Content;
+
+    void commitBars();
+    /** The bottom gradient follows the scroll position. */
+    void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
+
+    const ScoreFonts& fonts;
+    std::unique_ptr<Content> content;
+    juce::Viewport viewport;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PracticePanel)
+};
+
+} // namespace tss::ui

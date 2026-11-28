@@ -485,6 +485,12 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
     infoButton.setClickingTogglesState(true);
     infoButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
     infoButton.setTooltip("Show or hide the diagnostics");
+    makeNonFocusable(practiceButton);
+    addChildComponent(practiceButton);
+    practiceButton.setVisible(standaloneMode);
+    practiceButton.setClickingTogglesState(true);
+    practiceButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3d6fb5));
+    practiceButton.setTooltip("Show or hide the practice panel: repeat a range of bars (P)");
 
     backToCursorButton.setVisible(false);
     backToCursorButton.setTooltip("Scroll back to the cursor and follow it again");
@@ -821,6 +827,12 @@ ControlPanel::ControlPanel(const ScoreFonts& fontsToUse, bool standalone)
         releaseKeyboardFocus();
         if (onInfoToggled)
             onInfoToggled(infoButton.getToggleState());
+    };
+    practiceButton.onClick = [this]
+    {
+        releaseKeyboardFocus();
+        if (onPracticeToggled)
+            onPracticeToggled(practiceButton.getToggleState());
     };
 
     setZoom(zoom);
@@ -1592,6 +1604,11 @@ void ControlPanel::setInfoShown(bool shown)
     infoButton.setToggleState(shown, juce::dontSendNotification);
 }
 
+void ControlPanel::setPracticeShown(bool shown)
+{
+    practiceButton.setToggleState(shown, juce::dontSendNotification);
+}
+
 void ControlPanel::setBarNumberText(const juce::String& text)
 {
     if (!barNumberField.hasKeyboardFocus(false) && barNumberField.getText() != text)
@@ -1635,6 +1652,11 @@ void ControlPanel::resized()
     row1.removeFromLeft(kGap);
     infoButton.setBounds(row1.removeFromRight(CP::kInfoWidth));
     row1.removeFromRight(kGap);
+    if (standaloneMode)
+    {
+        practiceButton.setBounds(row1.removeFromRight(CP::kPracticeWidth));
+        row1.removeFromRight(kGap);
+    }
     // The slot of this button stays reserved so that nothing shifts when it appears.
     backToCursorButton.setBounds(row1.removeFromLeft(CP::kBackToCursorWidth));
 

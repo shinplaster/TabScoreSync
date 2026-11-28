@@ -54,6 +54,32 @@ namespace tss::ui
 {
 
 /**
+ * The soft shadow along the top edge of the Info drawer where it lies under the practice panel (owner's decision N1).
+ * A child of its own, above the panels and below the overlays (the count-in, the practice card, About, the license
+ * panel), so that those cover it; drawn in the editor's paintOverChildren it was drawn over the About box. It only
+ * draws: no mouse clicks, no keyboard focus.
+ */
+class DrawerShadow final : public juce::Component
+{
+public:
+    static constexpr int kHeight = 8;
+
+    DrawerShadow()
+    {
+        setInterceptsMouseClicks(false, false);
+        makeNonFocusable(*this);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds().toFloat();
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x00000000), 0.0f, area.getY(), juce::Colour(0x66000000),
+                                               0.0f, area.getBottom(), false));
+        g.fillRect(area);
+    }
+};
+
+/**
  * Editor of TabScoreSync: the tab score with a cursor that follows the DAW transport, a compact
  * toolbar above it and a status bar below it. The diagnostics panel is hidden until the Info button
  * is pressed. Message thread only.
@@ -519,6 +545,7 @@ private:
     StatusBar statusBar;
     InfoPanel infoPanel;
     PracticePanel practicePanel; // standalone only: the column at the right of the score
+    DrawerShadow drawerShadow;   // at the bottom of the practice panel while the Info drawer is open below it
     TrialNotice trialNotice;   // over the top of the score while the cursor is held at the limit
     PracticeLockedCard practiceLockedCard; // standalone after the trial: below the Practice button instead of the panel
     CountInOverlay countInOverlay; // standalone: the countdown over the score during a count-in

@@ -76,7 +76,7 @@ list:
 - Click the **name** of a track to show only that track; the list closes.
 - Tick the check boxes to show several tracks. They are shown one above the other, in the order of the
   score. Up to 8 tracks can be shown at once: when 8 are ticked, the other rows are dimmed and say "(up to 8
-  tracks)". The last track that is shown cannot be unticked.
+  tracks)"; clicking their names does nothing then. The last track that is shown cannot be unticked.
 - Set the notation of each track (tablature, standard notation or both).
 - Tracks that TabScoreSync cannot draw are greyed out and marked "(not supported yet)" (on the track
   button itself: "(not supported)").

@@ -26,7 +26,7 @@ public:
     explicit AboutOverlay(const ScoreFonts& fonts);
     ~AboutOverlay() override;
 
-    /** Version and build line shown in the box (e.g. "0.1.0" and "a1b2c3d · 2026-12-01 · CI"). */
+    /** Version and build line shown in the box (e.g. "1.0.0" and "a1b2c3d · 2026-12-01 · CI"). */
     void setProductInfo(const juce::String& version, const juce::String& buildLine);
     /**
      * A line of licence or trial status below the credits; empty (the default) shows nothing. Reserved for the day

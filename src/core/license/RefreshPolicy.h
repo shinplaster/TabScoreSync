@@ -35,6 +35,17 @@ inline constexpr std::int64_t kRefreshIntervalSeconds = 30 * 24 * 60 * 60;
  */
 bool hasRefreshCredential(const ActivationRecord& record) noexcept;
 
+/** True for the kind of credential that the server issues a token of this source for (never for Offline). */
+bool credentialMatchesSource(LicenseInputKind kind, LicenseSource source) noexcept;
+
+/**
+ * True when the record can re-check a token of this source: the token is not an Offline one, the record has a usable
+ * credential (hasRefreshCredential), and the kind of that credential is the one that the signed source names (a Polar
+ * key for Polar, an order number for BoothOrder, an issued key for IssuedKey). A credential of another kind could not
+ * be the one that obtained the token; the full binding (by the license id) needs the server to check it.
+ */
+bool canRefresh(const LicenseClaims& claims, const ActivationRecord& record) noexcept;
+
 /** True when a verified license token may be used as a license given the record it is stored in (see above). */
 bool licenseAccepted(const LicenseClaims& claims, const ActivationRecord& record) noexcept;
 
@@ -50,7 +61,9 @@ bool refreshDue(const LicenseClaims& claims, const ActivationRecord& record, std
  * True when the app asks the server for a trial token at this start: during the trial, and also while the trial is
  * limited only because the clock is earlier than a time already seen (ClockSetBack). In the second case the server's
  * time may show that the local clock is right and the recorded times were wrong (see evaluateTrial). Never with a
- * license, never after the trial has ended, never when the records are unavailable.
+ * license, never after the trial has ended, never when the records are unavailable, and not when the clock is before
+ * kMinPlausibleTimestamp (TrialOutcome::clockImplausible: the server could not confirm it, and the request would pin
+ * the server's first day while the user is limited).
  */
 bool shouldCheckTrialOnline(const LicenseStatus& status) noexcept;
 

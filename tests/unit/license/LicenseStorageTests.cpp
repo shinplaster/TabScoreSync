@@ -239,7 +239,7 @@ TEST_CASE("License manager: the server's trial token survives deleting everythin
         CHECK(manager.status().trial.daysLeft == 9);
 
         // Removing a license keeps the trial token.
-        manager.storeLicense(signLicense(sampleLicense()), classifyLicenseInput("12345678"));
+        manager.storeLicense(signLicense(sampleBoothLicense()), classifyLicenseInput("12345678"));
         manager.removeLicense();
         REQUIRE(manager.activation().has_value());
         CHECK_FALSE(manager.activation()->trialToken.empty());
@@ -265,7 +265,7 @@ TEST_CASE("License manager: a damaged activation copy is repaired from the intac
     std::int64_t clock = kT0;
     LicenseManager manager(sandbox.environment(&clock));
     manager.evaluate();
-    REQUIRE(manager.storeLicense(signLicense(sampleLicense()), classifyLicenseInput("12345678")) ==
+    REQUIRE(manager.storeLicense(signLicense(sampleBoothLicense()), classifyLicenseInput("12345678")) ==
             LicenseManager::StoreResult::Stored);
 
     const auto activationFile = sandbox.folder.getChildFile("primary").getChildFile("activation-test.dat");
@@ -283,7 +283,7 @@ TEST_CASE("License manager: no machine identity means no license", "[license][st
     std::int64_t clock = kT0;
     LicenseManager manager(sandbox.environment(&clock, std::nullopt));
     CHECK(manager.evaluate().mode == LicenseMode::Trial);
-    CHECK(manager.storeLicense(signLicense(sampleLicense()), classifyLicenseInput("12345678")) ==
+    CHECK(manager.storeLicense(signLicense(sampleBoothLicense()), classifyLicenseInput("12345678")) ==
           LicenseManager::StoreResult::Rejected);
 }
 
@@ -361,7 +361,7 @@ TEST_CASE("License manager: blocking the records never starts a new trial", "[li
         env.lockTimeoutMs = 50;
         LicenseManager manager(std::move(env));
         CHECK(manager.evaluate().trial.status == TrialStatus::StorageUnavailable);
-        CHECK(manager.storeLicense(signLicense(sampleLicense()), classifyLicenseInput("12345678")) ==
+        CHECK(manager.storeLicense(signLicense(sampleBoothLicense()), classifyLicenseInput("12345678")) ==
               LicenseManager::StoreResult::WriteFailed);
         CHECK_FALSE(manager.removeLicense());
         held.release();
@@ -391,7 +391,7 @@ TEST_CASE("License manager: tokens are stored trimmed and length-checked", "[lic
     std::int64_t clock = kT0;
     LicenseManager manager(storage.environment(&clock));
     manager.evaluate();
-    const auto token = signLicense(sampleLicense());
+    const auto token = signLicense(sampleBoothLicense());
     const auto credential = classifyLicenseInput("12345678");
 
     CHECK(manager.storeLicense(token + std::string("\0junk", 5), credential) == LicenseManager::StoreResult::Rejected);
@@ -438,7 +438,7 @@ TEST_CASE("License manager: an unreadable activation record is not overwritten",
     std::int64_t clock = kT0;
     LicenseManager manager(storage.environment(&clock));
     manager.evaluate();
-    REQUIRE(manager.storeLicense(signLicense(sampleLicense()), classifyLicenseInput("12345678")) ==
+    REQUIRE(manager.storeLicense(signLicense(sampleBoothLicense()), classifyLicenseInput("12345678")) ==
             LicenseManager::StoreResult::Stored);
     const auto before = storage.activation[0]->bytes;
 

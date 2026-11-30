@@ -79,6 +79,9 @@ constexpr double kTrialStopBackPpq = 6.0e-6;
 /** How long a short notice stays in the status bar (a refused practice key, a file with audio after the trial). */
 constexpr std::int64_t kFlashNoticeNs = 4'000'000'000;
 
+/** The notice while the license records are being read (the limits hold meanwhile); cleared when they have been read. */
+constexpr const char* kCheckingLicenseText = "Checking the license...";
+
 /** The info rows with fast-changing PPQ values are refreshed at this interval while playing. */
 constexpr std::int64_t kPositionTextIntervalNs = 100'000'000;
 
@@ -1692,7 +1695,7 @@ void PluginEditor::showPracticeLockedNotice(core::license::PracticeFeature featu
 {
     // Until the records are read the lock only waits: say so instead of "the trial has ended".
     flashNotice(licenseEvaluated ? juce::String(core::license::lockedFeatureNotice(feature))
-                                 : juce::String("Checking the license..."));
+                                 : juce::String(kCheckingLicenseText));
 }
 
 void PluginEditor::flashNotice(const juce::String& text)
@@ -2224,6 +2227,10 @@ void PluginEditor::refreshLicense()
     const bool wasPanelVisible = practicePanelVisible();
     licenseLimited = snapshot.evaluated && !snapshot.status.unlimited();
     licenseEvaluated = snapshot.evaluated;
+    // The records were read: what was awaited is decided (the usual notices follow when they apply), so the waiting
+    // notice does not stay up for the rest of its time.
+    if (licenseEvaluated && flashText == kCheckingLicenseText)
+        flashText.clear();
 
     const auto badge = snapshot.evaluated ? licenseBadgeText(snapshot.status) : juce::String();
     licenseBadge.setButtonText(badge);
@@ -2669,7 +2676,7 @@ void PluginEditor::tick()
         // Until the license records are read the limit holds but is not announced (licenseLimited is false): say what
         // is awaited, so that a click past the limit does not seem to do nothing.
         if (!licenseEvaluated && ((position && position->trialLimited) || standaloneLimitHit))
-            flashNotice("Checking the license...");
+            flashNotice(kCheckingLicenseText);
     }
 
     updateTimeSigMismatch(hasHostPosition, position, nowNs);

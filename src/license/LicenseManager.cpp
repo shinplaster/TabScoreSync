@@ -8,6 +8,7 @@
 #include "license/ServerConfig.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace tss::license
 {
@@ -115,7 +116,7 @@ LicenseStatus LicenseManager::evaluateRecords(bool canWrite)
     serverTrial = merged(serverTrial, sessionTrial);
 
     const auto slots = store.readTrialSlots();
-    auto trial = evaluateTrial(slots, serverTrial, machine, env.now(), sessionTrial);
+    auto trial = evaluateTrial(slots, serverTrial, machine, env.now(), confirmedSessionTrial());
 
     int written = 0;
     // A trial that would start with a clock that is set back is not written (its start would be wrong for good).
@@ -149,6 +150,25 @@ LicenseStatus LicenseManager::evaluateRecords(bool canWrite)
     const auto status = combineLicenseStatus(license, trial);
     publish(status);
     return status;
+}
+
+std::int64_t LicenseManager::monotonicNow() const
+{
+    if (env.monotonicSeconds)
+        return env.monotonicSeconds();
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::optional<TrialClaims> LicenseManager::confirmedSessionTrial() const
+{
+    if (!sessionTrial)
+        return std::nullopt;
+    // The token says what the server's time was when it was issued; now it is that plus what has passed since. Without
+    // this a token received days ago would confirm a clock that is set back to the time of its issue.
+    auto aged = *sessionTrial;
+    const std::int64_t elapsed = std::max(monotonicNow() - sessionTrialReceivedAt, std::int64_t{0});
+    aged.issuedAt = std::min(aged.issuedAt + std::min(elapsed, kMaxTimestamp), kMaxTimestamp);
+    return aged;
 }
 
 void LicenseManager::publish(const LicenseStatus& status)
@@ -206,6 +226,8 @@ LicenseManager::StoreResult LicenseManager::storeTrialToken(const std::string& t
     const auto claims = verifyTrialToken(token, env.trustedKeys, *env.machine).claims;
     if (!claims)
         return StoreResult::Rejected;
+    if (!sessionTrial || claims->issuedAt >= sessionTrial->issuedAt)
+        sessionTrialReceivedAt = monotonicNow(); // the merged issue time is this token's: it ages from now
     sessionTrial = merged(sessionTrial, claims);
 
     RecordsLock lock(store.lockName(), env.lockTimeoutMs);

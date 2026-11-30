@@ -24,8 +24,9 @@ using core::license::kRefreshIntervalSeconds;
  * and its clock pin the trial; restoring old records and setting the clock back then shows up); the same check while the
  * trial is limited only because the clock looks set back (the server's time can show that the local clock is right, see
  * core::license::evaluateTrial); with a license of the server, one re-check every 30 days counted from the signed issue
- * time of its token. Nothing after the trial without a license. Every failure to reach the server is ignored: nothing
- * changes and the next start tries again.
+ * time of its token. Nothing else: after the trial without a license nothing is sent, except in the ClockSetBack case
+ * above (and not even then when the clock is before 2026, see shouldCheckTrialOnline). Every failure to reach the
+ * server is ignored: nothing changes and the next start tries again.
  */
 class LicenseSync
 {

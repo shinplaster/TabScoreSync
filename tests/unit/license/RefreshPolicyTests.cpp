@@ -34,9 +34,35 @@ ActivationRecord recordWith(LicenseInputKind kind, const char* credential, std::
     return record;
 }
 
+LicenseInputKind kindOf(LicenseSource source)
+{
+    switch (source)
+    {
+    case LicenseSource::Polar:
+        return LicenseInputKind::PolarKey;
+    case LicenseSource::BoothOrder:
+        return LicenseInputKind::BoothOrder;
+    default:
+        return LicenseInputKind::IssuedKey;
+    }
+}
+
+const char* credentialOf(LicenseSource source)
+{
+    switch (source)
+    {
+    case LicenseSource::Polar:
+        return kPolarKey;
+    case LicenseSource::BoothOrder:
+        return "12345678";
+    default:
+        return "TSSK-AB12C-D34EF-56GH7-8JK90";
+    }
+}
+
 ActivationRecord validRecord(std::int64_t lastRefresh = kNow)
 {
-    return recordWith(LicenseInputKind::BoothOrder, "12345678", lastRefresh);
+    return recordWith(LicenseInputKind::PolarKey, kPolarKey, lastRefresh);
 }
 
 } // namespace
@@ -56,7 +82,8 @@ TEST_CASE("A license counts by its signed source and the credential it can be re
         CHECK_FALSE(licenseAccepted(claimsFrom(source), none));
         CHECK_FALSE(licenseAccepted(claimsFrom(source), recordWith(LicenseInputKind::Invalid, "12345678")));
         CHECK_FALSE(licenseAccepted(claimsFrom(source), recordWith(LicenseInputKind::BoothOrder, "")));
-        CHECK(licenseAccepted(claimsFrom(source), polar));
+        // The credential must also be of the kind that the signed source names (see the test below).
+        CHECK(licenseAccepted(claimsFrom(source), recordWith(kindOf(source), credentialOf(source))));
     }
 }
 
@@ -125,7 +152,7 @@ TEST_CASE("An issue time outside the valid times counts as due, without overflow
     for (const auto issued : {std::int64_t{0}, std::int64_t{-1}, kMin, kMin + 1, kMaxTimestamp + 1, kMax})
     {
         CAPTURE(issued);
-        const auto claims = claimsFrom(LicenseSource::IssuedKey, issued);
+        const auto claims = claimsFrom(LicenseSource::Polar, issued);
         CHECK(refreshDue(claims, record, kNow));
         // A clock that is out of range does not matter either.
         CHECK(refreshDue(claims, record, kMin));
@@ -155,4 +182,54 @@ TEST_CASE("The trial is checked online during the trial and while only the clock
     CHECK_FALSE(shouldCheckTrialOnline(statusOf(TrialStatus::Active, true)));
     CHECK_FALSE(shouldCheckTrialOnline(statusOf(TrialStatus::ClockSetBack, true)));
     CHECK_FALSE(shouldCheckTrialOnline(storageUnavailableStatus()));
+}
+
+TEST_CASE("The kind of the credential must be the one that the signed source names", "[license][refresh][security]")
+{
+    constexpr const char* kIssued = "TSSK-AB12C-D34EF-56GH7-8JK90";
+    const auto polar = recordWith(LicenseInputKind::PolarKey, kPolarKey);
+    const auto booth = recordWith(LicenseInputKind::BoothOrder, "12345678");
+    const auto issued = recordWith(LicenseInputKind::IssuedKey, kIssued);
+
+    CHECK(credentialMatchesSource(LicenseInputKind::PolarKey, LicenseSource::Polar));
+    CHECK(credentialMatchesSource(LicenseInputKind::BoothOrder, LicenseSource::BoothOrder));
+    CHECK(credentialMatchesSource(LicenseInputKind::IssuedKey, LicenseSource::IssuedKey));
+    for (const auto kind : {LicenseInputKind::Invalid, LicenseInputKind::PolarKey, LicenseInputKind::BoothOrder,
+                            LicenseInputKind::IssuedKey})
+        CHECK_FALSE(credentialMatchesSource(kind, LicenseSource::Offline));
+
+    struct Case
+    {
+        LicenseSource source;
+        const ActivationRecord* own;
+        const ActivationRecord* others[2];
+    };
+    const Case cases[] = {{LicenseSource::Polar, &polar, {&booth, &issued}},
+                          {LicenseSource::BoothOrder, &booth, {&polar, &issued}},
+                          {LicenseSource::IssuedKey, &issued, {&polar, &booth}}};
+    for (const auto& c : cases)
+    {
+        const auto claims = claimsFrom(c.source);
+        CHECK(licenseAccepted(claims, *c.own));
+        CHECK(refreshDue(claims, *c.own, kNow + 31 * 24 * 3600));
+        for (const auto* other : c.others)
+        {
+            // A usable credential of another kind is no license, and is not used to re-check.
+            CHECK(hasRefreshCredential(*other));
+            CHECK_FALSE(licenseAccepted(claims, *other));
+            CHECK_FALSE(refreshDue(claims, *other, kNow + 31 * 24 * 3600));
+        }
+    }
+    // An offline token needs no credential, whatever kind the record holds.
+    CHECK(licenseAccepted(claimsFrom(LicenseSource::Offline), booth));
+}
+
+TEST_CASE("The trial is not checked online when the clock is before 2026", "[license][refresh]")
+{
+    TrialOutcome trial;
+    trial.status = TrialStatus::ClockSetBack;
+    trial.clockImplausible = true;
+    CHECK_FALSE(shouldCheckTrialOnline(combineLicenseStatus(std::nullopt, trial)));
+    trial.clockImplausible = false;
+    CHECK(shouldCheckTrialOnline(combineLicenseStatus(std::nullopt, trial)));
 }

@@ -437,3 +437,84 @@ TEST_CASE("Trial: times near the confirmed time are still seen times", "[license
     CHECK(far.status == TrialStatus::Active);
     CHECK(far.recordToWrite.lastSeen == now);
 }
+
+TEST_CASE("Trial: the time used under the wrong clock still counts after the correction", "[license][trial][q6]")
+{
+    const std::int64_t now = kT0 + 2 * kDay; // the clock is right again
+    const auto token = serverToken(now, now); // the server first saw this computer when the wrong clock was fixed
+
+    SECTION("14 days used on the clock that was ahead: the trial is over, not new")
+    {
+        const std::vector<SlotRead> slots{valid(kT0 + kAhead, kT0 + kAhead + 14 * kDay), missing(), missing()};
+        const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+        CHECK(outcome.status == TrialStatus::Expired);
+        CHECK(outcome.trialStart == now - 14 * kDay);
+        CHECK(outcome.daysLeft == 0);
+        CHECK(outcome.recordToWrite.firstRun == now - 14 * kDay);
+        CHECK(outcome.recordToWrite.lastSeen == now);
+    }
+    SECTION("5 days used: 9 days are left, as the clock that was ahead showed")
+    {
+        const std::vector<SlotRead> slots{valid(kT0 + kAhead, kT0 + kAhead + 5 * kDay), missing(), missing()};
+        const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+        CHECK(outcome.status == TrialStatus::Active);
+        CHECK(outcome.trialStart == now - 5 * kDay);
+        CHECK(outcome.daysLeft == 9);
+    }
+    SECTION("the largest use of the records counts, and a use below 0 counts as 0")
+    {
+        const std::vector<SlotRead> slots{valid(kT0 + kAhead, kT0 + kAhead + 3 * kDay),
+                                          valid(kT0 + kAhead, kT0 + kAhead + 6 * kDay),
+                                          valid(kT0 + kAhead + kDay, kT0 + kAhead)};
+        const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+        CHECK(outcome.status == TrialStatus::Active);
+        CHECK(outcome.daysLeft == 8);
+
+        const std::vector<SlotRead> backwards{valid(kT0 + kAhead + kDay, kT0 + kAhead)};
+        const auto unused = evaluateTrial(backwards, token, machineA(), now, token);
+        CHECK(unused.trialStart == now);
+        CHECK(unused.daysLeft == 14);
+    }
+    SECTION("the earliest of the server's start, the records and the used time wins")
+    {
+        // The server's start is earlier than (now - 5 days): it stays.
+        const std::vector<SlotRead> slots{valid(kT0 + kAhead, kT0 + kAhead + 5 * kDay), missing()};
+        const auto early = serverToken(now - 8 * kDay, now);
+        const auto outcome = evaluateTrial(slots, early, machineA(), now, early);
+        CHECK(outcome.trialStart == now - 8 * kDay);
+        CHECK(outcome.daysLeft == 6);
+        // A surviving record with a start before (now - 5 days) stays as well.
+        const std::vector<SlotRead> withReal{valid(kT0 + kAhead, kT0 + kAhead + 5 * kDay), valid(kT0 - 9 * kDay, kT0)};
+        const auto real = evaluateTrial(withReal, token, machineA(), now, token);
+        CHECK(real.trialStart == kT0 - 9 * kDay);
+    }
+    SECTION("a record whose start is real keeps it, even when its last time seen is ahead")
+    {
+        const std::vector<SlotRead> slots{valid(kT0, kT0 + kAhead)};
+        const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+        CHECK(outcome.trialStart == kT0);
+        CHECK(outcome.daysLeft == 12);
+    }
+    SECTION("never later than without the use being counted: the start only moves earlier")
+    {
+        for (const std::int64_t used : std::vector<std::int64_t>{0, kDay, 5 * kDay, 13 * kDay, 40 * kDay, 2'000'000'000})
+        {
+            const std::vector<SlotRead> slots{valid(kT0 + kAhead, kT0 + kAhead + used)};
+            const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+            CHECK(outcome.trialStart <= now);
+            CHECK(outcome.trialStart > 0);
+        }
+    }
+}
+
+TEST_CASE("Trial: a clock before 2026 is flagged as implausible", "[license][trial]")
+{
+    const auto early = evaluateTrial({valid(kT0, kT0)}, std::nullopt, machineA(), kMinPlausibleTimestamp - 1);
+    CHECK(early.status == TrialStatus::ClockSetBack);
+    CHECK(early.clockImplausible);
+    // A clock that is only behind the records is set back, but plausible.
+    const auto behind = evaluateTrial({valid(kT0, kT0 + 5 * kDay)}, std::nullopt, machineA(), kT0);
+    CHECK(behind.status == TrialStatus::ClockSetBack);
+    CHECK_FALSE(behind.clockImplausible);
+    CHECK_FALSE(evaluateTrial({valid(kT0, kT0)}, std::nullopt, machineA(), kT0 + kDay).clockImplausible);
+}

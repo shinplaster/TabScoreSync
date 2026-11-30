@@ -166,8 +166,14 @@ LicenseSync::ActionResult LicenseSync::activate(const std::string& input)
 
     const auto reply = transport.post("/v1/activate", request({{"credential", juce::String(credential.normalized)}}));
     if (reply.kind == ServerReply::Kind::Ok)
-        result.error = fromStoreResult(
-            manager.storeLicense(reply.body.getProperty("token", {}).toString().toStdString(), credential));
+    {
+        const auto stored =
+            manager.storeLicense(reply.body.getProperty("token", {}).toString().toStdString(), credential);
+        // A token whose source does not fit the credential that was sent is an answer that should not happen (it is
+        // not "an offline code" that the user could fix): the same as a token that does not verify.
+        result.error = stored == LicenseManager::StoreResult::NeedsCredential ? ActionError::Rejected
+                                                                              : fromStoreResult(stored);
+    }
     else if (reply.kind == ServerReply::Kind::Refused)
         result.error = fromServerError(reply.error);
     else

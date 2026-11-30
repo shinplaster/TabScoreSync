@@ -26,14 +26,36 @@ bool hasRefreshCredential(const ActivationRecord& record) noexcept
     }
 }
 
+bool credentialMatchesSource(LicenseInputKind kind, LicenseSource source) noexcept
+{
+    switch (source)
+    {
+    case LicenseSource::Polar:
+        return kind == LicenseInputKind::PolarKey;
+    case LicenseSource::BoothOrder:
+        return kind == LicenseInputKind::BoothOrder;
+    case LicenseSource::IssuedKey:
+        return kind == LicenseInputKind::IssuedKey;
+    case LicenseSource::Offline:
+        break;
+    }
+    return false;
+}
+
+bool canRefresh(const LicenseClaims& claims, const ActivationRecord& record) noexcept
+{
+    return claims.source != LicenseSource::Offline && hasRefreshCredential(record) &&
+           credentialMatchesSource(record.credentialKind, claims.source);
+}
+
 bool licenseAccepted(const LicenseClaims& claims, const ActivationRecord& record) noexcept
 {
-    return claims.source == LicenseSource::Offline || hasRefreshCredential(record);
+    return claims.source == LicenseSource::Offline || canRefresh(claims, record);
 }
 
 bool refreshDue(const LicenseClaims& claims, const ActivationRecord& record, std::int64_t now) noexcept
 {
-    if (claims.source == LicenseSource::Offline || !hasRefreshCredential(record))
+    if (!canRefresh(claims, record))
         return false;
     const auto issued = claims.issuedAt;
     if (issued <= 0 || issued > kMaxTimestamp)
@@ -46,7 +68,10 @@ bool shouldCheckTrialOnline(const LicenseStatus& status) noexcept
 {
     if (status.mode == LicenseMode::Trial)
         return true;
-    return status.mode == LicenseMode::Limited && !status.license && status.trial.status == TrialStatus::ClockSetBack;
+    // A clock before kMinPlausibleTimestamp (a dead CMOS battery) cannot be confirmed by any server time, and the
+    // request would only pin the server's first day while the user is limited: not asked.
+    return status.mode == LicenseMode::Limited && !status.license && status.trial.status == TrialStatus::ClockSetBack &&
+           !status.trial.clockImplausible;
 }
 
 } // namespace tss::core::license

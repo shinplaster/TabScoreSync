@@ -40,6 +40,9 @@ TrialOutcome evaluateTrial(const std::vector<SlotRead>& slots, const std::option
         takeSeen(confirmedServerTrial->issuedAt);
     }
     const auto isFuture = [&](std::int64_t t) { return confirmedFutureLimit && t > *confirmedFutureLimit; };
+    // The longest time that a record whose start was dropped had been used (its latest time seen minus its start, which
+    // holds on a wrong clock as well: the clock was wrong by a constant). It still counts as used time (see below).
+    std::optional<std::int64_t> usedByDroppedStart;
 
     for (const auto& slot : slots)
     {
@@ -62,6 +65,11 @@ TrialOutcome evaluateTrial(const std::vector<SlotRead>& slots, const std::option
         const auto lastSeen = std::clamp(slot.record.lastSeen, std::int64_t{1}, kMaxTimestamp);
         if (!isFuture(firstRun))
             takeStart(firstRun);
+        else
+        {
+            const std::int64_t used = std::max(lastSeen - firstRun, std::int64_t{0});
+            usedByDroppedStart = usedByDroppedStart ? std::max(*usedByDroppedStart, used) : used;
+        }
         if (!isFuture(lastSeen))
             takeSeen(lastSeen);
     }
@@ -72,6 +80,11 @@ TrialOutcome evaluateTrial(const std::vector<SlotRead>& slots, const std::option
         takeStart(serverTrial->trialStart);
         takeSeen(serverTrial->issuedAt);
     }
+
+    // Dropping the start of a record must never lengthen the trial: the time that the record shows as used still counts,
+    // so the trial cannot start later than (now - that time). Only ever an earlier start than without this.
+    if (usedByDroppedStart)
+        takeStart(std::max(now - *usedByDroppedStart, std::int64_t{1}));
 
     TrialOutcome outcome;
     outcome.startsNewTrial = !start.has_value();
@@ -86,7 +99,8 @@ TrialOutcome evaluateTrial(const std::vector<SlotRead>& slots, const std::option
 
     // A start in the future counts like a time already seen: the clock must have been later before.
     const std::int64_t latest = std::max(seen, trialStart);
-    const bool clockSetBack = now + kClockToleranceSeconds < latest || now < kMinPlausibleTimestamp;
+    outcome.clockImplausible = now < kMinPlausibleTimestamp;
+    const bool clockSetBack = now + kClockToleranceSeconds < latest || outcome.clockImplausible;
     outcome.recordToWrite.lastSeen = clockSetBack ? latest : std::max(latest, now);
     // The clock tolerance must not lengthen the trial: the end is measured against the latest time ever seen.
     const std::int64_t effectiveNow = std::max(now, latest);

@@ -26,6 +26,12 @@ struct LicenseEnvironment
     std::vector<core::license::TrustedKey> trustedKeys;
     /** Unix seconds. */
     std::function<std::int64_t()> now;
+    /**
+     * Seconds of a monotonic clock (it does not follow the system clock being set back). Empty: std::chrono::steady_clock.
+     * A trial token received from the server confirms the local clock only at the time it was received plus the time
+     * that has passed since, by this clock.
+     */
+    std::function<std::int64_t()> monotonicSeconds;
     /** How long to wait for another process that is updating the records (they are tiny; this is a safety net). */
     int lockTimeoutMs = 3000;
 };
@@ -109,6 +115,11 @@ private:
      * Only these may confirm the local clock (see core::license::evaluateTrial); a token read from the records may not.
      */
     std::optional<core::license::TrialClaims> sessionTrial;
+    /** The monotonic seconds at which the issue time of sessionTrial was received (it ages with the process). */
+    std::int64_t sessionTrialReceivedAt = 0;
+    std::int64_t monotonicNow() const;
+    /** sessionTrial with its issue time moved on by the time since it was received; std::nullopt without one. */
+    std::optional<core::license::TrialClaims> confirmedSessionTrial() const;
 };
 
 } // namespace tss::license

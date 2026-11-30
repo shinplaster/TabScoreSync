@@ -197,7 +197,7 @@ TEST_CASE("License sync: the license is re-checked every 30 days", "[license][sy
     FakeTransport transport;
     LicenseSync sync(manager, transport, [&] { return clock; });
     manager.evaluate();
-    transport.ok({{"token", signLicense(sampleLicense())}});
+    transport.ok({{"token", signLicense(sampleBoothLicense())}});
     REQUIRE(sync.activate("12345678").error == LicenseSync::ActionError::None);
     transport.requests.clear();
 
@@ -208,7 +208,7 @@ TEST_CASE("License sync: the license is re-checked every 30 days", "[license][sy
     SECTION("still active: a fresh token")
     {
         clock += 2 * kDay;
-        auto fresh = sampleLicense();
+        auto fresh = sampleBoothLicense();
         fresh.issuedAt = clock;
         transport.ok({{"status", "active"}, {"token", signLicense(fresh)}});
         CHECK(sync.startup().mode == LicenseMode::Licensed);
@@ -241,7 +241,7 @@ TEST_CASE("License sync: deactivation", "[license][sync]")
     FakeTransport transport;
     LicenseSync sync(manager, transport, [&] { return clock; });
     manager.evaluate();
-    transport.ok({{"token", signLicense(sampleLicense())}});
+    transport.ok({{"token", signLicense(sampleBoothLicense())}});
     REQUIRE(sync.activate("12345678").error == LicenseSync::ActionError::None);
 
     // Unreachable: the license stays (the computer still counts on the server).
@@ -276,7 +276,7 @@ TEST_CASE("License sync: only a definite inactive removes the license", "[licens
     FakeTransport transport;
     LicenseSync sync(manager, transport, [&] { return clock; });
     manager.evaluate();
-    transport.ok({{"token", signLicense(sampleLicense())}});
+    transport.ok({{"token", signLicense(sampleBoothLicense())}});
     REQUIRE(sync.activate("12345678").error == LicenseSync::ActionError::None);
 
     clock += 31 * kDay;
@@ -299,7 +299,7 @@ TEST_CASE("License sync: only a definite inactive removes the license", "[licens
     CHECK(transport.requests.size() == requests + 1);
 
     // A good answer carries a new issue time: not due again until another 30 days have passed.
-    auto fresh = sampleLicense();
+    auto fresh = sampleBoothLicense();
     fresh.issuedAt = clock;
     transport.ok({{"status", "active"}, {"token", signLicense(fresh)}});
     CHECK(sync.startup().mode == LicenseMode::Licensed);
@@ -400,7 +400,7 @@ TEST_CASE("License sync: a pasted token is accepted only when it is an offline o
     CHECK(transport.requests.empty());
 
     // The same tokens are fine when they come with the credential that obtained them (the server path).
-    transport.ok({{"token", signLicense(sampleLicense())}});
+    transport.ok({{"token", signLicense(sampleBoothLicense())}});
     CHECK(sync.activate("12345678").error == LicenseSync::ActionError::None);
     CHECK(manager.status().mode == LicenseMode::Licensed);
 
@@ -558,7 +558,7 @@ TEST_CASE("License sync: a refresh that answers inactive removes the license and
     LicenseSync sync(manager, transport, [&] { return clock; });
     transport.ok({{"token", signTrial({machineA(), kT0, kT0})}}); // the trial check of the first start
     sync.startup();
-    transport.ok({{"token", signLicense(sampleLicense())}});
+    transport.ok({{"token", signLicense(sampleBoothLicense())}});
     REQUIRE(sync.activate("12345678").error == LicenseSync::ActionError::None);
     REQUIRE(manager.status().mode == LicenseMode::Licensed);
     transport.requests.clear();
@@ -677,6 +677,50 @@ TEST_CASE("License sync: a clock that was far ahead at the first run is correcte
         CHECK(status.trial.trialStart == clock);
         CHECK(status.trial.daysLeft == 14);
     }
+    SECTION("the clock that was ahead was used for 14 days offline: fixing it does not give a new trial")
+    {
+        // The wrong clock ran the 14 days (a year ahead, no server). The server's first day (today, after the fix) must
+        // not start a new 14 days: the days that were used still count.
+        clock = kT0 + kAhead + 14 * kDay;
+        {
+            LicenseManager manager(storage.environment(&clock));
+            FakeTransport transport; // unreachable
+            LicenseSync sync(manager, transport, [&] { return clock; });
+            CHECK(sync.startup().trial.status == TrialStatus::Expired);
+        }
+        clock = kT0 + 2 * kDay; // the user fixes the date and starts online
+        LicenseManager manager(storage.environment(&clock));
+        FakeTransport transport;
+        LicenseSync sync(manager, transport, [&] { return clock; });
+        transport.ok({{"token", signTrial({machineA(), clock, clock})}});
+        const auto status = sync.startup();
+        CHECK(status.mode == LicenseMode::Limited);
+        CHECK(status.trial.status == TrialStatus::Expired);
+        CHECK(status.trial.trialStart == clock - 14 * kDay);
+
+        // The corrected records are on disk: the next start is still over, with or without the server.
+        LicenseManager again(storage.environment(&clock));
+        CHECK(again.evaluate().trial.status == TrialStatus::Expired);
+    }
+    SECTION("the clock that was ahead was used for 5 days offline: 9 days are left after the fix")
+    {
+        clock = kT0 + kAhead + 5 * kDay;
+        {
+            LicenseManager manager(storage.environment(&clock));
+            FakeTransport transport; // unreachable
+            LicenseSync sync(manager, transport, [&] { return clock; });
+            CHECK(sync.startup().mode == LicenseMode::Trial);
+        }
+        clock = kT0 + 2 * kDay;
+        LicenseManager manager(storage.environment(&clock));
+        FakeTransport transport;
+        LicenseSync sync(manager, transport, [&] { return clock; });
+        transport.ok({{"token", signTrial({machineA(), clock, clock})}});
+        const auto status = sync.startup();
+        CHECK(status.mode == LicenseMode::Trial);
+        CHECK(status.trial.daysLeft == 9);
+        CHECK(status.trial.trialStart == clock - 5 * kDay);
+    }
     SECTION("a stale answer of the server (an old token) does not correct the clock")
     {
         LicenseManager manager(storage.environment(&clock));
@@ -753,4 +797,149 @@ TEST_CASE("License sync: after the trial the server is not asked again", "[licen
     clock = kT0 + 30 * kDay;
     CHECK(sync.startup().trial.status == TrialStatus::Expired);
     CHECK(transport.requests.size() == 1);
+}
+
+TEST_CASE("License sync: a trial token received long ago does not confirm a clock that was set back", "[license][sync][q6]")
+{
+    FakeStorage storage;
+    std::int64_t clock = kT0;
+    std::int64_t monotonic = 5000;
+    auto environment = storage.environment(&clock);
+    environment.monotonicSeconds = [&] { return monotonic; };
+    LicenseManager manager(std::move(environment));
+
+    REQUIRE(manager.evaluate().mode == LicenseMode::Trial);
+    // The server's answer of this session: the first day and its time now.
+    REQUIRE(manager.storeTrialToken(signTrial({machineA(), kT0, kT0})) == LicenseManager::StoreResult::Stored);
+
+    // The process stays open for 20 days (an evaluation happens, as after an activation): the trial is over.
+    clock = kT0 + 20 * kDay;
+    monotonic += 20 * kDay;
+    CHECK(manager.evaluate().trial.status == TrialStatus::Expired);
+
+    // The clock is set back to the time of the token (within a day of its issue time). The token is 20 days old now:
+    // it does not confirm the clock, so the records of day 20 are not dropped and the trial is not back.
+    clock = kT0 + kDay / 2;
+    const auto status = manager.evaluate();
+    CHECK(status.mode == LicenseMode::Limited);
+    CHECK(status.trial.status == TrialStatus::ClockSetBack);
+}
+
+TEST_CASE("License sync: a fresh trial token still confirms the clock after some time in the same session",
+          "[license][sync][q6]")
+{
+    FakeStorage storage;
+    std::int64_t clock = kT0;
+    firstRunAhead(storage, clock); // the clock is fixed to kT0 + 2 days
+    std::int64_t monotonic = 100;
+    auto environment = storage.environment(&clock);
+    environment.monotonicSeconds = [&] { return monotonic; };
+    LicenseManager manager(std::move(environment));
+    CHECK(manager.evaluate().trial.status == TrialStatus::ClockSetBack);
+    REQUIRE(manager.storeTrialToken(signTrial({machineA(), kT0, clock})) == LicenseManager::StoreResult::Stored);
+    CHECK(manager.status().trial.status == TrialStatus::Active);
+
+    // Two hours later by both clocks: still the same session, still right.
+    clock += 2 * 3600;
+    monotonic += 2 * 3600;
+    const auto status = manager.evaluate();
+    CHECK(status.trial.status == TrialStatus::Active);
+    CHECK(status.trial.trialStart == kT0);
+}
+
+TEST_CASE("License sync: a clock before 2026 does not ask the server", "[license][sync][q6]")
+{
+    const std::int64_t dead = kMinPlausibleTimestamp - 3 * kDay; // a dead CMOS battery
+
+    SECTION("with the records of an earlier run")
+    {
+        FakeStorage storage;
+        std::int64_t clock = kT0;
+        {
+            LicenseManager manager(storage.environment(&clock));
+            FakeTransport transport;
+            LicenseSync sync(manager, transport, [&] { return clock; });
+            transport.ok({{"token", signTrial({machineA(), kT0, kT0})}});
+            REQUIRE(sync.startup().mode == LicenseMode::Trial);
+        }
+        clock = dead;
+        LicenseManager manager(storage.environment(&clock));
+        FakeTransport transport;
+        transport.ok({{"token", signTrial({machineA(), kT0, kT0})}});
+        LicenseSync sync(manager, transport, [&] { return clock; });
+        const auto status = sync.startup();
+        CHECK(status.mode == LicenseMode::Limited);
+        CHECK(status.trial.status == TrialStatus::ClockSetBack);
+        CHECK(status.trial.clockImplausible);
+        CHECK(transport.requests.empty());
+    }
+    SECTION("without any record: no first day is pinned by the server")
+    {
+        FakeStorage storage;
+        std::int64_t clock = dead;
+        LicenseManager manager(storage.environment(&clock));
+        FakeTransport transport;
+        LicenseSync sync(manager, transport, [&] { return clock; });
+        const auto status = sync.startup();
+        CHECK(status.mode == LicenseMode::Limited);
+        CHECK(status.trial.status == TrialStatus::ClockSetBack);
+        CHECK(transport.requests.empty());
+    }
+    SECTION("a plausible clock that was set back still asks")
+    {
+        FakeStorage storage;
+        std::int64_t clock = kT0 + 5 * kDay;
+        {
+            LicenseManager manager(storage.environment(&clock));
+            FakeTransport transport; // unreachable
+            LicenseSync sync(manager, transport, [&] { return clock; });
+            REQUIRE(sync.startup().mode == LicenseMode::Trial);
+        }
+        clock = kT0;
+        LicenseManager manager(storage.environment(&clock));
+        FakeTransport transport;
+        LicenseSync sync(manager, transport, [&] { return clock; });
+        CHECK(sync.startup().trial.status == TrialStatus::ClockSetBack);
+        CHECK(transport.requests.size() == 1);
+    }
+}
+
+TEST_CASE("License sync: the credential's kind must be the one that the token's source names", "[license][sync][security]")
+{
+    FakeStorage storage;
+    std::int64_t clock = kT0;
+    LicenseManager manager(storage.environment(&clock));
+    FakeTransport transport;
+    LicenseSync sync(manager, transport, [&] { return clock; });
+    manager.evaluate();
+
+    SECTION("storing a Polar token with the order number of another purchase is refused")
+    {
+        const auto result = manager.storeLicense(signLicense(sampleLicense()), {LicenseInputKind::BoothOrder, "12345678"});
+        CHECK(result == LicenseManager::StoreResult::NeedsCredential);
+        CHECK(manager.status().mode != LicenseMode::Licensed);
+        CHECK_FALSE(manager.activation().has_value());
+    }
+    SECTION("an answer of the server whose source does not match the credential is not stored")
+    {
+        transport.ok({{"token", signLicense(sampleLicense())}}); // a Polar token for an order number
+        const auto result = sync.activate("12345678");
+        CHECK(result.error == LicenseSync::ActionError::Rejected);
+        CHECK(result.status.mode != LicenseMode::Licensed);
+    }
+    SECTION("a stored record with a credential of the wrong kind is no license, and nothing is re-checked with it")
+    {
+        writeRecord(storage, &clock, serverRecord(LicenseSource::Polar, LicenseInputKind::BoothOrder, "12345678", kT0));
+        CHECK(manager.evaluate().mode == LicenseMode::Trial);
+        clock += 400 * kDay;
+        const auto status = sync.startup();
+        CHECK_FALSE(status.license.has_value());
+        for (const auto& request : transport.requests)
+            CHECK(request.path != "/v1/refresh");
+    }
+    SECTION("a matching record is a license")
+    {
+        writeRecord(storage, &clock, serverRecord(LicenseSource::BoothOrder, LicenseInputKind::BoothOrder, "12345678", kT0));
+        CHECK(manager.evaluate().mode == LicenseMode::Licensed);
+    }
 }

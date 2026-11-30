@@ -237,3 +237,203 @@ TEST_CASE("Trial: extreme times stay defined", "[license][trial]")
     TrialRecord far{machineA(), kT0, kMaxTimestamp + 1, 0};
     CHECK_FALSE(parseTrialRecord(serializeTrialRecord(far)).has_value());
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A clock that was far ahead at an earlier run, corrected by a server token that was received in this session.
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+constexpr std::int64_t kAhead = 100 * kDay; // how far the clock was ahead at the first run
+
+TrialClaims serverToken(std::int64_t trialStart, std::int64_t issuedAt, const MachineHash& machine = machineA())
+{
+    return TrialClaims{machine, trialStart, issuedAt};
+}
+
+/** The records of a first run under a clock that was kAhead too far ahead (the real first day was kT0). */
+std::vector<SlotRead> aheadSlots()
+{
+    return {valid(kT0 + kAhead, kT0 + kAhead), valid(kT0 + kAhead, kT0 + kAhead), missing()};
+}
+
+} // namespace
+
+TEST_CASE("Trial: a clock that was far ahead at the first run is corrected by the server's time", "[license][trial][q6]")
+{
+    const std::int64_t now = kT0 + 2 * kDay; // the clock is right again
+    const auto slots = aheadSlots();
+
+    // Without the server: limited until the date of the wrong clock.
+    const auto offline = evaluateTrial(slots, std::nullopt, machineA(), now);
+    CHECK(offline.status == TrialStatus::ClockSetBack);
+    CHECK_FALSE(offline.startsNewTrial);
+
+    SECTION("a fresh token of this session: the server's start, measured from the corrected time")
+    {
+        const auto token = serverToken(kT0, now); // the server saw this computer on the real first day
+        const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+        CHECK(outcome.status == TrialStatus::Active);
+        CHECK(outcome.trialStart == kT0);
+        CHECK(outcome.trialEnd == kT0 + 14 * kDay);
+        CHECK(outcome.daysLeft == 12);
+        CHECK_FALSE(outcome.startsNewTrial);
+        // The corrected records go back: the first run and the last time seen.
+        CHECK(outcome.recordToWrite == TrialRecord{machineA(), kT0, now, 0});
+    }
+    SECTION("the server first saw this computer today: the trial starts then")
+    {
+        const auto token = serverToken(now, now);
+        const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+        CHECK(outcome.status == TrialStatus::Active);
+        CHECK(outcome.trialStart == now);
+        CHECK(outcome.daysLeft == 14);
+        CHECK(outcome.recordToWrite == TrialRecord{machineA(), now, now, 0});
+    }
+    SECTION("the corrected trial can be over by the real time")
+    {
+        const std::int64_t later = kT0 + 30 * kDay;
+        const auto token = serverToken(kT0, later);
+        const auto outcome = evaluateTrial(slots, token, machineA(), later, token);
+        CHECK(outcome.status == TrialStatus::Expired);
+        CHECK(outcome.trialStart == kT0);
+        CHECK(outcome.daysLeft == 0);
+    }
+    SECTION("the server's issue time is a little ahead of the clock (within the tolerance)")
+    {
+        const auto token = serverToken(kT0, now + 20 * 3600);
+        const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+        CHECK(outcome.status == TrialStatus::Active);
+        CHECK(outcome.recordToWrite.lastSeen == now + 20 * 3600); // max(now, issue time)
+    }
+}
+
+TEST_CASE("Trial: without a confirmation by a token of this session nothing is corrected", "[license][trial][q6]")
+{
+    const std::int64_t now = kT0 + 2 * kDay;
+    const auto slots = aheadSlots();
+
+    SECTION("a token read from the records (a replay) is not a confirmation")
+    {
+        // Passed only as the known server trial, like a stored token: the start is pinned, the future time stays.
+        const auto stored = serverToken(kT0, now);
+        const auto outcome = evaluateTrial(slots, stored, machineA(), now);
+        CHECK(outcome.status == TrialStatus::ClockSetBack);
+        CHECK(outcome.trialStart == kT0);
+    }
+    SECTION("a stale token of this session (issued far from the clock now)")
+    {
+        const auto token = serverToken(kT0, now - 5 * kDay);
+        const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+        CHECK(outcome.status == TrialStatus::ClockSetBack);
+    }
+    SECTION("a token from the future of the clock (the clock is still wrong)")
+    {
+        const auto token = serverToken(kT0, now + 3 * kDay);
+        const auto outcome = evaluateTrial(slots, token, machineA(), now, token);
+        CHECK(outcome.status == TrialStatus::ClockSetBack);
+    }
+    SECTION("just outside the tolerance")
+    {
+        const auto before = serverToken(kT0, now - kDay - 1);
+        CHECK(evaluateTrial(slots, before, machineA(), now, before).status == TrialStatus::ClockSetBack);
+        const auto after = serverToken(kT0, now + kDay + 1);
+        CHECK(evaluateTrial(slots, after, machineA(), now, after).status == TrialStatus::ClockSetBack);
+        const auto edge = serverToken(kT0, now - kDay);
+        CHECK(evaluateTrial(slots, edge, machineA(), now, edge).status == TrialStatus::Active);
+    }
+    SECTION("a token for another computer, or with a start after its issue time")
+    {
+        const auto other = serverToken(kT0, now, machineB());
+        CHECK(evaluateTrial(slots, other, machineA(), now, other).status == TrialStatus::ClockSetBack);
+        const auto odd = serverToken(now + 1, now);
+        CHECK(evaluateTrial(slots, odd, machineA(), now, odd).status == TrialStatus::ClockSetBack);
+    }
+    SECTION("an unusable token")
+    {
+        for (const auto& token : {serverToken(0, now), serverToken(kT0, 0), serverToken(kT0, kMaxTimestamp + 1)})
+            CHECK(evaluateTrial(slots, std::nullopt, machineA(), now, token).status == TrialStatus::ClockSetBack);
+    }
+}
+
+TEST_CASE("Trial: the correction never undoes a tampered or an expired trial", "[license][trial][q6]")
+{
+    const std::int64_t now = kT0 + 2 * kDay;
+    const auto token = serverToken(kT0, now);
+
+    // A damaged place, or a record marked expired, stays Tampered whatever the server says.
+    auto damaged = aheadSlots();
+    damaged[2] = corrupt();
+    const auto tampered = evaluateTrial(damaged, token, machineA(), now, token);
+    CHECK(tampered.status == TrialStatus::Tampered);
+    CHECK((tampered.recordToWrite.flags & kTrialFlagExpired) != 0);
+
+    auto marked = aheadSlots();
+    marked[0] = valid(kT0, kT0 + kAhead, machineA(), kTrialFlagExpired);
+    CHECK(evaluateTrial(marked, token, machineA(), now, token).status == TrialStatus::Tampered);
+
+    // A trial that is over by the real time stays over (a start that lies far in the future cannot restart it).
+    const std::int64_t later = kT0 + 30 * kDay;
+    const auto fresh = serverToken(kT0, later);
+    const auto over = evaluateTrial({valid(kT0, kT0 + kAhead), missing()}, fresh, machineA(), later, fresh);
+    CHECK(over.status == TrialStatus::Expired);
+    CHECK(over.trialStart == kT0);
+}
+
+TEST_CASE("Trial: the correction never lengthens the trial", "[license][trial][q6]")
+{
+    const std::int64_t now = kT0 + 2 * kDay;
+    const std::vector<std::vector<SlotRead>> sets{
+        aheadSlots(),
+        {valid(kT0, kT0 + kAhead), missing()},           // the real start, a later run under the wrong clock
+        {valid(kT0 + kDay, kT0 + kDay), valid(kT0, kT0)}, // two places that differ
+        {missing(), missing(), missing()},
+    };
+    for (const auto& slots : sets)
+    {
+        for (const std::int64_t startOfServer : {kT0 - 3 * kDay, kT0, now})
+        {
+            const auto token = serverToken(startOfServer, now);
+            // The same start and the same end with and without the confirmation: only a limit by a time in the future
+            // is lifted.
+            const auto plain = evaluateTrial(slots, token, machineA(), now);
+            const auto corrected = evaluateTrial(slots, token, machineA(), now, token);
+            CHECK(corrected.trialStart == plain.trialStart);
+            CHECK(corrected.trialEnd == plain.trialEnd);
+            CHECK(corrected.recordToWrite.firstRun == plain.recordToWrite.firstRun);
+            CHECK(corrected.recordToWrite.lastSeen <= plain.recordToWrite.lastSeen);
+            if (corrected.status == TrialStatus::Active)
+                CHECK(corrected.daysLeft <= 14);
+        }
+    }
+}
+
+TEST_CASE("Trial: restoring old records and setting the clock back is still stopped online", "[license][trial][q6]")
+{
+    // Day 1 backup of the records; 30 days later the trial is over. The user restores the backup and sets the clock to
+    // day 2. The server's token (received in this session) carries the real time, which the clock does not match.
+    const std::vector<SlotRead> restored{valid(kT0, kT0 + kDay), valid(kT0, kT0 + kDay), valid(kT0, kT0 + kDay)};
+    const std::int64_t clock = kT0 + 2 * kDay;
+    const auto real = serverToken(kT0, kT0 + 30 * kDay);
+    const auto outcome = evaluateTrial(restored, real, machineA(), clock, real);
+    CHECK(outcome.status == TrialStatus::ClockSetBack);
+
+    // Only the clock set back, with the records of the real days.
+    const std::vector<SlotRead> current{valid(kT0, kT0 + 30 * kDay)};
+    CHECK(evaluateTrial(current, real, machineA(), clock, real).status == TrialStatus::ClockSetBack);
+}
+
+TEST_CASE("Trial: times near the confirmed time are still seen times", "[license][trial][q6]")
+{
+    const std::int64_t now = kT0 + 5 * kDay;
+    const auto token = serverToken(kT0, now);
+    // A last run half a day ahead of the clock now is within the tolerance: kept as a seen time (no effect on Active).
+    const auto near = evaluateTrial({valid(kT0, now + kDay / 2)}, token, machineA(), now, token);
+    CHECK(near.status == TrialStatus::Active);
+    CHECK(near.recordToWrite.lastSeen == now + kDay / 2);
+    // Two days ahead: from the wrong clock, dropped.
+    const auto far = evaluateTrial({valid(kT0, now + 2 * kDay)}, token, machineA(), now, token);
+    CHECK(far.status == TrialStatus::Active);
+    CHECK(far.recordToWrite.lastSeen == now);
+}

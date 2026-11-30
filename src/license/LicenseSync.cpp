@@ -61,8 +61,11 @@ LicenseStatus LicenseSync::startup(const std::function<void(const LicenseStatus&
     if (!manager.machine())
         return status;
 
-    if (status.mode == LicenseMode::Trial)
+    if (shouldCheckTrialOnline(status))
     {
+        // Also while limited only by a clock that looks set back: a token received now may show that the local clock is
+        // right (LicenseManager passes it to evaluateTrial as the confirmed server time). Without an answer nothing
+        // changes, and the next start tries again.
         const auto reply = transport.post("/v1/trial", request({}));
         if (reply.kind == ServerReply::Kind::Ok)
         {
@@ -86,9 +89,9 @@ LicenseStatus LicenseSync::startup(const std::function<void(const LicenseStatus&
                 if (state == "active")
                 {
                     const auto token = reply.body.getProperty("token", {}).toString().toStdString();
-                    if (manager.storeLicense(token, {record->credentialKind, record->credential}) !=
-                        LicenseManager::StoreResult::Stored)
-                        manager.markRefreshed();
+                    // The new token carries the new issue time that the next re-check is counted from. When it does not
+                    // verify or cannot be saved, the old token stays and the check is tried again at the next start.
+                    manager.storeLicense(token, {record->credentialKind, record->credential});
                 }
                 else if (state == "inactive")
                 {

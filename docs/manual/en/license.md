@@ -77,12 +77,13 @@ same field; it works offline.
 | This BOOTH order number is not registered yet. | Try again later (usually within 24 hours of the purchase). |
 | This license key is not valid (or it was refunded). | Check the key for typing mistakes. A refunded key no longer works. |
 | This is not a license key or a BOOTH order number. | Check what you pasted: a Polar license key or a BOOTH order number. |
+| This is not an offline activation code. | You pasted a long code that the license server issued, not an activation code from the maker. Enter your license key or BOOTH order number instead; an offline activation code is the one the maker sends for a computer without internet access. |
 | This key is already active on its maximum number of computers. (BOOTH: This license is already active on its maximum number of computers.) | Deactivate an old computer, or see "Moving to a new computer". |
 | This license has been blocked. | The license can no longer be used. Ask the maker (see [Getting help](support.md)). |
 | Could not reach the license server. | Check the internet connection and try again. Nothing was changed. |
 | Too many attempts. Please try again in an hour. | Try again in an hour. |
 | Too many attempts, or this license was deactivated 6 times in the last 30 days. | Shown when you deactivate. Try again later: a license can be deactivated 6 times in 30 days. |
-| The computer's clock is earlier than a time TabScoreSync has already seen. | Set the correct date and time. The limited mode applies until the clock is right. |
+| The computer's clock is earlier than a time TabScoreSync has already seen. | Check the date and time. If they are right (for example after the clock was too far ahead once), TabScoreSync corrects this by itself once it can reach the license server: restart it while you are online. The limited mode applies until then. |
 | TabScoreSync could not read or save its license records (another program may be holding them). | Another program (a backup or security tool) may be holding them. Restart the app or the DAW. |
 | The license could not be saved on this computer. | Try again. |
 | The answer of the license server was not valid for this computer. / This computer has no identity that a license can be tied to. | Please report it (see [Getting help](support.md)). |

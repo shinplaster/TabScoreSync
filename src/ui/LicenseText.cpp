@@ -111,8 +111,9 @@ static juce::String baseLicenseExplanation(const LicenseStatus& status)
     {
     case TrialStatus::ClockSetBack:
         return "The computer's clock is earlier than a time TabScoreSync has already seen. Please check the date and "
-               "time. Until then the cursor follows the first 32 bars played of each song (repeats "
-               "count as played bars).";
+               "time. If they are right, TabScoreSync corrects this once it can reach the license server (restart it "
+               "while online). Until then the cursor follows the first 32 bars played of each song (repeats count as "
+               "played bars).";
     case TrialStatus::StorageUnavailable:
         return "TabScoreSync could not read or save its license records (another program may be holding them). The "
                "cursor follows the first 32 bars played of each song (repeats count as played bars) for now; restart "

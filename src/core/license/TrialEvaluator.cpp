@@ -4,12 +4,14 @@
 #include "core/license/TrialEvaluator.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace tss::core::license
 {
 
 TrialOutcome evaluateTrial(const std::vector<SlotRead>& slots, const std::optional<TrialClaims>& serverTrial,
-                           const MachineHash& machine, std::int64_t now)
+                           const MachineHash& machine, std::int64_t now,
+                           const std::optional<TrialClaims>& confirmedServerTrial)
 {
     // Out-of-range clocks are treated as the nearest valid time (keeps the arithmetic below far from overflow).
     now = std::clamp(now, std::int64_t{0}, kMaxTimestamp);
@@ -22,6 +24,22 @@ TrialOutcome evaluateTrial(const std::vector<SlotRead>& slots, const std::option
     const auto takeStart = [&](std::int64_t value) { start = start ? std::min(*start, value) : value; };
     const auto takeSeen = [&](std::int64_t value) { latestSeen = latestSeen ? std::max(*latestSeen, value) : value; };
     const auto inRange = [](std::int64_t t) { return t > 0 && t <= kMaxTimestamp; };
+
+    // A token that the server issued during this session and that agrees with the local clock (within the tolerance)
+    // shows that the local clock is right now. Times in the records that lie beyond it (by more than the tolerance)
+    // were written under a wrong clock and are not seen times. A token from the records is never used for this: it
+    // could be an old answer that the user kept.
+    std::optional<std::int64_t> confirmedFutureLimit;
+    if (confirmedServerTrial && confirmedServerTrial->machine == machine && inRange(confirmedServerTrial->trialStart) &&
+        inRange(confirmedServerTrial->issuedAt) && confirmedServerTrial->trialStart <= confirmedServerTrial->issuedAt &&
+        std::abs(now - confirmedServerTrial->issuedAt) <= kClockToleranceSeconds)
+    {
+        now = std::max(now, confirmedServerTrial->issuedAt);
+        confirmedFutureLimit = now + kClockToleranceSeconds;
+        takeStart(confirmedServerTrial->trialStart); // the server's start is never later than its issue time
+        takeSeen(confirmedServerTrial->issuedAt);
+    }
+    const auto isFuture = [&](std::int64_t t) { return confirmedFutureLimit && t > *confirmedFutureLimit; };
 
     for (const auto& slot : slots)
     {
@@ -40,8 +58,12 @@ TrialOutcome evaluateTrial(const std::vector<SlotRead>& slots, const std::option
         if (!inRange(slot.record.firstRun) || !inRange(slot.record.lastSeen) ||
             (slot.record.flags & kTrialFlagExpired) != 0)
             tampered = true;
-        takeStart(std::clamp(slot.record.firstRun, std::int64_t{1}, kMaxTimestamp));
-        takeSeen(std::clamp(slot.record.lastSeen, std::int64_t{1}, kMaxTimestamp));
+        const auto firstRun = std::clamp(slot.record.firstRun, std::int64_t{1}, kMaxTimestamp);
+        const auto lastSeen = std::clamp(slot.record.lastSeen, std::int64_t{1}, kMaxTimestamp);
+        if (!isFuture(firstRun))
+            takeStart(firstRun);
+        if (!isFuture(lastSeen))
+            takeSeen(lastSeen);
     }
 
     if (serverTrial && serverTrial->machine == machine && inRange(serverTrial->trialStart) &&

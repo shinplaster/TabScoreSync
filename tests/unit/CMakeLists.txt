@@ -113,6 +113,7 @@ add_executable(ScoreSyncTests
     license/LicenseTokenTests.cpp
     license/PracticeLockTests.cpp
     license/RefreshPolicyTests.cpp
+    license/SessionPolicyTests.cpp
     license/TrialEvaluatorTests.cpp
     license/TrialLimitTests.cpp
     ${PROJECT_SOURCE_DIR}/tests/common/NoCrtDialogs.cpp

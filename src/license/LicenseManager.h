@@ -83,9 +83,6 @@ public:
      */
     StoreResult storeTrialToken(const std::string& trialToken);
 
-    /** Records a successful check with the server (keeps the stored tokens). */
-    bool markRefreshed();
-
     /** Removes the license of this computer (after a deactivation, or when the server says it was revoked). */
     bool removeLicense();
 
@@ -107,7 +104,10 @@ private:
     mutable std::mutex mutex; // serialises the operations of this process
     mutable std::mutex statusMutex;
     core::license::LicenseStatus lastStatus;
-    /** The newest verified trial token of this session (used even when it could not be saved). */
+    /**
+     * The verified trial token(s) that the server issued in this session (used even when they could not be saved).
+     * Only these may confirm the local clock (see core::license::evaluateTrial); a token read from the records may not.
+     */
     std::optional<core::license::TrialClaims> sessionTrial;
 };
 

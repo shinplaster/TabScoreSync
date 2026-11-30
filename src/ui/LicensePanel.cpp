@@ -3,6 +3,7 @@
 
 #include "ui/LicensePanel.h"
 
+#include "core/license/SessionPolicy.h"
 #include "ui/LicenseText.h"
 
 namespace tss::ui
@@ -95,7 +96,8 @@ void LicensePanel::updateControls()
     buyButton.setVisible(!licensed);
     deactivateButton.setVisible(licensed);
     copyIdButton.setVisible(!licensed && model.machineId.isNotEmpty());
-    activateButton.setEnabled(model.evaluated && !model.busy);
+    // Not while only the watchdog's "records unavailable" is shown: a job would queue behind the stuck start-up job.
+    activateButton.setEnabled(model.evaluated && core::license::activationAllowed(model.recordsRead, model.busy));
     deactivateButton.setEnabled(!model.busy);
     input.setEnabled(!model.busy);
     activateButton.setButtonText(model.busy ? "Please wait..." : "Activate");

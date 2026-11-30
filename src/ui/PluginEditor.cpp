@@ -2232,6 +2232,7 @@ void PluginEditor::refreshLicense()
 
     LicensePanelModel model;
     model.evaluated = snapshot.evaluated;
+    model.recordsRead = snapshot.recordsRead;
     model.status = snapshot.status;
     model.busy = snapshot.busy;
     model.machineId = snapshot.machineId;
@@ -2665,6 +2666,10 @@ void PluginEditor::tick()
         const bool showNotice = licenseLimited && ((position && position->trialLimited) || standaloneLimitHit);
         if (trialNotice.isVisible() != showNotice)
             trialNotice.setVisible(showNotice);
+        // Until the license records are read the limit holds but is not announced (licenseLimited is false): say what
+        // is awaited, so that a click past the limit does not seem to do nothing.
+        if (!licenseEvaluated && ((position && position->trialLimited) || standaloneLimitHit))
+            flashNotice("Checking the license...");
     }
 
     updateTimeSigMismatch(hasHostPosition, position, nowNs);
@@ -2996,6 +3001,8 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
         if (practiceLockAnnounced())
             add("Count-in", practice.countIn ? lockedText : juce::String("Off"),
                 practice.countIn ? Tone::Warning : Tone::Neutral);
+        else if (practiceLocked() && practice.countIn) // the lock waits for the license records: count-in is not active yet
+            add("Count-in", "Checking the license...");
         else
             add("Count-in", !practice.countIn
                                 ? juce::String("Off")
@@ -3010,6 +3017,8 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
                 practice.repeat ? Tone::Warning : Tone::Neutral);
         else if (!practice.repeat)
             add("Repeat", "Off");
+        else if (practiceLocked()) // the lock waits for the license records: repeat is not active yet
+            add("Repeat", "Checking the license...");
         else if (sentLoop.enabled)
             add("Repeat", rangeText + ", pass " + juce::String(currentPass()));
         else if (score != nullptr && licenseLimited)

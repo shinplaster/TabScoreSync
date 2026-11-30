@@ -115,7 +115,7 @@ LicenseStatus LicenseManager::evaluateRecords(bool canWrite)
     serverTrial = merged(serverTrial, sessionTrial);
 
     const auto slots = store.readTrialSlots();
-    auto trial = evaluateTrial(slots, serverTrial, machine, env.now());
+    auto trial = evaluateTrial(slots, serverTrial, machine, env.now(), sessionTrial);
 
     int written = 0;
     // A trial that would start with a clock that is set back is not written (its start would be wrong for good).
@@ -233,20 +233,6 @@ LicenseManager::StoreResult LicenseManager::storeTrialToken(const std::string& t
     const bool written = store.writeActivation(record);
     evaluateLocked(true);
     return written ? StoreResult::Stored : StoreResult::WriteFailed;
-}
-
-bool LicenseManager::markRefreshed()
-{
-    std::lock_guard guard(mutex);
-    RecordsLock lock(store.lockName(), env.lockTimeoutMs);
-    if (!lock.isHeld())
-        return false;
-    const auto current = store.readActivation();
-    auto record = current.record;
-    if (!record || current.unreadable)
-        return false;
-    record->lastRefresh = env.now();
-    return store.writeActivation(*record);
 }
 
 bool LicenseManager::removeLicense()

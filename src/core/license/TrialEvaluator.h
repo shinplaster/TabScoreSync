@@ -76,8 +76,19 @@ struct TrialOutcome
  *    ClockSetBack (the latest time seen is kept, so setting the clock right restores the trial). The end of the trial
  *    is measured against the latest of now and the latest time seen, so the tolerance never lengthens the trial.
  *  - Times outside (0, kMaxTimestamp] in a record are treated as damage.
+ *  - A clock that was far ahead at an earlier run leaves times in the records that lie in the future of the real
+ *    time. `confirmedServerTrial` (optional) is a trial token that the app received from the server in this very
+ *    session (never one read from the records: that could be an old answer that was kept), verified for this
+ *    computer. When its issue time is within kClockToleranceSeconds of `now`, the local clock is confirmed: the
+ *    start and the last time seen of a record that lie later than max(now, issue time) + the tolerance came from the
+ *    wrong clock and are not used. The trial then starts at the earliest start of the other records and the server,
+ *    and the latest time seen is max(now, issue time), which is also what the end is measured against. This never
+ *    makes the trial start later or end later than before the correction (the server's start is never after its
+ *    issue time, so a start in the future cannot win), and it does not touch a Tampered result. A token that does not
+ *    agree with the clock (stale, or the clock is still wrong) changes nothing.
  */
 TrialOutcome evaluateTrial(const std::vector<SlotRead>& slots, const std::optional<TrialClaims>& serverTrial,
-                           const MachineHash& machine, std::int64_t now);
+                           const MachineHash& machine, std::int64_t now,
+                           const std::optional<TrialClaims>& confirmedServerTrial = std::nullopt);
 
 } // namespace tss::core::license

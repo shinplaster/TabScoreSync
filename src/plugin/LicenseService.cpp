@@ -5,6 +5,7 @@
 
 #include "core/license/LicenseStatus.h"
 #include "core/license/MachineHash.h"
+#include "core/license/SessionPolicy.h"
 #include "license/ServerConfig.h"
 
 #include <algorithm>
@@ -20,10 +21,11 @@ std::int64_t unixNow()
     return static_cast<std::int64_t>(juce::Time::currentTimeMillis() / 1000);
 }
 
-// How long a thread that is blocked in a record read may delay the end of the process (as in the other services).
+// The first wait of the destructor for a job that is blocked in a record read (as in the other services). JUCE's
+// ThreadPool then waits longer: removeAllJobs() waits this long, the pool's own destructor calls removeAllJobs() again
+// (up to 5 s) and stops the thread (up to 0.5 s) before it ends it. A host can therefore be held up by about 9.5 s at
+// most when another program blocks a record read.
 constexpr int kShutdownWaitMs = 4000;
-// The records must have been read this long after start(), or the state becomes "records unavailable".
-constexpr juce::uint32 kEvaluationWatchdogMs = 5000;
 // How often the timer looks at the watchdog until the records were read, and at the trial clock afterwards.
 constexpr int kWatchdogTickMs = 1000;
 constexpr int kClockTickMs = 30'000;
@@ -60,7 +62,7 @@ void LicenseService::start()
             return;
         started = true;
         startedAtSeconds = unixNow();
-        startedAtMs = juce::Time::getMillisecondCounter();
+        startedAtHiResMs = juce::Time::getMillisecondCounterHiRes();
     }
     startTimer(kWatchdogTickMs); // start() is called on the message thread (the editor's constructor)
     pool.addJob(
@@ -86,10 +88,18 @@ std::optional<bool> LicenseService::limited() const
     return !state.status.unlimited();
 }
 
+std::int64_t LicenseService::elapsedMsLocked() const
+{
+    // A 64-bit monotonic clock (it does not wrap and does not follow the system clock being set back).
+    return static_cast<std::int64_t>(juce::Time::getMillisecondCounterHiRes() - startedAtHiResMs);
+}
+
 core::license::LicenseStatus LicenseService::clockAdjustedLocked(const core::license::LicenseStatus& status) const
 {
-    // The later of the clock now and the clock at start: setting the clock back does not lengthen the trial.
-    const auto next = core::license::advanceLicenseStatus(status, std::max(unixNow(), startedAtSeconds));
+    // The clock now, but never earlier than the clock at start plus the time that has passed since: setting the clock
+    // back after the start does not freeze or lengthen the trial (and the days left never increase).
+    const auto next = core::license::advanceLicenseStatus(
+        status, core::license::sessionClockNow(unixNow(), startedAtSeconds, elapsedMsLocked()));
     return next.value_or(status);
 }
 
@@ -98,6 +108,7 @@ void LicenseService::publish(const core::license::LicenseStatus& status)
     {
         std::lock_guard guard(stateMutex);
         state.evaluated = true;
+        state.recordsRead = true; // the start-up job published its own result (not the watchdog's)
         state.status = clockAdjustedLocked(status);
     }
     sendChangeMessage(); // delivered on the message thread
@@ -108,22 +119,20 @@ void LicenseService::timerCallback()
     bool changed = false;
     {
         std::lock_guard guard(stateMutex);
-        if (!state.evaluated)
+        if (core::license::evaluationWatchdogDue(state.evaluated, elapsedMsLocked()))
         {
             // The watchdog: another program may hold a record file open, which stalls the read for good. Show the
-            // usual "records unavailable" state; a real result still replaces it.
-            if (juce::Time::getMillisecondCounter() - startedAtMs >= kEvaluationWatchdogMs)
-            {
-                state.evaluated = true;
-                state.status = core::license::storageUnavailableStatus();
-                changed = true;
-            }
+            // usual "records unavailable" state; a real result still replaces it. The start-up job is still stuck
+            // then (recordsRead stays false), so an activation, which would queue behind it, is not offered.
+            state.evaluated = true;
+            state.status = core::license::storageUnavailableStatus();
+            changed = true;
         }
-        else
+        else if (state.evaluated)
         {
             // Evaluated: from now on only the trial clock (no I/O). A trial that ends while the app is open ends here.
             if (const auto next = core::license::advanceLicenseStatus(
-                    state.status, std::max(unixNow(), startedAtSeconds)))
+                    state.status, core::license::sessionClockNow(unixNow(), startedAtSeconds, elapsedMsLocked())))
             {
                 state.status = *next;
                 changed = true;
@@ -151,6 +160,7 @@ void LicenseService::run(std::function<license::LicenseSync::ActionResult()> wor
                 std::lock_guard guard(stateMutex);
                 state.busy = false;
                 state.evaluated = true;
+                state.recordsRead = true; // the job ran after the start-up job, which has finished
                 state.status = clockAdjustedLocked(result.status);
             }
             juce::MessageManager::callAsync(

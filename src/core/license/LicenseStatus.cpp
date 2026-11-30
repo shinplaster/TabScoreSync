@@ -3,6 +3,8 @@
 
 #include "core/license/LicenseStatus.h"
 
+#include <algorithm>
+
 namespace tss::core::license
 {
 
@@ -33,6 +35,9 @@ std::optional<LicenseStatus> advanceLicenseStatus(const LicenseStatus& status, s
 {
     if (status.mode != LicenseMode::Trial || status.trial.status != TrialStatus::Active)
         return std::nullopt;
+    // The latest time ever seen, which the evaluation measured the trial against, is a lower bound: whatever the clock
+    // says, the days left never increase.
+    effectiveNow = std::max(effectiveNow, status.trial.recordToWrite.lastSeen);
     auto next = status;
     if (effectiveNow >= status.trial.trialEnd)
     {
@@ -42,7 +47,8 @@ std::optional<LicenseStatus> advanceLicenseStatus(const LicenseStatus& status, s
         return next;
     }
     const std::int64_t left = status.trial.trialEnd - effectiveNow;
-    next.trial.daysLeft = static_cast<int>((left + kSecondsPerDay - 1) / kSecondsPerDay);
+    next.trial.daysLeft =
+        std::min(status.trial.daysLeft, static_cast<int>((left + kSecondsPerDay - 1) / kSecondsPerDay));
     if (next.trial.daysLeft == status.trial.daysLeft)
         return std::nullopt;
     return next;

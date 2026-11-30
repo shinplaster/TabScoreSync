@@ -53,7 +53,7 @@ struct ActivationRecord
     std::string trialToken;   // the server's signed trial start, if the app ever reached the server
     LicenseInputKind credentialKind = LicenseInputKind::Invalid;
     std::string credential;       // normalised Polar key, issued key or BOOTH order number
-    std::int64_t lastRefresh = 0; // Unix seconds of the last successful check with the server
+    std::int64_t lastRefresh = 0; // Unix seconds of the activation or last re-check; informational (see refreshDue)
 
     bool operator==(const ActivationRecord&) const = default;
 };

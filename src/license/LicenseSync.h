@@ -21,8 +21,11 @@ using core::license::kRefreshIntervalSeconds;
  * thread (see plugin/LicenseService).
  *
  * Automatic traffic (decided 2026-11-26): during the trial, one trial check per start (the server's signed first day
- * and its clock pin the trial; restoring old records and setting the clock back then shows up); with a license, one
- * re-check every 30 days. Nothing after the trial without a license. Every failure to reach the server is ignored.
+ * and its clock pin the trial; restoring old records and setting the clock back then shows up); the same check while the
+ * trial is limited only because the clock looks set back (the server's time can show that the local clock is right, see
+ * core::license::evaluateTrial); with a license of the server, one re-check every 30 days counted from the signed issue
+ * time of its token. Nothing after the trial without a license. Every failure to reach the server is ignored: nothing
+ * changes and the next start tries again.
  */
 class LicenseSync
 {

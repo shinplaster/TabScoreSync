@@ -446,7 +446,6 @@ TEST_CASE("License manager: an unreadable activation record is not overwritten",
         s->unreadable = true;
     const TrialClaims server{machineA(), kT0, kT0 + 60};
     CHECK(manager.storeTrialToken(signTrial(server)) == LicenseManager::StoreResult::WriteFailed);
-    CHECK_FALSE(manager.markRefreshed());
     CHECK_FALSE(manager.removeLicense());
     for (auto& s : storage.activation)
         s->unreadable = false;

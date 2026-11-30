@@ -8,11 +8,7 @@ namespace tss::core
 
 std::optional<std::size_t> firstEntryOfMasterBar(const PlaybackTimeline& timeline, int masterBarIndex) noexcept
 {
-    const auto& entries = timeline.entries();
-    for (std::size_t i = 0; i < entries.size(); ++i)
-        if (entries[i].masterBarIndex == masterBarIndex)
-            return i;
-    return std::nullopt;
+    return timeline.firstEntryOfBar(masterBarIndex);
 }
 
 std::optional<double> firstOccurrenceStartPpq(const PlaybackTimeline& timeline, int masterBarIndex) noexcept

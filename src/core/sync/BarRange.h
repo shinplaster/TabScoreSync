@@ -52,8 +52,8 @@ struct BarRangePlacement
  *
  * A first bar that is never played (a jump skips it) is replaced by the next bar of the range that is; a last bar that
  * is not played at or after the start by the nearest bar before it that is (at worst the first bar). std::nullopt when
- * no bar of the range is played, or the range is not in order. O(entries * bars of the range) at worst: for a user
- * action, not for every frame.
+ * no bar of the range is played, or the range is not in order. O(bars of the range) lookups in the
+ * per-bar entry lists of the timeline (PlaybackTimeline::firstEntryOfBar, firstEntryOfBarFrom): no scan of the order.
  */
 std::optional<BarRangePlacement> placeBarRange(const PlaybackTimeline& timeline, const BarRange& range) noexcept;
 

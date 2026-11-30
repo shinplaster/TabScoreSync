@@ -14,8 +14,8 @@ namespace tss::core
 /**
  * Index of the first entry of the timeline that plays the master bar `masterBarIndex`, or std::nullopt when the
  * timeline never plays it (a bar that was skipped, an index out of range). A bar that playback repeats appears
- * in several entries; the first one is the first time it is played. Linear scan (O(entries)): meant for a user
- * action, not for every frame. Never throws.
+ * in several entries; the first one is the first time it is played. O(1): the timeline keeps a table of the first
+ * entry of every bar (PlaybackTimeline::firstEntryOfBar). Never throws.
  */
 std::optional<std::size_t> firstEntryOfMasterBar(const PlaybackTimeline& timeline, int masterBarIndex) noexcept;
 

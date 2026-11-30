@@ -35,13 +35,32 @@ std::optional<BarRange> barRangeFromPrinted(const ScoreModel& score, int fromPri
 namespace
 {
 
-/** The first entry at or after `first` that plays `masterBarIndex`. */
-std::optional<std::size_t> entryOfBarFrom(const PlaybackTimeline& timeline, int masterBarIndex, std::size_t first) noexcept
+/** The first entry that plays any bar of `range` (the start of its placement), and the bar it plays. */
+struct FoundEntry
 {
-    const auto& entries = timeline.entries();
-    for (std::size_t i = first; i < entries.size(); ++i)
-        if (entries[i].masterBarIndex == masterBarIndex)
-            return i;
+    std::size_t entry = 0;
+    int bar = 0;
+};
+
+std::optional<FoundEntry> findStart(const PlaybackTimeline& timeline, const BarRange& range) noexcept
+{
+    // Bars from the limit on are not played: no need to look at them (the range may come from anywhere).
+    const int last = std::min(range.toIndex, timeline.playedBarLimit() - 1);
+    for (int bar = range.fromIndex; bar <= last; ++bar)
+        if (const auto entry = timeline.firstEntryOfBar(bar))
+            return FoundEntry{*entry, bar};
+    return std::nullopt;
+}
+
+/**
+ * The end of a range that starts at entry `start` (which plays `firstBar`) and whose last bar is `lastBar`: the first entry
+ * at or after `start` of the highest bar from `lastBar` down to `firstBar` that is played there, and that bar.
+ */
+std::optional<FoundEntry> findEnd(const PlaybackTimeline& timeline, std::size_t start, int firstBar, int lastBar) noexcept
+{
+    for (int bar = std::min(lastBar, timeline.playedBarLimit() - 1); bar >= firstBar; --bar)
+        if (const auto entry = timeline.firstEntryOfBarFrom(bar, start))
+            return FoundEntry{*entry, bar};
     return std::nullopt;
 }
 
@@ -52,26 +71,20 @@ std::optional<BarRangePlacement> placeBarRange(const PlaybackTimeline& timeline,
     if (timeline.empty() || range.fromIndex > range.toIndex || range.fromIndex < 0)
         return std::nullopt;
 
-    std::optional<std::size_t> start;
-    int firstBar = range.fromIndex;
-    for (; firstBar <= range.toIndex && !start; ++firstBar)
-        start = entryOfBarFrom(timeline, firstBar, 0);
+    const auto start = findStart(timeline, range);
     if (!start)
         return std::nullopt;
-    --firstBar; // the bar that was found
 
-    std::optional<std::size_t> end;
-    for (int lastBar = range.toIndex; lastBar >= firstBar && !end; --lastBar)
-        end = entryOfBarFrom(timeline, lastBar, *start);
+    const auto& entries = timeline.entries();
+    const auto end = findEnd(timeline, start->entry, start->bar, range.toIndex);
     if (!end)
         return std::nullopt; // not reached: the first bar is found at the start entry itself
 
-    const auto& entries = timeline.entries();
     BarRangePlacement placement;
-    placement.startEntry = *start;
-    placement.endEntry = *end;
-    placement.ppq.startPpq = *start == 0 ? 0.0 : entries[*start].startPpq;
-    placement.ppq.endPpq = entries[*end].startPpq + entries[*end].lengthPpq;
+    placement.startEntry = start->entry;
+    placement.endEntry = end->entry;
+    placement.ppq.startPpq = start->entry == 0 ? 0.0 : entries[start->entry].startPpq;
+    placement.ppq.endPpq = entries[end->entry].startPpq + entries[end->entry].lengthPpq;
     return placement;
 }
 
@@ -86,15 +99,21 @@ LimitedBarRange limitBarRange(const PlaybackTimeline& timeline, const BarRange& 
     if (placement->endEntry < *limitEntry)
         return {range, false};
 
-    for (int last = range.toIndex - 1; last >= range.fromIndex; --last)
+    // A shorter range starts where the whole one does (its first played bar is the same) and ends at the entry that
+    // findEnd gives for its last bar. A range whose last bar is not played at or after the start ends at the same entry as
+    // the next lower bar that is, so a failed candidate skips every bar down to that one: O(bars) lookups in all.
+    const auto& entries = timeline.entries();
+    const int firstBar = entries[placement->startEntry].masterBarIndex;
+    for (int last = range.toIndex - 1; last >= firstBar;)
     {
-        const BarRange shorter{range.fromIndex, last};
-        if (const auto shorterPlacement = placeBarRange(timeline, shorter);
-            shorterPlacement && shorterPlacement->endEntry < *limitEntry)
-            return {shorter, true};
+        const auto end = findEnd(timeline, placement->startEntry, firstBar, last);
+        if (!end)
+            break;
+        if (end->entry < *limitEntry)
+            return {BarRange{range.fromIndex, last}, true};
+        last = end->bar - 1;
     }
 
-    const auto& entries = timeline.entries();
     if (*limitEntry == 0 || *limitEntry > entries.size())
         return {range, false}; // no free bar at all (not a limit that trialLimitEntry gives)
     const int lastFree = entries[*limitEntry - 1].masterBarIndex;

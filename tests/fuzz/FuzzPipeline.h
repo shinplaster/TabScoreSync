@@ -16,6 +16,13 @@ namespace tss::fuzz
 /** False for a fuzz run (two layouts per input, chosen by the input); true replays every layout (the regression test). */
 extern bool exhaustiveLayouts;
 
+/**
+ * The time, in seconds, of the practice stage (bar ranges, the keys, the count-in, the speed trainer, the trial limit) of the
+ * last fuzzGpArchive / fuzzGpifXml call; 0 when the input did not load. Those run on the message thread, so the fuzz targets
+ * treat more than a second as a finding (like fuzz_plugin_state).
+ */
+extern double practiceStageSeconds;
+
 /** The bytes of a .gp file: loadScore() and, on success, the stages after it (see runDownstream). */
 void fuzzGpArchive(const std::uint8_t* data, std::size_t size);
 

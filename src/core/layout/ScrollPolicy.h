@@ -151,11 +151,19 @@ inline constexpr double kRowRevealMargin = 8.0;
  * that the user can look at the lower tracks of a tall system, and the view does not flip between the top and the
  * bottom); a view wholly above or below it is moved to the top of the range (a margin above it). A range that fits is
  * brought fully into view, with a margin of kRowRevealMargin on the side it moves to (less when the view has no more
- * room than the range and that margin: the range is then whole in view with what is left). The result is stable:
- * applying it and asking again gives std::nullopt. It is clamped to [0, max(0, contentHeight - viewHeight)].
+ * room than the range and that margin: the range is then whole in view with what is left). The result is clamped to
+ * [0, max(0, contentHeight - viewHeight)].
+ *
+ * `tolerance` is the coarseness of the positions that the view can really take (the caller puts it on whole pixels,
+ * or on whole device pixels: ScoreView::snapScroll, up to a few layout pixels): a range that sticks out of the view by
+ * no more than that counts as visible. Without it the result is only stable for a view that can be put anywhere:
+ * when the range fits with less room to spare than the coarseness (a 6-track row in a window a few pixels higher than
+ * its cursor line), the rounded target is a hair on the wrong side, the next frame asks for the opposite edge, and
+ * the view flips between two positions every frame. With it, applying the (rounded) result and asking again gives
+ * std::nullopt. 0 (the default) is the exact behaviour for a view that can take any position.
  */
 std::optional<double> verticalRevealTarget(double viewTop, double viewHeight, double contentHeight, double top,
-                                           double bottom) noexcept;
+                                           double bottom, double tolerance = 0.0) noexcept;
 
 /**
  * Whether a manual vertical scroll of a row leaves auto-scroll on: only when the range of the cursor (page y from `top`

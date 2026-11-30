@@ -153,6 +153,8 @@ private:
     void updateCanvasSize();
     void handleVisibleAreaChanged(const juce::Rectangle<int>& area);
     void setSuspended(bool shouldSuspend);
+    /** The distance (layout pixels) between two scroll positions at which the page lands on whole device pixels. */
+    int snapStep() const;
     /** The scroll position nearest to `position` at which the page lands on whole device pixels. */
     int snapScroll(double position) const;
     /** The bar at the top of the view (a page) or the left-most one that is not under the pinned header (a row). */

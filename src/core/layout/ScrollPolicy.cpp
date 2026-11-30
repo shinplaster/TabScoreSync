@@ -170,11 +170,12 @@ std::optional<double> forcedPageTargetX(const HorizontalScrollGeometry& g) noexc
 }
 
 std::optional<double> verticalRevealTarget(double viewTop, double viewHeight, double contentHeight, double top,
-                                           double bottom) noexcept
+                                           double bottom, double tolerance) noexcept
 {
     if (!std::isfinite(viewTop) || !std::isfinite(viewHeight) || !std::isfinite(contentHeight) || !std::isfinite(top) ||
         !std::isfinite(bottom) || !(viewHeight > 0.0) || bottom < top)
         return std::nullopt;
+    const double slop = std::isfinite(tolerance) && tolerance > 0.0 ? tolerance : 0.0;
     const double maxTop = std::max(0.0, contentHeight - viewHeight);
     double target = viewTop;
     if ((bottom - top) > viewHeight)
@@ -193,10 +194,12 @@ std::optional<double> verticalRevealTarget(double viewTop, double viewHeight, do
         // The range fits: it is brought fully into view. The margin kept on the side that it moves to is the usual one,
         // or what is left of the view when the range and the margins together do not fit (so that the range is whole in
         // view, and the result is stable: applying it and asking again gives nothing).
+        // A range that sticks out by no more than `tolerance` is in view: the position that was applied is the target
+        // rounded to what the view can take, which is on the far side of the exact edge by up to that much.
         const double margin = std::min(kRowRevealMargin, viewHeight - (bottom - top));
-        if (top < viewTop)
+        if (top < viewTop - slop)
             target = top - margin;
-        else if (bottom > viewTop + viewHeight)
+        else if (bottom > viewTop + viewHeight + slop)
             target = bottom + margin - viewHeight;
         else
             return std::nullopt;

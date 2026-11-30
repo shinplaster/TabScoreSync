@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -449,6 +450,18 @@ TEST_CASE("a hostile order does not make the section keys and bar ranges slow", 
     const auto none = limitBarRange(timeline, {140, 9999}, std::size_t{10});
     CHECK(none.clamped);
     CHECK(none.range == BarRange{9, 9});
+
+    // Ranges from outside the score (the range may come from anywhere): the loops stop at the bars that are played.
+    constexpr int kHuge = std::numeric_limits<int>::max();
+    const auto huge = placeBarRange(timeline, {0, kHuge});
+    REQUIRE(huge.has_value());
+    CHECK(huge->startEntry == 0);
+    CHECK(huge->endEntry == 159);
+    CHECK_FALSE(placeBarRange(timeline, {kHuge, kHuge}).has_value());
+    CHECK_FALSE(placeBarRange(timeline, {kHuge - 1, kHuge}).has_value());
+    const auto hugeLimited = limitBarRange(timeline, {0, kHuge}, std::size_t{32});
+    CHECK(hugeLimited.clamped);
+    CHECK(hugeLimited.range == BarRange{0, 31});
 
     CHECK(secondsSince(started) < 1.0);
 }

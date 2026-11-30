@@ -41,7 +41,7 @@ score it shows "End of score".
 Many songs start with a pickup: a few notes before the first full bar. TabScoreSync numbers bars as
 follows:
 
-- The pickup bar has no number (the Info panel shows it as bar 0).
+- The pickup bar has no number (the status bar shows it as "Bar 0").
 - **Bar 1 is the first full bar.**
 
 So with the anchor "score bar 1 = DAW bar 5", the first full bar starts at DAW bar 5, and the notes of
@@ -84,7 +84,16 @@ no offset (it has no host latency to make up for).
 - The standalone app has no **Follow** switch: its cursor always follows its own playback (see
   [The standalone app](standalone.md#transport)).
 
-## Status bar messages
+## The status bar
+
+The left part of the status bar shows where the playhead is in the score: **Bar** (the printed bar number;
+a pickup bar is "Bar 0"), **Beat**, **Pass** (the time through a repeat) and **Entry** (the place in the
+playing order, for example "Entry 5 / 40"; a bar that a repeat plays again has an entry of its own). The
+standalone app also shows the current tempo here. The thin line along the top edge of the status bar shows
+how far the current bar has gone. The middle shows the status (below), and the right part the title of the
+score, or a notice or an error.
+
+### Status messages
 
 | Message | Meaning |
 |---|---|
@@ -95,5 +104,11 @@ no offset (it has no host latency to make up for).
 | No host transport | The DAW gives no playhead position (yet). Start playback once, or see [Troubleshooting](troubleshooting.md). |
 | Host is not processing audio | The DAW has stopped running the plug-in, so TabScoreSync gets no position. This happens in some DAWs on a stopped or silent track: see [Setting up your DAW](daws.md#the-cursor-stops-on-a-silent-track). |
 | No score | No score is open. |
-| Loading… / Laying out… | The score is being read or laid out. |
+| Loading… | The score is being read. (While the page is being laid out, the score area itself says "Laying out…".) |
 | Time signature: DAW x/y, score x/y | The bar lengths of the DAW and the score differ at the playhead. |
+
+In the plug-in, the right part of the status bar can also say **No audio from the host: add a clip or turn on
+input monitoring**. It appears when the editor has been open for about 2 seconds and the DAW has not run the
+plug-in yet, so no playhead position ever arrives and the cursor cannot move. Add an audio clip to the track
+or turn on input monitoring for it ([Setting up your DAW](daws.md#the-cursor-stops-on-a-silent-track));
+hover over the message for the same advice. It goes away as soon as the DAW starts running the plug-in.

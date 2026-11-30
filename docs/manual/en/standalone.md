@@ -144,7 +144,8 @@ The speed trainer repeats the range and raises the speed step by step. Turn it o
 with the **T** key. Turning it on turns **Repeat** on; turning Repeat off stops it.
 
 - **From** and **to**: the speed of the first pass and the highest speed (10–200%).
-- **Step** and **every**: how much the speed rises (1–10%) and after how many passes (1 by default).
+- **Step** and **every**: how much the speed rises (1–10%) and after how many passes (1–99; 1 by default).
+  If **From** is higher than **to**, the two are swapped: the trainer only raises the speed.
 - **At the end**: **Keep** goes on repeating at the highest speed; **Stop** stops after one pass at the
   highest speed (press play to start again from the first speed).
 
@@ -160,8 +161,9 @@ A `.gp` file can contain an audio track (a backing track or a recording of the s
 that tie it to the bars. The standalone app plays it together with the score.
 
 - **Formats**: WAV and MP3. Other formats are not supported yet; for an M4A (AAC) file the panel says
-  "This audio format (AAC / M4A) is not supported yet." An audio track that is linked but not embedded in
-  the file (or a video link) is not played either; the panel says why.
+  "This audio format (AAC / M4A) is not supported yet."; for Ogg, FLAC and AIFF it says "This audio format
+  (Ogg) is not supported." (with the name of the format). An audio track that is linked but not embedded
+  in the file (or a video link) is not played either; the panel says why ([Troubleshooting](troubleshooting.md#the-audio-track-of-a-score-does-not-play)).
 - **Audio track** in the panel switches the audio on and off; the slider sets its volume (80% by
   default). Both are saved.
 - **Tempo**: a score with an audio track follows the tempo of its sync points (the Tempo row of the

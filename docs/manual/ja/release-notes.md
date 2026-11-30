@@ -26,8 +26,8 @@
 
 ### 両方の版
 
-- **ダークモード**: ツールバーの右端の月のボタンで、楽譜を暗い紙で表示します（スタンドアロン版では **D**）
-  （[詳しく](display.md#ダークモード)）。
+- **Dark score（ダークモード）**: ツールバーの右端の月のボタンで、楽譜を暗い紙で表示します（スタンドアロン版では **D**）
+  （[詳しく](display.md#dark-scoreダークモード)）。
 - ツールバーの Open、拡大・縮小、Page と Row の表示、タブ譜と五線譜（トラックの一覧も）、Scroll（Page と
   Smooth）、Expand repeats（ボタンに変更）、Info をアイコンに。スタンドアロン版では Tempo（Score と Manual）も
   アイコンにし、Practice は文字の左にアイコンを付けました。プラグインでは Follow、Embed score in project、

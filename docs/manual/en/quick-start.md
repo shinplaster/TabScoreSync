@@ -19,6 +19,7 @@ Next steps:
 
 - Is the cursor a little early or late? Adjust the **Offset** (see [Following the DAW](sync.md#display-offset)).
 - Choose tablature, standard notation or both, and the tracks to show: [Viewing the score](display.md).
-- Want the project to open on another computer without the `.gp` file? Turn on **Embed score in
-  project**: [Embedding the score](embed.md).
+- The score is saved inside the project, so the project also opens on another computer without the `.gp`
+  file (**Embed score in project** is on from the start). To keep the score out of the project, turn it
+  off: [Embedding the score](embed.md).
 - The cursor does not move? See [Troubleshooting](troubleshooting.md).

@@ -28,7 +28,8 @@ change the sound.
 
 To save processing power, some DAWs stop running the plug-ins of a track that has no audio to play: an
 empty track, a muted track, or any track while the transport is stopped. TabScoreSync then gets no
-playhead position, and the status bar shows "Host is not processing audio". To avoid this:
+playhead position, and the status bar shows "Host is not processing audio" (or, if the DAW has not run
+the plug-in at all yet, "No audio from the host: add a clip or turn on input monitoring"). To avoid this:
 
 - Insert TabScoreSync on a track that has audio clips or a live input.
 - Turn on **input monitoring** for that track (the DAW then keeps running the plug-ins). Note that you

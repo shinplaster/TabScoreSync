@@ -18,6 +18,9 @@ Look at the status bar at the bottom of the window:
 - **Host is not processing audio**: the DAW stopped running the plug-in, usually because the track is
   silent or the transport is stopped. Insert TabScoreSync on a track with audio, or turn on input
   monitoring for its track ([details](daws.md#the-cursor-stops-on-a-silent-track)).
+- **No audio from the host: add a clip or turn on input monitoring** (in the right part of the status bar): the
+  DAW has not run the plug-in yet. Add an audio clip to the track, or turn on input monitoring for it
+  ([details](daws.md#the-cursor-stops-on-a-silent-track)).
 - **Follow paused**: turn **Follow** on.
 - **Waiting for bar 1 (before start)**: the playhead is before the anchor bar. Check the anchor.
 - **End of score**: the playhead is after the end of the score. Check the anchor.
@@ -53,7 +56,8 @@ The message in the status bar says why:
 | "the file contains no bars" | The score is empty. |
 | "the file is too large or too complex" | The file exceeds TabScoreSync's safety limits (very large scores). Split the score, or remove tracks you do not need. |
 | "out of memory" | Close other programs, or open a smaller score. |
-| "Score file not found: …" | The file has been moved or deleted. Open it again, or use an embedded copy ([Embedding the score](embed.md)). |
+| "File not found: …" (ends with "Please open it again.") | The file is not at that path any more: it has been moved or deleted, and the project has no copy of it. Open it again from where it is now. |
+| "Score file not found: …" (ends with "Showing the copy saved in the project.") | A project was opened and the file at its saved path is gone. You see the copy embedded in the project. To use the file again, open it from its new place ([Embedding the score](embed.md)). |
 
 ## The standalone app sounds late or crackles
 
@@ -71,6 +75,11 @@ The **Audio track** section of the practice panel says why:
 | "Audio needs Expand repeats" | Turn **Expand repeats** on. |
 | "Audio needs sync points on the play order" | None of the file's sync points lies on the bars as they are played. Check the sync points of the audio in the program that made the file. |
 | "This audio format (AAC / M4A) is not supported yet." | The audio is in a format that TabScoreSync cannot read yet. WAV and MP3 are supported. |
+| "This audio format (Ogg) is not supported." (also FLAC and AIFF) | TabScoreSync plays WAV and MP3 only. |
+| "The audio track is not in a format that can be read." / "The audio track cannot be read …" | The audio is damaged or in a variant that TabScoreSync cannot read. Save the `.gp` file again from the program that made it. |
+| "The audio track is longer than 30 minutes." | TabScoreSync plays audio tracks of up to 30 minutes. |
+| "This audio track is not an embedded file (not supported)" | The audio is a link (for example to a video), not a file inside the `.gp` file. This is not supported. |
+| "The audio track needs a license (the trial has ended)" | The audio track is a license feature once the trial is over ([Licence, trial and purchase](license.md)). |
 | "This file has no audio track" | The `.gp` file contains no audio. |
 | "The audio of this file's audio track is not embedded in it" | The audio is only linked from the file. Embed the audio in the `.gp` file in the program that made it, and save it again. |
 

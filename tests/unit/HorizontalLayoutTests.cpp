@@ -1260,6 +1260,97 @@ TEST_CASE("Scroll policy (row): a range that fits but not with its margins is br
     CHECK_FALSE(verticalRevealTarget(310.0, 100.0, kContent, 300.0, 401.0).has_value());
 }
 
+namespace
+{
+
+/** Applies the reveal like ScoreView does: the target goes to the nearest position that the view can take (a multiple of `step`). */
+int revealMoves(double viewTop, double viewHeight, double contentHeight, double top, double bottom, int step,
+                double tolerance, double& finalTop)
+{
+    int moves = 0;
+    for (; moves < 20; ++moves)
+    {
+        const auto target = verticalRevealTarget(viewTop, viewHeight, contentHeight, top, bottom, tolerance);
+        if (!target)
+            break;
+        viewTop = static_cast<double>(std::lround(*target / step)) * step;
+    }
+    finalTop = viewTop;
+    return moves;
+}
+
+} // namespace
+
+TEST_CASE("Scroll policy (row): the reveal settles on the whole-pixel positions that the view takes",
+          "[layout][scroll][row][multitrack]")
+{
+    // The run of the standalone app that showed it: a row of 6 tracks in a view of 1165 (the cursor line, with its overhang,
+    // from y 70.92 to 1232.40: 1161.48 high, 3.52 to spare). The view takes whole pixels, and the targets are the two
+    // edges of the positions that show the range whole: 67.40 (when the top is cut off) rounds to 67, which cuts the bottom
+    // off by 0.4; 70.92 (when the bottom is cut off) rounds to 71, which cuts the top off by 0.08; and every frame asked
+    // for the other one.
+    constexpr double kViewHeight = 1165.0;
+    constexpr double kContent = 1314.0;
+    constexpr double kTop = 70.92;
+    constexpr double kBottom = 1232.40;
+
+    // Exact positions (the default): the two targets are as before, and each one is the answer for the other side.
+    CHECK(*verticalRevealTarget(71.0, kViewHeight, kContent, kTop, kBottom) == Approx(kBottom - kViewHeight));
+    CHECK(*verticalRevealTarget(67.0, kViewHeight, kContent, kTop, kBottom) == Approx(kTop));
+    // Applied on whole pixels they never settle ...
+    double finalTop = 0.0;
+    CHECK(revealMoves(0.0, kViewHeight, kContent, kTop, kBottom, 1, 0.0, finalTop) == 20);
+    // ... with the tolerance for the step the first move is the last, from wherever the view is.
+    for (const double start : {0.0, 40.0, 67.0, 68.0, 70.0, 71.0, 72.0, 149.0})
+    {
+        CAPTURE(start);
+        const int moves = revealMoves(start, kViewHeight, kContent, kTop, kBottom, 1, revealToleranceForStep(1), finalTop);
+        CHECK(moves <= 1);
+        CHECK(finalTop <= kTop + 0.5);
+        CHECK(kBottom <= finalTop + kViewHeight + 0.5);
+    }
+}
+
+TEST_CASE("Scroll policy (row): the reveal settles for every room to spare, position and step", "[layout][scroll][row][multitrack]")
+{
+    // A range that fits, that is a tall one, and the many alignments of both with the whole-pixel positions.
+    constexpr double kContent = 5000.0;
+    for (const int step : {1, 2, 4, 8})
+    {
+        for (double viewHeight = 400.0; viewHeight < 413.0; viewHeight += 0.37)
+        {
+            for (double top = 100.0; top < 102.0; top += 0.13)
+            {
+                // 1 px to 14 px more than the view down to 14 px less: fits, nearly fits, tall.
+                for (double room = 14.0; room > -14.0; room -= 0.71)
+                {
+                    const double bottom = top + viewHeight - room;
+                    CAPTURE(step, viewHeight, top, room);
+                    for (const double start : {0.0, 90.0, 99.0, 103.0, 600.0})
+                    {
+                        CAPTURE(start);
+                        double finalTop = 0.0;
+                        // One move to bring the range into view, and then no more.
+                        REQUIRE(revealMoves(start, viewHeight, kContent, top, bottom, step, revealToleranceForStep(step), finalTop) <= 1);
+                        if (room >= 0.0)
+                        {
+                            // It fits: whole in the view but for what rounding to the step cuts off (half a step).
+                            CHECK(finalTop <= top + 0.5 * step + 1.0e-9);
+                            CHECK(bottom <= finalTop + viewHeight + 0.5 * step + 1.0e-9);
+                        }
+                        else
+                        {
+                            // Taller than the view: part of it is in sight.
+                            CHECK(finalTop < bottom);
+                            CHECK(finalTop + viewHeight > top);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("Scroll policy (row): a manual vertical scroll keeps following only for a range taller than the view",
           "[layout][scroll][row][multitrack]")
 {

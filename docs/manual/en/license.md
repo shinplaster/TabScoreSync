@@ -25,9 +25,9 @@ After the trial, TabScoreSync continues to work with the following limitations:
 - Your DAW projects are not affected: the license state is never saved in a project, so a project opens the same
   with or without a license, and sharing a project shares no license.
 
-If the 14 days end while TabScoreSync is open, the limits apply right away; you do not have to restart it.
+If the 14 days end while TabScoreSync is open, the limits apply within half a minute; you do not have to restart it.
 
-During the trial TabScoreSync sends a short check to the license server each time it starts (only an anonymous
+During the trial (and while the clock message below is shown) TabScoreSync sends a short check to the license server each time it starts (only an anonymous
 identifier of the computer, see "Privacy" below); if there is no internet connection it simply works offline.
 
 ### Buying
@@ -76,7 +76,7 @@ same field; it works offline.
 
 | Message (the start of the text on the screen) | What to do |
 |---|---|
-| Checking the license... | Shown briefly at start, while TabScoreSync reads its license records. Nothing to do: when it is done, the features unlock (licensed or in the trial), or the notices of the ended trial appear. |
+| Checking the license... | Shown briefly at start, while TabScoreSync reads its license records; until then the 32-bar limit and the practice lock apply, and using them shows this. Nothing to do: when it is done, the features unlock (licensed or in the trial), or the notices of the ended trial appear. If the records cannot be read within 10 seconds, the message about the license records appears instead. |
 | This BOOTH order number is not registered yet. | Try again later (usually within 24 hours of the purchase). |
 | This license key is not valid (or it was refunded). | Check the key for typing mistakes. A refunded key no longer works. |
 | This is not a license key or a BOOTH order number. | Check what you pasted: a Polar license key or a BOOTH order number. |

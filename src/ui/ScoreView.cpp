@@ -465,12 +465,12 @@ void ScoreView::update(const std::optional<core::CursorPlacement>& cursorPlace, 
         // is not fought either as long as the view shows part of the range: see verticalRevealTarget
         // and rowVerticalScrollKeepsFollowing.)
         // The view only takes positions that snapScroll() gives (whole device pixels), so a range that sticks out by up to
-        // one such step is in view: asking for its exact edge again would flip the view between the two sides every frame.
+        // half such a step is in view: asking for its exact edge again would flip the view between the two sides every frame.
         revealY = core::verticalRevealTarget(static_cast<double>(viewport->getViewPositionY()),
                                              static_cast<double>(viewport->getViewHeight()),
                                              static_cast<double>(canvas->getHeight()), static_cast<double>(cursorPlace->lineTop - core::kCursorLineOverhang),
                                              static_cast<double>(cursorPlace->lineBottom + core::kCursorLineOverhang),
-                                             static_cast<double>(snapStep()));
+                                             core::revealToleranceForStep(snapStep()));
     }
     else
     {

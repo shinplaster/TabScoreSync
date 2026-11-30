@@ -1300,14 +1300,14 @@ TEST_CASE("Scroll policy (row): the reveal settles on the whole-pixel positions 
     // Applied on whole pixels they never settle ...
     double finalTop = 0.0;
     CHECK(revealMoves(0.0, kViewHeight, kContent, kTop, kBottom, 1, 0.0, finalTop) == 20);
-    // ... with the step as the tolerance the first move is the last, from wherever the view is.
+    // ... with the tolerance for the step the first move is the last, from wherever the view is.
     for (const double start : {0.0, 40.0, 67.0, 68.0, 70.0, 71.0, 72.0, 149.0})
     {
         CAPTURE(start);
-        const int moves = revealMoves(start, kViewHeight, kContent, kTop, kBottom, 1, 1.0, finalTop);
+        const int moves = revealMoves(start, kViewHeight, kContent, kTop, kBottom, 1, revealToleranceForStep(1), finalTop);
         CHECK(moves <= 1);
-        CHECK(finalTop <= kTop + 1.0);
-        CHECK(kBottom <= finalTop + kViewHeight + 1.0);
+        CHECK(finalTop <= kTop + 0.5);
+        CHECK(kBottom <= finalTop + kViewHeight + 0.5);
     }
 }
 
@@ -1315,7 +1315,7 @@ TEST_CASE("Scroll policy (row): the reveal settles for every room to spare, posi
 {
     // A range that fits, that is a tall one, and the many alignments of both with the whole-pixel positions.
     constexpr double kContent = 5000.0;
-    for (const int step : {1, 2, 4})
+    for (const int step : {1, 2, 4, 8})
     {
         for (double viewHeight = 400.0; viewHeight < 413.0; viewHeight += 0.37)
         {
@@ -1331,12 +1331,12 @@ TEST_CASE("Scroll policy (row): the reveal settles for every room to spare, posi
                         CAPTURE(start);
                         double finalTop = 0.0;
                         // One move to bring the range into view, and then no more.
-                        REQUIRE(revealMoves(start, viewHeight, kContent, top, bottom, step, static_cast<double>(step), finalTop) <= 1);
+                        REQUIRE(revealMoves(start, viewHeight, kContent, top, bottom, step, revealToleranceForStep(step), finalTop) <= 1);
                         if (room >= 0.0)
                         {
-                            // It fits: whole in the view but for what the step cuts off.
-                            CHECK(finalTop <= top + step);
-                            CHECK(bottom <= finalTop + viewHeight + step);
+                            // It fits: whole in the view but for what rounding to the step cuts off (half a step).
+                            CHECK(finalTop <= top + 0.5 * step + 1.0e-9);
+                            CHECK(bottom <= finalTop + viewHeight + 0.5 * step + 1.0e-9);
                         }
                         else
                         {

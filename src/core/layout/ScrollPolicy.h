@@ -166,6 +166,16 @@ std::optional<double> verticalRevealTarget(double viewTop, double viewHeight, do
                                            double bottom, double tolerance = 0.0) noexcept;
 
 /**
+ * The tolerance for verticalRevealTarget when the view takes only multiples of `step` (layout pixels): rounding to the
+ * nearest multiple moves a target by at most half a step, so a little more than that is enough (a whole step would let
+ * up to a step of the range stay cut off at 125 % or 112.5 % display scale).
+ */
+constexpr double revealToleranceForStep(int step) noexcept
+{
+    return (step > 0 ? 0.5 * static_cast<double>(step) : 0.5) + 1.0e-3;
+}
+
+/**
  * Whether a manual vertical scroll of a row leaves auto-scroll on: only when the range of the cursor (page y from `top`
  * to `bottom`, as given to verticalRevealTarget) is taller than the view of `viewHeight`. Then the user has to scroll
  * to see the lower tracks, and verticalRevealTarget() does not fight a view that shows part of the range. For a range

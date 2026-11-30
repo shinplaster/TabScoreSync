@@ -17,6 +17,7 @@ namespace tss::ui
 struct LicensePanelModel
 {
     bool evaluated = false;
+    bool recordsRead = false; // the start-up job read the records (false while only the watchdog's state is shown)
     core::license::LicenseStatus status;
     bool busy = false;
     juce::String machineId; // for an offline activation request

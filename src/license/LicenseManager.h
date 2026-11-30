@@ -26,6 +26,12 @@ struct LicenseEnvironment
     std::vector<core::license::TrustedKey> trustedKeys;
     /** Unix seconds. */
     std::function<std::int64_t()> now;
+    /**
+     * Seconds of a monotonic clock (it does not follow the system clock being set back). Empty: std::chrono::steady_clock.
+     * A trial token received from the server confirms the local clock only at the time it was received plus the time
+     * that has passed since, by this clock.
+     */
+    std::function<std::int64_t()> monotonicSeconds;
     /** How long to wait for another process that is updating the records (they are tiny; this is a safety net). */
     int lockTimeoutMs = 3000;
 };
@@ -65,10 +71,15 @@ public:
     {
         Stored,
         Rejected,   // the token does not verify for this computer, or is too long to store
+        NeedsCredential, // verified, but not an offline token and no credential was given: it could never be re-checked
         WriteFailed // verified, but it could not be saved (a trial token is still used for this session)
     };
 
-    /** Saves a license token from the server together with the credential that obtained it, then re-evaluates. */
+    /**
+     * Saves a license token from the server together with the credential that obtained it, then re-evaluates. A token
+     * whose signed source is not Offline is stored only with a credential (core::license::licenseAccepted): the app
+     * re-checks it with the server, which needs the credential.
+     */
     StoreResult storeLicense(const std::string& licenseToken, const core::license::LicenseInput& credential);
 
     /**
@@ -77,9 +88,6 @@ public:
      * cannot be saved.
      */
     StoreResult storeTrialToken(const std::string& trialToken);
-
-    /** Records a successful check with the server (keeps the stored tokens). */
-    bool markRefreshed();
 
     /** Removes the license of this computer (after a deactivation, or when the server says it was revoked). */
     bool removeLicense();
@@ -102,8 +110,16 @@ private:
     mutable std::mutex mutex; // serialises the operations of this process
     mutable std::mutex statusMutex;
     core::license::LicenseStatus lastStatus;
-    /** The newest verified trial token of this session (used even when it could not be saved). */
+    /**
+     * The verified trial token(s) that the server issued in this session (used even when they could not be saved).
+     * Only these may confirm the local clock (see core::license::evaluateTrial); a token read from the records may not.
+     */
     std::optional<core::license::TrialClaims> sessionTrial;
+    /** The monotonic seconds at which the issue time of sessionTrial was received (it ages with the process). */
+    std::int64_t sessionTrialReceivedAt = 0;
+    std::int64_t monotonicNow() const;
+    /** sessionTrial with its issue time moved on by the time since it was received; std::nullopt without one. */
+    std::optional<core::license::TrialClaims> confirmedSessionTrial() const;
 };
 
 } // namespace tss::license

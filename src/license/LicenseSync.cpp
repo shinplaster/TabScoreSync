@@ -61,8 +61,11 @@ LicenseStatus LicenseSync::startup(const std::function<void(const LicenseStatus&
     if (!manager.machine())
         return status;
 
-    if (status.mode == LicenseMode::Trial)
+    if (shouldCheckTrialOnline(status))
     {
+        // Also while limited only by a clock that looks set back: a token received now may show that the local clock is
+        // right (LicenseManager passes it to evaluateTrial as the confirmed server time). Without an answer nothing
+        // changes, and the next start tries again.
         const auto reply = transport.post("/v1/trial", request({}));
         if (reply.kind == ServerReply::Kind::Ok)
         {
@@ -71,14 +74,11 @@ LicenseStatus LicenseSync::startup(const std::function<void(const LicenseStatus&
         }
     }
 
-    if (status.mode == LicenseMode::Licensed)
+    if (status.mode == LicenseMode::Licensed && status.license)
     {
         const auto record = manager.activation();
-        const auto clock = now();
-        // A token from an offline activation has no credential to re-check with.
-        const bool due =
-            record && record->credentialKind != LicenseInputKind::Invalid &&
-            (clock - record->lastRefresh >= kRefreshIntervalSeconds || record->lastRefresh > clock + kSecondsPerDay);
+        // The signed source of the token decides: only an offline token is never re-checked (refreshDue).
+        const bool due = record && refreshDue(*status.license, *record, now());
         if (due)
         {
             const auto reply =
@@ -89,9 +89,9 @@ LicenseStatus LicenseSync::startup(const std::function<void(const LicenseStatus&
                 if (state == "active")
                 {
                     const auto token = reply.body.getProperty("token", {}).toString().toStdString();
-                    if (manager.storeLicense(token, {record->credentialKind, record->credential}) !=
-                        LicenseManager::StoreResult::Stored)
-                        manager.markRefreshed();
+                    // The new token carries the new issue time that the next re-check is counted from. When it does not
+                    // verify or cannot be saved, the old token stays and the check is tried again at the next start.
+                    manager.storeLicense(token, {record->credentialKind, record->credential});
                 }
                 else if (state == "inactive")
                 {
@@ -128,6 +128,8 @@ LicenseSync::ActionError LicenseSync::fromStoreResult(LicenseManager::StoreResul
         return ActionError::None;
     case LicenseManager::StoreResult::Rejected:
         return ActionError::Rejected;
+    case LicenseManager::StoreResult::NeedsCredential:
+        return ActionError::NotOfflineToken;
     case LicenseManager::StoreResult::WriteFailed:
         return ActionError::StorageFailed;
     }
@@ -146,6 +148,8 @@ LicenseSync::ActionResult LicenseSync::activate(const std::string& input)
 
     if (const auto compact = withoutWhitespace(input); looksLikeToken(compact))
     {
+        // Without a credential only an offline token is stored: a token of the server could never be re-checked, so
+        // a refund or a deactivation would not reach this computer (LicenseManager::storeLicense).
         result.error = fromStoreResult(manager.storeLicense(compact, LicenseInput{}));
         result.status = manager.status();
         return result;
@@ -162,8 +166,14 @@ LicenseSync::ActionResult LicenseSync::activate(const std::string& input)
 
     const auto reply = transport.post("/v1/activate", request({{"credential", juce::String(credential.normalized)}}));
     if (reply.kind == ServerReply::Kind::Ok)
-        result.error = fromStoreResult(
-            manager.storeLicense(reply.body.getProperty("token", {}).toString().toStdString(), credential));
+    {
+        const auto stored =
+            manager.storeLicense(reply.body.getProperty("token", {}).toString().toStdString(), credential);
+        // A token whose source does not fit the credential that was sent is an answer that should not happen (it is
+        // not "an offline code" that the user could fix): the same as a token that does not verify.
+        result.error = stored == LicenseManager::StoreResult::NeedsCredential ? ActionError::Rejected
+                                                                              : fromStoreResult(stored);
+    }
     else if (reply.kind == ServerReply::Kind::Refused)
         result.error = fromServerError(reply.error);
     else

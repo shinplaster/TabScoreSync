@@ -79,6 +79,9 @@ constexpr double kTrialStopBackPpq = 6.0e-6;
 /** How long a short notice stays in the status bar (a refused practice key, a file with audio after the trial). */
 constexpr std::int64_t kFlashNoticeNs = 4'000'000'000;
 
+/** The notice while the license records are being read (the limits hold meanwhile); cleared when they have been read. */
+constexpr const char* kCheckingLicenseText = "Checking the license...";
+
 /** The info rows with fast-changing PPQ values are refreshed at this interval while playing. */
 constexpr std::int64_t kPositionTextIntervalNs = 100'000'000;
 
@@ -938,7 +941,7 @@ void PluginEditor::refreshFromProcessor()
         requestLayout(false);
 
         // After the trial the audio of a file stays silent: said once, when the file opens.
-        if (score != nullptr && practiceLocked() && hasEmbeddedAudio(*score))
+        if (score != nullptr && practiceLockAnnounced() && hasEmbeddedAudio(*score))
             flashNotice(core::license::kAudioTrackLockedNotice);
 
         if (isStandalone)
@@ -1583,6 +1586,14 @@ void PluginEditor::publishSchedule(bool seekFollows)
 
 void PluginEditor::setRepeatEnabled(bool enabled)
 {
+    if (practiceLocked())
+    {
+        // The toolbar button is dimmed after the trial; until the records are read it only looks usable. Either way
+        // the saved setting stays as it is.
+        showPracticeLockedNotice(core::license::PracticeFeature::Repeat);
+        refreshPracticeViews();
+        return;
+    }
     auto next = practice;
     next.repeat = enabled;
     applyPractice(next);
@@ -1670,7 +1681,7 @@ void PluginEditor::relayoutForPracticePanel()
 
 void PluginEditor::setPracticeLockedCardOpen(bool open)
 {
-    if (!open || !practiceLocked())
+    if (!open || !practiceLockAnnounced())
     {
         practiceLockedCard.close();
         return;
@@ -1682,7 +1693,9 @@ void PluginEditor::setPracticeLockedCardOpen(bool open)
 
 void PluginEditor::showPracticeLockedNotice(core::license::PracticeFeature feature)
 {
-    flashNotice(core::license::lockedFeatureNotice(feature));
+    // Until the records are read the lock only waits: say so instead of "the trial has ended".
+    flashNotice(licenseEvaluated ? juce::String(core::license::lockedFeatureNotice(feature))
+                                 : juce::String(kCheckingLicenseText));
 }
 
 void PluginEditor::flashNotice(const juce::String& text)
@@ -1720,7 +1733,7 @@ void PluginEditor::practiceLockChanged()
     {
         setPracticeLockedCardOpen(false);
     }
-    controlPanel.setPracticeLocked(locked);
+    controlPanel.setPracticeLocked(practiceLockAnnounced());
     // The loop, the clicks and the audio follow the lock (publishSchedule in refreshLicense); the trainer follows the
     // loop. The panel's visibility is handled by the caller.
     reconcileTrainer();
@@ -1742,7 +1755,7 @@ void PluginEditor::chooseBars(int first, int last, bool turnRepeatOn)
     core::BarRange range{juce::jlimit(0, count - 1, std::min(first, last)), juce::jlimit(0, count - 1, std::max(first, last))};
 
     // The limited mode: the range ends within the free bars (design 5), with a word about it.
-    if (licenseLimited)
+    if (limitsApply())
     {
         const auto& timeline = score->timeline(settings.expandRepeats);
         const auto limited = core::limitBarRange(timeline, range, core::license::trialLimitEntry(timeline, score->model));
@@ -1802,10 +1815,13 @@ void PluginEditor::refreshPracticeViews()
     if (!isStandalone)
         return;
     const auto active = activePractice();
-    controlPanel.setPracticeLocked(practiceLocked());
+    controlPanel.setPracticeLocked(practiceLockAnnounced()); // dimmed only once the records are read (no flash)
     scoreView.setRangeLocked(practiceLocked());
-    controlPanel.setRepeat(active.repeat);
-    controlPanel.setCountIn(active.countIn);
+    // Until the records are read the toggles show what is saved (the lock that waits for them takes effect silently, so
+    // a licensed user sees no flicker); then they show what takes effect.
+    const auto& shown = licenseEvaluated ? active : practice;
+    controlPanel.setRepeat(shown.repeat);
+    controlPanel.setCountIn(shown.countIn);
     controlPanel.setPracticeShown(practicePanelVisible());
     juce::String tooltip;
     if (rangePlacement)
@@ -1815,9 +1831,9 @@ void PluginEditor::refreshPracticeViews()
     practicePanel.setPractice(practice, score != nullptr, tooltip);
     refreshAudioPanel();
     std::optional<RangeBand> band; // none after the trial: no bar range is used then
-    if (active.repeatsBars())
+    if (shown.repeatsBars())
         if (const auto range = currentBarRange())
-            band = RangeBand{range->fromIndex, range->toIndex, active.repeat};
+            band = RangeBand{range->fromIndex, range->toIndex, shown.repeat};
     scoreView.setRangeBand(band);
 }
 
@@ -2146,7 +2162,7 @@ void PluginEditor::goToEnd()
         return;
     // The limited mode: as far as the last free bar, with the notice of the limit.
     bool clamped = false;
-    if (licenseLimited)
+    if (limitsApply())
     {
         const double limited =
             core::endTargetWithinLimit(timeline, *target, core::license::trialLimitEntry(timeline, score->model));
@@ -2205,11 +2221,16 @@ void PluginEditor::stopAtEnd()
 void PluginEditor::refreshLicense()
 {
     const auto snapshot = licenseService->snapshot();
-    const bool wasLimited = licenseLimited;
+    const bool hadLimits = limitsApply();
     const bool wasLocked = practiceLocked();
+    const bool wasEvaluated = licenseEvaluated;
     const bool wasPanelVisible = practicePanelVisible();
     licenseLimited = snapshot.evaluated && !snapshot.status.unlimited();
     licenseEvaluated = snapshot.evaluated;
+    // The records were read: what was awaited is decided (the usual notices follow when they apply), so the waiting
+    // notice does not stay up for the rest of its time.
+    if (licenseEvaluated && flashText == kCheckingLicenseText)
+        flashText.clear();
 
     const auto badge = snapshot.evaluated ? licenseBadgeText(snapshot.status) : juce::String();
     licenseBadge.setButtonText(badge);
@@ -2218,6 +2239,7 @@ void PluginEditor::refreshLicense()
 
     LicensePanelModel model;
     model.evaluated = snapshot.evaluated;
+    model.recordsRead = snapshot.recordsRead;
     model.status = snapshot.status;
     model.busy = snapshot.busy;
     model.machineId = snapshot.machineId;
@@ -2228,12 +2250,14 @@ void PluginEditor::refreshLicense()
 
     aboutOverlay.setStatusLine(snapshot.evaluated ? "License: " + licenseSummary(snapshot.status) : juce::String());
 
-    if (wasLimited != licenseLimited)
+    if (hadLimits != limitsApply())
     {
         standaloneLimitHit = false;
         publishSchedule(false); // the click range, the repeat range and the audio of the standalone app follow the mode
     }
-    if (wasLocked != practiceLocked())
+    // The lock began or ended; or the records were read and the lock that waited for them now stands (its notices and
+    // dimmed buttons come only now).
+    if (wasLocked != practiceLocked() || (!wasEvaluated && licenseEvaluated && practiceLocked()))
         practiceLockChanged();
     if (wasPanelVisible != practicePanelVisible())
         relayoutForPracticePanel(); // the panel waits for the license records, and goes with the lock (and comes back)
@@ -2269,7 +2293,7 @@ void PluginEditor::openPurchasePage()
 
 std::optional<double> PluginEditor::trialLimitPpqNow() const
 {
-    if (!licenseLimited || score == nullptr)
+    if (!limitsApply() || score == nullptr)
         return std::nullopt;
     const auto& timeline = score->timeline(settings.expandRepeats);
     const auto limit = core::license::trialLimitEntry(timeline, score->model);
@@ -2280,7 +2304,7 @@ std::optional<double> PluginEditor::trialLimitPpqNow() const
 
 void PluginEditor::applyTrialLimitTo(std::optional<core::ScorePosition>& position) const
 {
-    if (!licenseLimited || !position || score == nullptr)
+    if (!limitsApply() || !position || score == nullptr)
         return;
     const auto& timeline = score->timeline(settings.expandRepeats);
     if (const auto limit = core::license::trialLimitEntry(timeline, score->model))
@@ -2486,7 +2510,7 @@ void PluginEditor::refreshTrainerViews()
         return;
     controlPanel.setTrainerRate(trainerRunning ? std::optional<double>(trainerRate) : std::nullopt);
     juce::String text = "Off";
-    if (practiceLocked())
+    if (practiceLockAnnounced())
         text = core::license::lockedFeatureNotice(core::license::PracticeFeature::SpeedTrainer);
     else if (practice.trainer && !practice.repeat)
         text = "Needs repeat";
@@ -2649,6 +2673,10 @@ void PluginEditor::tick()
         const bool showNotice = licenseLimited && ((position && position->trialLimited) || standaloneLimitHit);
         if (trialNotice.isVisible() != showNotice)
             trialNotice.setVisible(showNotice);
+        // Until the license records are read the limit holds but is not announced (licenseLimited is false): say what
+        // is awaited, so that a click past the limit does not seem to do nothing.
+        if (!licenseEvaluated && ((position && position->trialLimited) || standaloneLimitHit))
+            flashNotice(kCheckingLicenseText);
     }
 
     updateTimeSigMismatch(hasHostPosition, position, nowNs);
@@ -2977,9 +3005,11 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
                                  ", internal");
         add("Rate", juce::String(effectiveRate() * 100.0, 1) + " %" + (trainerRunning ? " (trainer)" : ""));
         const juce::String lockedText = "Needs a license (the trial has ended)";
-        if (practiceLocked())
+        if (practiceLockAnnounced())
             add("Count-in", practice.countIn ? lockedText : juce::String("Off"),
                 practice.countIn ? Tone::Warning : Tone::Neutral);
+        else if (practiceLocked() && practice.countIn) // the lock waits for the license records: count-in is not active yet
+            add("Count-in", "Checking the license...");
         else
             add("Count-in", !practice.countIn
                                 ? juce::String("Off")
@@ -2989,11 +3019,13 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
                                            ? "Bars " + juce::String(practice.fromBar) + juce::String::fromUTF8("\xe2\x80\x93") +
                                                  juce::String(practice.toBar)
                                            : juce::String("Whole song");
-        if (practiceLocked())
+        if (practiceLockAnnounced())
             add("Repeat", practice.repeat ? lockedText : juce::String("Off"),
                 practice.repeat ? Tone::Warning : Tone::Neutral);
         else if (!practice.repeat)
             add("Repeat", "Off");
+        else if (practiceLocked()) // the lock waits for the license records: repeat is not active yet
+            add("Repeat", "Checking the license...");
         else if (sentLoop.enabled)
             add("Repeat", rangeText + ", pass " + juce::String(currentPass()));
         else if (score != nullptr && licenseLimited)

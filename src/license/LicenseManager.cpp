@@ -3,10 +3,12 @@
 
 #include "license/LicenseManager.h"
 
+#include "core/license/RefreshPolicy.h"
 #include "license/MachineIdentity.h"
 #include "license/ServerConfig.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace tss::license
 {
@@ -85,9 +87,7 @@ LicenseStatus LicenseManager::evaluateLocked(bool canWrite)
     catch (...)
     {
         // Out of memory or a failing system call must not reach the host: limited for this run, nothing written.
-        TrialOutcome trial;
-        trial.status = TrialStatus::StorageUnavailable;
-        const auto status = combineLicenseStatus(std::nullopt, trial);
+        const auto status = storageUnavailableStatus();
         publish(status);
         return status;
     }
@@ -103,14 +103,20 @@ LicenseStatus LicenseManager::evaluateRecords(bool canWrite)
     if (env.machine && activation.record)
     {
         if (!activation.record->licenseToken.empty())
+        {
             license = verifyLicenseToken(activation.record->licenseToken, env.trustedKeys, machine).claims;
+            // The signed source decides, not the unsigned record: a server-issued token without a credential to
+            // re-check it with (a record that was rebuilt or written by an older build) is no license.
+            if (license && !licenseAccepted(*license, *activation.record))
+                license.reset();
+        }
         if (!activation.record->trialToken.empty())
             serverTrial = verifyTrialToken(activation.record->trialToken, env.trustedKeys, machine).claims;
     }
     serverTrial = merged(serverTrial, sessionTrial);
 
     const auto slots = store.readTrialSlots();
-    auto trial = evaluateTrial(slots, serverTrial, machine, env.now());
+    auto trial = evaluateTrial(slots, serverTrial, machine, env.now(), confirmedSessionTrial());
 
     int written = 0;
     // A trial that would start with a clock that is set back is not written (its start would be wrong for good).
@@ -146,6 +152,25 @@ LicenseStatus LicenseManager::evaluateRecords(bool canWrite)
     return status;
 }
 
+std::int64_t LicenseManager::monotonicNow() const
+{
+    if (env.monotonicSeconds)
+        return env.monotonicSeconds();
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::optional<TrialClaims> LicenseManager::confirmedSessionTrial() const
+{
+    if (!sessionTrial)
+        return std::nullopt;
+    // The token says what the server's time was when it was issued; now it is that plus what has passed since. Without
+    // this a token received days ago would confirm a clock that is set back to the time of its issue.
+    auto aged = *sessionTrial;
+    const std::int64_t elapsed = std::max(monotonicNow() - sessionTrialReceivedAt, std::int64_t{0});
+    aged.issuedAt = std::min(aged.issuedAt + std::min(elapsed, kMaxTimestamp), kMaxTimestamp);
+    return aged;
+}
+
 void LicenseManager::publish(const LicenseStatus& status)
 {
     std::lock_guard guard(statusMutex);
@@ -163,9 +188,18 @@ LicenseManager::StoreResult LicenseManager::storeLicense(const std::string& lice
 {
     std::lock_guard guard(mutex);
     const std::string token(trimTokenText(licenseToken));
-    if (!env.machine || token.size() > kMaxStoredTextBytes || credential.normalized.size() > kMaxStoredTextBytes ||
-        !verifyLicenseToken(token, env.trustedKeys, *env.machine).claims)
+    if (!env.machine || token.size() > kMaxStoredTextBytes || credential.normalized.size() > kMaxStoredTextBytes)
         return StoreResult::Rejected;
+    const auto claims = verifyLicenseToken(token, env.trustedKeys, *env.machine).claims;
+    if (!claims)
+        return StoreResult::Rejected;
+    {
+        ActivationRecord candidate;
+        candidate.credentialKind = credential.kind;
+        candidate.credential = credential.normalized;
+        if (!licenseAccepted(*claims, candidate))
+            return StoreResult::NeedsCredential;
+    }
 
     RecordsLock lock(store.lockName(), env.lockTimeoutMs);
     if (!lock.isHeld())
@@ -192,6 +226,8 @@ LicenseManager::StoreResult LicenseManager::storeTrialToken(const std::string& t
     const auto claims = verifyTrialToken(token, env.trustedKeys, *env.machine).claims;
     if (!claims)
         return StoreResult::Rejected;
+    if (!sessionTrial || claims->issuedAt >= sessionTrial->issuedAt)
+        sessionTrialReceivedAt = monotonicNow(); // the merged issue time is this token's: it ages from now
     sessionTrial = merged(sessionTrial, claims);
 
     RecordsLock lock(store.lockName(), env.lockTimeoutMs);
@@ -219,20 +255,6 @@ LicenseManager::StoreResult LicenseManager::storeTrialToken(const std::string& t
     const bool written = store.writeActivation(record);
     evaluateLocked(true);
     return written ? StoreResult::Stored : StoreResult::WriteFailed;
-}
-
-bool LicenseManager::markRefreshed()
-{
-    std::lock_guard guard(mutex);
-    RecordsLock lock(store.lockName(), env.lockTimeoutMs);
-    if (!lock.isHeld())
-        return false;
-    const auto current = store.readActivation();
-    auto record = current.record;
-    if (!record || current.unreadable)
-        return false;
-    record->lastRefresh = env.now();
-    return store.writeActivation(*record);
 }
 
 bool LicenseManager::removeLicense()

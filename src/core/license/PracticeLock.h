@@ -9,6 +9,18 @@ namespace tss::core::license
 {
 
 /**
+ * Whether the limits (the free bars, the practice lock) apply. They apply in the limited mode, and also until the
+ * license records have been read (`evaluated` false): the answer is not known yet, and an unknown answer must not give
+ * everything away (a program that holds a record file open could keep the read pending for a whole session). The notices
+ * and the badge are shown only when `evaluated && limited`, so that a licensed user sees nothing while waiting. Nothing
+ * the user saved is changed by waiting: the limits only keep features from taking effect (see practiceLocked()).
+ */
+constexpr bool limitsApply(bool evaluated, bool limited) noexcept
+{
+    return !evaluated || limited;
+}
+
+/**
  * The practice features of the standalone app after the trial (owner's decision D1 of the standalone polish,
  * 2026-11-28, "option C"): in the limited mode the standalone app stops repeat (the whole song and a bar range), the
  * choice of a bar range, the count-in, the speed trainer, the embedded audio track and the practice panel. Playback and
@@ -23,7 +35,7 @@ namespace tss::core::license
  */
 constexpr bool practiceLocked(bool standalone, bool limited) noexcept
 {
-    return standalone && limited;
+    return standalone && limited; // pass limitsApply(evaluated, limited): the lock also holds until the records are read
 }
 
 /** A practice feature that the lock refuses, for the notice that says so. */

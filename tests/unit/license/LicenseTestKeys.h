@@ -85,4 +85,13 @@ inline core::license::LicenseClaims sampleLicense()
     return claims;
 }
 
+/** A license of the server for a BOOTH order number (the credential that the tests use is "12345678"). */
+inline core::license::LicenseClaims sampleBoothLicense()
+{
+    auto claims = sampleLicense();
+    claims.source = core::license::LicenseSource::BoothOrder;
+    claims.label = "BOOTH 1234****";
+    return claims;
+}
+
 } // namespace tss::test::license

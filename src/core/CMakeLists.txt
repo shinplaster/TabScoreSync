@@ -68,6 +68,9 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/license/MachineHash.h
     ${CMAKE_CURRENT_SOURCE_DIR}/license/PracticeLock.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/license/PracticeLock.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/RefreshPolicy.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/RefreshPolicy.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/license/SessionPolicy.h
     ${CMAKE_CURRENT_SOURCE_DIR}/license/StoredRecords.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/license/StoredRecords.h
     ${CMAKE_CURRENT_SOURCE_DIR}/license/TrialEvaluator.cpp

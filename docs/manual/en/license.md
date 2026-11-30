@@ -25,7 +25,9 @@ After the trial, TabScoreSync continues to work with the following limitations:
 - Your DAW projects are not affected: the license state is never saved in a project, so a project opens the same
   with or without a license, and sharing a project shares no license.
 
-During the trial TabScoreSync sends a short check to the license server each time it starts (only an anonymous
+If the 14 days end while TabScoreSync is open, the limits apply within half a minute; you do not have to restart it.
+
+During the trial (and while the clock message below is shown) TabScoreSync sends a short check to the license server each time it starts (only an anonymous
 identifier of the computer, see "Privacy" below); if there is no internet connection it simply works offline.
 
 ### Buying
@@ -74,15 +76,17 @@ same field; it works offline.
 
 | Message (the start of the text on the screen) | What to do |
 |---|---|
+| Checking the license... | Shown briefly at start, while TabScoreSync reads its license records; until then the 32-bar limit and the practice lock apply, and using them shows this. Nothing to do: when it is done, the features unlock (licensed or in the trial), or the notices of the ended trial appear. If the records cannot be read within 10 seconds, the message about the license records appears instead. |
 | This BOOTH order number is not registered yet. | Try again later (usually within 24 hours of the purchase). |
 | This license key is not valid (or it was refunded). | Check the key for typing mistakes. A refunded key no longer works. |
 | This is not a license key or a BOOTH order number. | Check what you pasted: a Polar license key or a BOOTH order number. |
+| This is not an offline activation code. | You pasted a long code that the license server issued, not an activation code from the maker. Enter your license key or BOOTH order number instead; an offline activation code is the one the maker sends for a computer without internet access. |
 | This key is already active on its maximum number of computers. (BOOTH: This license is already active on its maximum number of computers.) | Deactivate an old computer, or see "Moving to a new computer". |
 | This license has been blocked. | The license can no longer be used. Ask the maker (see [Getting help](support.md)). |
 | Could not reach the license server. | Check the internet connection and try again. Nothing was changed. |
 | Too many attempts. Please try again in an hour. | Try again in an hour. |
 | Too many attempts, or this license was deactivated 6 times in the last 30 days. | Shown when you deactivate. Try again later: a license can be deactivated 6 times in 30 days. |
-| The computer's clock is earlier than a time TabScoreSync has already seen. | Set the correct date and time. The limited mode applies until the clock is right. |
+| The computer's clock is earlier than a time TabScoreSync has already seen. | Check the date and time. If they are right (for example after the clock was too far ahead once), TabScoreSync corrects this by itself once it can reach the license server: restart it while you are online. The limited mode applies until then. |
 | TabScoreSync could not read or save its license records (another program may be holding them). | Another program (a backup or security tool) may be holding them. Restart the app or the DAW. |
 | The license could not be saved on this computer. | Try again. |
 | The answer of the license server was not valid for this computer. / This computer has no identity that a license can be tied to. | Please report it (see [Getting help](support.md)). |

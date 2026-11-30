@@ -56,7 +56,7 @@ The message in the status bar says why:
 | "the file contains no bars" | The score is empty. |
 | "the file is too large or too complex" | The file exceeds TabScoreSync's safety limits (very large scores). Split the score, or remove tracks you do not need. |
 | "out of memory" | Close other programs, or open a smaller score. |
-| "File not found: …" (ends with "Please open it again.") | The file is not at that path any more: it has been moved or deleted, and the project has no copy of it. Open it again from where it is now. |
+| "File not found: …" (ends with "Please open it again.") | There is no file at that path (for example, it has been moved or deleted). Open it again from where it is now. |
 | "Score file not found: …" (ends with "Showing the copy saved in the project.") | A project was opened and the file at its saved path is gone. You see the copy embedded in the project. To use the file again, open it from its new place ([Embedding the score](embed.md)). |
 
 ## The standalone app sounds late or crackles

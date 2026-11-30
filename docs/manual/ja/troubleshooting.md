@@ -56,7 +56,7 @@
 | "the file contains no bars" | 楽譜が空です。 |
 | "the file is too large or too complex" | ファイルが TabScoreSync の安全のための上限を超えています（非常に大きな楽譜）。楽譜を分けるか、要らないトラックを消してください。 |
 | "out of memory" | ほかのプログラムを閉じるか、小さな楽譜を開いてください。 |
-| "File not found: …"（末尾は "Please open it again."） | そのパスにファイルがありません。動かされたか消されていて、プロジェクトにもコピーがありません。いまある場所から開き直してください。 |
+| "File not found: …"（末尾は "Please open it again."） | そのパスにファイルがありません（動かされた、消された、など）。いまある場所から開き直してください。 |
 | "Score file not found: …"（末尾は "Showing the copy saved in the project."） | プロジェクトを開いたとき、保存したパスのファイルがありませんでした。プロジェクトに埋め込んだコピーを表示しています。またファイルを使うときは、新しい場所から開き直してください（[楽譜を埋め込む](embed.md)）。 |
 
 ## スタンドアロン版の音が遅れる・途切れる

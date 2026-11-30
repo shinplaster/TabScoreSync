@@ -3,6 +3,7 @@
 
 #include "core/Version.h"
 #include "core/layout/LabelCharset.h"
+#include "core/license/LicenseToken.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -22,6 +23,9 @@ TEST_CASE("versionString matches the CMake project version", "[core][version]")
     {
         REQUIRE(part.containsOnly("0123456789"));
     }
+
+    // A license covers one major version: the app must ask for the major version it is.
+    CHECK(parts[0].getIntValue() == static_cast<int>(tss::core::license::kAppLicenseMajor));
 }
 
 TEST_CASE("formatBuildLine", "[core][version]")

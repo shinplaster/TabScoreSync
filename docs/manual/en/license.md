@@ -72,14 +72,20 @@ same field; it works offline.
 
 ### Messages
 
-| Message | What to do |
+| Message (the start of the text on the screen) | What to do |
 |---|---|
-| The BOOTH order number is not registered yet | Try again later (usually within 24 hours of the purchase). |
-| Already active on 3 computers | Deactivate an old computer, or see "Moving to a new computer". |
-| Could not reach the license server | Check the internet connection and try again. Nothing was changed. |
-| Too many attempts | Try again in an hour. A license can be deactivated 6 times in 30 days. |
-| The computer's clock is earlier than a time TabScoreSync has already seen | Set the correct date and time. The limited mode applies until the clock is right. |
-| The license records could not be read or saved | Another program (a backup or security tool) may be holding them. Restart the app or the DAW. |
+| This BOOTH order number is not registered yet. | Try again later (usually within 24 hours of the purchase). |
+| This license key is not valid (or it was refunded). | Check the key for typing mistakes. A refunded key no longer works. |
+| This is not a license key or a BOOTH order number. | Check what you pasted: a Polar license key or a BOOTH order number. |
+| This key is already active on its maximum number of computers. (BOOTH: This license is already active on its maximum number of computers.) | Deactivate an old computer, or see "Moving to a new computer". |
+| This license has been blocked. | The license can no longer be used. Ask the maker (see [Getting help](support.md)). |
+| Could not reach the license server. | Check the internet connection and try again. Nothing was changed. |
+| Too many attempts. Please try again in an hour. | Try again in an hour. |
+| Too many attempts, or this license was deactivated 6 times in the last 30 days. | Shown when you deactivate. Try again later: a license can be deactivated 6 times in 30 days. |
+| The computer's clock is earlier than a time TabScoreSync has already seen. | Set the correct date and time. The limited mode applies until the clock is right. |
+| TabScoreSync could not read or save its license records (another program may be holding them). | Another program (a backup or security tool) may be holding them. Restart the app or the DAW. |
+| The license could not be saved on this computer. | Try again. |
+| The answer of the license server was not valid for this computer. / This computer has no identity that a license can be tied to. | Please report it (see [Getting help](support.md)). |
 
 The trial records are protected by Windows (the Mac version will use the Keychain), and the license server remembers the first day of each computer:
 changing the records by hand ends the trial, and deleting them does not start a new one once TabScoreSync has been

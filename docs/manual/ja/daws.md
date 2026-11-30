@@ -27,7 +27,8 @@ TabScoreSync は、**音声を再生・録音するオーディオトラック**
 
 DAW によっては、処理を節約するために、再生する音のないトラック（空のトラック、ミュートしたトラック、
 停止中のすべてのトラック）のプラグインを動かさなくなります。すると TabScoreSync に再生位置が届かず、
-ステータスバーに「Host is not processing audio」と出ます。避けるには:
+ステータスバーに「Host is not processing audio」と出ます（DAW がまだ一度もプラグインを動かしていないときは、
+右側に「No audio from the host: add a clip or turn on input monitoring」と出ます）。避けるには:
 
 - オーディオのクリップや入力のあるトラックに挿す。
 - そのトラックの **入力モニタ** をオンにする（DAW がプラグインを動かし続けます）。ただし、トラックの入力

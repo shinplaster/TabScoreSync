@@ -18,6 +18,9 @@
 - **Host is not processing audio**: DAW がプラグインの処理を止めています。たいていはトラックに音がないか、
   停止中のためです。音のあるトラックに挿すか、そのトラックの入力モニタをオンにしてください
   （[詳しく](daws.md#音のないトラックでカーソルが止まる)）。
+- **No audio from the host: add a clip or turn on input monitoring**（ステータスバーの右側）: DAW がまだプラグインを
+  動かしていません。トラックにオーディオのクリップを置くか、そのトラックの入力モニタをオンにしてください
+  （[詳しく](daws.md#音のないトラックでカーソルが止まる)）。
 - **Follow paused**: **Follow** をオンにしてください。
 - **Waiting for bar 1 (before start)**: 再生位置が基準点の小節より前です。基準点を確かめてください。
 - **End of score**: 再生位置が楽譜の終わりより後です。基準点を確かめてください。
@@ -53,7 +56,8 @@
 | "the file contains no bars" | 楽譜が空です。 |
 | "the file is too large or too complex" | ファイルが TabScoreSync の安全のための上限を超えています（非常に大きな楽譜）。楽譜を分けるか、要らないトラックを消してください。 |
 | "out of memory" | ほかのプログラムを閉じるか、小さな楽譜を開いてください。 |
-| "Score file not found: …" | ファイルが動かされたか消されています。開き直すか、埋め込んだコピーを使ってください（[楽譜を埋め込む](embed.md)）。 |
+| "File not found: …"（末尾は "Please open it again."） | そのパスにファイルがありません（動かされた、消された、など）。いまある場所から開き直してください。 |
+| "Score file not found: …"（末尾は "Showing the copy saved in the project."） | プロジェクトを開いたとき、保存したパスのファイルがありませんでした。プロジェクトに埋め込んだコピーを表示しています。またファイルを使うときは、新しい場所から開き直してください（[楽譜を埋め込む](embed.md)）。 |
 
 ## スタンドアロン版の音が遅れる・途切れる
 
@@ -71,6 +75,11 @@ Settings…** でバッファサイズを小さくしてください（例 256 �
 | "Audio needs Expand repeats" | **Expand repeats** をオンにしてください。 |
 | "Audio needs sync points on the play order" | ファイルの同期点が、演奏される小節のどこにも当たりません。そのファイルを作ったソフトで、オーディオの同期点を確かめてください。 |
 | "This audio format (AAC / M4A) is not supported yet." | TabScoreSync がまだ読めない形式のオーディオです。対応しているのは WAV と MP3 です。 |
+| "This audio format (Ogg) is not supported."（FLAC と AIFF も同じ） | TabScoreSync が鳴らせるのは WAV と MP3 だけです。 |
+| "The audio track is not in a format that can be read." / "The audio track cannot be read …" | オーディオが壊れているか、TabScoreSync が読めない種類です。そのファイルを作ったソフトから `.gp` ファイルを保存し直してください。 |
+| "The audio track is longer than 30 minutes." | TabScoreSync が鳴らせるオーディオトラックは 30 分までです。 |
+| "This audio track is not an embedded file (not supported)" | オーディオが（動画などの）リンクで、`.gp` ファイルの中のファイルではありません。対応していません。 |
+| "The audio track needs a license (the trial has ended)" | 体験期間が終わると、オーディオトラックにはライセンスが要ります（[ライセンス、体験版、購入](license.md)）。 |
 | "This file has no audio track" | `.gp` ファイルにオーディオが入っていません。 |
 | "The audio of this file's audio track is not embedded in it" | オーディオがファイルからリンクされているだけです。そのファイルを作ったソフトでオーディオを `.gp` ファイルに埋め込み、保存し直してください。 |
 

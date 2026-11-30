@@ -69,14 +69,20 @@ days left」）。
 
 ### メッセージ
 
-| メッセージ | すること |
+| 画面のメッセージ（文頭） | すること |
 |---|---|
-| BOOTH の注文番号がまだ登録されていない | 時間をおいてもう一度（通常、購入から 24 時間以内）。 |
-| すでに 3 台で使われている | 古い PC の有効化を外す（「新しい PC に移るとき」）。 |
-| ライセンスサーバーにつながらない | ネットの接続を確かめてもう一度。何も変わっていません。 |
-| 試行の回数が多すぎる | 1 時間おいてもう一度。有効化の解除は 30 日に 6 回までです。 |
-| PC の時計が、すでに見た時刻より前になっている | 日付と時刻を正しくしてください。直るまでは制限つきです。 |
-| ライセンスの記録を読めない・保存できない | ほかのプログラム（バックアップやセキュリティのソフト）が使っている可能性があります。アプリか DAW を起動し直してください。 |
+| This BOOTH order number is not registered yet. | BOOTH の注文番号がまだ登録されていません。時間をおいてもう一度（通常、購入から 24 時間以内）。 |
+| This license key is not valid (or it was refunded). | ライセンスキーが正しくないか、返金されています。キーに打ち間違いがないか確かめてください。返金されたキーは使えません。 |
+| This is not a license key or a BOOTH order number. | ライセンスキーでも BOOTH の注文番号でもありません。貼り付けたものを確かめてください（Polar のライセンスキーか、BOOTH の注文番号）。 |
+| This key is already active on its maximum number of computers.（BOOTH: This license is already active on its maximum number of computers.） | すでに上限の台数で使われています。古い PC の有効化を外してください（「新しい PC に移るとき」）。 |
+| This license has been blocked. | このライセンスは使えなくなっています。製作者に連絡してください（[問い合わせ](support.md)）。 |
+| Could not reach the license server. | ライセンスサーバーにつながりません。ネットの接続を確かめてもう一度。何も変わっていません。 |
+| Too many attempts. Please try again in an hour. | 試行の回数が多すぎます。1 時間おいてもう一度。 |
+| Too many attempts, or this license was deactivated 6 times in the last 30 days. | 有効化を解除するときに出ます。時間をおいてもう一度。有効化の解除は 30 日に 6 回までです。 |
+| The computer's clock is earlier than a time TabScoreSync has already seen. | PC の時計が、すでに見た時刻より前になっています。日付と時刻を正しくしてください。直るまでは制限つきです。 |
+| TabScoreSync could not read or save its license records (another program may be holding them). | ライセンスの記録を読めない・保存できません。ほかのプログラム（バックアップやセキュリティのソフト）が使っている可能性があります。アプリか DAW を起動し直してください。 |
+| The license could not be saved on this computer. | ライセンスをこの PC に保存できませんでした。もう一度試してください。 |
+| The answer of the license server was not valid for this computer. / This computer has no identity that a license can be tied to. | ライセンスサーバーの返事がこの PC に合わないか、この PC にライセンスを結びつける ID がありません。報告してください（[問い合わせ](support.md)）。 |
 
 体験期間の記録は Windows の仕組みで保護され（Mac 版ではキーチェーンを使う予定です）、ライセンスサーバーも PC ごとに最初の日を覚えています。記録を手で
 書き換えると体験期間は終わり、一度ネットにつながったあとは、記録を消しても新しい体験期間は始まりません。

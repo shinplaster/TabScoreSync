@@ -7,7 +7,7 @@
 1. **Close your DAW.** A running DAW keeps the plug-in file locked, and the installer cannot replace it.
 2. Run `TabScoreSync-<version>-Windows-x64-Setup.exe`. Windows asks for administrator rights: the
    installer installs for all users of the computer.
-3. Choose the parts to install:
+3. The installer is in English. Choose the parts to install:
    - **VST3 plug-in** — installed to `C:\Program Files\Common Files\VST3\TabScoreSync.vst3`, the
      standard VST3 folder that every VST3 host scans
    - **Standalone app** — installed to `C:\Program Files\TabScoreSync\TabScoreSync.exe`, with a

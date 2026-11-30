@@ -22,7 +22,7 @@ left:
 The second row holds the transport and the practice controls in the standalone app
 ([details](standalone.md)), and the anchor, the offset and the embedding in the plug-in
 ([details](sync.md)). Both have the **Expand repeats** button (the icon of two repeat signs, |: :|; see
-[Expand repeats](sync.md#repeats-expand-repeats)), and the **dark score** button (the moon icon) at the
+[Expand repeats](sync.md#repeats-expand-repeats)), and the **Dark score** button (the moon icon) at the
 right end of the second row. In the plug-in, Expand repeats is followed by **Follow** (a pin and an
 arrow; [details](sync.md#pausing-the-follow)) and **Embed score in project** (an arrow into a box;
 [details](embed.md)), then the anchor (**Set bar 1**, the **DAW bar** field and the check mark that
@@ -73,10 +73,13 @@ next start. The score is light by default.
 Click the track button (it shows the name of the track, for example "Track: Guitar") to open the track
 list:
 
-- Tick the tracks to show. Several tracks are shown one above the other, in the order of the score.
+- Click the **name** of a track to show only that track; the list closes.
+- Tick the check boxes to show several tracks. They are shown one above the other, in the order of the
+  score. Up to 8 tracks can be shown at once: when 8 are ticked, the other rows are dimmed and say "(up to 8
+  tracks)"; clicking their names does nothing then. The last track that is shown cannot be unticked.
 - Set the notation of each track (tablature, standard notation or both).
-- **Show only this track** switches back to a single track.
-- Tracks that TabScoreSync cannot draw are greyed out and marked "(not supported)".
+- Tracks that TabScoreSync cannot draw are greyed out and marked "(not supported yet)" (on the track
+  button itself: "(not supported)").
 
 A piano part with two staves is shown as a grand staff (two staves joined by a brace). Drum tracks are
 shown in standard drum notation with the appropriate noteheads and staff positions.
@@ -97,14 +100,18 @@ barre marks, and some rarer marks. See [Release notes](release-notes.md) for the
 
 Very dense bars (thousands of notes or marks) are shortened to keep TabScoreSync responsive; the status
 bar then says "Dense bars were cut short (size limit)" or "Some marks of very dense bars were left out
-(size limit)".
+(size limit)". When a score is too large to be drawn whole, the status bar says "Only bars 1-N of M are
+shown (size limit)": the bars after bar N are not drawn. If the computer runs out of memory while the page is
+laid out again, it says "Layout failed (out of memory); showing the previous page": the last page that
+worked stays on screen. Show fewer tracks or close other programs.
 
 ## The Info panel
 
 Click **Info** (the "i" button at the right end of the toolbar) to show the diagnostics: the score and file,
 the playhead position in the DAW and in the score, the DAW's tempo and time signature, the anchor and the
 offset, the host, and the plug-in version and build. **Copy diagnostics** copies them for a support request
-(see [Getting help](support.md)), and **About** shows the TabScoreSync icon, the version, the licence and
+(see [Getting help](support.md)), **License** opens the licence and trial screen (see
+[Licence, trial and purchase](license.md)), and **About** shows the TabScoreSync icon, the version, the licence and
 the third-party software. When the window is short, the text of the About box scrolls (with the mouse
 wheel, and in the standalone app also with the arrow keys, PageUp, PageDown, Home and End). **Close**, a
 click outside the box, or (in the standalone app) Escape closes it.

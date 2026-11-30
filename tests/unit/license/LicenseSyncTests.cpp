@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <deque>
+#include <limits>
 
 using namespace tss::core::license;
 using namespace tss::license;
@@ -339,4 +340,142 @@ TEST_CASE("License sync: a trial token for another computer is ignored", "[licen
     CHECK(status.mode == LicenseMode::Trial);
     CHECK(status.trial.daysLeft == 14);
     CHECK(parseServerReply(302, R"({"ok":true})").kind == ServerReply::Kind::Unavailable);
+}
+
+namespace
+{
+
+/** Writes an activation record straight into the fake storage, as a record that was rebuilt or came from an old build. */
+void writeRecord(FakeStorage& storage, std::int64_t* clock, const ActivationRecord& record)
+{
+    LicenseStore store(storage.environment(clock).storage);
+    REQUIRE(store.writeActivation(record));
+}
+
+ActivationRecord serverRecord(LicenseSource source, LicenseInputKind kind, const char* credential,
+                              std::int64_t lastRefresh)
+{
+    auto claims = sampleLicense();
+    claims.source = source;
+    ActivationRecord record;
+    record.licenseToken = signLicense(claims);
+    record.credentialKind = kind;
+    record.credential = credential;
+    record.lastRefresh = lastRefresh;
+    return record;
+}
+
+} // namespace
+
+TEST_CASE("License sync: a pasted token is accepted only when it is an offline one", "[license][sync][security]")
+{
+    FakeStorage storage;
+    std::int64_t clock = kT0;
+    LicenseManager manager(storage.environment(&clock));
+    FakeTransport transport;
+    LicenseSync sync(manager, transport, [&] { return clock; });
+    manager.evaluate();
+
+    // A token that the server issued for a key (what the app itself gets from /v1/activate): refused, nothing stored.
+    for (const auto source : {LicenseSource::Polar, LicenseSource::BoothOrder, LicenseSource::IssuedKey})
+    {
+        auto claims = sampleLicense();
+        claims.source = source;
+        const auto result = sync.activate(signLicense(claims));
+        CHECK(result.error == LicenseSync::ActionError::NotOfflineToken);
+        CHECK(result.status.mode == LicenseMode::Trial);
+        CHECK_FALSE(manager.activation().has_value());
+    }
+    CHECK(transport.requests.empty());
+
+    // The same tokens are fine when they come with the credential that obtained them (the server path).
+    transport.ok({{"token", signLicense(sampleLicense())}});
+    CHECK(sync.activate("12345678").error == LicenseSync::ActionError::None);
+    CHECK(manager.status().mode == LicenseMode::Licensed);
+
+    // The manager enforces it too, whatever the caller passes.
+    auto polar = sampleLicense();
+    CHECK(manager.removeLicense());
+    CHECK(manager.storeLicense(signLicense(polar), LicenseInput{}) == LicenseManager::StoreResult::NeedsCredential);
+    CHECK(manager.status().mode != LicenseMode::Licensed);
+    auto offline = sampleLicense();
+    offline.source = LicenseSource::Offline;
+    CHECK(manager.storeLicense(signLicense(offline), LicenseInput{}) == LicenseManager::StoreResult::Stored);
+}
+
+TEST_CASE("License sync: a stored token of the server without a credential is no license", "[license][sync][security]")
+{
+    FakeStorage storage;
+    std::int64_t clock = kT0;
+    // What the earlier paste path stored: a Polar token with no credential, so that it was never re-checked.
+    writeRecord(storage, &clock, serverRecord(LicenseSource::Polar, LicenseInputKind::Invalid, "", kT0));
+
+    LicenseManager manager(storage.environment(&clock));
+    FakeTransport transport;
+    LicenseSync sync(manager, transport, [&] { return clock; });
+    CHECK(manager.evaluate().mode == LicenseMode::Trial); // treated as no license at all
+    clock += 400 * kDay;
+    const auto status = sync.startup();
+    CHECK(status.mode == LicenseMode::Limited);
+    CHECK_FALSE(status.license.has_value());
+    for (const auto& request : transport.requests)
+        CHECK(request.path != "/v1/refresh"); // nothing to re-check with
+
+    // A credential kind without the credential itself is not usable either.
+    writeRecord(storage, &clock, serverRecord(LicenseSource::BoothOrder, LicenseInputKind::BoothOrder, "", clock));
+    CHECK(manager.evaluate().mode == LicenseMode::Limited);
+}
+
+TEST_CASE("License sync: the signed source decides whether a license is re-checked", "[license][sync][security]")
+{
+    SECTION("a token of the server is due at 30 days whatever else the record says")
+    {
+        FakeStorage storage;
+        std::int64_t clock = kT0;
+        writeRecord(storage, &clock, serverRecord(LicenseSource::IssuedKey, LicenseInputKind::IssuedKey, "TSS-X", kT0));
+        LicenseManager manager(storage.environment(&clock));
+        FakeTransport transport;
+        LicenseSync sync(manager, transport, [&] { return clock; });
+        manager.evaluate();
+        CHECK(sync.startup().mode == LicenseMode::Licensed);
+        CHECK(transport.requests.empty());
+        clock += 30 * kDay;
+        transport.ok({{"status", "inactive"}});
+        CHECK(sync.startup().mode != LicenseMode::Licensed);
+        REQUIRE(transport.requests.size() == 1);
+        CHECK(transport.requests[0].path == "/v1/refresh");
+    }
+    SECTION("an offline token is never re-checked, even in a record that has a credential")
+    {
+        FakeStorage storage;
+        std::int64_t clock = kT0;
+        writeRecord(storage, &clock, serverRecord(LicenseSource::Offline, LicenseInputKind::PolarKey, "TSS-X", kT0));
+        LicenseManager manager(storage.environment(&clock));
+        FakeTransport transport;
+        LicenseSync sync(manager, transport, [&] { return clock; });
+        manager.evaluate();
+        clock += 400 * kDay;
+        CHECK(sync.startup().mode == LicenseMode::Licensed);
+        CHECK(transport.requests.empty());
+    }
+    SECTION("a last check outside the valid times is due at once")
+    {
+        constexpr auto kMin = std::numeric_limits<std::int64_t>::min();
+        for (const std::int64_t last : {std::int64_t{0}, std::int64_t{-5}, kMin, kMaxTimestamp + 1})
+        {
+            CAPTURE(last);
+            FakeStorage storage;
+            std::int64_t clock = kT0;
+            writeRecord(storage, &clock, serverRecord(LicenseSource::Polar, LicenseInputKind::PolarKey, "TSS-X", last));
+            LicenseManager manager(storage.environment(&clock));
+            FakeTransport transport;
+            LicenseSync sync(manager, transport, [&] { return clock; });
+            manager.evaluate();
+            transport.ok({{"status", "inactive"}});
+            sync.startup();
+            REQUIRE(transport.requests.size() == 1);
+            CHECK(transport.requests[0].path == "/v1/refresh");
+            CHECK(manager.status().mode != LicenseMode::Licensed);
+        }
+    }
 }

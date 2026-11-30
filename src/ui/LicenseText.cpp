@@ -164,6 +164,9 @@ juce::String licenseActionMessage(const license::LicenseSync::ActionResult& resu
         return "Could not reach the license server. Check the internet connection and try again.";
     case ActionError::Rejected:
         return "The answer of the license server was not valid for this computer. Please report it on GitHub Issues.";
+    case ActionError::NotOfflineToken:
+        return "This is not an offline activation code. Please activate with your license key or BOOTH order number "
+               "instead.";
     case ActionError::StorageFailed:
         return "The license could not be saved on this computer. Please try again.";
     case ActionError::NoMachineIdentity:

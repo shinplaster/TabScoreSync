@@ -279,7 +279,21 @@ private:
      */
     bool practiceLocked() const noexcept
     {
-        return core::license::practiceLocked(isStandalone, licenseLimited);
+        return core::license::practiceLocked(isStandalone, limitsApply());
+    }
+    /**
+     * The limits (the free bars, the practice lock) apply: in the limited mode, and until the license records have been
+     * read (core::license::limitsApply). This decides only what is allowed; what is announced (the badge, the
+     * notices, "needs a license") waits for `licenseLimited`, so a licensed user sees nothing while the records load.
+     */
+    bool limitsApply() const noexcept
+    {
+        return core::license::limitsApply(licenseEvaluated, licenseLimited);
+    }
+    /** The practice lock is shown to the user (dimmed buttons, the card): it holds and the records have been read. */
+    bool practiceLockAnnounced() const noexcept
+    {
+        return practiceLocked() && licenseEvaluated;
     }
     /** The practice settings that take effect now: `practice`, or with the lock its features off. */
     core::PracticeSettings activePractice() const noexcept
@@ -554,8 +568,8 @@ private:
     AboutOverlay aboutOverlay; // covers the editor while the About box is open (only the license panel is above it)
     // The license state of this process (shared by every editor and the processor, see LicenseService).
     juce::SharedResourcePointer<plugin::LicenseService> licenseService;
-    bool licenseLimited = false;     // the limited mode applies now (cached from licenseService on every change)
-    bool licenseEvaluated = false;   // the license records have been read (cached likewise)
+    bool licenseLimited = false;     // the records were read and the limited mode applies (cached from licenseService)
+    bool licenseEvaluated = false;   // the license records have been read (cached likewise); see limitsApply()
     bool standaloneLimitHit = false; // standalone: play stopped or refused at the limit (shows the notice)
     // A short notice in the status bar (a refused practice key, a file with audio after the trial) until this time.
     juce::String flashText;

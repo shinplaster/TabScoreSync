@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/license/RefreshPolicy.h"
 #include "license/LicenseClient.h"
 #include "license/LicenseManager.h"
 
@@ -13,8 +14,7 @@
 namespace tss::license
 {
 
-/** A license token is re-checked with the server when its last check is older than this (30 days). */
-inline constexpr std::int64_t kRefreshIntervalSeconds = 30 * 24 * 60 * 60;
+using core::license::kRefreshIntervalSeconds;
 
 /**
  * What the app does with the license server, on top of LicenseManager. Blocking calls: run them on a background
@@ -46,6 +46,7 @@ public:
         RateLimited,
         Unavailable, // the server could not be reached
         Rejected,    // the server's token did not verify for this computer (should not happen)
+        NotOfflineToken, // a pasted token that the server issued: it must be activated with its key or order number
         StorageFailed,
         NoMachineIdentity
     };
@@ -60,6 +61,8 @@ public:
     /**
      * Activates this computer with what the user entered: a Polar key, an issued key or a BOOTH order number (checked
      * with the server), or a license token that the maker made for a computer without internet access (verified here).
+     * A pasted token is accepted only when it is such an offline one (its signed source says so); a token that the
+     * server issued for a key would never be re-checked, so it is refused (NotOfflineToken).
      */
     ActionResult activate(const std::string& input);
 

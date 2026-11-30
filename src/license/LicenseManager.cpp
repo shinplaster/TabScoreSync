@@ -3,6 +3,7 @@
 
 #include "license/LicenseManager.h"
 
+#include "core/license/RefreshPolicy.h"
 #include "license/MachineIdentity.h"
 #include "license/ServerConfig.h"
 
@@ -85,9 +86,7 @@ LicenseStatus LicenseManager::evaluateLocked(bool canWrite)
     catch (...)
     {
         // Out of memory or a failing system call must not reach the host: limited for this run, nothing written.
-        TrialOutcome trial;
-        trial.status = TrialStatus::StorageUnavailable;
-        const auto status = combineLicenseStatus(std::nullopt, trial);
+        const auto status = storageUnavailableStatus();
         publish(status);
         return status;
     }
@@ -103,7 +102,13 @@ LicenseStatus LicenseManager::evaluateRecords(bool canWrite)
     if (env.machine && activation.record)
     {
         if (!activation.record->licenseToken.empty())
+        {
             license = verifyLicenseToken(activation.record->licenseToken, env.trustedKeys, machine).claims;
+            // The signed source decides, not the unsigned record: a server-issued token without a credential to
+            // re-check it with (a record that was rebuilt or written by an older build) is no license.
+            if (license && !licenseAccepted(*license, *activation.record))
+                license.reset();
+        }
         if (!activation.record->trialToken.empty())
             serverTrial = verifyTrialToken(activation.record->trialToken, env.trustedKeys, machine).claims;
     }
@@ -163,9 +168,18 @@ LicenseManager::StoreResult LicenseManager::storeLicense(const std::string& lice
 {
     std::lock_guard guard(mutex);
     const std::string token(trimTokenText(licenseToken));
-    if (!env.machine || token.size() > kMaxStoredTextBytes || credential.normalized.size() > kMaxStoredTextBytes ||
-        !verifyLicenseToken(token, env.trustedKeys, *env.machine).claims)
+    if (!env.machine || token.size() > kMaxStoredTextBytes || credential.normalized.size() > kMaxStoredTextBytes)
         return StoreResult::Rejected;
+    const auto claims = verifyLicenseToken(token, env.trustedKeys, *env.machine).claims;
+    if (!claims)
+        return StoreResult::Rejected;
+    {
+        ActivationRecord candidate;
+        candidate.credentialKind = credential.kind;
+        candidate.credential = credential.normalized;
+        if (!licenseAccepted(*claims, candidate))
+            return StoreResult::NeedsCredential;
+    }
 
     RecordsLock lock(store.lockName(), env.lockTimeoutMs);
     if (!lock.isHeld())

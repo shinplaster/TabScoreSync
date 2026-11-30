@@ -22,4 +22,30 @@ LicenseStatus combineLicenseStatus(const std::optional<LicenseClaims>& license, 
     return status;
 }
 
+LicenseStatus storageUnavailableStatus()
+{
+    TrialOutcome trial;
+    trial.status = TrialStatus::StorageUnavailable;
+    return combineLicenseStatus(std::nullopt, trial);
+}
+
+std::optional<LicenseStatus> advanceLicenseStatus(const LicenseStatus& status, std::int64_t effectiveNow)
+{
+    if (status.mode != LicenseMode::Trial || status.trial.status != TrialStatus::Active)
+        return std::nullopt;
+    auto next = status;
+    if (effectiveNow >= status.trial.trialEnd)
+    {
+        next.mode = LicenseMode::Limited;
+        next.trial.status = TrialStatus::Expired;
+        next.trial.daysLeft = 0;
+        return next;
+    }
+    const std::int64_t left = status.trial.trialEnd - effectiveNow;
+    next.trial.daysLeft = static_cast<int>((left + kSecondsPerDay - 1) / kSecondsPerDay);
+    if (next.trial.daysLeft == status.trial.daysLeft)
+        return std::nullopt;
+    return next;
+}
+
 } // namespace tss::core::license

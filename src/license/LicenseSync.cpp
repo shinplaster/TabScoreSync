@@ -71,14 +71,11 @@ LicenseStatus LicenseSync::startup(const std::function<void(const LicenseStatus&
         }
     }
 
-    if (status.mode == LicenseMode::Licensed)
+    if (status.mode == LicenseMode::Licensed && status.license)
     {
         const auto record = manager.activation();
-        const auto clock = now();
-        // A token from an offline activation has no credential to re-check with.
-        const bool due =
-            record && record->credentialKind != LicenseInputKind::Invalid &&
-            (clock - record->lastRefresh >= kRefreshIntervalSeconds || record->lastRefresh > clock + kSecondsPerDay);
+        // The signed source of the token decides: only an offline token is never re-checked (refreshDue).
+        const bool due = record && refreshDue(*status.license, *record, now());
         if (due)
         {
             const auto reply =
@@ -128,6 +125,8 @@ LicenseSync::ActionError LicenseSync::fromStoreResult(LicenseManager::StoreResul
         return ActionError::None;
     case LicenseManager::StoreResult::Rejected:
         return ActionError::Rejected;
+    case LicenseManager::StoreResult::NeedsCredential:
+        return ActionError::NotOfflineToken;
     case LicenseManager::StoreResult::WriteFailed:
         return ActionError::StorageFailed;
     }
@@ -146,6 +145,8 @@ LicenseSync::ActionResult LicenseSync::activate(const std::string& input)
 
     if (const auto compact = withoutWhitespace(input); looksLikeToken(compact))
     {
+        // Without a credential only an offline token is stored: a token of the server could never be re-checked, so
+        // a refund or a deactivation would not reach this computer (LicenseManager::storeLicense).
         result.error = fromStoreResult(manager.storeLicense(compact, LicenseInput{}));
         result.status = manager.status();
         return result;

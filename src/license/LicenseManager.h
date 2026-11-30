@@ -65,10 +65,15 @@ public:
     {
         Stored,
         Rejected,   // the token does not verify for this computer, or is too long to store
+        NeedsCredential, // verified, but not an offline token and no credential was given: it could never be re-checked
         WriteFailed // verified, but it could not be saved (a trial token is still used for this session)
     };
 
-    /** Saves a license token from the server together with the credential that obtained it, then re-evaluates. */
+    /**
+     * Saves a license token from the server together with the credential that obtained it, then re-evaluates. A token
+     * whose signed source is not Offline is stored only with a credential (core::license::licenseAccepted): the app
+     * re-checks it with the server, which needs the credential.
+     */
     StoreResult storeLicense(const std::string& licenseToken, const core::license::LicenseInput& credential);
 
     /**

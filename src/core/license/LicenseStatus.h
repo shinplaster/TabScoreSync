@@ -34,4 +34,16 @@ struct LicenseStatus
 /** A valid license wins; otherwise the trial decides. */
 LicenseStatus combineLicenseStatus(const std::optional<LicenseClaims>& license, const TrialOutcome& trial);
 
+/** The limited state when the license records could not be read or saved (TrialStatus::StorageUnavailable). */
+LicenseStatus storageUnavailableStatus();
+
+/**
+ * Moves a status on to the time `effectiveNow` (Unix seconds) without reading anything: a trial that has run out since
+ * the status was decided becomes Limited (TrialStatus::Expired, no days left), and the days left of a running trial
+ * are recounted. The caller passes max(the clock now, the clock when the process started), so that setting the clock
+ * back does not lengthen the trial. A licensed or already limited status is returned unchanged. std::nullopt when
+ * nothing changed.
+ */
+std::optional<LicenseStatus> advanceLicenseStatus(const LicenseStatus& status, std::int64_t effectiveNow);
+
 } // namespace tss::core::license

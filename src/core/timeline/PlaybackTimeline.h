@@ -7,6 +7,7 @@
 #include "core/timeline/RepeatExpander.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -116,6 +117,24 @@ public:
     }
 
     /**
+     * The first and the last entry that play the master bar `masterBarIndex` (the first and the last time it is played), or
+     * std::nullopt when the timeline never plays it (a bar the expansion did not reach, a skipped bar, an index out of range).
+     * O(1): the lists below are built once with the timeline, so a lookup per bar (the section keys, the bar ranges) never
+     * scans the order (a hostile file can make the order 160 000 entries long).
+     */
+    std::optional<std::size_t> firstEntryOfBar(int masterBarIndex) const noexcept;
+    std::optional<std::size_t> lastEntryOfBar(int masterBarIndex) const noexcept;
+
+    /** The first entry at or after `from` that plays `masterBarIndex`, or std::nullopt. O(log n): a binary search in the bar's list. */
+    std::optional<std::size_t> firstEntryOfBarFrom(int masterBarIndex, std::size_t from) const noexcept;
+
+    /** One past the highest master bar index that any entry plays (0 for an empty timeline): no bar from here on is played. */
+    int playedBarLimit() const noexcept
+    {
+        return barOffsets.empty() ? 0 : static_cast<int>(barOffsets.size()) - 1;
+    }
+
+    /**
      * Finds the bar instance that contains the score position (binary search, O(log n)).
      * Returns std::nullopt only for an empty timeline. Never throws. Boundaries are fuzzy by
      * kBoundaryEpsilonPpq: a position that is that close below a bar start belongs to that bar.
@@ -128,6 +147,13 @@ public:
 
 private:
     std::vector<TimelineEntry> entryList;
+    /**
+     * The entries of every master bar (immutable, built with the timeline): the entries that play bar b are
+     * barEntries[barOffsets[b] .. barOffsets[b + 1]), ascending. barOffsets has playedBarLimit() + 1 elements (none for an empty
+     * timeline). 4 bytes per entry.
+     */
+    std::vector<std::uint32_t> barOffsets;
+    std::vector<std::uint32_t> barEntries;
     double total = 0.0;
     std::size_t skipped = 0;
 };

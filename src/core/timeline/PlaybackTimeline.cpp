@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <exception>
 
 namespace tss::core
@@ -77,13 +78,62 @@ PlaybackTimeline::PlaybackTimeline(const ScoreModel& score, const std::vector<Ex
         {
             const double end = exactValid ? exactStart.toDouble() * 4.0 : approxStart;
             total = std::max(end, entryList.back().startPpq + entryList.back().lengthPpq);
+
+            // The entries of every bar, once, so that the keys and the bar ranges never scan the order (a counting sort).
+            // Entries have valid master bar indices (checked above), and the expander stops at kMaxExpandedBars, far below
+            // 2^32 entries.
+            int highestBar = 0;
+            for (const TimelineEntry& entry : entryList)
+                highestBar = std::max(highestBar, entry.masterBarIndex);
+            barOffsets.assign(static_cast<std::size_t>(highestBar) + 2, 0);
+            for (const TimelineEntry& entry : entryList)
+                ++barOffsets[static_cast<std::size_t>(entry.masterBarIndex) + 1];
+            for (std::size_t bar = 1; bar < barOffsets.size(); ++bar)
+                barOffsets[bar] += barOffsets[bar - 1];
+            barEntries.resize(entryList.size());
+            std::vector<std::uint32_t> filled(barOffsets.begin(), barOffsets.end() - 1);
+            for (std::size_t i = 0; i < entryList.size(); ++i)
+                barEntries[filled[static_cast<std::size_t>(entryList[i].masterBarIndex)]++] = static_cast<std::uint32_t>(i);
         }
     }
     catch (const std::exception&)
     {
         entryList.clear();
+        barOffsets.clear();
+        barEntries.clear();
         total = 0.0;
     }
+}
+
+std::optional<std::size_t> PlaybackTimeline::firstEntryOfBar(int masterBarIndex) const noexcept
+{
+    if (masterBarIndex < 0 || masterBarIndex >= playedBarLimit())
+        return std::nullopt;
+    const auto bar = static_cast<std::size_t>(masterBarIndex);
+    if (barOffsets[bar] == barOffsets[bar + 1])
+        return std::nullopt;
+    return static_cast<std::size_t>(barEntries[barOffsets[bar]]);
+}
+
+std::optional<std::size_t> PlaybackTimeline::lastEntryOfBar(int masterBarIndex) const noexcept
+{
+    if (masterBarIndex < 0 || masterBarIndex >= playedBarLimit())
+        return std::nullopt;
+    const auto bar = static_cast<std::size_t>(masterBarIndex);
+    if (barOffsets[bar] == barOffsets[bar + 1])
+        return std::nullopt;
+    return static_cast<std::size_t>(barEntries[barOffsets[bar + 1] - 1]);
+}
+
+std::optional<std::size_t> PlaybackTimeline::firstEntryOfBarFrom(int masterBarIndex, std::size_t from) const noexcept
+{
+    if (masterBarIndex < 0 || masterBarIndex >= playedBarLimit())
+        return std::nullopt;
+    const auto bar = static_cast<std::size_t>(masterBarIndex);
+    const auto begin = barEntries.begin() + barOffsets[bar];
+    const auto end = barEntries.begin() + barOffsets[bar + 1];
+    const auto it = std::lower_bound(begin, end, from, [](std::uint32_t entry, std::size_t value) { return entry < value; });
+    return it == end ? std::nullopt : std::optional<std::size_t>(static_cast<std::size_t>(*it));
 }
 
 std::optional<TimelinePosition> PlaybackTimeline::locate(double scorePpq) const noexcept

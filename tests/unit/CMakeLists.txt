@@ -18,6 +18,7 @@ add_executable(ScoreSyncTests
     CircleGroupsTests.cpp
     BarHitTestTests.cpp
     BarSeekTests.cpp
+    BarTableTests.cpp
     BarNavigationTests.cpp
     BothLayoutTests.cpp
     PinnedHeaderTests.cpp

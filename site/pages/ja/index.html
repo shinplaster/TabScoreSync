@@ -7,9 +7,9 @@ class: home
 ---
 <section class="hero">
   <h1>DAW の再生に同期する楽譜ビューアー</h1>
-  <p class="lead">TabScoreSync は、Guitar Pro 7/8 形式（<code>.gp</code>）の楽譜をタブ譜・五線譜で表示します。VST® 3 プラグインとして
-  使えば、DAW の再生に合わせてカーソルが小節と拍を追いかけます（テンポの変化、リピート、エンディング、D.S. / D.C. /
-  Coda にも追従）。スタンドアロン版なら、DAW なしで練習できます。</p>
+  <p class="lead">TabScoreSync は、Guitar Pro 7/8 形式（<code>.gp</code>）の楽譜をタブ譜・五線譜で表示するビューアーです。VST® 3
+  プラグインとして DAW の再生に追従し、カーソルが小節と拍を追いかけます（テンポの変化、リピート、エンディング、D.S. /
+  D.C. / Coda にも対応）。DAW 不要で使えるスタンドアロン版は、楽器の練習に最適です。</p>
   <p class="actions">
     <a class="button primary" href="#download">無料の体験版をダウンロード</a>
     <a class="button" href="#buy">購入</a>
@@ -20,8 +20,8 @@ class: home
 
 <section class="shots">
   <div class="shots-pair">
-    <!--image:assets/images/screenshot-daw.png|DAW の中の TabScoreSync。タブ譜と五線譜の楽譜と、いまの拍にあるカーソル|DAW の中の TabScoreSync。カーソルが再生位置を追いかけます。-->
-    <!--image:assets/images/screenshot-standalone.png|練習パネルを開いた TabScoreSync のスタンドアロン版。5〜8 小節をくり返し、スピードトレーナーは 70%、ファイルのオーディオトラックが一緒に鳴っている|DAW なしで練習できるスタンドアロン版。-->
+    <!--image:assets/images/screenshot-daw.png|DAW の中の TabScoreSync。タブ譜と五線譜の楽譜と、いまの拍にあるカーソル|DAWのプラグインとして動作。DAWの再生に追従して楽譜を表示します。-->
+    <!--image:assets/images/screenshot-standalone.png|練習パネルを開いた TabScoreSync のスタンドアロン版。5〜8 小節をくり返し、スピードトレーナーは 70%、ファイルのオーディオトラックが一緒に鳴っている|DAW不要で使えるスタンドアロン版。楽器の練習に最適。-->
   </div>
 </section>
 
@@ -42,17 +42,20 @@ class: home
   </div>
 
   <div class="feature-group" id="features-plugin">
-    <div class="group-head"><h3>DAW プラグインとして</h3><p>VST® 3。音は出さず、楽譜を表示するだけです</p></div>
-    <ul class="cards cols-2">
+    <div class="group-head"><h3>DAW プラグインとして</h3><p>VST® 3。DAWの再生に追従する楽譜ビューアー。音は出しません</p></div>
+    <ul class="cards">
       <li class="i1"><h4>DAW に追従</h4><p>再生位置を秒ではなく小節と拍で読むので、テンポの変化やループ、再生位置のジャンプにも
         ついていきます。リピート、エンディング、D.S.、D.C.、Coda、Fine も楽譜どおりの順序で進みます。</p></li>
       <li class="i4"><h4>プロジェクトに保存</h4><p>楽譜を DAW のプロジェクトに埋め込めば、プロジェクトを開くだけで楽譜も戻ります（別の
         PC でも）。楽譜の始まる位置（基準点）、弱起、表示のオフセットも設定できます。</p></li>
+      <li class="i3"><h4>DAW になじむ</h4><p>トラックにエフェクトとして挿せば、音声はそのまま通り、DAW 自身のショートカット（再生・停止の
+        スペースキーなど）もそのまま使えます。Cakewalk Sonar と Universal Audio LUNA で確認しています。ほかの VST® 3
+        ホストでも動く可能性があります。</p></li>
     </ul>
   </div>
 
   <div class="feature-group" id="features-standalone">
-    <div class="group-head"><h3>スタンドアロン版として</h3><p>DAW なしで練習できます</p></div>
+    <div class="group-head"><h3>スタンドアロン版として</h3><p>DAWなしで動作します。楽器の練習に最適</p></div>
     <ul class="cards">
       <li class="i6"><h4>くり返しとカウントイン</h4><p>曲の全体や数小節をくり返せます。楽譜の小節をドラッグして範囲を選びます。
         弾く前に 1〜8 小節のカウントインを入れられ、くり返しのたびにも入れられます。</p></li>

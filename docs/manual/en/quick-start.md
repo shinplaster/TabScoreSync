@@ -13,7 +13,7 @@
    press Enter. (Or move the DAW's playhead to that bar and click **Set bar 1**.)
 5. **Press play in the DAW.** The cursor follows the playback, and the view scrolls with it.
 
-<!-- TODO(screenshot): the plug-in window with a score, the toolbar and the cursor -->
+![The plug-in window in a DAW: the toolbar, a score with a guitar and a bass track, and the cursor on bar 3 during playback](../images/plugin-window.png)
 
 Next steps:
 

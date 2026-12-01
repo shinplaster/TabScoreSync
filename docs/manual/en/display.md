@@ -2,31 +2,38 @@
 
 [Back to contents](index.md)
 
-<!-- TODO(screenshot): the toolbar with its controls labelled -->
+![The toolbar of the plug-in, with numbers for the controls listed below](../images/toolbar.png)
 
 ## The toolbar
 
-Most buttons of the toolbar show an icon; hover over a button to see what it does. In the top row, from the
-left:
+Most buttons of the toolbar show an icon; hover over a button to see what it does. The picture shows the
+toolbar of the plug-in, with its empty middle part left out. In the top row, from the left:
 
-- **Open** (the folder icon): open a `.gp` file. You can also drag a `.gp` file onto the window.
-- The **track** button: the tracks to show (see [Tracks](#tracks)).
-- The two **notation** buttons: tablature (the "TAB" icon) and standard notation (the treble clef icon).
-- **Zoom out** and **zoom in** (the **−** and **+** icons), with the zoom percentage between them.
-- **Page** and **Row** view (the two layout icons; see [Layout](#layout-page-or-row)).
-- **Scroll**: **Page** or **Smooth** (two icons after the word Scroll; see
-  [Scrolling](#scrolling-page-or-smooth)).
-- At the right end: **Info** (the "i" icon), and in the standalone app **Practice** (a gauge icon and the
-  word Practice) left of it.
+1. **Open** (the folder icon): open a `.gp` file. You can also drag a `.gp` file onto the window.
+2. The **track** button: the tracks to show (see [Tracks](#tracks)).
+3. The two **notation** buttons: tablature (the "TAB" icon) and standard notation (the treble clef icon).
+4. **Zoom out** and **zoom in** (the **−** and **+** icons), with the zoom percentage between them.
+5. **Page** and **Row** view (the two layout icons; see [Layout](#layout-page-or-row)).
+6. **Scroll**: **Page** or **Smooth** (two icons after the word Scroll; see
+   [Scrolling](#scrolling-page-or-smooth)).
+7. At the right end: **Info** (the "i" icon). In the standalone app, **Practice** (a gauge icon and the
+   word Practice) is left of it.
 
 The second row holds the transport and the practice controls in the standalone app
-([details](standalone.md)), and the anchor, the offset and the embedding in the plug-in
-([details](sync.md)). Both have the **Expand repeats** button (the icon of two repeat signs, |: :|; see
-[Expand repeats](sync.md#repeats-expand-repeats)), and the **Dark score** button (the moon icon) at the
-right end of the second row. In the plug-in, Expand repeats is followed by **Follow** (a pin and an
-arrow; [details](sync.md#pausing-the-follow)) and **Embed score in project** (an arrow into a box;
-[details](embed.md)), then the anchor (**Set bar 1**, the **DAW bar** field and the check mark that
-applies it) and the offset. These toggles are blue while on.
+([details](standalone.md)). In the plug-in it holds, from the left:
+
+8. **Expand repeats** (the icon of two repeat signs, |: :|; see
+   [Expand repeats](sync.md#repeats-expand-repeats)). The standalone app has it too.
+9. **Follow** (a pin and an arrow; [details](sync.md#pausing-the-follow)).
+10. **Embed score in project** (an arrow into a box; [details](embed.md)).
+11. **Set bar 1** (a flag and "1"): the bar where the DAW's playhead is now becomes bar 1 of the score.
+12. The **DAW bar** field and the check mark that applies it: type the DAW bar where bar 1 of the score
+    starts. 11 and 12 set the anchor ([details](sync.md#the-anchor-where-the-score-starts)).
+13. **Offset**, in milliseconds, with its **−** and **+** buttons ([details](sync.md#display-offset)).
+14. **Dark score** (the moon icon) at the right end ([details](#dark-score)). The standalone app has it
+    too.
+
+The toggles (Expand repeats, Follow, Embed score in project) are blue while on.
 
 ## Notation: tablature, standard notation or both
 

@@ -41,9 +41,10 @@ python -m http.server 8000 --directory build/site
   any other page, the manual included, gets it at the top right. Keep it at 80 px wide or more (15 x 10 mm minimum).
 - In the manual, links between the Markdown files (`install.md#anchor`) become links between the pages; HTML comments
   (the `TODO` notes) are left out. Pictures of the manual live in `docs/manual/images/` (shared by both languages) and
-  are linked as `../images/name.png`; they are copied to `manual/images/`. Draw them only from scores that may be shown
-  publicly (the fixtures in `tests/fixtures/`): `scorerender --manual-screenshots docs/manual/images` renders the
-  practice pictures from a fixture.
+  are linked as `../images/name.png`; they are copied to `manual/images/`. They are screenshots of the released app
+  (the plug-in in a DAW and the standalone app at 100 % display scaling), taken only with scores that may be shown
+  publicly (the fixtures in `tests/fixtures/`). `scorerender --manual-screenshots` draws rough practice pictures from
+  app components; do not write its output over the screenshots in `docs/manual/images/`.
 
 GitHub Pages needs a public repository on the free plan, so the workflow does nothing while the repository is
 private. After the repository is made public, set Settings > Pages > Source to "GitHub Actions" (or

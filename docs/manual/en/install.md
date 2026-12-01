@@ -26,12 +26,8 @@ warn about it. This is expected. The steps below may look slightly different on 
 Open the downloads list, click **…** (More actions) next to the file, choose **Keep**, then
 **Show more** and **Keep anyway**. Other browsers have a similar "Keep" or "Download anyway" choice.
 
-<!-- TODO(screenshot): Edge download warning -->
-
 **When you run it**: Windows SmartScreen shows "Windows protected your PC". Click **More info**, check
 that the file name is the TabScoreSync installer, then click **Run anyway**.
-
-<!-- TODO(screenshot): SmartScreen "Windows protected your PC" and "More info" -->
 
 **Check the file (optional)**: the download page lists the SHA-256 checksum of each file. In
 PowerShell:

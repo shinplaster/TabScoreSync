@@ -68,18 +68,16 @@ logs\                 one log per target, configure.log, build.log
 
 Seeds are never committed.
 
-## Run in CI
+## Not in CI
 
-The workflow `.github/workflows/fuzz.yml` is started by hand only (`workflow_dispatch`: Actions, "Fuzz", Run workflow, or
-`gh workflow run fuzz.yml -f seconds_per_target=600 -f targets=all -f jobs=4`). It runs on the self-hosted Windows runner
-(`["self-hosted","tss-win"]`) with the work directory `D:\TabScoreSync-fuzz\ci`, so the corpus persists between runs. It
-calls `run-fuzz.ps1`, so the same free-space guard applies. Crash, timeout and oom inputs and the log tails are uploaded as
-workflow artifacts (also when the run fails). Two fuzz runs never overlap (concurrency group).
+Fuzzing runs only on a local machine with `run-fuzz.ps1` (above): a useful run takes hours and needs a work directory
+whose corpus persists between runs. CI runs the regression inputs in `tests/fixtures/fuzz/` with the unit tests
+(`FuzzRegressionTests`).
 
 ## Findings
 
-1. A finding is a file `crash-<hash>`, `timeout-<hash>` or `oom-<hash>` in `artifacts\<target>\` (and in the workflow
-   artifact); the log has the stack trace.
+1. A finding is a file `crash-<hash>`, `timeout-<hash>` or `oom-<hash>` in `artifacts\<target>\`; the log has the stack
+   trace.
 2. Reproduce: `<WorkDir>\build\tests\fuzz\fuzz_gp_archive.exe <file>`.
 3. Minimise: `fuzz_gp_archive.exe -minimize_crash=1 -runs=10000 -exact_artifact_path=<out> <file>`.
 4. Fix the bug (a separate change), then copy the minimised input into `tests/fixtures/fuzz/<gp_archive|gpif_xml|plugin_state>/`

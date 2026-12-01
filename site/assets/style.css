@@ -659,7 +659,7 @@ html.lightbox-open {
 .cards li.i5::before { background-image: var(--icon-5); }
 .cards li.i6::before { background-image: var(--icon-6); }
 
-/* The features are in three groups: both versions (1 card), the plug-in (2) and the standalone app (3). */
+/* The features are in three groups: both versions (1 card), the plug-in (3) and the standalone app (3). */
 .cards.cols-1 { grid-template-columns: minmax(0, 1fr); }
 
 .feature-group { margin-top: 2.1rem; }

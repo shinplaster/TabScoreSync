@@ -2,12 +2,9 @@
 
 [Back to contents](index.md)
 
-## 1.0.0 — *(release date)*
+## 1.0.0 — 2026-12-01
 
 The first release, for Windows (VST3 plug-in and standalone app).
-
-<!-- TODO(release): copy the final 1.0.0 release notes here (the draft is kept with the release
-     checklist). -->
 
 ### The standalone app: practising and the audio track
 

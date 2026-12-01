@@ -27,10 +27,10 @@
   --icon-border: #dde1f2;
   --icon-1: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a36d0' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v18'/%3E%3Cpath d='M4 8h5M4 12h5M4 16h5'/%3E%3Cpath d='m16 9 4 3-4 3'/%3E%3C/svg%3E");
   --icon-2: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a36d0' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18M3 10h18M3 14h18M3 18h18'/%3E%3Ccircle cx='9' cy='10' r='2' fill='%233a36d0' stroke='none'/%3E%3Ccircle cx='15' cy='14' r='2' fill='%233a36d0' stroke='none'/%3E%3C/svg%3E");
-  --icon-3: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a36d0' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 16c2.5 0 3.5-8 6-8s3.5 8 6 8 3-4 4-4'/%3E%3Cpath d='M15 5c1.5 0 3 1 4 3'/%3E%3C/svg%3E");
+  --icon-3: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a36d0' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10v4M8 7v10M12 3v18M16 6v12M20 10v4'/%3E%3C/svg%3E");
   --icon-4: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a36d0' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 3 7.5 12 12l9-4.5L12 3Z'/%3E%3Cpath d='m3 12 9 4.5 9-4.5'/%3E%3Cpath d='m3 16.5 9 4.5 9-4.5'/%3E%3C/svg%3E");
-  --icon-5: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a36d0' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12h4l2-4 3 8 2-4h7'/%3E%3Cpath d='M18 6 6 18' opacity='0.45'/%3E%3C/svg%3E");
-  --icon-6: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a36d0' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='7,4 20,12 7,20'/%3E%3Cpath d='M4 20V4' opacity='0.45'/%3E%3C/svg%3E");
+  --icon-5: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a36d0' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 18.5a8.5 8.5 0 1 1 15 0'/%3E%3Cpath d='M12 6.5v1.6M6.4 8.9l1.1 1.1' opacity='0.45'/%3E%3Cpath d='m12 14.5 4.2-4.2'/%3E%3Ccircle cx='12' cy='14.5' r='1.7' fill='%233a36d0' stroke='none'/%3E%3C/svg%3E");
+  --icon-6: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a36d0' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m17 3 3 3-3 3'/%3E%3Cpath d='M4 11V9a3 3 0 0 1 3-3h13'/%3E%3Cpath d='m7 21-3-3 3-3'/%3E%3Cpath d='M20 13v2a3 3 0 0 1-3 3H4'/%3E%3C/svg%3E");
   --radius-sm: 8px;
   --radius-md: 14px;
   --radius-lg: 20px;
@@ -66,10 +66,10 @@
     --icon-border: rgba(110, 124, 255, 0.28);
     --icon-1: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2367e8f9' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v18'/%3E%3Cpath d='M4 8h5M4 12h5M4 16h5'/%3E%3Cpath d='m16 9 4 3-4 3'/%3E%3C/svg%3E");
     --icon-2: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2367e8f9' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18M3 10h18M3 14h18M3 18h18'/%3E%3Ccircle cx='9' cy='10' r='2' fill='%2367e8f9' stroke='none'/%3E%3Ccircle cx='15' cy='14' r='2' fill='%2367e8f9' stroke='none'/%3E%3C/svg%3E");
-    --icon-3: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2367e8f9' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 16c2.5 0 3.5-8 6-8s3.5 8 6 8 3-4 4-4'/%3E%3Cpath d='M15 5c1.5 0 3 1 4 3'/%3E%3C/svg%3E");
+    --icon-3: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2367e8f9' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10v4M8 7v10M12 3v18M16 6v12M20 10v4'/%3E%3C/svg%3E");
     --icon-4: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2367e8f9' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 3 7.5 12 12l9-4.5L12 3Z'/%3E%3Cpath d='m3 12 9 4.5 9-4.5'/%3E%3Cpath d='m3 16.5 9 4.5 9-4.5'/%3E%3C/svg%3E");
-    --icon-5: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2367e8f9' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12h4l2-4 3 8 2-4h7'/%3E%3Cpath d='M18 6 6 18' opacity='0.45'/%3E%3C/svg%3E");
-    --icon-6: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2367e8f9' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='7,4 20,12 7,20'/%3E%3Cpath d='M4 20V4' opacity='0.45'/%3E%3C/svg%3E");
+    --icon-5: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2367e8f9' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 18.5a8.5 8.5 0 1 1 15 0'/%3E%3Cpath d='M12 6.5v1.6M6.4 8.9l1.1 1.1' opacity='0.45'/%3E%3Cpath d='m12 14.5 4.2-4.2'/%3E%3Ccircle cx='12' cy='14.5' r='1.7' fill='%2367e8f9' stroke='none'/%3E%3C/svg%3E");
+    --icon-6: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2367e8f9' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m17 3 3 3-3 3'/%3E%3Cpath d='M4 11V9a3 3 0 0 1 3-3h13'/%3E%3Cpath d='m7 21-3-3 3-3'/%3E%3Cpath d='M20 13v2a3 3 0 0 1-3 3H4'/%3E%3C/svg%3E");
   }
 }
 
@@ -477,6 +477,85 @@ section, [id] {
   box-shadow: var(--shadow-md);
 }
 
+/* The two screenshots at the top of the home page, side by side. The columns follow the pictures' aspect ratios, so
+   both have the same height. */
+.home main > section.shots {
+  margin-top: 1.5rem;
+}
+
+.shots-pair {
+  display: grid;
+  grid-template-columns: 1.227fr 1.658fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.shots-pair .shot {
+  margin: 0;
+  min-width: 0;
+}
+
+.shot img.zoomable {
+  cursor: zoom-in;
+}
+
+.shot img.zoomable:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* The enlarged picture (assets/lightbox.js) */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2.5rem 1rem 1rem;
+  background: rgba(8, 9, 18, 0.88);
+  cursor: zoom-out;
+}
+
+.lightbox[hidden] {
+  display: none;
+}
+
+.lightbox-image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5);
+}
+
+.lightbox-close {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.75rem;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 1.6rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lightbox-close:hover,
+.lightbox-close:focus-visible {
+  background: rgba(255, 255, 255, 0.28);
+  outline: 2px solid #fff;
+}
+
+html.lightbox-open {
+  overflow: hidden;
+}
+
 .shot figcaption {
   color: var(--fg-muted);
   font-size: 0.9rem;
@@ -608,7 +687,6 @@ section, [id] {
   font-size: 0.93rem;
 }
 
-.feature-group > .shot { margin-top: 1.25rem; }
 
 .cards h3,
 .cards h4 {
@@ -1266,6 +1344,9 @@ a.booth-banner:hover {
 
 /* Responsive: tablet */
 @media (max-width: 960px) {
+  .shots-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .cards,
   .cards.cols-2,
   #support > ul {

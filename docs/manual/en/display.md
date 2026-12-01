@@ -4,38 +4,70 @@
 
 This page applies to both the plug-in and the standalone app. What is only in one of them is marked.
 
-![The toolbar of the plug-in, with numbers for the controls listed below](../images/toolbar.png)
-
 ## The toolbar
 
-Most buttons of the toolbar show an icon; hover over a button to see what it does. The picture shows the
-toolbar of the plug-in, with its empty middle part left out. In the top row, from the left:
+Most buttons of the toolbar show an icon; hover over a button to see what it does. The toolbar has two rows. The
+top row is the same in the plug-in and in the standalone app (the standalone app adds **Practice** next to
+**Info**); the second row is different. The pictures leave out the empty middle part of the toolbar.
+
+### The toolbar of the plug-in
+
+![The toolbar of the plug-in, with numbers for the controls listed below. The layout is set to Row, so the Pin header button is shown](../images/toolbar.png)
+
+In the top row, from the left:
 
 1. **Open** (the folder icon): open a `.gp` file. You can also drag a `.gp` file onto the window.
 2. The **track** button: the tracks to show (see [Tracks](#tracks)).
 3. The two **notation** buttons: tablature (the "TAB" icon) and standard notation (the treble clef icon).
 4. **Zoom out** and **zoom in** (the **−** and **+** icons), with the zoom percentage between them.
 5. **Page** and **Row** view (the two layout icons; see [Layout](#layout-page-or-row)).
-6. **Scroll**: **Page** or **Smooth** (two icons after the word Scroll; see
+6. **Pin header** (the pin icon): shown only in the Row view. It keeps the clef or TAB sign, the tuning and the
+   capo at the left edge while the bars scroll by (see [Layout](#layout-page-or-row)).
+7. **Scroll**: **Page** or **Smooth** (two icons after the word Scroll; see
    [Scrolling](#scrolling-page-or-smooth)).
-7. At the right end: **Info** (the "i" icon). In the standalone app, **Practice** (a gauge icon and the
-   word Practice) is left of it.
+8. At the right end: **Info** (the "i" icon).
 
-The second row holds the transport and the practice controls in the standalone app
-([details](standalone.md), [practising](practice.md)). In the plug-in it holds, from the left:
+The second row, from the left:
 
-8. **Expand repeats** (the icon of two repeat signs, |: :|; see
+9. **Expand repeats** (the icon of two repeat signs, |: :|; see
    [Expand repeats](sync.md#repeats-expand-repeats)). The standalone app has it too.
-9. **Follow** (a pin and an arrow; [details](sync.md#pausing-the-follow)).
-10. **Embed score in project** (an arrow into a box; [details](embed.md)).
-11. **Set bar 1** (a flag and "1"): the bar where the DAW's playhead is now becomes bar 1 of the score.
-12. The **DAW bar** field and the check mark that applies it: type the DAW bar where bar 1 of the score
-    starts. 11 and 12 set the anchor ([details](sync.md#the-anchor-where-the-score-starts)).
-13. **Offset**, in milliseconds, with its **−** and **+** buttons ([details](sync.md#display-offset)).
-14. **Dark score** (the moon icon) at the right end ([details](#dark-score)). The standalone app has it
+10. **Follow** (a pin and an arrow; [details](sync.md#pausing-the-follow)).
+11. **Embed score in project** (an arrow into a box; [details](embed.md)).
+12. **Set bar 1** (a flag and "1"): the bar where the DAW's playhead is now becomes bar 1 of the score.
+13. The **DAW bar** field and the check mark that applies it: type the DAW bar where bar 1 of the score
+    starts. 12 and 13 set the anchor ([details](sync.md#the-anchor-where-the-score-starts)).
+14. **Offset**, in milliseconds, with its **−** and **+** buttons ([details](sync.md#display-offset)).
+15. **Dark score** (the moon icon) at the right end ([details](#dark-score)). The standalone app has it
     too.
 
 The toggles (Expand repeats, Follow, Embed score in project) are blue while on.
+
+### The toolbar of the standalone app
+
+![The toolbar of the standalone app, with numbers for the controls listed below. The layout is set to Row, so the Pin header button is shown](../images/toolbar-standalone.png)
+
+The top row has the same controls as in the plug-in (1 to 7), and at the right end **Practice** and **Info**:
+
+8. **Practice** (the gauge icon and the word Practice): shows and hides the practice panel
+   ([details](practice.md#the-practice-panel)).
+9. **Info** (the "i" icon).
+
+The second row holds the transport and the practice controls. From the left:
+
+10. **Back to the start** (**Home**; [details](standalone.md#transport)).
+11. **Play / pause** (**Space**).
+12. **Repeat** (**L**; [details](practice.md#repeat)).
+13. **Tempo: Score** and **Tempo: Manual** (the two icons after the word Tempo; see
+    [Tempo and speed](standalone.md#tempo-and-speed)).
+14. The **BPM** field: the tempo for Tempo: Manual (dimmed with Tempo: Score).
+15. **x**, the playback speed in percent, with a menu of common values.
+16. **Count-in** (the crossed drum sticks; **C**; [details](practice.md#count-in)).
+17. **Metronome** (the metronome icon; [details](standalone.md#metronome)).
+18. The **click volume** slider.
+19. **Expand repeats** (|: :|; see [Expand repeats](sync.md#repeats-expand-repeats)).
+20. **Dark score** (the moon icon; **D**; [details](#dark-score)).
+
+The toggles (Repeat, Count-in, Metronome, Expand repeats) are blue while on.
 
 ## Notation: tablature, standard notation or both
 
@@ -51,8 +83,9 @@ says "Mixed".
 
 - **Page** (the first of the two layout icons): the systems are wrapped to the width of the window, and
   the view scrolls vertically.
-- **Row** (the second): all bars in one line, scrolled horizontally. **Pin header** keeps the clef or TAB
-  sign, the tuning and the capo at the left edge while the bars scroll by.
+- **Row** (the second): all bars in one line, scrolled horizontally. **Pin header** (the pin icon, which appears
+  next to the layout icons only in this view; it is on by default and blue while on) keeps the clef or TAB sign,
+  the tuning and the capo at the left edge while the bars scroll by.
 
 ## Scrolling: Page or Smooth
 

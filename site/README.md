@@ -45,7 +45,8 @@ python -m http.server 8000 --directory build/site
 - `{{key}}` inserts a value from `site.json`; `{{t.key}}` a text of the page's language; `{{root}}` the relative path
   to the site root.
 - `<!--if:key-->...<!--else-->...<!--endif-->` shows the first part when the value in `site.json` is not empty.
-- `<!--image:assets/images/name.png|alt text|caption-->` shows the image only if the file exists.
+- `<!--image:assets/images/name.png|alt text|caption-->` shows the image only if the file exists. Such a picture opens enlarged when it is clicked or
+  opened with Enter or Space (`assets/lightbox.js`, loaded on every page; Esc, a click or the close button closes it).
 - Every page shows the VST Compatible logo, as Steinberg's usage guidelines ask (in the page itself; the footer
   alone is not enough). `{{vst_logo}}` places it in a page (the home pages: in the hero, next to the VST 3 claim);
   any other page, the manual included, gets it at the top right. Keep it at 80 px wide or more (15 x 10 mm minimum).

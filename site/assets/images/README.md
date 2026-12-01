@@ -5,8 +5,8 @@ when it is missing). This README is not published.
 
 | File | Where | What |
 | --- | --- | --- |
-| `screenshot-daw.png` | Home pages, below the introduction | The plug-in window over the DAW's track view, the cursor on a beat during playback (about 1500 px wide) |
-| `screenshot-standalone.png` | Home pages, below the features | The standalone app with the practice panel (the same picture as `docs/manual/images/practice.png`) |
+| `screenshot-daw.png` | Home pages, under the plug-in features | The plug-in window over the DAW's track view, the cursor on a beat during playback (about 1500 px wide) |
+| `screenshot-standalone.png` | Home pages, under the standalone features | The standalone app with the practice panel (the same picture as `docs/manual/images/practice.png`) |
 
 Use only scores that may be shown publicly (your own test songs, such as the fixtures in `tests/fixtures/`), never a
 commercial song.

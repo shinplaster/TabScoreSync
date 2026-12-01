@@ -2,6 +2,8 @@
 
 [Back to contents](index.md)
 
+This page applies to both the plug-in and the standalone app. What is only in one of them is marked.
+
 ![The toolbar of the plug-in, with numbers for the controls listed below](../images/toolbar.png)
 
 ## The toolbar
@@ -20,7 +22,7 @@ toolbar of the plug-in, with its empty middle part left out. In the top row, fro
    word Practice) is left of it.
 
 The second row holds the transport and the practice controls in the standalone app
-([details](standalone.md)). In the plug-in it holds, from the left:
+([details](standalone.md), [practising](practice.md)). In the plug-in it holds, from the left:
 
 8. **Expand repeats** (the icon of two repeat signs, |: :|; see
    [Expand repeats](sync.md#repeats-expand-repeats)). The standalone app has it too.
@@ -111,6 +113,35 @@ bar then says "Dense bars were cut short (size limit)" or "Some marks of very de
 shown (size limit)": the bars after bar N are not drawn. If the computer runs out of memory while the page is
 laid out again, it says "Layout failed (out of memory); showing the previous page": the last page that
 worked stays on screen. Show fewer tracks or close other programs.
+
+## The status bar
+
+The left part of the status bar shows where the playhead is in the score: **Bar** (the printed bar number;
+a pickup bar is "Bar 0"), **Beat**, **Pass** (the time through a repeat) and **Entry** (the place in the
+playing order, for example "Entry 5 / 40"; a bar that a repeat plays again has an entry of its own). The
+standalone app also shows the current tempo here. The thin line along the top edge of the status bar shows
+how far the current bar has gone. The middle shows the status (below), and the right part the title of the
+score, or a notice or an error.
+
+### Status messages
+
+| Message | Meaning |
+|---|---|
+| Following | The cursor follows the DAW. |
+| Waiting for bar 1 (before start) | The playhead is before the anchor bar. |
+| End of score | The playhead is after the last bar of the score. |
+| Follow paused | **Follow** is turned off (plug-in only). |
+| No host transport | The DAW gives no playhead position (yet). Start playback once, or see [Troubleshooting](troubleshooting.md). |
+| Host is not processing audio | The DAW has stopped running the plug-in, so TabScoreSync gets no position. This happens in some DAWs on a stopped or silent track: see [Setting up your DAW](daws.md#the-cursor-stops-on-a-silent-track). |
+| No score | No score is open. |
+| Loading… | The score is being read. (While the page is being laid out, the score area itself says "Laying out…".) |
+| Time signature: DAW x/y, score x/y | The bar lengths of the DAW and the score differ at the playhead. |
+
+In the plug-in, the right part of the status bar can also say **No audio from the host: add a clip or turn on
+input monitoring**. It appears when the editor has been open for about 2 seconds and the DAW has not run the
+plug-in yet, so no playhead position ever arrives and the cursor cannot move. Add an audio clip to the track
+or turn on input monitoring for it ([Setting up your DAW](daws.md#the-cursor-stops-on-a-silent-track));
+hover over the message for the same advice. It goes away as soon as the DAW starts running the plug-in.
 
 ## The Info panel
 

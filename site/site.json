@@ -15,6 +15,28 @@
   "price_eur": "€19",
   "price_jpy": "¥2,900",
   "privacy_updated": "2026-11-27",
+  "manual_nav": [
+    {
+      "id": "start",
+      "title": {"en": "Getting started", "ja": "はじめに"},
+      "pages": ["install", "quick-start"]
+    },
+    {
+      "id": "plugin",
+      "title": {"en": "Use as a DAW plug-in", "ja": "DAW プラグインとして使う"},
+      "pages": ["plugin", "daws", "sync", "embed"]
+    },
+    {
+      "id": "standalone",
+      "title": {"en": "Use as a standalone app", "ja": "スタンドアロン版として使う"},
+      "pages": ["standalone", "practice", "audio-track"]
+    },
+    {
+      "id": "common",
+      "title": {"en": "Both versions", "ja": "プラグイン・スタンドアロン共通"},
+      "pages": ["display", "troubleshooting", "support", "license", "release-notes"]
+    }
+  ],
   "strings": {
     "en": {
       "skip": "Skip to content",

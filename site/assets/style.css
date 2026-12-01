@@ -573,12 +573,42 @@ section, [id] {
   background-size: 20px 20px;
 }
 
-.cards li:nth-child(1)::before { background-image: var(--icon-1); }
-.cards li:nth-child(2)::before { background-image: var(--icon-2); }
-.cards li:nth-child(3)::before { background-image: var(--icon-3); }
-.cards li:nth-child(4)::before { background-image: var(--icon-4); }
-.cards li:nth-child(5)::before { background-image: var(--icon-5); }
-.cards li:nth-child(6)::before { background-image: var(--icon-6); }
+.cards li.i1::before { background-image: var(--icon-1); }
+.cards li.i2::before { background-image: var(--icon-2); }
+.cards li.i3::before { background-image: var(--icon-3); }
+.cards li.i4::before { background-image: var(--icon-4); }
+.cards li.i5::before { background-image: var(--icon-5); }
+.cards li.i6::before { background-image: var(--icon-6); }
+
+/* The features are in three groups: both versions (1 card), the plug-in (2) and the standalone app (3). */
+.cards.cols-1 { grid-template-columns: minmax(0, 1fr); }
+.cards.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.feature-group { margin-top: 2.1rem; }
+.feature-group:first-of-type { margin-top: 1.4rem; }
+
+.feature-group > .group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.85rem;
+  margin: 0 0 0.85rem;
+  padding-left: 0.8rem;
+  border-left: 3px solid var(--accent);
+}
+
+.feature-group > .group-head h3 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.feature-group > .group-head p {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.93rem;
+}
+
+.feature-group > .shot { margin-top: 1.25rem; }
 
 .cards h3 {
   margin: 0 0 0.5rem;
@@ -1109,6 +1139,48 @@ a.booth-banner:hover {
   border: 1px solid var(--border);
 }
 
+/* The pages of the section, under the title of a manual page */
+.manual-nav {
+  margin: 0 0 1.6rem;
+  padding: 0.85rem 1.1rem 0.7rem;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 0.93rem;
+}
+
+.manual .manual-nav-title {
+  margin: 0 0 0.35rem;
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+}
+
+.manual .manual-nav ul {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.5rem;
+  margin: 0;
+  padding: 0;
+}
+
+.manual .manual-nav li { margin: 0; }
+
+.manual .manual-nav a,
+.manual .manual-nav li.current span {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+}
+
+.manual .manual-nav a:hover { background: var(--bg-soft); }
+
+.manual .manual-nav li.current span {
+  background: var(--callout-bg);
+  border: 1px solid var(--callout-border);
+  font-weight: 600;
+}
+
 /* Footer */
 .site-footer {
   border-top: 1px solid var(--border);
@@ -1194,9 +1266,11 @@ a.booth-banner:hover {
 /* Responsive: tablet */
 @media (max-width: 960px) {
   .cards,
+  .cards.cols-2,
   #support > ul {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .cards.cols-1 { grid-template-columns: minmax(0, 1fr); }
   .home main > #trial {
     margin-top: 1.25rem;
   }
@@ -1231,6 +1305,8 @@ a.booth-banner:hover {
   #refunds + p { padding: 0 1.25rem 1.15rem; }
 
   .cards,
+  .cards.cols-1,
+  .cards.cols-2,
   .stores,
   #support > ul {
     grid-template-columns: 1fr;

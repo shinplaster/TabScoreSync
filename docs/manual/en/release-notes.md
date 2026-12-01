@@ -13,14 +13,14 @@ The first release, for Windows (VST3 plug-in and standalone app).
 
 - **Repeat** the whole song or a range of bars, chosen by dragging across bars in the score, with
   Shift + click, by bar number or with **[** and **]**; the range is shown on the score
-  ([details](standalone.md#repeat)).
+  ([details](practice.md#repeat)).
 - **Count-in** of 1–8 bars before playing, also before every pass of a repeat
-  ([details](standalone.md#count-in)).
+  ([details](practice.md#count-in)).
 - **Speed trainer**: repeats the range and raises the speed step by step
-  ([details](standalone.md#speed-trainer)).
+  ([details](practice.md#speed-trainer)).
 - Plays the **audio track** embedded in a `.gp` file (WAV or MP3) in time with the score, following its
   sync points; at other speeds it is time-stretched with the pitch kept
-  ([details](standalone.md#the-audio-track)).
+  ([details](audio-track.md)).
 - All of this in a practice panel at the right of the score (**P**); Repeat (**L**) and the count-in (**C**)
   also on the toolbar, next to the metronome.
 - **Keys** to move through the score: ← → bar by bar, ↑ ↓ section by section, Home and End, PageUp and

@@ -57,7 +57,15 @@
       open(picture);
     });
     picture.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" || event.key === " ") {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        open(picture);
+      } else if (event.key === " ") {
+        event.preventDefault(); // opens on keyup, so that the keyup does not click the close button
+      }
+    });
+    picture.addEventListener("keyup", function (event) {
+      if (event.key === " ") {
         event.preventDefault();
         open(picture);
       }

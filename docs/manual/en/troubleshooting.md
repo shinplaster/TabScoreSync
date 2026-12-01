@@ -2,6 +2,17 @@
 
 [Back to contents](index.md)
 
+Problems with the plug-in come first, then the problems of both versions (a file that does not open), then the
+standalone app, then the installer:
+
+- **Plug-in**: [the plug-in does not appear](#the-plug-in-does-not-appear-in-my-daw),
+  [the cursor does not move](#the-cursor-does-not-move), [the cursor is in the wrong bar](#the-cursor-is-in-the-wrong-bar),
+  [the cursor is early or late](#the-cursor-is-a-little-early-or-late)
+- **Both**: [a file does not open](#a-file-does-not-open)
+- **Standalone app**: [the sound is late or crackles](#the-standalone-app-sounds-late-or-crackles),
+  [the audio track does not play](#the-audio-track-of-a-score-does-not-play)
+- **Installer**: [in use](#the-installer-says-the-plug-in-is-in-use), [Windows warns](#windows-warns-about-the-installer)
+
 ## The plug-in does not appear in my DAW
 
 - Check that the VST3 plug-in was selected in the installer and that
@@ -83,7 +94,7 @@ The **Audio track** section of the practice panel says why:
 | "This file has no audio track" | The `.gp` file contains no audio. |
 | "The audio of this file's audio track is not embedded in it" | The audio is only linked from the file. Embed the audio in the `.gp` file in the program that made it, and save it again. |
 
-Also check that **Audio track** is switched on and its volume is up ([details](standalone.md#the-audio-track)).
+Also check that **Audio track** is switched on and its volume is up ([details](audio-track.md)).
 
 ## The installer says the plug-in is in use
 

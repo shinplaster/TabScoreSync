@@ -8,15 +8,25 @@ them. Only the build output is published; nothing else in the repository is.
 | --- | --- |
 | `build.py` | The generator: renders the pages and the manual, copies the assets, checks every internal link and anchor |
 | `requirements.txt` | The Markdown renderer (markdown-it-py, CommonMark like GitHub), pinned with hashes |
-| `site.json` | Links and values used by the pages (store links, prices, support address) and the texts of the frame |
+| `site.json` | Links and values used by the pages (store links, prices, support address), the texts of the frame, and `manual_nav`, the tree of the manual (see below) |
 | `template.html` | The frame of every page (header, navigation, footer) |
 | `pages/` | The home, privacy, thank-you and 404 pages in English, and in Japanese under `pages/ja/` |
 | `assets/` | The stylesheet, the logos (`assets/brand/`) and images (see `assets/images/README.md`). The favicon is copied from `resources/icon/svg/` and the VST Compatible logo from `resources/vst/` |
 
-Output layout: `index.html` and `ja/index.html` (home, with the sections `#features`, `#download`, `#buy`,
+Output layout: `index.html` and `ja/index.html` (home, with the sections `#features` (in three groups: `#features-both`, `#features-plugin`, `#features-standalone`), `#download`, `#buy`,
 `#support`, `#legal`), `privacy.html`, `thanks.html` (the success page of the Polar checkout), the same under `ja/`,
 `manual/en/*.html` and `manual/ja/*.html` (one page per Markdown file), and `404.html`. The app's **Buy...** opens
 `https://shinplaster.github.io/TabScoreSync/#buy`, so keep that section.
+
+## The structure of the manual
+
+The manual has two top-level parts, "Use as a DAW plug-in" and "Use as a standalone app", between a "Getting started"
+part and a "Both versions" part (display, troubleshooting, help, licence, release notes). The tree is `manual_nav` in
+`site.json` (sections with a title in each language and a list of pages by file name without `.md`). `build.py`
+shows the pages of the section under the title of each manual page, and stops with an error when a page is in no
+section or in two, when a listed page is missing in one language, or when `index.md` (the contents, written by hand)
+does not link to a listed page. A new manual page therefore needs: the Markdown file in `docs/manual/en/` and `ja/`,
+an entry in `manual_nav`, and a line in both `index.md`.
 
 ## Build locally
 
@@ -36,6 +46,8 @@ python -m http.server 8000 --directory build/site
   to the site root.
 - `<!--if:key-->...<!--else-->...<!--endif-->` shows the first part when the value in `site.json` is not empty.
 - `<!--image:assets/images/name.png|alt text|caption-->` shows the image only if the file exists.
+  Such a picture opens enlarged when it is clicked or opened with Enter or Space (`assets/lightbox.js`, loaded on every
+  page; Esc, a click or the close button closes it).
 - Every page shows the VST Compatible logo, as Steinberg's usage guidelines ask (in the page itself; the footer
   alone is not enough). `{{vst_logo}}` places it in a page (the home pages: in the hero, next to the VST 3 claim);
   any other page, the manual included, gets it at the top right. Keep it at 80 px wide or more (15 x 10 mm minimum).

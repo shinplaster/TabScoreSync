@@ -2,6 +2,8 @@
 
 [Back to contents](index.md)
 
+This page is about the plug-in. The standalone app needs no DAW ([The standalone app](standalone.md)).
+
 <!-- TODO(release prep B): fill in the tested hosts, their versions and the per-host notes from the DAW
      verification. Only hosts that were actually tested are listed as supported. -->
 

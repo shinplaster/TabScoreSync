@@ -7,9 +7,9 @@ class: home
 ---
 <section class="hero">
   <h1>A score viewer synced to DAW playback</h1>
-  <p class="lead">TabScoreSync is a VST® 3 plug-in that shows Guitar Pro 7/8 files (<code>.gp</code>) as tablature and
-  standard notation inside your DAW, and moves the cursor bar by bar and beat by beat with the DAW's playback –
-  through tempo changes, repeats, endings and D.S./D.C./Coda jumps.</p>
+  <p class="lead">TabScoreSync shows Guitar Pro 7/8 files (<code>.gp</code>) as tablature and standard notation. As a
+  VST® 3 plug-in it follows your DAW's playback, bar by bar and beat by beat – through tempo changes, repeats, endings
+  and D.S./D.C./Coda jumps. The standalone app needs no DAW and is ideal for practising your instrument.</p>
   <p class="actions">
     <a class="button primary" href="#download">Download the free trial</a>
     <a class="button" href="#buy">Buy</a>
@@ -18,32 +18,56 @@ class: home
   {{vst_logo}}
 </section>
 
-<!--image:assets/images/screenshot-daw.png|TabScoreSync in a DAW: a score with tablature and standard notation, the cursor on the current beat|TabScoreSync inside the DAW. The cursor follows the playhead.-->
+<section class="shots">
+  <div class="shots-pair">
+    <!--image:assets/images/screenshot-daw.png|TabScoreSync in a DAW: a score with tablature and standard notation, the cursor on the current beat|Works as a plug-in in your DAW. It shows the score and follows the DAW's playback.-->
+    <!--image:assets/images/screenshot-standalone.png|The TabScoreSync standalone app with the practice panel: bars 5–8 repeat, the speed trainer is at 70% and the audio track of the file plays along|The standalone app needs no DAW. Ideal for practising your instrument.-->
+  </div>
+</section>
 
 <section id="features">
   <h2>Features</h2>
-  <ul class="cards">
-    <li><h3>Follows the DAW</h3><p>Reads the playhead in bars and beats, not seconds, so the score keeps up with tempo
-      changes, loops and jumps of the playhead. Repeats, alternate endings, D.S., D.C., Coda and Fine are followed in
-      the score's playback order.</p></li>
-    <li><h3>Tablature and notation</h3><p>Tablature, standard notation or both; several tracks at once, grand staff for
-      piano parts and drum notation. Page view or one long row, with page-turn or smooth scrolling, on light or dark
-      paper.</p></li>
-    <li><h3>Playing techniques</h3><p>Bends, slides, hammer-ons and pull-offs, harmonics, vibrato, whammy bar, trills,
-      palm muting, let ring, tapping, dynamics, hairpins and many more marks are rendered directly on the
-      score.</p></li>
-    <li><h3>Saved with the project</h3><p>Embed the score in the DAW project: open the project and the score is back,
-      even on another computer. Set where the score starts (the anchor), pickup bars and a display offset.</p></li>
-    <li><h3>Silent by design</h3><p>The plug-in only shows the score: it makes no sound and passes audio through
-      untouched.</p></li>
-    <li><h3>Standalone app</h3><p>Practise without a DAW: repeat the whole song or a few bars, count in, let the
-      speed trainer raise the tempo step by step, and play along with a metronome click or the audio track embedded in
-      the .gp file (WAV or MP3, time-stretched with the pitch kept). Move through the score with the keys, bar by bar
-      or section by section.</p></li>
-  </ul>
-</section>
+  <p class="features-intro">TabScoreSync comes as a plug-in for your DAW and as a standalone app. The score is shown the
+  same way in both; each has its own features.</p>
 
-<!--image:assets/images/screenshot-standalone.png|The TabScoreSync standalone app with the practice panel: bars 5–8 repeat, the speed trainer is at 70% and the audio track of the file plays along|The standalone app, for practising without a DAW.-->
+  <div class="feature-group" id="features-both">
+    <div class="group-head"><h3>In both</h3><p>The plug-in and the standalone app</p></div>
+    <ul class="cards cols-1">
+      <li class="i2"><h4>Tablature and notation</h4><p>Opens Guitar Pro 7/8 files (<code>.gp</code>): tablature, standard
+        notation or both; several tracks at once, grand staff for piano parts and drum notation. Bends, slides,
+        hammer-ons and pull-offs, harmonics, vibrato, whammy bar, trills, palm muting, let ring, tapping, dynamics,
+        hairpins and many more marks are drawn on the score. Page view or one long row, with page-turn or smooth
+        scrolling, on light or dark paper.</p></li>
+    </ul>
+  </div>
+
+  <div class="feature-group" id="features-plugin">
+    <div class="group-head"><h3>As a DAW plug-in</h3><p>VST® 3. A score viewer that follows your DAW's playback. It makes no sound</p></div>
+    <ul class="cards">
+      <li class="i1"><h4>Follows the DAW</h4><p>Reads the playhead in bars and beats, not seconds, so the score keeps up with
+        tempo changes, loops and jumps of the playhead. Repeats, alternate endings, D.S., D.C., Coda and Fine are
+        followed in the score's playback order.</p></li>
+      <li class="i4"><h4>Saved with the project</h4><p>Embed the score in the DAW project: open the project and the score is
+        back, even on another computer. Set where the score starts (the anchor), pickup bars and a display offset.</p></li>
+      <li class="i7"><h4>Stays out of your way in the DAW</h4><p>Insert it as an effect on a track: the audio passes through untouched, and the
+        DAW's own shortcuts (such as the space bar for play and stop) keep working. You can play and record the track while
+        you follow the score, and your work in the DAW is not disturbed.</p></li>
+    </ul>
+  </div>
+
+  <div class="feature-group" id="features-standalone">
+    <div class="group-head"><h3>As a standalone app</h3><p>Works without a DAW. Ideal for practising your instrument</p></div>
+    <ul class="cards">
+      <li class="i6"><h4>Repeat and count in</h4><p>Repeat the whole song or a few bars: drag across the bars in the score to
+        choose them. Count in 1–8 bars before you play, also before every pass of the repeat.</p></li>
+      <li class="i5"><h4>Speed trainer and tempo</h4><p>Slow a passage down to 10% and let the speed trainer raise it step by step
+        with every pass. Play at the tempo of the score or at a tempo you type.</p></li>
+      <li class="i3"><h4>Click and audio track</h4><p>Play along with a metronome click or with the audio track embedded in the
+        .gp file (WAV or MP3, time-stretched with the pitch kept). Move through the score with the keys, bar by bar or
+        section by section.</p></li>
+    </ul>
+  </div>
+</section>
 
 <section id="requirements">
   <h2>System requirements</h2>
@@ -126,8 +150,13 @@ class: home
   <ul class="links">
     <li><a href="{{root}}manual/en/index.html">User manual (contents)</a></li>
     <li><a href="{{root}}manual/en/install.html">Installing</a> · <a href="{{root}}manual/en/quick-start.html">Quick
-      start</a> · <a href="{{root}}manual/en/sync.html">Following the DAW</a> ·
-      <a href="{{root}}manual/en/license.html">Licence, trial and purchase</a></li>
+      start</a> · <a href="{{root}}manual/en/license.html">Licence, trial and purchase</a></li>
+    <li>Use as a DAW plug-in: <a href="{{root}}manual/en/plugin.html">The plug-in</a> ·
+      <a href="{{root}}manual/en/daws.html">Setting up your DAW</a> ·
+      <a href="{{root}}manual/en/sync.html">Following the DAW</a></li>
+    <li>Use as a standalone app: <a href="{{root}}manual/en/standalone.html">The standalone app</a> ·
+      <a href="{{root}}manual/en/practice.html">Practising</a> ·
+      <a href="{{root}}manual/en/audio-track.html">The audio track</a></li>
     <li><a href="{{root}}manual/ja/index.html" hreflang="ja" lang="ja">日本語のマニュアル</a></li>
   </ul>
 </section>

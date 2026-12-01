@@ -280,15 +280,64 @@ def check_vst_logo(out_dir: Path, skip: set[str]) -> None:
         raise BuildError("pages without the VST Compatible logo:\n  " + "\n  ".join(sorted(missing)))
 
 
+def check_manual_nav(nav: list[dict[str, object]], rendered: dict[str, dict[str, tuple[str, str]]]) -> None:
+    """The navigation tree must list every manual page once, name only pages that exist, and match the contents."""
+    errors = []
+    listed = [stem for section in nav for stem in section["pages"]]  # type: ignore[union-attr]
+    for stem in sorted({s for s in listed if listed.count(s) > 1}):
+        errors.append(f"page {stem} is listed more than once in manual_nav")
+    for section in nav:
+        for lang_key in LANGS:
+            if lang_key not in section["title"]:  # type: ignore[operator]
+                errors.append(f"manual_nav section {section['id']} has no {lang_key} title")
+    for lang in LANGS:
+        pages = {stem for stem in rendered[lang] if stem != "index"}
+        for stem in sorted(set(listed) - pages):
+            errors.append(f"manual/{lang}/{stem}.md is in manual_nav but does not exist")
+        for stem in sorted(pages - set(listed)):
+            errors.append(f"manual/{lang}/{stem}.md is not in manual_nav")
+        contents = rendered[lang]["index"][1] if "index" in rendered[lang] else ""
+        for stem in listed:
+            if f'href="{stem}.html"' not in contents:
+                errors.append(f"manual/{lang}/index.md does not link to {stem}.md")
+    if errors:
+        raise BuildError("manual navigation:\n  " + "\n  ".join(errors))
+
+
+def manual_nav_html(
+    nav: list[dict[str, object]], rendered: dict[str, tuple[str, str]], stem: str, lang: str, strings: dict[str, str]
+) -> str:
+    """The pages of the section that holds `stem`, shown under the title of the page."""
+    for section in nav:
+        pages: list[str] = section["pages"]  # type: ignore[assignment]
+        if stem not in pages:
+            continue
+        section_title = html.escape(section["title"][lang])  # type: ignore[index]
+        items = []
+        for page in pages:
+            label = html.escape(rendered[page][0])
+            if page == stem:
+                items.append(f'<li class="current"><span aria-current="page">{label}</span></li>')
+            else:
+                items.append(f'<li><a href="{page}.html">{label}</a></li>')
+        return (
+            f'<nav class="manual-nav" aria-label="{section_title}">'
+            f'<p class="manual-nav-title"><a href="index.html">{html.escape(strings["nav_manual"])}</a>'
+            f" › <strong>{section_title}</strong></p><ul>{''.join(items)}</ul></nav>"
+        )
+    return ""
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # Build
 
 
-def load_config() -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+def load_config() -> tuple[dict[str, str], dict[str, dict[str, str]], list[dict[str, object]]]:
     data = json.loads((SITE_DIR / "site.json").read_text(encoding="utf-8"))
     strings = data.pop("strings")
+    manual_nav = data.pop("manual_nav")
     config = {key: str(value) for key, value in data.items() if not key.startswith("_")}
-    return config, strings
+    return config, strings, manual_nav
 
 
 # The VST Compatible logo, as Steinberg provides it in the VST 3 SDK (resources/vst/README.md). Steinberg's usage
@@ -332,7 +381,7 @@ def write_page(
 
 
 def build(out_dir: Path, draft: bool) -> int:
-    config, strings = load_config()
+    config, strings, manual_nav = load_config()
     template = (SITE_DIR / "template.html").read_text(encoding="utf-8")
 
     if out_dir.exists():
@@ -383,27 +432,35 @@ def build(out_dir: Path, draft: bool) -> int:
     if manual_images.is_dir():
         shutil.copytree(manual_images, out_dir / "manual" / "images", ignore=shutil.ignore_patterns("README.md"))
     md = make_markdown()
+    rendered: dict[str, dict[str, tuple[str, str]]] = {lang: {} for lang in LANGS}
     for lang in LANGS:
-        other = "ja" if lang == "en" else "en"
         for source in sorted((MANUAL_DIR / lang).glob("*.md")):
-            rel = PurePosixPath("manual", lang, source.stem + ".html")
             title, body = render_manual_page(md, source)
             if lang == "ja":
                 body = join_cjk_lines(body)
+            rendered[lang][source.stem] = (title, body)
+    check_manual_nav(manual_nav, rendered)
+    for lang in LANGS:
+        other = "ja" if lang == "en" else "en"
+        for stem, (title, body) in rendered[lang].items():
+            rel = PurePosixPath("manual", lang, stem + ".html")
             root = root_prefix(rel)
             values = common_values(config, strings, lang, root)
             body = VST_LOGO_IN_MARKDOWN.sub(lambda _: vst_logo_html(root, "vst-logo vst-badge"), body)
-            alt_exists = (MANUAL_DIR / other / source.name).is_file()
+            if stem != "index":
+                nav_html = manual_nav_html(manual_nav, rendered[lang], stem, lang, strings[lang])
+                body = re.sub(r"(</h1>)", lambda m: m.group(1) + nav_html, body, count=1)
+            alt_exists = stem in rendered[other]
             suffix = strings[lang]["manual_title_suffix"]
             page_values = {
                 **values,
                 "lang": lang,
-                "title": html.escape(title if source.stem == "index" else f"{title} – {suffix}"),
+                "title": html.escape(title if stem == "index" else f"{title} – {suffix}"),
                 "description": html.escape(strings[lang]["manual_description"]),
                 # The manual's own text may contain "{{"; it is inserted after the substitution of the template.
                 "content": "\x00CONTENT\x00",
                 "body_class": "manual",
-                "alt_href": f"../{other}/{source.stem}.html" if alt_exists else f"../{other}/index.html",
+                "alt_href": f"../{other}/{stem}.html" if alt_exists else f"../{other}/index.html",
                 "vst_badge": vst_badge(body, root),
             }
             text = substitute(template, page_values, str(rel)).replace("\x00CONTENT\x00", body)

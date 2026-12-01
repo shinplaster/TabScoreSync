@@ -610,7 +610,8 @@ section, [id] {
 
 .feature-group > .shot { margin-top: 1.25rem; }
 
-.cards h3 {
+.cards h3,
+.cards h4 {
   margin: 0 0 0.5rem;
   font-size: 1.08rem;
 }

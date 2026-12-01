@@ -2,7 +2,8 @@
 
 [Back to contents](index.md)
 
-This page is about the plug-in: how it follows the DAW, where the score starts, repeats, the display offset. The status bar, which both versions have, is described in [Viewing the score](display.md#the-status-bar).
+This page is about the plug-in: how it follows the DAW, where the score starts, repeats, the display offset.
+The status bar, which both versions have, is described in [Viewing the score](display.md#the-status-bar).
 
 ## How TabScoreSync follows the DAW
 

@@ -32,8 +32,9 @@ To get going in a few steps, see the plug-in part of the [Quick start](quick-sta
 - How a score is shown (the toolbar, the tracks, tablature or standard notation, zoom, the dark score) is the
   same in the plug-in and the standalone app: [Viewing the score](display.md). The second row of the toolbar of
   the plug-in holds its own controls (Follow, Embed score in project, the anchor and the offset).
-- The plug-in does not take the keyboard focus when you click its window, so the DAW's shortcuts (for example
-  the space bar for play and stop) keep working.
+- Clicking the score or the buttons of the plug-in does not take the keyboard focus, so the DAW's shortcuts (for
+  example the space bar for play and stop) keep working. Only the number fields (DAW bar, Offset) take the
+  keyboard while you type in them ([Setting up your DAW](daws.md#keyboard-shortcuts-of-the-daw)..
 - After the 14-day trial, the cursor follows the first 32 bars played of each song; see
   [Licence, trial and purchase](license.md#the-trial).
-- The plug-in saves its settings (the anchor, the offset, the zoom) in the DAW project.
+- The plug-in saves its settings in the DAW project, for example the anchor, the offset and the zoom.

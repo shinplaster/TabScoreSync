@@ -47,7 +47,7 @@ indexable page has its own canonical URL and is in the sitemap, and that every U
   build warns and uses the square app icon with `twitter:card=summary`.
 - `google_site_verification` and `bing_site_verification` hold the `content` value of the verification `<meta>` tag
   that Google Search Console and Bing Webmaster Tools give. When one is not empty, the home pages emit
-  `<meta name="google-site-verification">` / `<meta name="msvalidate.01">`. Both are empty now.
+  `<meta name="google-site-verification">` / `<meta name="msvalidate.01">`. The Google value is set; the Bing value is empty.
 
 ## Build locally
 

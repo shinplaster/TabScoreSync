@@ -464,6 +464,10 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
                 err = actual - best_exp
                 used = best_name
                 note = f"bpm {p.bpm:g} -> {c.bpm:g}"
+                # The tempo may step anywhere inside the block, so the advance can lie anywhere between the start and
+                # end hypotheses: widen the tolerance by half that span (the error beyond it is what counts).
+                widen = abs(p.bpm - c.bpm) * dur / 60.0 * 0.5
+                err = math.copysign(max(0.0, abs(err) - widen), err)
             elif abs(err) <= disc:
                 kind = "jitter"
             else:
@@ -518,6 +522,7 @@ class Gap:
     seconds: float
     text: str
     host_silent: bool   # block counter continuous across the gap (host did not call us)
+    playing_both: bool = False   # the DAW was playing before and after the gap
 
 
 def find_gaps(blocks: list[Block]) -> list[Gap]:
@@ -545,7 +550,7 @@ def find_gaps(blocks: list[Block]) -> list[Gap]:
             what = "stopped, then playing after the gap"
         else:
             what = "stopped (host did not call the plugin while stopped)"
-        gaps.append(Gap(i, sec, what, continuous))
+        gaps.append(Gap(i, sec, what, continuous, p.playing and c.playing))
     return gaps
 
 
@@ -754,7 +759,35 @@ class Analysis:
         for m in sorted((m for m in self.markers if m.feature == "sig" and m.boundary and m.ppq is not None),
                         key=lambda m: m.ns):
             sigs[round(m.ppq, 3)] = m.new
-        return BarMap([(k, v[0], v[1]) for k, v in sorted(sigs.items())])
+        bm = BarMap([(k, v[0], v[1]) for k, v in sorted(sigs.items())])
+        if self.barmap_problem is None:
+            self.barmap_problem = self._barmap_conflict(bm)
+        return bm
+
+    def _barmap_conflict(self, bm: BarMap) -> Optional[str]:
+        """The map is keyed by PPQ, so it ignores when a signature was seen: replaying the same PPQ range after the
+        meter changed would judge the earlier pass against the later map. Every playing block must agree with the map
+        at its position (signature and bar start); the first one that does not makes the map unreliable."""
+        for b in self.blocks:
+            if not b.playing or b.ppq is None or not b.sig:
+                continue
+            lookups = [b.ppq] + ([b.bar_start + 1e-3] if b.bar_start is not None else [])
+            ok = False
+            for pos in lookups:
+                seg = bm._seg(pos)
+                if (seg.num, seg.den) != b.sig:
+                    continue
+                if b.bar_start is not None:
+                    bars = (b.bar_start - seg.start) / bar_len(seg.num, seg.den)
+                    if abs(bars - round(bars)) * bar_len(seg.num, seg.den) > 0.01:
+                        continue
+                ok = True
+                break
+            if not ok:
+                return (f"signature map changed during the log (at {self.rel(b.ns):.3f} s the host reported "
+                        f"{b.num}/{b.den}, bar start {_fmt(b.bar_start, 3)} at PPQ {b.ppq:g}, which the signatures seen "
+                        "elsewhere in the log do not match)")
+        return None
 
 
 def _lifecycle_text(ev: Event) -> str:
@@ -986,16 +1019,27 @@ TRIAL_BAR_LIMIT = 32         # the Trial / Limited licence shows 32 bars
 def check_bars(a: Analysis, limit: int) -> Check:
     body = []
     # Part A: DAW-side consistency of the bar start.
+    # Not evidence: stopped blocks (a parked host reports whatever it likes), the first two blocks after a
+    # discontinuity (the host may still report the old position's bar), and the block where the signature changes.
     bad_start, tested = [], 0
     for i, b in enumerate(a.blocks):
-        if b.ppq is None or b.bar_start is None or not b.sig:
+        if b.ppq is None or b.bar_start is None or not b.sig or not b.playing:
+            continue
+        pair = a.pr.pairs.get(i)
+        if pair is not None and (pair.kind in DISCONTINUITIES or pair.excluded):
+            continue
+        if i > 0 and a.blocks[i - 1].sig != b.sig:
             continue
         tested += 1
         rel = b.ppq - b.bar_start
         if not (-a.tol <= rel < bar_len(*b.sig) + a.tol):
             bad_start.append(i)
     body.append(f"- bar start consistency (0 <= ppq - bar_start_ppq < bar length): {tested - len(bad_start)}/{tested} blocks")
-    verdict_a = DIFF if bad_start else OK
+    # One odd block is a host hiccup, not a difference: at least 2 are needed.
+    verdict_a = DIFF if len(bad_start) >= 2 else REVIEW if bad_start else OK
+    if len(bad_start) == 1:
+        body.append("- not verified: a single block with the bar start outside its bar (at least 2 are needed to "
+                    "call it a difference)")
     for i in bad_start[:3]:
         b = a.blocks[i]
         body.append(f"  - t={a.rel(b.ns):.3f}: ppq {b.ppq:g}, bar_start {b.bar_start:g}, sig {b.num}/{b.den}")
@@ -1224,6 +1268,7 @@ def check_silence(a: Analysis, limit: int) -> Check:
         body.append(f"- tail: no block in the last {(a.log.last_ns - a.log.blocks[-1].ns) / 1e9:.3f} s before the end of the log")
     # TSS's response: status 3 "Host is not processing audio" (blocks stale for HOST_STALE_S) or the silence hint.
     responded = unresponded = unobserved = 0
+    responded_playing = 0       # responses to gaps with the DAW playing before and after: the only ones that can confirm
     gap_rows = []
     for g in a.gaps:
         t0, t1 = a.blocks[g.idx - 1].ns, a.blocks[g.idx].ns
@@ -1233,6 +1278,7 @@ def check_silence(a: Analysis, limit: int) -> Check:
                                           lambda d: d.status == 3 or d.hint_silence)
             if n_ok:
                 responded += 1
+                responded_playing += g.playing_both
                 verdict_text = "TSS showed the silence state"
             elif n_d:
                 unresponded += 1
@@ -1281,6 +1327,10 @@ def check_silence(a: Analysis, limit: int) -> Check:
         body.append(f"- ignored: {ignored}")
     if unresponded:
         return Check("4", title, REVIEW, summary + f", did not respond to {unresponded}", body)
+    if responded and not responded_playing:
+        body.append("- not verified: the host was idle (stopped) around every gap that TSS responded to; only a gap "
+                    "with the DAW playing before and after can confirm the silence handling")
+        return Check("4", title, OBSERVED, summary + " (only gaps while stopped: observed, not verified)", body)
     if responded and not unobserved:
         return Check("4", title, OK, summary, body)
     if responded:
@@ -1478,6 +1528,9 @@ def load_expectations(path: Path) -> dict[str, list]:
 RAMP_TOL_FRACTION = 0.10   # a ramp sample may be off the straight line by this fraction of the BPM delta ...
 RAMP_TOL_BPM = 2.0         # ... or by this many BPM, whichever is larger
 RAMP_MIN_FIT = 0.8         # at least this share of the samples must lie within that tolerance of the line
+EVIDENCE_KINDS = ("steady", "jitter", "tempo-change")
+MIN_BAD_SAMPLES = 2         # a segment needs more than one disagreeing sample to be a difference
+MAX_BAD_SHARE = 0.05        # ... and more than this share of its samples
 MIN_EXPECT_SAMPLES = 5     # fewest steady samples a tempo / signature segment needs to be judged
 
 
@@ -1511,17 +1564,26 @@ def _ramp_problems(inside: list, start: float, end: float, bpm0: float, bpm1: fl
     return bad, note
 
 
+def _bad_is_difference(bad: list, inside: list, shape_failed: bool = False) -> bool:
+    """Whether disagreeing samples are enough for a difference: a failed ramp shape always is; otherwise there must
+    be more than one bad sample and more than MAX_BAD_SHARE of the segment's samples."""
+    if shape_failed:
+        return True
+    return len(bad) >= MIN_BAD_SAMPLES and len(bad) / max(1, len(inside)) > MAX_BAD_SHARE
+
+
 def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Check:
     title = TITLES["7"]
     if exp is None:
         return Check("7", TITLES["7"], REVIEW, "not checked (no --expect-tempo file)", ["- no expectation file given"])
     emap = BarMap.from_bar_sigs(exp["sigs"]) if exp["sigs"] else BarMap([(0.0, 4, 4)])
-    # Only steady playing blocks are evidence: not stopped blocks (a parked host reports whatever it likes) and not
-    # the first blocks after a discontinuity (the host may still report the tempo or signature of the old position).
+    # Only blocks with a compared steady / jitter / tempo-change pair are evidence: not stopped blocks (a parked host
+    # reports whatever it likes), not blocks without a pair, and not the first blocks after a discontinuity (the host
+    # may still report the tempo or signature of the old position).
     pos = []
     for i, b in enumerate(a.blocks):
         pair = a.pr.pairs.get(i)
-        if b.ppq is None or not b.playing or (pair is not None and (pair.kind in DISCONTINUITIES or pair.excluded)):
+        if b.ppq is None or not b.playing or pair is None or pair.excluded or pair.kind not in EVIDENCE_KINDS:
             continue
         pos.append((b.ppq, b))
     body, worst = [], OK
@@ -1543,9 +1605,11 @@ def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Che
             lo, hi = start + margin, end - margin
             inside = [s for s in samples if lo <= s[0] <= hi]
             nxt = tempo[i + 1]["bpm"] if i + 1 < len(tempo) else None
+            shape = False
             if t["ramp"] and nxt is not None:
                 bad, extra = _ramp_problems(inside, start, end, t["bpm"], nxt)
                 desc = f"ramp {t['bpm']:g}..{nxt:g}" + extra
+                shape = bool(extra)
             else:
                 bad = [s for s in inside if abs(s[1] - t["bpm"]) > BPM_TOL]
                 desc = f"{t['bpm']:g}"
@@ -1558,6 +1622,7 @@ def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Che
                 if t["ramp"] and nxt is not None:
                     bad, extra = _ramp_problems(inside, start, end, t["bpm"], nxt)
                     desc += extra
+                    shape = bool(extra)
                 else:
                     bad = [s for s in inside if abs(s[1] - t["bpm"]) > BPM_TOL]
                 short = f"short segment, margin reduced to {m2 / margin:.2g} beat: "
@@ -1566,6 +1631,12 @@ def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Che
             elif len(inside) < MIN_EXPECT_SAMPLES:
                 verdict = OBSERVED
                 note = f"{short}only {len(inside)} steady sample(s) (at least {MIN_EXPECT_SAMPLES} needed): not judged"
+            elif bad and not _bad_is_difference(bad, inside, shape):
+                verdict = REVIEW
+                s = bad[0]
+                note = (f"{short}{len(bad)}/{len(inside)} samples differ (first at {emap.label(s[0])}, ppq {s[0]:.3f}, "
+                        f"bpm {s[1]:g}), too few to call a difference (at least {MIN_BAD_SAMPLES} samples and more than "
+                        f"{MAX_BAD_SHARE:.0%} needed)")
             elif bad:
                 verdict = DIFF
                 s = bad[0]
@@ -1594,18 +1665,30 @@ def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Che
             end = emap.to_ppq(exp["sigs"][i + 1][0]) if i + 1 < len(exp["sigs"]) else math.inf
             margin = beat_len(den)
             inside = [s for s in samples if start + margin <= s[0] <= end - margin]
+            short = ""
+            if not inside and end - start <= 2 * margin + 1e-9:
+                # Short segment (e.g. one 2/4 bar): use a quarter of its length, as the tempo check does.
+                m2 = (end - start) / 4
+                inside = [s for s in samples if start + m2 <= s[0] <= end - m2]
+                short = f"short segment, margin reduced to {m2 / margin:.2g} beat: "
             bad = [s for s in inside if s[1] != (num, den)]
             if not inside:
-                verdict, note = REVIEW, "not covered by the log"
+                verdict, note = REVIEW, short + "not covered by the log"
             elif len(inside) < MIN_EXPECT_SAMPLES:
                 verdict = OBSERVED
-                note = f"only {len(inside)} steady sample(s) (at least {MIN_EXPECT_SAMPLES} needed): not judged"
+                note = f"{short}only {len(inside)} steady sample(s) (at least {MIN_EXPECT_SAMPLES} needed): not judged"
+            elif bad and not _bad_is_difference(bad, inside):
+                verdict = REVIEW
+                s = bad[0]
+                note = (f"{short}{len(bad)}/{len(inside)} samples differ (first {s[1][0]}/{s[1][1]} at ppq {s[0]:.3f}), "
+                        f"too few to call a difference (at least {MIN_BAD_SAMPLES} samples and more than "
+                        f"{MAX_BAD_SHARE:.0%} needed)")
             elif bad:
                 verdict = DIFF
                 s = bad[0]
-                note = f"{len(bad)}/{len(inside)} samples differ; first {s[1][0]}/{s[1][1]} at ppq {s[0]:.3f}"
+                note = f"{short}{len(bad)}/{len(inside)} samples differ; first {s[1][0]}/{s[1][1]} at ppq {s[0]:.3f}"
             else:
-                verdict, note = OK, f"{len(inside)} samples agree"
+                verdict, note = OK, f"{short}{len(inside)} samples agree"
                 covered_any = True
             bump(verdict)
             near = [m for m in a.markers if m.feature == "sig" and m.boundary and m.ppq is not None

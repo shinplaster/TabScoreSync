@@ -1366,6 +1366,110 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(dawlog.OBSERVED, "観測")
 
 
+class RoundFourTests(unittest.TestCase):
+    def test_signature_inserted_before_a_replay_makes_the_map_unreliable(self):
+        s = Sim()
+        s.playing = True
+        s.event("score-loaded", "ok", 10, 10, 10, "0123456789ab")
+        s.event("settings", 0.0, 1, 0, 1)
+        BarMapTests._play(None, s, 40.0, lambda ppq: int(ppq // 4) + 1)       # 4/4 to bar 10
+        s.ppq, s.bar_origin = 0.0, 0.0
+        s.blocks(1)                                                              # replay from 0
+        BarMapTests._play(None, s, 12.0, lambda ppq: int(ppq // 4) + 1)
+        s.change_sig((3, 4), origin=12.0)                                        # 3/4 inserted at bar 4
+        BarMapTests._play(None, s, 40.0, lambda ppq: 4 + int((ppq - 12.0) // 3))
+        a = analyze(s.text())
+        self.assertIn("signature map changed", a.barmap_problem or "")
+        c = checks(a)["2"]
+        self.assertEqual(c.verdict, dawlog.REVIEW, "\n".join(c.body))
+
+    def test_stale_tempo_after_a_stopped_seek_is_not_evidence(self):
+        s = Sim(bpm=100.0)
+        s.playing = True
+        s.blocks(100)
+        s.playing = False
+        s.blocks(20)
+        s.ppq = 40.0                    # seek while stopped
+        s.playing = True
+        s.bpm = 60.0                    # the first block still reports the old tempo
+        s.blocks(1)
+        s.bpm = 100.0
+        s.blocks(200)
+        a = analyze(s.text())
+        c = dawlog.check_expect(a, ExpectTests.ONE, 400)
+        self.assertNotEqual(c.verdict, dawlog.DIFF, "\n".join(c.body))
+
+    def test_two_stray_samples_are_review_many_are_a_difference(self):
+        def run(bad_blocks):
+            s = Sim(bpm=100.0)
+            s.playing = True
+            s.blocks(300)
+            s.bpm = 140.0
+            s.blocks(bad_blocks)
+            s.bpm = 100.0
+            s.blocks(300)
+            return dawlog.check_expect(analyze(s.text()), ExpectTests.ONE, 400)
+        self.assertEqual(run(2).verdict, dawlog.REVIEW)
+        self.assertEqual(run(60).verdict, dawlog.DIFF)
+
+    def _bad_bar_start_run(self, n_bad, stopped=False):
+        s = Sim()
+        s.playing = not stopped
+        s.blocks(100)
+        good = s.bar_start
+        s.bar_start = lambda: s.ppq + 10.0      # outside the bar
+        s.blocks(n_bad)
+        s.bar_start = good
+        s.blocks(100)
+        return checks(analyze(s.text()))["2"]
+
+    def test_bar_start_outside_the_bar_needs_two_blocks(self):
+        self.assertNotEqual(self._bad_bar_start_run(1).verdict, dawlog.DIFF)
+        self.assertEqual(self._bad_bar_start_run(3).verdict, dawlog.DIFF)
+        self.assertNotEqual(self._bad_bar_start_run(3, stopped=True).verdict, dawlog.DIFF)
+
+    def test_signature_check_of_a_short_two_four_bar(self):
+        exp = dawlog.load_expectations(Path(__file__).resolve().parent / "expect" / "rhythm-tempomap.json")
+        s = Sim()
+        s.playing = True
+        pos = 0.0
+        bar_sig = {b: (n, d) for b, n, d in exp["sigs"]}
+        for bar in range(1, 11):
+            if bar in bar_sig:
+                s.sig = bar_sig[bar]
+            bl = 4.0 * s.sig[0] / s.sig[1]
+            s.ppq, s.bar_origin = pos, pos
+            while s.ppq < pos + bl - 1e-9:
+                s.blocks(1)
+            pos += bl
+        s.blocks(60)
+        c = dawlog.check_expect(analyze(s.text()), exp, 400)
+        row = [ln for ln in c.body if ln.startswith("| 9 |")]
+        self.assertEqual(len(row), 1, "\n".join(c.body))
+        self.assertIn("short segment", row[0])
+        self.assertIn(dawlog.OK, row[0])
+
+    def test_stopped_idle_gap_cannot_confirm_the_silence_handling(self):
+        s = Sim()
+        s.blocks(50)
+        s.skip_time(1.3)
+        s.display(status=3)
+        s.skip_time(0.5)
+        s.blocks(50)
+        self.assertEqual(checks(analyze(s.text()))["4"].verdict, dawlog.OBSERVED)
+
+    def test_mid_block_tempo_step_is_within_the_widened_tolerance(self):
+        s = Sim(sr=44100.0, samples=4096, bpm=100.0)
+        s.playing = True
+        s.blocks(40)
+        s.ppq += 4096 / 44100.0 * 30.0 / 60.0       # the step to 140 happened a quarter into the next block
+        s.bpm = 140.0
+        s.blocks(40)
+        a = analyze(s.text())
+        self.assertLessEqual(a.pr.max_err, a.tol)
+        self.assertEqual(checks(a)["1"].verdict, dawlog.OK, "\n".join(checks(a)["1"].body))
+
+
 class ReportTests(unittest.TestCase):
     def test_cli_end_to_end(self):
         s = Sim()

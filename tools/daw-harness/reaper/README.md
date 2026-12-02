@@ -22,7 +22,10 @@ first supervised run.
   (and `-AudioMode WASAPI` also while there is no verified shared-mode `wasapi_mode`), and the Lua harness aborts
   when the open device reports ASIO or any `MODE` string other than the one recorded in `audio-modes.json`
   (`Dummy_device_mode` / `WASAPI_device_mode`; unknown until the first run, which then aborts and prints the
-  actual string). The copy's `ks_*` keys are removed as well.
+  actual string). The copy's `ks_*` keys are removed as well. `-AudioModeValue` must equal the number recorded in
+  `audio-modes.json`; a number that is not recorded there is accepted only together with a recorded
+  `*_device_mode` string (only `-PrepareCopyOnly` may run without them). While the device string is not recorded,
+  at most one scene may run per run (use `-Scenes _warmup` first, then record the reported string).
 - **Close every other program that uses TabScoreSync during a run** (other DAWs, a standalone TSS). Their diagnostic
   logs would be collected as if the harness had written them, and TSS prunes old logs, which can delete the owner's.
   Existing logs are copied to `<OutDir>\preexisting-logs` first, but the collected `tss-logs` would still be mixed.
@@ -72,13 +75,19 @@ Main parameters: `-ReaperSource` (default `D:\REAPER`), `-TestRoot` (default `D:
 What the runner does:
 
 1. Copies the portable install once to `<TestRoot>\reaper` (robocopy; excludes `REAPER Media`, `Docs`,
-   `QueuedRenders`, `MetadataCaches`, backups, logs, window positions and recent lists). `reaper.ini` is rewritten
-   from a pristine copy at every run, so runs are idempotent.
+   `QueuedRenders`, `MetadataCaches`, backups, logs, window positions and recent lists). `reaper.ini` is **not**
+   copied by robocopy: the owner's ini goes directly to `reaper.ini.pristine`, and the cleaned `reaper.ini` is
+   written in the same step, so the owner's raw ini (ASIO settings, recent list) never exists as `reaper.ini` in the
+   copy. `reaper.ini` is rewritten from the pristine copy at every run, so runs are idempotent. Before every launch
+   the copy's `reaper.ini` is verified again (no `asio_*`/`ks_*`, no `mode=3`, no `[asiochan]`, no `[Recent]` keys).
 2. Sets `[REAPER] vstpath64` to `-Vst3Folder` only, empties `reaper-vstplugins64.ini` (forces a rescan), removes
    `mode` and all `asio_*` keys from `[audioconfig]`, drops the `[asiochan]` section and writes the verified mode, rate and block size. All path
    parameters are resolved once at the start (relative paths are relative to the PowerShell location).
 3. Creates the TSS enable file `%LOCALAPPDATA%\TabScoreSync\diagnostic-log.txt` if it does not exist. An existing
    one is left as it is (a safety copy goes to `OutDir`). A `finally` block deletes only a file this run created.
+   **If the PowerShell window is closed mid-run the `finally` block does not run and the enable file stays.** Every
+   run prints a one-line command at its start that deletes it (only if it still holds the harness's own marker
+   text); the next run also takes over such a leftover file.
 4. Generates one `.rpp` per scene from `scenes/template.rpp` (`Make-SceneProjects.ps1`; tempo and signature from
    the scene's `--@project` header line).
 5. Per scene and phase: writes `config.phaseN.lua`, starts
@@ -140,7 +149,8 @@ cut out of the saved `.rpp` and substituted for the `{{TRACK_FXCHAIN}}` placehol
   An existing, non-empty folder without the marker is never written into (delete it yourself). The copy's
   `reaper.ini` has `[Recent]`, `lastproj*` and `projecttab*` removed, so it cannot reopen the owner's projects, and
   the Lua harness saves only when the current project is the scene's own `.rpp` (otherwise the save is skipped). The runner refuses a `TestRoot`, `OutDir` or `Vst3Folder` that equals,
-  contains or is inside `ReaperSource`. The Lua harness first checks that the running REAPER's `reaper.ini` is the
+  contains or is inside `ReaperSource` or the fixed owner install `D:\REAPER`. A run holds an exclusive lock file
+  (`<TestRoot>\.tss-harness.lock`) for its whole duration; a second run on the same `TestRoot` is refused. The Lua harness first checks that the running REAPER's `reaper.ini` is the
   copy's; **only after that** does it ever save the project, stop the transport or quit REAPER. If the config is
   missing or the ini differs (e.g. a scene loaded in the owner's own REAPER), it only writes the fatal marker and
   returns; a failing library load in a scene does the same.

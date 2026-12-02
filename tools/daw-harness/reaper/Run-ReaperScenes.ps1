@@ -91,6 +91,24 @@ function Test-IsUnder([string]$Child, [string]$Parent) {
   return $c.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+# --- run lock: only one harness run per TestRoot (held open exclusively for the whole run) -------------------------
+$script:RunLock = $null
+function Open-RunLock {
+  $lockPath = Join-Path $TestRoot '.tss-harness.lock'
+  New-Item -ItemType Directory -Force -Path $TestRoot | Out-Null
+  try {
+    $script:RunLock = [System.IO.FileStream]::new($lockPath, [System.IO.FileMode]::OpenOrCreate,
+      [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 16, [System.IO.FileOptions]::DeleteOnClose)
+  } catch [System.IO.IOException] {
+    throw "Another harness run holds the lock $lockPath (or it cannot be opened); refusing to run two at once. $($_.Exception.Message)"
+  }
+}
+function Close-RunLock {
+  if ($null -ne $script:RunLock) { try { $script:RunLock.Dispose() } catch { }; $script:RunLock = $null }
+}
+# Release the lock on any terminating error (the main try/finally below covers the normal path).
+trap { Close-RunLock; break }
+
 # --- the isolated copy must be a harness-made copy (never the owner's install) ----------------------------------
 $OwnerReaper = 'D:\REAPER'          # the owner's portable install: never a valid copy directory
 $CopyMarkerName = '.tss-harness-copy'
@@ -111,7 +129,7 @@ function Get-RealPath([string]$Path) {
 # Refuses (throws) unless $CopyDir is safe to write to / launch from. With -WillCreate the directory may be missing
 # or empty (it is about to be created by this run), or already carry the marker (-RefreshCopy).
 function Assert-HarnessCopy {
-  param([string]$Action, [switch]$WillCreate)
+  param([string]$Action, [switch]$WillCreate, [switch]$SkipIniCheck, [switch]$RequireIni)
   $dir = Get-RealPath $CopyDir
   $why = $null
   foreach ($other in @($OwnerReaper, $ReaperSource)) {
@@ -142,6 +160,17 @@ function Assert-HarnessCopy {
       }
     } else {
       $why = "'$dir' has no $CopyMarkerName marker (not a copy made by this harness; run once without the existing folder, or delete it yourself)"
+    }
+  }
+  # The copy's reaper.ini must be the cleaned one (no ASIO, no recent list) before anything is launched from it.
+  # Skipped by the steps that create or rewrite it, and in a dry run (nothing is launched).
+  if (-not $why -and -not $SkipIniCheck -and -not $script:Dry) {
+    $iniPath = Join-Path $dir 'reaper.ini'
+    if (Test-Path -LiteralPath $iniPath) {
+      $bad = Get-IniProblems (Read-IniLines $iniPath)
+      if ($bad) { $why = "the copy's reaper.ini is not the cleaned one ($bad)" }
+    } elseif ($RequireIni) {
+      $why = "the copy has no reaper.ini yet (the cleaned ini was not written)"
     }
   }
   if ($why) { throw "Refusing to $Action`: $why." }
@@ -224,6 +253,20 @@ function Get-IniValue {
     if ($in -and $l -match '^\s*([^=;\[]+?)\s*=(.*)$' -and $Matches[1] -ieq $Key) { return $Matches[2] }
   }
   return $null
+}
+
+# Returns a description of what makes an ini unsafe for the copy (ASIO selected / named, [asiochan], [Recent] keys), or
+# '' when it is clean.
+function Get-IniProblems([System.Collections.Generic.List[string]]$Lines) {
+  $problems = [System.Collections.Generic.List[string]]::new()
+  $modeNow = Get-IniValue $Lines 'audioconfig' 'mode'
+  if ($null -ne $modeNow -and $modeNow.Trim() -eq '3') { $problems.Add('mode=3') }
+  $asio = Remove-IniKeys ([System.Collections.Generic.List[string]]::new($Lines)) 'audioconfig' { param($k) ($k -like 'asio_*') -or ($k -like 'ks_*') }
+  if ($asio.Count -gt 0) { $problems.Add('asio_*/ks_* keys') }
+  foreach ($l in $Lines) { if ($l -match '^\s*\[asiochan\]\s*$') { $problems.Add('[asiochan]'); break } }
+  $recent = Remove-IniKeys ([System.Collections.Generic.List[string]]::new($Lines)) 'Recent' { param($k) $true }
+  if ($recent.Count -gt 0) { $problems.Add('[Recent] keys') }
+  return ($problems -join ', ')
 }
 
 # Builds the configured reaper.ini text (list of lines) from a pristine ini. Pure function: used by the real run
@@ -398,9 +441,12 @@ $Scenes = @($Scenes | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Tri
 
 # Safety: nothing the script writes (copy, scene projects, output) may be, or contain, the owner's install; the
 # VST3 folder must not be the install either.
+# Both -ReaperSource and the fixed owner install path ($OwnerReaper) count.
 foreach ($pair in @(@('TestRoot', $TestRoot), @('OutDir', $OutDir), @('Vst3Folder', $Vst3Folder))) {
-  if ((Test-IsUnder $pair[1] $ReaperSource) -or (Test-IsUnder $ReaperSource $pair[1])) {
-    throw "$($pair[0]) ($($pair[1])) and ReaperSource ($ReaperSource) must not be equal or contain each other."
+  foreach ($other in @($ReaperSource, $OwnerReaper) | Select-Object -Unique) {
+    if ((Test-IsUnder $pair[1] $other) -or (Test-IsUnder $other $pair[1])) {
+      throw "$($pair[0]) ($($pair[1])) and the REAPER install ($other) must not be equal or contain each other."
+    }
   }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $ReaperSource 'reaper.exe'))) { throw "reaper.exe not found in $ReaperSource" }
@@ -424,10 +470,16 @@ else {
 # Audio mode number (never guessed: a wrong guess could select ASIO).
 $modeValue = $AudioModeValue
 $audioModesFile = Join-Path $ScriptDir 'audio-modes.json'
-if ($modeValue -lt 0 -and (Test-Path -LiteralPath $audioModesFile)) {
+$recordedModeValue = -1
+if (Test-Path -LiteralPath $audioModesFile) {
   $j = Get-Content -LiteralPath $audioModesFile -Raw | ConvertFrom-Json
-  if ($null -ne $j.$AudioMode) { $modeValue = [int]$j.$AudioMode }
+  if ($null -ne $j.PSObject.Properties[$AudioMode] -and $null -ne $j.$AudioMode) { $recordedModeValue = [int]$j.$AudioMode }
 }
+# -AudioModeValue may not contradict the recorded (verified) value.
+if ($recordedModeValue -ge 0 -and $AudioModeValue -ge 0 -and $AudioModeValue -ne $recordedModeValue) {
+  throw "-AudioModeValue $AudioModeValue differs from the value recorded in audio-modes.json for '$AudioMode' ($recordedModeValue); refusing."
+}
+if ($modeValue -lt 0) { $modeValue = $recordedModeValue }
 if ($modeValue -eq 3) { throw 'Audio mode value 3 is ASIO in the owner''s reaper.ini; refusing (the harness never uses ASIO).' }
 if ($modeValue -lt 0 -and -not $PrepareCopyOnly) {
   $m = "Audio mode number for '$AudioMode' is unknown (TODO: capture it once from the UI, see audio-modes.json, or pass -AudioModeValue)."
@@ -455,7 +507,18 @@ if (Test-Path -LiteralPath $audioModesFile) {
   if ($null -ne $p -and $null -ne $p.Value) { $expectedDeviceMode = ([string]$p.Value).Trim() }
 }
 if (-not $expectedDeviceMode -and -not $PrepareCopyOnly) {
-  Write-Warning "No expected device MODE string for '$AudioMode' in audio-modes.json (${AudioMode}_device_mode): the first scene will abort and report the actual GetAudioDeviceInfo(MODE) string; record it there after checking it is not ASIO."
+  if ($recordedModeValue -lt 0) {
+    # A mode number given only on the command line (not recorded) is trusted only together with a recorded device string.
+    $m = "-AudioModeValue $AudioModeValue is not recorded in audio-modes.json and there is no ${AudioMode}_device_mode string there either. Record the verified mode number and device string first; only -PrepareCopyOnly may run without them."
+    if ($script:Dry) { Write-Warning $m } else { throw $m }
+  } else {
+    Write-Warning "No expected device MODE string for '$AudioMode' in audio-modes.json (${AudioMode}_device_mode): the first scene will abort and report the actual GetAudioDeviceInfo(MODE) string; record it there after checking it is not ASIO."
+    # Without the string the scene cannot tell ASIO from the intended device, so only one (warm-up) scene may run.
+    if ($selected.Count -gt 1) {
+      $m = "More than one scene selected ($($selected -join ', ')) while ${AudioMode}_device_mode is not recorded in audio-modes.json. Run one scene first (e.g. -Scenes _warmup), record the reported string, then run the rest."
+      if ($script:Dry) { Write-Warning $m } else { throw $m }
+    }
+  }
 }
 # Setup of the isolated copy: REAPER with no asio keys may still default to ASIO device 0 (the owner's interface),
 # so the owner must have unplugged it (or disabled its driver) before ever starting the copy.
@@ -495,10 +558,19 @@ Write-Info "Scenes       : $($selected -join ', ')"
 Write-Info "Output       : $OutDir"
 Write-Info "Audio        : $AudioMode mode=$modeValue ${SampleRate} Hz block $BlockSize"
 Write-Info "TSS enable   : $EnableFile  -> diag folder $DiagDir"
+Write-Info "If this window is closed mid-run, delete the leftover enable file with:"
+Write-Info "  if ((Get-Content -LiteralPath '$EnableFile' -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape('$EnableMarker')) { Remove-Item -LiteralPath '$EnableFile' -Force }"
 
 # ----------------------------------------------------------------------------------------------------------------
 # Isolated copy and configuration
 # ----------------------------------------------------------------------------------------------------------------
+if ($script:Dry) {
+  $lp = Join-Path $TestRoot '.tss-harness.lock'
+  Write-Dry "take an exclusive run lock on $lp (held for the whole run)"
+  if (Test-Path -LiteralPath $lp) {
+    try { $t = [System.IO.File]::Open($lp, 'Open', 'Read', 'None'); $t.Dispose() } catch { Write-Warning "run lock $lp is held by another process" }
+  }
+} else { Open-RunLock }
 $needCopy = $RefreshCopy -or -not (Test-Path -LiteralPath $CopyExe)
 # Every write into, and every launch from, the copy is preceded by Assert-HarnessCopy (marker + never the owner's
 # install). It runs for a dry run too, so a dangerous TestRoot is refused there as well.
@@ -506,10 +578,11 @@ if ($needCopy) {
   Assert-HarnessCopy -Action 'create or refresh the isolated copy' -WillCreate
   $script:MarkerPending = $script:Dry -and -not (Test-Path -LiteralPath (Join-Path $CopyDir $CopyMarkerName))
   # Excluded: recorded media/backups, docs, render queue, caches, window positions and recent lists (not needed).
-  # Kept on purpose: ColorThemes and Data (REAPER may need its default theme), reaper.ini (evaluation state),
-  # reaper-reginfo2.ini. UNVERIFIED that nothing excluded is needed.
+  # Kept on purpose: ColorThemes and Data (REAPER may need its default theme), reaper-reginfo2.ini; reaper.ini is
+  # copied separately (below) as reaper.ini.pristine and written back cleaned. UNVERIFIED that nothing excluded is needed.
   $xd = @('REAPER Media', 'Docs', 'QueuedRenders', 'MetadataCaches', 'Backups')
-  $xf = @('*.log', '*.rpp-bak', 'REAPER-wndpos.ini', 'reaper-recentfx.ini')
+  # reaper.ini is NOT copied by robocopy: the owner's raw ini (ASIO, recent list) must never exist in the copy.
+  $xf = @('*.log', '*.rpp-bak', 'REAPER-wndpos.ini', 'reaper-recentfx.ini', 'reaper.ini', 'reaper.ini.pristine')
   $roboArgs = @($ReaperSource, $CopyDir, '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NP', '/NJH', '/NJS', '/XD') + $xd + @('/XF') + $xf
   Invoke-Mutation ("write marker $CopyDir\$CopyMarkerName, then robocopy " + ($roboArgs -join ' ')) {
     New-Item -ItemType Directory -Force -Path $TestRoot, $CopyDir | Out-Null
@@ -519,19 +592,26 @@ if ($needCopy) {
       [pscustomobject]@{ guid = [guid]::NewGuid().ToString(); source = $ReaperSource; created = (Get-Date).ToString('s'); tool = 'tools/daw-harness/reaper' } |
         ConvertTo-Json | Set-Content -LiteralPath $markerPath -Encoding utf8NoBOM
     }
-    Assert-HarnessCopy -Action 'copy the REAPER install'
+    Assert-HarnessCopy -Action 'copy the REAPER install' -SkipIniCheck
+    # A refresh over a copy with an older (possibly raw) reaper.ini: remove it first (the marker was just verified).
+    Remove-Item -LiteralPath (Join-Path $CopyDir 'reaper.ini') -Force -ErrorAction SilentlyContinue
     & robocopy @roboArgs | Out-Host
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
     $global:LASTEXITCODE = 0
-    foreach ($f in @('reaper.ini', 'reaper-vstplugins64.ini')) {
-      $src = Join-Path $CopyDir $f
-      if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination "$src.pristine" -Force }
-    }
+    # The owner's ini goes straight to reaper.ini.pristine, and the cleaned reaper.ini is written in this same step,
+    # so reaper.ini in the copy is never the raw one.
+    Copy-Item -LiteralPath (Join-Path $ReaperSource 'reaper.ini') -Destination (Join-Path $CopyDir 'reaper.ini.pristine') -Force
+    $vstIni = Join-Path $CopyDir 'reaper-vstplugins64.ini'
+    if (Test-Path -LiteralPath $vstIni) { Copy-Item -LiteralPath $vstIni -Destination "$vstIni.pristine" -Force }
+    $cleanIni = Get-ConfiguredIni -PristinePath (Join-Path $CopyDir 'reaper.ini.pristine') -VstFolder $Vst3Folder -Mode $AudioMode -ModeValue $modeValue -WasapiMode $wasapiModeValue -Rate $SampleRate -Block $BlockSize
+    $tmpIni = Join-Path $CopyDir 'reaper.ini.tmp'
+    Write-IniLines $tmpIni $cleanIni
+    Move-Item -LiteralPath $tmpIni -Destination (Join-Path $CopyDir 'reaper.ini') -Force
   }
 }
 
 # reaper.ini edits always start from the pristine copy so the run is idempotent.
-Assert-HarnessCopy -Action 'write the copy''s reaper.ini'
+Assert-HarnessCopy -Action 'write the copy''s reaper.ini' -SkipIniCheck
 $pristineIni = Join-Path $CopyDir 'reaper.ini.pristine'
 $iniSource = if (Test-Path -LiteralPath $pristineIni) { $pristineIni } else { Join-Path $ReaperSource 'reaper.ini' }
 $newIni = Get-ConfiguredIni -PristinePath $iniSource -VstFolder $Vst3Folder -Mode $AudioMode -ModeValue $modeValue -WasapiMode $wasapiModeValue -Rate $SampleRate -Block $BlockSize
@@ -556,6 +636,7 @@ Invoke-Mutation "reset $CopyDir\reaper-vstplugins64.ini (empty plugin cache => r
 }
 
 if ($PrepareCopyOnly) {
+  Close-RunLock
   Write-Info ''
   Write-Info "Isolated copy is ready: $CopyExe"
   Write-Info 'The copy has NO audio mode, NO asio_* key and NO [asiochan] section (removed). Whether REAPER'
@@ -625,7 +706,7 @@ function Invoke-ReaperPhase {
     return [pscustomobject]@{ Scene = $Scene; Phase = $Phase; Result = 'DRY-RUN'; Message = ''; Seconds = 0; CsvRows = 0; TssLogs = 0; LogKB = 0; Killed = $false }
   }
 
-  Assert-HarnessCopy -Action 'launch REAPER'
+  Assert-HarnessCopy -Action 'launch REAPER' -RequireIni
   New-Item -ItemType Directory -Force -Path $sceneOut, $paths.render, $paths.logs | Out-Null
   foreach ($p in @($paths.csv, $paths.marker, $paths.fatal)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
 
@@ -766,6 +847,7 @@ try {
   }
 } finally {
   Restore-DiagLog
+  Close-RunLock
   if ($LuaViaStartupScript -and -not $script:Dry -and (Test-Path -LiteralPath $startupLua)) {
     Remove-Item -LiteralPath $startupLua -Force -ErrorAction SilentlyContinue
   }

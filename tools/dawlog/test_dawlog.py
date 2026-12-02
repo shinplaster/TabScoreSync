@@ -114,6 +114,10 @@ def checks(a, exp=None, limit=400):
                                dawlog.check_expect(a, exp, limit), dawlog.check_status(a, limit)]}
 
 
+def kinds_all(a):
+    return [p.kind for p in a.pr.pairs.values()]
+
+
 def kinds(a):
     return [p.kind for p in a.pr.pairs.values() if p.kind in dawlog.DISCONTINUITIES]
 
@@ -173,6 +177,20 @@ class IntegrityTests(unittest.TestCase):
         c = checks(analyze(s.text(header=False)))["0"]
         self.assertEqual(c.verdict, dawlog.REVIEW)
         self.assertIn("no H row", c.summary)
+
+
+    def test_unknown_format_version_or_second_header_needs_review(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(30)
+        rows = [("\t".join(["H", c[1], "2"] + c[3:]) if c[0] == "H" else "\t".join(c))
+                for c in (l.split("\t") for l in s.text().split("\n"))]
+        c = checks(analyze("\n".join(rows)))["0"]
+        self.assertEqual(c.verdict, dawlog.REVIEW)
+        self.assertIn("format version", " ".join(c.body))
+        c = checks(analyze(s.header() + "\n" + s.text()))["0"]
+        self.assertEqual(c.verdict, dawlog.REVIEW)
+        self.assertIn("2 H rows", " ".join(c.body))
 
 
 class PpqTests(unittest.TestCase):
@@ -541,12 +559,62 @@ class BarTests(unittest.TestCase):
         self.assertEqual(c.verdict, dawlog.REVIEW, "\n".join(c.body))
         self.assertIn("exactly one bar", " ".join(c.body))
 
-    def test_rows_above_the_trial_limit_are_skipped(self):
-        # Every TSS bar is above 32: under a Trial licence these rows cannot be judged; under Pro they are mismatches.
-        trial = checks(analyze(self._session(tss_bar_offset=40, licence="Trial").text()))["2"]
-        self.assertEqual(trial.verdict, dawlog.REVIEW, "\n".join(trial.body))
-        self.assertIn("32-bar limit", " ".join(trial.body))
-        self.assertEqual(checks(analyze(self._session(tss_bar_offset=40, licence="Pro").text()))["2"].verdict, dawlog.DIFF)
+    @staticmethod
+    def _long_session(licence, bars=40, sig=(4, 4), tss_bar=None, warn_first=False):
+        """Plays `bars` bars from PPQ 0 (anchor 0). TSS holds at bar 32 (Limited) unless `tss_bar(ppq)` says otherwise."""
+        s = Sim(samples=4096, bpm=240.0, sig=sig)
+        s.playing = True
+        if licence:
+            s.event("license", licence, 10)
+        s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+        s.event("settings", 0.0, 1, 0, 1)
+        bl = 4.0 * sig[0] / sig[1]
+        first = True
+        while s.ppq < bars * bl - bl:
+            s.blocks(1)
+            if s.block_no % 3 == 0:
+                bar = tss_bar(s.ppq) if tss_bar else min(32, int(s.ppq // bl) + 1)
+                s.display(bar=bar, ppq=s.ppq, warn=1 if (warn_first and first) else 0)
+                first = False
+        return s
+
+    def test_limited_licence_rows_past_bar_32_are_skipped(self):
+        # The cursor is held at the end of bar 32: Limited rows past it cannot be judged; Trial is unlimited.
+        limited = checks(analyze(self._long_session("Limited").text()))["2"]
+        self.assertEqual(limited.verdict, dawlog.OK, "\n".join(limited.body))
+        self.assertIn("Limited licence", " ".join(limited.body))
+        trial = checks(analyze(self._long_session("Trial").text()))["2"]
+        self.assertEqual(trial.verdict, dawlog.DIFF, "\n".join(trial.body))
+        self.assertEqual(checks(analyze(self._long_session("Pro").text()))["2"].verdict, dawlog.DIFF)
+
+    def test_limited_rows_before_bar_32_are_still_judged(self):
+        text = self._long_session("Limited", tss_bar=lambda ppq: int(ppq // 4) + 3).text()   # two bars off from the start
+        self.assertEqual(checks(analyze(text))["2"].verdict, dawlog.DIFF)
+
+    def test_trial_bars_past_32_are_judged(self):
+        self.assertEqual(checks(analyze(self._session(tss_bar_offset=40, licence="Trial").text()))["2"].verdict, dawlog.DIFF)
+
+    def test_mismatches_after_a_signature_warning_are_observed(self):
+        # The DAW plays 5 bars of 3/4; the score is in 4/4. The warning is on for the first row only; the bar numbers
+        # then drift apart, which must not be called a difference.
+        text = self._long_session(None, bars=6, sig=(3, 4), tss_bar=lambda ppq: int(ppq // 4) + 1, warn_first=True).text()
+        c = checks(analyze(text))["2"]
+        self.assertEqual(c.verdict, dawlog.OBSERVED, "\n".join(c.body))
+        self.assertIn("after such a warning", " ".join(c.body))
+        # without the warning the same mismatches are a difference
+        text = self._long_session(None, bars=12, sig=(3, 4), tss_bar=lambda ppq: int(ppq // 4) + 1).text()
+        self.assertEqual(checks(analyze(text))["2"].verdict, dawlog.DIFF)
+
+    def test_signature_warning_before_an_anchor_change_does_not_explain_later_rows(self):
+        text = self._long_session(None, bars=12, sig=(3, 4), tss_bar=lambda ppq: int(ppq // 4) + 1, warn_first=True).text()
+        lines = text.split("\n")
+        # A new anchor event just before the last third of the rows resets the explanation.
+        d_idx = [i for i, l in enumerate(lines) if l.startswith("D\t")]
+        cut = d_idx[len(d_idx) * 2 // 3]
+        ns = lines[cut].split("\t")[1]
+        lines.insert(cut, "\t".join(["E", str(int(ns) - 1), "settings", "0.0", "1", "0", "1"]).replace("0.0", "0.001", 1))
+        c = checks(analyze("\n".join(lines)))["2"]
+        self.assertEqual(c.verdict, dawlog.DIFF, "\n".join(c.body))
 
     def test_mismatches_explained_by_the_signature_warning_are_only_observed(self):
         c = checks(analyze(self._session(tss_bar_offset=2, warn=1).text()))["2"]
@@ -619,10 +687,10 @@ class StatusTests(unittest.TestCase):
         s = Sim()
         s.playing = True
         seq = [0] * 3 + [1] * 3 + [5] * 5 + [7] * 10
+        s.event("score-loaded", "ok", 8, 8, 8, "")
         for st in seq:
             s.blocks(20)
             s.display(status=st)
-        s.event("score-loaded", "ok", 8, 8, 8, "")
         a = analyze(s.text())
         c = checks(a)["8"]
         self.assertEqual(c.verdict, dawlog.OK)
@@ -639,6 +707,41 @@ class StatusTests(unittest.TestCase):
             s.blocks(20)
             s.display(status=5)
         self.assertEqual(checks(analyze(s.text()))["8"].verdict, dawlog.DIFF)
+
+    def _status_run(self, before, after, playing_after=True):
+        """D rows with the given statuses before and after the first successful score load."""
+        s = Sim()
+        s.playing = True
+        for st in before:
+            s.blocks(20)
+            s.display(status=st)
+        s.blocks(1)
+        s.event("score-loaded", "ok", 8, 8, 8, "")
+        s.playing = playing_after
+        for st in after:
+            s.blocks(20)
+            s.display(status=st)
+        return s
+
+    def test_following_only_before_the_load_is_not_ok(self):
+        c = checks(analyze(self._status_run([7] * 5, [5] * 5).text()))["8"]
+        self.assertEqual(c.verdict, dawlog.DIFF, "\n".join(c.body))
+
+    def test_rows_only_before_the_load_are_only_observed(self):
+        c = checks(analyze(self._status_run([5] * 5, []).text()))["8"]
+        self.assertEqual(c.verdict, dawlog.OBSERVED, "\n".join(c.body))
+
+    def test_rows_while_stopped_do_not_count(self):
+        # Following (7) shown while the DAW is stopped does not make the playing rows fine.
+        s = self._status_run([], [5] * 5)
+        s.playing = False
+        s.blocks(5)
+        for _ in range(5):
+            s.blocks(20)
+            s.display(status=7)
+        c = checks(analyze(s.text()))["8"]
+        self.assertEqual(c.verdict, dawlog.DIFF, "\n".join(c.body))
+        self.assertEqual(checks(analyze(self._status_run([], [5] * 3 + [7] * 3).text()))["8"].verdict, dawlog.OK)
 
     def test_no_display_rows(self):
         s = Sim()
@@ -664,7 +767,7 @@ class ExpectTests(unittest.TestCase):
              {"bar": 6, "beat": 3, "bpm": 80.0, "ramp": False}, {"bar": 7, "beat": 1, "bpm": 80.0, "ramp": True},
              {"bar": 9, "beat": 1, "bpm": 160.0, "ramp": False}]
 
-    def _tempo_run(self, change_bar4=140.0, upto_bar=11, flat_ramp=False):
+    def _tempo_run(self, change_bar4=140.0, upto_bar=11, flat_ramp=False, step_ramp=False):
         s = Sim(bpm=100.0)
         s.playing = True
         while s.ppq < 4 * (upto_bar - 1):
@@ -672,7 +775,7 @@ class ExpectTests(unittest.TestCase):
             if bar >= 9:
                 s.bpm = 160.0
             elif bar >= 7:
-                s.bpm = 80.0 if flat_ramp else 80.0 + 80.0 * (bar - 7) / 2     # linear ramp 80 -> 160
+                s.bpm = (80.0 if bar < 8 else 160.0) if step_ramp else 80.0 if flat_ramp else 80.0 + 80.0 * (bar - 7) / 2     # linear ramp 80 -> 160
             elif bar >= 6.5:
                 s.bpm = 80.0
             elif bar >= 4:
@@ -698,6 +801,66 @@ class ExpectTests(unittest.TestCase):
         c = dawlog.check_expect(a, {"tempo": self.TEMPO, "sigs": []}, 400)
         self.assertEqual(c.verdict, dawlog.DIFF, "\n".join(c.body))
         self.assertIn("shape does not follow the ramp", "\n".join(c.body))
+
+    def test_step_for_an_expected_ramp_is_a_difference(self):
+        a = analyze(self._tempo_run(step_ramp=True).text())
+        c = dawlog.check_expect(a, {"tempo": self.TEMPO, "sigs": []}, 400)
+        self.assertEqual(c.verdict, dawlog.DIFF, "\n".join(c.body))
+        self.assertIn("shape does not follow the ramp", "\n".join(c.body))
+
+    ONE = {"tempo": [{"bar": 1, "beat": 1, "bpm": 100.0, "ramp": False}], "sigs": []}
+
+    def test_stale_block_after_a_seek_is_not_evidence(self):
+        exp = {"tempo": [{"bar": 1, "beat": 1, "bpm": 100.0, "ramp": False},
+                         {"bar": 4, "beat": 1, "bpm": 140.0, "ramp": False}], "sigs": []}
+        s = Sim(bpm=100.0)
+        s.playing = True
+        while s.ppq < 12.0:
+            s.blocks(1)
+        s.bpm = 140.0
+        while s.ppq < 20.0:
+            s.blocks(1)
+        s.ppq = 28.0                 # seek forward; the first block there still reports the old tempo
+        s.bpm = 100.0
+        s.blocks(1)
+        s.bpm = 140.0
+        while s.ppq < 36.0:
+            s.blocks(1)
+        a = analyze(s.text())
+        self.assertIn("seek-forward", kinds_all(a))
+        c = dawlog.check_expect(a, exp, 400)
+        self.assertEqual(c.verdict, dawlog.OK, "\n".join(c.body))
+
+    def test_parked_stopped_host_is_not_evidence(self):
+        s = Sim(bpm=100.0)
+        s.playing = True
+        while s.ppq < 8.0:
+            s.blocks(1)
+        s.playing = False
+        s.bpm = 60.0                 # a stopped host may report anything
+        s.blocks(60)
+        s.playing = True
+        s.bpm = 100.0
+        while s.ppq < 16.0:
+            s.blocks(1)
+        c = dawlog.check_expect(analyze(s.text()), self.ONE, 400)
+        self.assertEqual(c.verdict, dawlog.OK, "\n".join(c.body))
+
+    def test_only_stopped_blocks_cannot_be_judged(self):
+        s = Sim(bpm=60.0)
+        s.blocks(200)                # never plays; its tempo differs from the expectation
+        c = dawlog.check_expect(analyze(s.text()), self.ONE, 400)
+        self.assertEqual(c.verdict, dawlog.REVIEW, "\n".join(c.body))
+
+    def test_too_few_steady_samples_are_only_observed(self):
+        s = Sim(bpm=90.0)            # differs from the expected 100
+        s.playing = True
+        s.ppq = 0.99
+        s.blocks(3)                  # only a few samples past the 1-beat margin
+        a = analyze(s.text())
+        c = dawlog.check_expect(a, self.ONE, 400)
+        self.assertEqual(c.verdict, dawlog.OBSERVED, "\n".join(c.body))
+        self.assertIn("not judged", "\n".join(c.body))
 
     def test_tempo_map_partially_covered_needs_review(self):
         a = analyze(self._tempo_run(upto_bar=5).text())
@@ -814,6 +977,38 @@ class ExactPpqTests(unittest.TestCase):
         self.assertEqual(c.verdict, dawlog.DIFF)
         self.assertIn("ppq-stalled", " ".join(c.body) + c.summary + "Stalled PPQ")
         self.assertEqual(kinds(a), [])           # not a seek: no discontinuity is reported
+
+    @staticmethod
+    def _seeky(n, every):
+        s = Sim()
+        s.playing = True
+        for k in range(n):
+            if k and k % every == 0:
+                s.ppq += 10.0                 # a seek forward right before this block
+            s.blocks(1)
+        return s
+
+    def test_frequent_unexplained_jumps_need_review(self):
+        for every in (3, 4):
+            a = analyze(self._seeky(240, every).text())
+            c = checks(a)["1"]
+            self.assertEqual(c.verdict, dawlog.REVIEW, f"every {every}: " + "\n".join(c.body))
+            self.assertIn("unexplained jump", " ".join(c.body))
+
+    def test_a_few_seeks_are_fine(self):
+        s = Sim()
+        s.playing = True
+        for k in range(300):
+            if k in (100, 200):
+                s.ppq += 10.0
+            s.blocks(1)
+        c = checks(analyze(s.text()))["1"]
+        self.assertEqual(c.verdict, dawlog.OK, "\n".join(c.body))
+
+    def test_coverage_counts_compared_pairs_only(self):
+        a = analyze(self._seeky(240, 2).text())     # half of the pairs are seeks or follow one
+        self.assertLess(a.pr.n_steady / a.pr.n_playing, dawlog.MIN_COVERAGE)
+        self.assertEqual(checks(a)["1"].verdict, dawlog.REVIEW)
 
     def test_few_pairs_cannot_be_verified(self):
         s = Sim()

@@ -50,6 +50,7 @@ HOST_STALE_S = 1.0            # TSS shows "Host is not processing audio" after t
 MIN_COMPARED_PAIRS = 20       # fewer compared block pairs cannot give a verified verdict
 MIN_COVERAGE = 0.5            # compared pairs / playing pairs (check 1), checked D rows / eligible (check 2)
 MIN_BAR_ROWS = 5              # fewest D rows check 2 needs for a verified verdict
+MAX_SEEK_SHARE = 0.02         # non-loop seeks / playing pairs above this: check 1 needs review
 STALL_FRACTION = 0.1          # an advance below this fraction of the expected one is a stalled PPQ
 
 
@@ -627,6 +628,7 @@ class Analysis:
         self.barmap_problem: Optional[str] = None
         self.barmap = self._observed_barmap()
         self.lifecycle = self._lifecycle_summary()
+        self._index_events()
 
     # -- helpers
     def rel(self, ns: int) -> float:
@@ -699,6 +701,30 @@ class Analysis:
                     mk.append(Marker(bb.ns, "bpm", f"bpm {old:g} -> {new:g}", new, ppq=bb.ppq,
                                      boundary=steady(idx)))
         mk.sort(key=lambda m: m.ns)
+
+    def _index_events(self) -> None:
+        """Time-sorted lookup tables for the per-D-row event queries (anchor, offset, licence mode)."""
+        self.anchor_times: list[int] = []
+        self.anchor_values: list[float] = []
+        self.offset_times: list[int] = []
+        self.offset_values: list[float] = []
+        self.licence_times: list[int] = []
+        self.licence_values: list[str] = []
+        for ev in self.log.events:
+            if ev.name in ("settings", "state-applied"):
+                for idx, times, values in ((0, self.anchor_times, self.anchor_values),
+                                           (2, self.offset_times, self.offset_values)):
+                    if len(ev.args) > idx:
+                        try:
+                            v = float(ev.args[idx])
+                        except ValueError:
+                            continue
+                        if math.isfinite(v):
+                            times.append(ev.ns)
+                            values.append(v)
+            elif ev.name == "license" and ev.args:
+                self.licence_times.append(ev.ns)
+                self.licence_values.append(ev.args[0])
 
     def _lifecycle_summary(self) -> dict[str, int]:
         out = {"prepare": 0, "release": 0, "lost": 0}
@@ -840,7 +866,9 @@ def check_integrity(a: Analysis) -> Check:
         notes.append(f"{log.malformed} malformed line(s)" + (", truncated last line" if log.truncated_tail else ""))
     if log.unknown_kinds or log.extra_column_rows:
         notes.append(f"{sum(log.unknown_kinds.values())} unknown row(s), {log.extra_column_rows} row(s) with extra columns (ignored)")
-    notes += log.warnings
+    if log.warnings:
+        verdict = REVIEW   # unknown format version or a second H row: the columns may not mean what this tool assumes
+        notes += log.warnings
     info = []
     if log.out_of_order_rows:
         info.append(f"{log.out_of_order_rows} row(s) were out of order in the file (sorted by ns)")
@@ -873,8 +901,10 @@ def check_ppq(a: Analysis, limit: int) -> Check:
             reason = "every pair was a discontinuity or followed one"
         return Check("1", TITLES["1"], REVIEW, f"no comparable block pairs ({reason})",
                      [f"- skipped pairs: {reason}"])
-    evaluated = len(pr.pairs)
+    evaluated = pr.n_steady     # compared pairs only: discontinuities and the pair after one are not evidence
     coverage = evaluated / pr.n_playing if pr.n_playing else 0.0
+    n_seeks = sum(1 for p in pr.pairs.values() if p.kind in ("seek-forward", "seek-back")) - pr.n_unclassified
+    seek_share = n_seeks / pr.n_playing if pr.n_playing else 0.0
     problems = []
     if pr.max_err > a.tol or pr.max_cum > 2 * a.tol or pr.n_stalled:
         verdict = DIFF
@@ -887,6 +917,9 @@ def check_ppq(a: Analysis, limit: int) -> Check:
                             f"at least {MIN_COVERAGE:.0%} needed)")
         if pr.n_unclassified:
             problems.append(f"{pr.n_unclassified} backward jump(s) with the loop flag on are not a loop wrap")
+        if seek_share > MAX_SEEK_SHARE:
+            problems.append(f"{n_seeks} unexplained jump(s) outside a loop in {pr.n_playing} playing pairs "
+                            f"({seek_share:.1%}; more than {MAX_SEEK_SHARE:.0%} is too many to call the advance verified)")
         if problems:
             verdict = REVIEW
     disc = [p for p in pr.pairs.values() if p.kind in DISCONTINUITIES]
@@ -894,7 +927,8 @@ def check_ppq(a: Analysis, limit: int) -> Check:
     body.append(f"- compared pairs: {pr.n_steady}; max |error| {pr.max_err:.6f} PPQ"
                 f"{' at t=%.3f s' % a.rel(a.blocks[pr.max_err_idx].ns) if pr.max_err_idx else ''}; "
                 f"mean {pr.mean_err:.6f}; tolerance {a.tol:g}")
-    body.append(f"- coverage: {evaluated} of {pr.n_playing} playing pairs evaluated ({coverage:.0%})")
+    body.append(f"- coverage: {evaluated} of {pr.n_playing} playing pairs compared ({coverage:.0%}); "
+                f"non-loop seeks: {n_seeks}")
     body.append(f"- max cumulative drift over steady runs: {pr.max_cum:.6f} PPQ (tolerance {2 * a.tol:g})")
     body.append(f"- tempo-change blocks (advance consistent with the new tempo): {pr.n_tempo_change}")
     body.append("- expected-advance formula that matched (start = tempo at the block start, trapezoid = linear ramp "
@@ -923,48 +957,26 @@ def check_ppq(a: Analysis, limit: int) -> Check:
                  + (f"; not verified: {'; '.join(problems)}" if problems else ""), body)
 
 
+def _latest_at(times: list[int], values: list[Any], ns: int, default: Any) -> Any:
+    """The value of the last entry at or before ns (times is sorted), else the default."""
+    i = bisect.bisect_right(times, ns) - 1
+    return values[i] if i >= 0 else default
+
+
 def _anchor_at(a: Analysis, ns: int) -> Optional[float]:
     if a.anchor_override is not None:
         return a.anchor_override if math.isfinite(a.anchor_override) else None
-    anchor = None
-    for ev in a.log.events:
-        if ev.ns > ns:
-            break
-        if ev.name in ("settings", "state-applied") and ev.args:
-            try:
-                v = float(ev.args[0])
-            except ValueError:
-                continue
-            if math.isfinite(v):
-                anchor = v
-    return anchor
+    return _latest_at(a.anchor_times, a.anchor_values, ns, None)
 
 
 def _offset_ms_at(a: Analysis, ns: int) -> float:
     """The Offset (ms) of the latest settings / state-applied event at or before ns (column 3); 0 when unknown."""
-    offset = 0.0
-    for ev in a.log.events:
-        if ev.ns > ns:
-            break
-        if ev.name in ("settings", "state-applied") and len(ev.args) > 2:
-            try:
-                v = float(ev.args[2])
-            except ValueError:
-                continue
-            if math.isfinite(v):
-                offset = v
-    return offset
+    return _latest_at(a.offset_times, a.offset_values, ns, 0.0)
 
 
 def _licence_mode_at(a: Analysis, ns: int) -> Optional[str]:
     """The mode of the latest licence event at or before ns, if any."""
-    mode = None
-    for ev in a.log.events:
-        if ev.ns > ns:
-            break
-        if ev.name == "license" and ev.args:
-            mode = ev.args[0]
-    return mode
+    return _latest_at(a.licence_times, a.licence_values, ns, None)
 
 
 ALT_BAR_SLACK_PPQ = 0.1      # extrapolation slack when the displayed PPQ is compared with the DAW position
@@ -998,7 +1010,15 @@ def check_bars(a: Analysis, limit: int) -> Check:
         skip["no D rows (editor was never open)"] += 1
     if not scored:
         skip["no score-loaded event"] += 1
+    sig_warned = False        # a time-signature warning was shown since the last anchor change
+    last_anchor: Any = object()
+    late_ids: set[int] = set()   # rows after such a warning: their bar numbers are shifted by the signature mismatch
     for d in displays:
+        anchor_now = _anchor_at(a, d.ns)
+        if anchor_now != last_anchor:
+            last_anchor, sig_warned = anchor_now, False
+        if d.warn_timesig:
+            sig_warned = True
         if not scored or scored[0].ns > d.ns:
             skip["no score loaded yet"] += 1
             continue
@@ -1011,9 +1031,6 @@ def check_bars(a: Analysis, limit: int) -> Check:
             continue
         if d.status != 7 or d.bar is None:
             skip["status is not Following"] += 1
-            continue
-        if d.bar > TRIAL_BAR_LIMIT and _licence_mode_at(a, d.ns) in ("Trial", "Limited"):
-            skip[f"bar above {TRIAL_BAR_LIMIT} under a Trial/Limited licence (32-bar limit)"] += 1
             continue
         eligible += 1
         anchor = _anchor_at(a, d.ns)
@@ -1031,6 +1048,12 @@ def check_bars(a: Analysis, limit: int) -> Check:
         daw_bar = a.barmap.bar_of(b.bar_start + 1e-3)
         anchor_bar = a.barmap.bar_of(anchor + 1e-3)
         expected = daw_bar - anchor_bar + 1
+        if _licence_mode_at(a, d.ns) == "Limited" and (
+                expected > TRIAL_BAR_LIMIT or (d.bar >= TRIAL_BAR_LIMIT and expected >= TRIAL_BAR_LIMIT)):
+            # Limited shows the first 32 played bars only: the cursor is held at the end of bar 32 (Trial is unlimited)
+            skip[f"bar past {TRIAL_BAR_LIMIT} under a Limited licence (cursor held at the end of bar {TRIAL_BAR_LIMIT})"] += 1
+            eligible -= 1
+            continue
         alt = None
         if d.display_ppq is not None and b.ppq is not None and b.bpm_known:
             # Accept the bar of the displayed PPQ too (extrapolation, Offset), but only when that PPQ is where the
@@ -1041,15 +1064,19 @@ def check_bars(a: Analysis, limit: int) -> Check:
             if abs(d.display_ppq - host_now) <= offset_ppq + ALT_BAR_SLACK_PPQ:
                 alt = a.barmap.bar_of(d.display_ppq + 1e-3) - anchor_bar + 1
         match = d.bar == expected or (alt is not None and d.bar == alt)
+        if sig_warned and not d.warn_timesig:
+            late_ids.add(id(d))
         results.append((d, b, daw_bar, expected, alt, match))
     problem = a.barmap_problem
     if results:
         bad = [r for r in results if not r[5]]
         explained = [r for r in bad if r[0].warn_timesig]
-        real = [r for r in bad if not r[0].warn_timesig]
+        late = [r for r in bad if not r[0].warn_timesig and id(r[0]) in late_ids]
+        real = [r for r in bad if not r[0].warn_timesig and id(r[0]) not in late_ids]
         coverage = len(results) / eligible if eligible else 0.0
         body.append(f"- TSS bar vs DAW bar: {len(results) - len(bad)}/{len(results)} D rows match; "
-                    f"{len(explained)} mismatch(es) while the time-signature warning was on; {len(real)} other")
+                    f"{len(explained)} mismatch(es) while the time-signature warning was on; {len(late)} after such a warning "
+                    f"(since the last anchor change); {len(real)} other")
         body.append(f"- coverage: {len(results)} of {eligible} eligible D rows (Following, linear score) compared "
                     f"({coverage:.0%})")
         if problem:
@@ -1058,6 +1085,12 @@ def check_bars(a: Analysis, limit: int) -> Check:
             rows = [[f"{a.rel(d.ns):.3f}", daw, exp, alt if alt is not None else "", d.bar, f"{b.num}/{b.den}"]
                     for d, b, daw, exp, alt, _ in real]
             body += ["", "Mismatches" + (" (not verified: the bar map is unreliable)" if problem else "") + ":", ""]
+            body += capped_table(["t (s)", "DAW bar", "expected TSS bar", "from display ppq", "TSS bar", "sig"], rows, limit)
+        if late:
+            rows = [[f"{a.rel(d.ns):.3f}", daw, exp, alt if alt is not None else "", d.bar, f"{b.num}/{b.den}"]
+                    for d, b, daw, exp, alt, _ in late]
+            body += ["", "Mismatches after a time-signature warning (a DAW/score signature mismatch shifts the bar "
+                         "numbers; observed, not a difference):", ""]
             body += capped_table(["t (s)", "DAW bar", "expected TSS bar", "from display ppq", "TSS bar", "sig"], rows, limit)
         shifts = {d.bar - exp for d, _b, _daw, exp, _alt, _m in real}
         if problem:
@@ -1072,10 +1105,11 @@ def check_bars(a: Analysis, limit: int) -> Check:
         elif len(results) < MIN_BAR_ROWS or coverage < MIN_COVERAGE:
             verdict_b = REVIEW
             body.append(f"- not verified: too few D rows compared (need {MIN_BAR_ROWS} and {MIN_COVERAGE:.0%} of the eligible rows)")
-        elif explained:
+        elif explained or late:
             verdict_b = OBSERVED
-            body.append(f"- all {len(explained)} mismatch(es) happened while the time-signature warning was on, so they "
-                        "are explained by it (TSS knows the signature differs) and no bar difference is claimed")
+            body.append(f"- all {len(explained) + len(late)} mismatch(es) happened while or after the time-signature "
+                        "warning was on, so they are explained by it (TSS knows the signature differs, and a DAW/score "
+                        "signature mismatch shifts the bar numbers) and no bar difference is claimed")
         else:
             verdict_b = OK
         summary = (f"bar start consistent {tested - len(bad_start)}/{tested}; TSS bar matched "
@@ -1400,15 +1434,19 @@ def check_status(a: Analysis, limit: int) -> Check:
     scored = any(loaded_ok(e) for e in a.log.events)
     played = any(b.playing for b in a.blocks)
     if scored and played:
-        if 7 in counts:
+        first_ok = min((e.ns for e in a.log.events if loaded_ok(e)), default=None)
+        judged = [d for d in ds if first_ok is not None and d.ns >= first_ok and _within_play(a, d.ns)]
+        if any(d.status == 7 for d in judged):
             verdict = OK
-        elif any(_within_play(a, d.ns) for d in ds):
+        elif judged:
             verdict = DIFF
-            body.append("- Following (7) never appeared although a score was loaded and the DAW played")
+            body.append(f"- Following (7) never appeared in the {len(judged)} D row(s) written while the DAW was "
+                        "playing with a score loaded")
         else:
             verdict = OBSERVED
-            body.append("- Following (7) never appeared, but no D row was written while the DAW was playing "
-                        "(editor closed during play?), so no difference is claimed")
+            body.append("- no D row was written while the DAW was playing with a score loaded (editor closed during "
+                        "play, or the score was loaded after it), so Following (7) cannot be judged and no difference "
+                        "is claimed")
     else:
         verdict = OBSERVED
         body.append("- no criterion: " + ("no score was loaded" if not scored else "the DAW never played")
@@ -1437,14 +1475,16 @@ def load_expectations(path: Path) -> dict[str, list]:
     return {"tempo": tempo, "sigs": sigs}
 
 
-RAMP_END_TOL_FRACTION = 0.05   # the ends of a ramp may be off by this fraction of the BPM delta ...
-RAMP_END_TOL_BPM = 2.0         # ... or by this many BPM, whichever is larger
-RAMP_MIN_SPAN = 0.8            # or the observed BPM span covers this fraction of the expected span
+RAMP_TOL_FRACTION = 0.10   # a ramp sample may be off the straight line by this fraction of the BPM delta ...
+RAMP_TOL_BPM = 2.0         # ... or by this many BPM, whichever is larger
+RAMP_MIN_FIT = 0.8         # at least this share of the samples must lie within that tolerance of the line
+MIN_EXPECT_SAMPLES = 5     # fewest steady samples a tempo / signature segment needs to be judged
 
 
 def _ramp_problems(inside: list, start: float, end: float, bpm0: float, bpm1: float) -> tuple[list, str]:
     """Checks the samples (ppq, bpm, ns) of an expected ramp bpm0 -> bpm1 over [start, end]: every value in range,
-    no reversal, and the shape really follows the ramp (a flat tempo must not pass). Returns (bad samples, note)."""
+    no reversal, and the shape really follows the straight line between the expected ends (a flat tempo or a step
+    must not pass). Returns (bad samples, note)."""
     if not inside:
         return [], ""
     delta = bpm1 - bpm0
@@ -1458,18 +1498,16 @@ def _ramp_problems(inside: list, start: float, end: float, bpm0: float, bpm1: fl
         bad = bad or [inside[0]]
         note += f" (not monotonic: {mono_bad} reversals)"
     if end > start and math.isfinite(end) and abs(delta) > 2 * BPM_TOL:
-        tol = max(RAMP_END_TOL_FRACTION * abs(delta), RAMP_END_TOL_BPM)
+        tol = max(RAMP_TOL_FRACTION * abs(delta), RAMP_TOL_BPM)
 
         def along(sample: tuple) -> float:     # the expected value of the straight ramp at the sample position
             return bpm0 + delta * min(1.0, max(0.0, (sample[0] - start) / (end - start)))
-        ends_ok = abs(inside[0][1] - along(inside[0])) <= tol and abs(inside[-1][1] - along(inside[-1])) <= tol
-        expected_span = abs(along(inside[-1]) - along(inside[0]))
-        observed_span = max(seq) - min(seq)
-        if not ends_ok and observed_span < RAMP_MIN_SPAN * expected_span:
+        fit = sum(1 for x in inside if abs(x[1] - along(x)) <= tol) / len(inside)
+        if fit < RAMP_MIN_FIT:
             bad = bad or [inside[0]]
-            note += (f" (shape does not follow the ramp: first {inside[0][1]:g} / last {inside[-1][1]:g} BPM, expected "
-                     f"about {along(inside[0]):g} / {along(inside[-1]):g}; observed span {observed_span:g} of "
-                     f"{expected_span:g})")
+            note += (f" (shape does not follow the ramp: {fit:.0%} of the samples are within {tol:g} BPM of the "
+                     f"straight line, at least {RAMP_MIN_FIT:.0%} needed; first {inside[0][1]:g} / last "
+                     f"{inside[-1][1]:g} BPM, expected about {along(inside[0]):g} / {along(inside[-1]):g})")
     return bad, note
 
 
@@ -1478,7 +1516,14 @@ def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Che
     if exp is None:
         return Check("7", TITLES["7"], REVIEW, "not checked (no --expect-tempo file)", ["- no expectation file given"])
     emap = BarMap.from_bar_sigs(exp["sigs"]) if exp["sigs"] else BarMap([(0.0, 4, 4)])
-    pos = [(b.ppq, b) for b in a.blocks if b.ppq is not None]
+    # Only steady playing blocks are evidence: not stopped blocks (a parked host reports whatever it likes) and not
+    # the first blocks after a discontinuity (the host may still report the tempo or signature of the old position).
+    pos = []
+    for i, b in enumerate(a.blocks):
+        pair = a.pr.pairs.get(i)
+        if b.ppq is None or not b.playing or (pair is not None and (pair.kind in DISCONTINUITIES or pair.excluded)):
+            continue
+        pos.append((b.ppq, b))
     body, worst = [], OK
     covered_any = False
 
@@ -1518,6 +1563,9 @@ def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Che
                 short = f"short segment, margin reduced to {m2 / margin:.2g} beat: "
             if not inside:
                 verdict, note = REVIEW, short + "not covered by the log"
+            elif len(inside) < MIN_EXPECT_SAMPLES:
+                verdict = OBSERVED
+                note = f"{short}only {len(inside)} steady sample(s) (at least {MIN_EXPECT_SAMPLES} needed): not judged"
             elif bad:
                 verdict = DIFF
                 s = bad[0]
@@ -1549,6 +1597,9 @@ def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Che
             bad = [s for s in inside if s[1] != (num, den)]
             if not inside:
                 verdict, note = REVIEW, "not covered by the log"
+            elif len(inside) < MIN_EXPECT_SAMPLES:
+                verdict = OBSERVED
+                note = f"only {len(inside)} steady sample(s) (at least {MIN_EXPECT_SAMPLES} needed): not judged"
             elif bad:
                 verdict = DIFF
                 s = bad[0]

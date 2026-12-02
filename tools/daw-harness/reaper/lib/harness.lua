@@ -30,6 +30,7 @@ local S = {
   warnings = 0,
   finished = false,
   verified = false,       -- true only after the config is present AND the running REAPER uses the test copy's ini
+  no_save = false,        -- true after the audio device failed the allow-list: nothing may be saved any more
   last_sample = -1,
   last_flush = 0,
   last_pos = nil,
@@ -230,6 +231,23 @@ local function action_id(key, substr, fallback_id, exact)
   return found
 end
 
+-- Saves the current project ONLY when it is the scene's own project (cfg.project_path) and nothing disabled saving.
+-- Main_SaveProject(0) saves whatever project is current, which must never be some other (owner's) project. When the
+-- current project differs the save is skipped (the runner stops the process by PID if REAPER then waits for a prompt).
+local function save_own_project()
+  if S.no_save then
+    row("warn", "save_skipped", "saving disabled (audio device check failed)")
+    return false
+  end
+  local _, fn = r.EnumProjects(-1)
+  if not cfg or not cfg.project_path or fn == nil or fn == "" or norm_path(fn) ~= norm_path(cfg.project_path) then
+    row("warn", "save_skipped_foreign_project", string.format("current=%s expected=%s", tostring(fn), tostring(cfg and cfg.project_path)))
+    return false
+  end
+  r.Main_SaveProject(0, false)
+  return true
+end
+
 -- Save (if dirty) and ask REAPER to quit. ONLY when the environment was verified (S.verified: the config is present
 -- and the running REAPER uses the test copy's ini); otherwise this REAPER may be the owner's and nothing is saved or
 -- quit. The quit action must have exactly the text "File: Quit REAPER" (id 40004 is checked first, then the action
@@ -238,7 +256,7 @@ function H.quit()
   if not S.verified then return end
   if r.IsProjectDirty(0) ~= 0 then
     row("action", "save_before_quit")
-    r.Main_SaveProject(0, false)
+    save_own_project()
   end
   local id = action_id("quit", "File: Quit REAPER", 40004, true)
   if id then
@@ -657,7 +675,9 @@ end
 ---------------------------------------------------------------------------------------------------------------
 function H.save_project()
   act("save_project")
-  r.Main_SaveProject(0, false)
+  if not save_own_project() then
+    H.abort("save_project skipped: the current project is not " .. tostring(cfg.project_path) .. " (or saving is disabled)")
+  end
 end
 
 -- Offline render of bars [start_bar, end_bar) to cfg.render_dir/<basename>.wav using custom time bounds (an empty
@@ -710,6 +730,11 @@ local function check_environment()
   if not loaded then H.abort("project " .. tostring(cfg.project_path) .. " was not loaded within 30 s") end
   local _, fn = r.EnumProjects(-1)
   row("info", "project", tostring(fn))
+  -- The wait above matched the file name only; the whole path must be the scene's project before anything is saved.
+  if norm_path(fn) ~= norm_path(cfg.project_path) then
+    S.no_save = true
+    H.abort("the loaded project is " .. tostring(fn) .. ", not " .. tostring(cfg.project_path) .. "; refusing to run (nothing is saved).")
+  end
 
   -- Audio device: never ASIO (the owner's interface). UNVERIFIED: what MODE returns for Dummy Audio / WASAPI.
   H.wait_until(function() local ok = r.GetAudioDeviceInfo("MODE") return ok end, 20, "audio_device_open")
@@ -718,7 +743,21 @@ local function check_environment()
   local _, bsize = r.GetAudioDeviceInfo("BSIZE")
   row("info", "audio_device", string.format("mode=%s srate=%s bsize=%s", tostring(mode), tostring(srate), tostring(bsize)))
   if tostring(mode):lower():find("asio", 1, true) then
+    S.no_save = true
     H.abort("audio device mode is ASIO (" .. tostring(mode) .. "); the harness must never use ASIO. Check [audioconfig] mode in the copy.")
+  end
+  -- Allow-list: the device MODE string must be exactly the one recorded for the verified mode (audio-modes.json,
+  -- <AudioMode>_device_mode). Anything else (or no recorded string yet) aborts the scene without saving; REAPER is
+  -- still quit because the environment (the copy's ini) was verified.
+  local expected = cfg.expected_device_mode
+  local function trim_lower(x) return (tostring(x):gsub("^%s+", ""):gsub("%s+$", ""):lower()) end
+  if type(expected) ~= "string" or expected == "" then
+    S.no_save = true
+    H.abort("no expected audio device MODE string is recorded for '" .. tostring(cfg.audio_mode) .. "'; the device reports MODE='"
+      .. tostring(mode) .. "'. If that is not ASIO, record it in audio-modes.json as " .. tostring(cfg.audio_mode) .. "_device_mode and rerun.")
+  elseif trim_lower(mode) ~= trim_lower(expected) then
+    S.no_save = true
+    H.abort("audio device MODE='" .. tostring(mode) .. "' differs from the recorded '" .. expected .. "' (" .. tostring(cfg.audio_mode) .. "); refusing to run.")
   end
   if srate and tonumber(srate) and cfg.sample_rate and tonumber(srate) ~= cfg.sample_rate then
     warn("sample_rate_differs", string.format("device=%s requested=%s", tostring(srate), tostring(cfg.sample_rate)))

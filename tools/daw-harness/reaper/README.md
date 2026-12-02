@@ -20,7 +20,9 @@ first supervised run.
   `asio_*` key, the `mode` key and the `[asiochan]` section** from the copy's `reaper.ini` (so REAPER is not told to
   reopen the owner's ASIO driver), refuses to run any scene while `audio-modes.json` has no verified mode number
   (and `-AudioMode WASAPI` also while there is no verified shared-mode `wasapi_mode`), and the Lua harness aborts
-  when the open device reports ASIO.
+  when the open device reports ASIO or any `MODE` string other than the one recorded in `audio-modes.json`
+  (`Dummy_device_mode` / `WASAPI_device_mode`; unknown until the first run, which then aborts and prints the
+  actual string). The copy's `ks_*` keys are removed as well.
 - **Close every other program that uses TabScoreSync during a run** (other DAWs, a standalone TSS). Their diagnostic
   logs would be collected as if the harness had written them, and TSS prunes old logs, which can delete the owner's.
   Existing logs are copied to `<OutDir>\preexisting-logs` first, but the collected `tss-logs` would still be mixed.
@@ -44,7 +46,7 @@ first supervised run.
    Audio (and/or WASAPI) in that dialog and closes REAPER. Read `[audioconfig] mode=` from the copy's
    `reaper.ini` and write the number into `audio-modes.json` (or pass `-AudioModeValue`). For WASAPI also choose
    shared mode and record the resulting `wasapi_mode=` as `WASAPI_wasapi_mode` (or pass `-WasapiModeValue`);
-   `-AudioMode WASAPI` is refused until that is done. Also note the keys REAPER
+   `-AudioMode WASAPI` is refused until that is done (also with `-PrepareCopyOnly`). Also note the keys REAPER
    wrote for the chosen device (`dummy_srate`, `dummy_blocksize`, `wasapi_*`) and fix `Get-ConfiguredIni` if they
    differ. Plug the interface back in only after REAPER is closed.
 2. First real run: `-Scenes _warmup` (inserts TSS, waits, checks that a log appears) to let REAPER scan the plugin
@@ -131,7 +133,13 @@ cut out of the saved `.rpp` and substituted for the `{{TRACK_FXCHAIN}}` placehol
 
 ## Safety rules
 
-- Isolated copy only: the owner's `D:\REAPER` is read, never written. The runner refuses a `TestRoot`, `OutDir` or `Vst3Folder` that equals,
+- Isolated copy only: the owner's `D:\REAPER` is read, never written. The copy folder carries a marker file
+  `.tss-harness-copy` (GUID and source path, written before the first file is copied); every ini write, plugin cache
+  reset, `Scripts` change and launch is refused when the marker is missing or was made from another source, when the
+  copy folder equals, contains or is inside `D:\REAPER` or `-ReaperSource`, or when its `reaper.ini` is the source's.
+  An existing, non-empty folder without the marker is never written into (delete it yourself). The copy's
+  `reaper.ini` has `[Recent]`, `lastproj*` and `projecttab*` removed, so it cannot reopen the owner's projects, and
+  the Lua harness saves only when the current project is the scene's own `.rpp` (otherwise the save is skipped). The runner refuses a `TestRoot`, `OutDir` or `Vst3Folder` that equals,
   contains or is inside `ReaperSource`. The Lua harness first checks that the running REAPER's `reaper.ini` is the
   copy's; **only after that** does it ever save the project, stop the transport or quit REAPER. If the config is
   missing or the ini differs (e.g. a scene loaded in the owner's own REAPER), it only writes the fatal marker and
@@ -139,7 +147,9 @@ cut out of the saved `.rpp` and substituted for the `{{TRACK_FXCHAIN}}` placehol
 - Only the process the script started is stopped, by PID (`Process.Kill()` on the object it created, without its
   process tree). Nothing is ever stopped by image name. The script refuses to start while another `reaper.exe` runs (override: `-AllowOtherReaper`;
   it never stops that one) and always refuses while a `reaper.exe` runs from the copy's own path (close it yourself).
-- The enable file is restored/deleted in a `finally` block, and only if this run created it.
+- The enable file is restored/deleted in a `finally` block, and only if this run created it (or it contains this
+  harness's own marker text, i.e. an earlier run left it behind; a warning is printed).
+- When the runner has to stop its REAPER it lists (never stops) any `reaper_host*` child of that PID that is still running.
 - The Lua scenes save the (copied) project before quitting, so no "save changes?" prompt blocks REAPER.
 - Not for CI: GitHub runners have no REAPER; run it locally. Results can later be turned into replay fixtures
   by `dawlog`.

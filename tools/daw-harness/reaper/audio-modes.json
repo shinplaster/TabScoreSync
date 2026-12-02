@@ -1,6 +1,8 @@
 {
-  "_note": "Value of [audioconfig] mode= in reaper.ini for each AudioMode. TODO (owner, once, with the audio interface unplugged): in a REAPER started from the isolated copy, pick the device type in Options > Preferences > Audio > Device (Dummy Audio / WASAPI), close REAPER, read mode= from the copy's reaper.ini, and write the number here. Never use the value of ASIO (the owner's ini has mode=3 with an ASIO driver); the runner refuses 3. WASAPI_wasapi_mode: the verified value of wasapi_mode= for SHARED mode (read from the copy's reaper.ini after choosing shared mode in the same dialog); the runner refuses -AudioMode WASAPI while it is null and then writes wasapi_mode explicitly.",
+  "_note": "Value of [audioconfig] mode= in reaper.ini for each AudioMode. TODO (owner, once, with the audio interface unplugged): in a REAPER started from the isolated copy, pick the device type in Options > Preferences > Audio > Device (Dummy Audio / WASAPI), close REAPER, read mode= from the copy's reaper.ini, and write the number here. Never use the value of ASIO (the owner's ini has mode=3 with an ASIO driver); the runner refuses 3. WASAPI_wasapi_mode: the verified value of wasapi_mode= for SHARED mode (read from the copy's reaper.ini after choosing shared mode in the same dialog); the runner refuses -AudioMode WASAPI while it is null and then writes wasapi_mode explicitly. Dummy_device_mode / WASAPI_device_mode: the exact string GetAudioDeviceInfo(\"MODE\") returns while that mode is running (allow-list; the Lua harness aborts the scene without saving when the device reports anything else). Unknown until the first run: with null the first scene aborts and reports the actual string, which is recorded here after checking it is not ASIO.",
   "Dummy": null,
   "WASAPI": null,
-  "WASAPI_wasapi_mode": null
+  "WASAPI_wasapi_mode": null,
+  "Dummy_device_mode": null,
+  "WASAPI_device_mode": null
 }

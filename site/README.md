@@ -42,9 +42,9 @@ indexable page has its own canonical URL and is in the sitemap, and that every U
 - `robots.txt` cannot be served: a project site lives under `/TabScoreSync/`, and `robots.txt` only works at the root
   of the host (`shinplaster.github.io`, which is not ours). The sitemap is submitted in the search engines' webmaster
   tools instead.
-- `og_image` in `site.json` is a 1200 x 630 PNG under `site/assets/` (`assets/brand/og-image.png`). It does not exist yet; until
-  it does, the build warns and uses the square app icon with `twitter:card=summary`. When the file exists the cards
-  become `summary_large_image` and the tags carry its real size.
+- `og_image` in `site.json` is the 1200 x 630 PNG shown in link previews (`assets/brand/og-image.png`, under
+  `site/assets/`); the tags carry its real size and `twitter:card` is `summary_large_image`. If the file is missing, the
+  build warns and uses the square app icon with `twitter:card=summary`.
 - `google_site_verification` and `bing_site_verification` hold the `content` value of the verification `<meta>` tag
   that Google Search Console and Bing Webmaster Tools give. When one is not empty, the home pages emit
   `<meta name="google-site-verification">` / `<meta name="msvalidate.01">`. Both are empty now.

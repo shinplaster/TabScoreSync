@@ -203,6 +203,8 @@ struct DiagLogWriter::State
                     try
                     {
                         file.clear();
+                        // A row cut short by the failed write must not swallow the X row.
+                        file.write("\n", 1);
                         const auto row = formatEndRow(now(), DiagStopReason::WriteError, linesWritten,
                                                       ringDrops.load(std::memory_order_relaxed),
                                                       queueDrops.load(std::memory_order_relaxed), std::nullopt, opts.instanceId);
@@ -255,7 +257,7 @@ struct DiagLogWriter::State
         rows.clear();
     }
 
-    /** Keeps the newest `keepCount` log files of the folder (the one just made always among them). */
+    /** Keeps the newest `keepCount` log files of the folder (the one just made always among them); a log changed in the last 10 minutes is never deleted. */
     void pruneOldLogs(const juce::File& current) const
     {
         auto files = opts.outputFolder.findChildFiles(juce::File::findFiles, false, "tss-*.log");
@@ -273,9 +275,16 @@ struct DiagLogWriter::State
                           return a.first > b.first;
                       return a.second.getFileName() > b.second.getFileName();
                   });
+        const auto recentLimit = juce::Time::getCurrentTime() - juce::RelativeTime::minutes(10);
         const auto keepOthers = static_cast<std::size_t>(opts.keepCount - 1);
         for (std::size_t i = keepOthers; i < candidates.size(); ++i)
+        {
+            // A log changed in the last 10 minutes may still be written by another instance (on macOS, unlinking an
+            // open file succeeds), so it is never deleted, even beyond the newest `keepCount`.
+            if (candidates[i].first > recentLimit)
+                continue;
             candidates[i].second.deleteFile();
+        }
     }
 
     /** The checks and the creation of the file (3.2). Stops the writer and returns false when it cannot be made. */

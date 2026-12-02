@@ -135,7 +135,7 @@ std::string formatSettingsEvent(std::int64_t ns, double anchorPpq, bool expandRe
 
 struct DiagScoreLoaded
 {
-    std::string result; // "ok", "ok-embedded" (the saved file was missing, the embedded copy is shown) or core::toString(LoadError); never the text of an error message
+    std::string result; // "ok", "ok-embedded" (the embedded copy was shown: the saved file was missing, its path was unusable, or the embedded copy was chosen) or core::toString(LoadError); never the text of an error message
     std::optional<int> bars; // empty for a failure
     std::optional<int> expandedBars;
     std::optional<int> unexpandedBars;

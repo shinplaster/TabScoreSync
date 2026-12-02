@@ -696,3 +696,45 @@ TEST_CASE("DiagLogWriter: two instances in one folder get different files", "[di
     CHECK(first.existsAsFile());
     CHECK(second.existsAsFile());
 }
+
+TEST_CASE("DiagLogWriter: a log changed in the last 10 minutes is never deleted by the pruning", "[diag]")
+{
+    ScratchFolder scratch;
+    REQUIRE(scratch.folder.createDirectory().wasOk());
+    const auto now = juce::Time::getCurrentTime();
+
+    // 22 recent logs (another instance may still write them) and 3 old ones: only the old ones go, although the
+    // recent ones are more than the newest 19 that the rule would keep.
+    std::vector<juce::File> recent;
+    std::vector<juce::File> old;
+    for (int i = 0; i < 25; ++i)
+    {
+        const auto name = juce::String::formatted("tss-20260101-0000%02d-sonar-01aabbccdd.log", i);
+        const auto file = scratch.folder.getChildFile(name);
+        REQUIRE(file.replaceWithText("x"));
+        if (i < 22)
+        {
+            REQUIRE(file.setLastModificationTime(now - juce::RelativeTime::minutes(2) - juce::RelativeTime::seconds(i)));
+            recent.push_back(file);
+        }
+        else
+        {
+            REQUIRE(file.setLastModificationTime(now - juce::RelativeTime::hours(48) - juce::RelativeTime::minutes(i)));
+            old.push_back(file);
+        }
+    }
+
+    juce::File logFile;
+    {
+        DiagLogWriter writer(testOptions(scratch.folder));
+        logFile = writer.logFile();
+        writer.pushBlock(block(1));
+        writer.drainOnce();
+    }
+
+    CHECK(logFile.existsAsFile());
+    for (const auto& file : recent)
+        CHECK(file.existsAsFile());
+    for (const auto& file : old)
+        CHECK_FALSE(file.existsAsFile());
+}

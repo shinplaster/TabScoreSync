@@ -132,8 +132,13 @@ asks you for a log: it writes a text file that shows what the DAW sent to TabSco
 
 Each plug-in instance writes its own file, `tss-<date>-<time>-<DAW>-<id>.log`. The file is created when the first
 audio block arrives (or when the plug-in window is open and shows its first status). When a new log is created,
-TabScoreSync deletes older ones: it keeps the newest 20 logs, plus any logs that other plug-in instances are still
-writing. A file stops growing at 100 MB. A log is not started, or stops, when less than 2 GB of the disk is free.
+TabScoreSync deletes older ones: it keeps the newest 20 logs. A log that is still being written is never deleted:
+logs changed in the last 10 minutes are kept, even if there are more than 20. A file stops growing at 100 MB. A log
+is not started, or stops, when less than 2 GB of the disk is free.
+
+If the **Info** panel shows **Diagnostic log: ON (stopped: create-failed)**, the log file could not be created. The
+log folder may not be creatable, or it may be a link (a symbolic link or a junction) to another folder, which
+TabScoreSync does not use.
 
 **What is written**
 

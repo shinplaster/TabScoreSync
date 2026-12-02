@@ -273,8 +273,12 @@ jobs:
           "DIAG_LOG_GLOB=$($logDir.Replace('\', '/'))/tss-*.log" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
           Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
-          if (Test-Path -LiteralPath $enable) { Move-Item -LiteralPath $enable -Destination $backup -Force }
+          if (Test-Path -LiteralPath $enable) {
+            Move-Item -LiteralPath $enable -Destination $backup -Force
+            "DIAG_ENABLE_MOVED=1" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          }
           New-Item -ItemType File -Path $enable | Out-Null
+          "DIAG_ENABLE_CREATED=1" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       - name: Validate VST3 with pluginval (diagnostic log enabled)
         if: runner.environment == 'github-hosted'
@@ -307,8 +311,10 @@ jobs:
         # Deletes the enable file created above and puts back the one that was moved aside, if any.
         if: always() && runner.environment == 'github-hosted' && env.DIAG_PREPARED == '1'
         run: |
-          Remove-Item -LiteralPath $env:DIAG_ENABLE_FILE -Force -ErrorAction SilentlyContinue
-          if (Test-Path -LiteralPath $env:DIAG_ENABLE_BACKUP) {
+          if ($env:DIAG_ENABLE_CREATED -eq '1') {
+            Remove-Item -LiteralPath $env:DIAG_ENABLE_FILE -Force -ErrorAction SilentlyContinue
+          }
+          if ($env:DIAG_ENABLE_MOVED -eq '1' -and (Test-Path -LiteralPath $env:DIAG_ENABLE_BACKUP)) {
             Move-Item -LiteralPath $env:DIAG_ENABLE_BACKUP -Destination $env:DIAG_ENABLE_FILE -Force
           }
 
@@ -445,8 +451,12 @@ jobs:
           } >> "$GITHUB_ENV"
           mkdir -p "$(dirname "$enable")"
           rm -f "$backup"
-          if [ -e "$enable" ]; then mv "$enable" "$backup"; fi
+          if [ -e "$enable" ]; then
+            mv "$enable" "$backup"
+            echo "DIAG_ENABLE_MOVED=1" >> "$GITHUB_ENV"
+          fi
           : > "$enable"
+          echo "DIAG_ENABLE_CREATED=1" >> "$GITHUB_ENV"
 
       - name: Validate VST3 with pluginval (diagnostic log enabled)
         if: runner.environment == 'github-hosted'
@@ -479,8 +489,8 @@ jobs:
         # Deletes the enable file created above and puts back the one that was moved aside, if any.
         if: always() && runner.environment == 'github-hosted' && env.DIAG_PREPARED == '1'
         run: |
-          rm -f "$DIAG_ENABLE_FILE"
-          if [ -e "$DIAG_ENABLE_BACKUP" ]; then mv "$DIAG_ENABLE_BACKUP" "$DIAG_ENABLE_FILE"; fi
+          if [ "${DIAG_ENABLE_CREATED:-}" = "1" ]; then rm -f "$DIAG_ENABLE_FILE"; fi
+          if [ "${DIAG_ENABLE_MOVED:-}" = "1" ] && [ -e "$DIAG_ENABLE_BACKUP" ]; then mv "$DIAG_ENABLE_BACKUP" "$DIAG_ENABLE_FILE"; fi
 
       - name: Delete the diagnostic logs
         if: always() && runner.environment == 'github-hosted' && env.DIAG_PREPARED == '1'

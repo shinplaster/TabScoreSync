@@ -3,7 +3,7 @@
 #
 # Checks the diagnostic logs (tss-*.log) that the plug-in wrote while pluginval ran with the enable file present.
 #   - at least one log exists;
-#   - per file: exactly one H row whose 3rd column is the format version 1, exactly one X row, at least one B row;
+#   - per file: exactly one H row whose 3rd column is the format version 1, exactly one X row, at least one B or D row;
 #   - no personal or machine-specific text in any file (case-sensitive): the user name, the computer name, the runner
 #     temp folder, a Windows drive path, a UNC prefix, /Users/ and /home/. Each literal is searched as it is and in the
 #     form the plug-in's text sanitizer would write it (see sanitizeText in DiagLogFormat.cpp). Literals shorter than
@@ -89,10 +89,13 @@ Add-Literal 'temp folder' ([System.IO.Path]::GetTempPath())
 # Patterns. No IgnoreCase: the matching is case-sensitive on purpose.
 $patterns = @(
     [pscustomobject]@{ Label = 'Windows drive path'; Regex = [regex]::new('[A-Za-z]:\\', [System.Text.RegularExpressions.RegexOptions]::None) },
+    [pscustomobject]@{ Label = 'Windows drive path (forward slash)'; Regex = [regex]::new('[A-Za-z]:/', [System.Text.RegularExpressions.RegexOptions]::None) },
     [pscustomobject]@{ Label = 'Windows drive path (sanitized)'; Regex = [regex]::new('(?<![A-Za-z])[A-Za-z]\?\?', [System.Text.RegularExpressions.RegexOptions]::None) },
     [pscustomobject]@{ Label = 'UNC prefix'; Regex = [regex]::new('(^|[\t ])\\\\', [System.Text.RegularExpressions.RegexOptions]::Multiline) },
     [pscustomobject]@{ Label = '/Users/'; Regex = [regex]::new('/Users/', [System.Text.RegularExpressions.RegexOptions]::None) },
-    [pscustomobject]@{ Label = '/home/'; Regex = [regex]::new('/home/', [System.Text.RegularExpressions.RegexOptions]::None) }
+    [pscustomobject]@{ Label = '/home/'; Regex = [regex]::new('/home/', [System.Text.RegularExpressions.RegexOptions]::None) },
+    [pscustomobject]@{ Label = '/Users/ (sanitized)'; Regex = [regex]::new('\?Users\?', [System.Text.RegularExpressions.RegexOptions]::None) },
+    [pscustomobject]@{ Label = '/home/ (sanitized)'; Regex = [regex]::new('\?home\?', [System.Text.RegularExpressions.RegexOptions]::None) }
 )
 
 Write-Host "Checking $($files.Count) log file(s) in $LogDir"
@@ -124,7 +127,9 @@ foreach ($file in $files) {
     if ($counts.H -ne 1) { Add-Failure "$name has $($counts.H) H rows (expected exactly 1)" }
     elseif ($headerFormat -cne '1') { Add-Failure "${name}: the H row's format column is '$headerFormat' (expected 1)" }
     if ($counts.X -ne 1) { Add-Failure "$name has $($counts.X) X rows (expected exactly 1)" }
-    if ($counts.B -lt 1) { Add-Failure "$name has no B rows (expected at least 1)" }
+    # A file can be created by a display row (D) alone, when the plug-in window shows its first status before any audio
+    # block arrives, so a B row is not required when a D row is there.
+    if ($counts.B -lt 1 -and $counts.D -lt 1) { Add-Failure "$name has neither B rows nor D rows (expected at least 1 of either)" }
     if ($counts.Other -gt 0) { Add-Failure "$name has $($counts.Other) rows of an unknown kind" }
 
     foreach ($literal in $literals) {

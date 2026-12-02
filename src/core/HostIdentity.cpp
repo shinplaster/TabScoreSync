@@ -152,4 +152,42 @@ juce::String describeHost(const HostIdentity& host)
     return host.name;
 }
 
+const char* shortName(HostKind kind) noexcept
+{
+    switch (kind)
+    {
+    case HostKind::Unknown:
+        return "unknown";
+    case HostKind::AbletonLive:
+        return "live";
+    case HostKind::Bitwig:
+        return "bitwig";
+    case HostKind::Cubase:
+        return "cubase";
+    case HostKind::Nuendo:
+        return "nuendo";
+    case HostKind::FLStudio:
+        return "flstudio";
+    case HostKind::GarageBand:
+        return "garageband";
+    case HostKind::Logic:
+        return "logic";
+    case HostKind::Luna:
+        return "luna";
+    case HostKind::ProTools:
+        return "protools";
+    case HostKind::Reaper:
+        return "reaper";
+    case HostKind::Sonar:
+        return "sonar";
+    case HostKind::StudioOne:
+        return "studioone";
+    case HostKind::Waveform:
+        return "waveform";
+    case HostKind::Pluginval:
+        return "pluginval";
+    }
+    return "unknown";
+}
+
 } // namespace tss::core

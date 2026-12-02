@@ -242,6 +242,86 @@ jobs:
             --output-dir "$(cygpath -w "$log_dir")" \
             --validate "$(cygpath -w "$PWD/build/windows-ci/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3")"
 
+      - name: Check that no diagnostic log is written without the enable file
+        if: runner.environment == 'github-hosted'
+        # The run above had no enable file (diagnostic-log.txt), so the plug-in must not have written a log.
+        # The diagnostic-log steps run on GitHub-hosted runners only: a self-hosted machine may hold a real enable file and
+        # real logs, which these steps must never move, upload or delete.
+        run: |
+          $logDir = Join-Path $env:LOCALAPPDATA 'TabScoreSync\diag'
+          $logs = @()
+          if (Test-Path -LiteralPath $logDir) { $logs = @(Get-ChildItem -LiteralPath $logDir -File | Where-Object { $_.Name -cmatch '^tss-.*\.log$' }) }
+          if ($logs.Count -gt 0) {
+            $logs | ForEach-Object { Write-Host $_.Name }
+            throw "$($logs.Count) diagnostic log(s) found although the enable file was absent"
+          }
+          Write-Host 'No diagnostic log without the enable file'
+
+      - name: Prepare the diagnostic log enable file
+        if: runner.environment == 'github-hosted'
+        # Creates the (empty) enable file. An existing one is moved aside first and restored by the cleanup step.
+        run: |
+          $dataDir = Join-Path $env:LOCALAPPDATA 'TabScoreSync'
+          $enable = Join-Path $dataDir 'diagnostic-log.txt'
+          $backup = Join-Path $env:RUNNER_TEMP 'diagnostic-log-enable.bak'
+          $logDir = Join-Path $dataDir 'diag'
+          # The cleanup steps are told first, so that nothing done below can leave the machine without them.
+          "DIAG_PREPARED=1" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "DIAG_ENABLE_FILE=$enable" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "DIAG_ENABLE_BACKUP=$backup" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "DIAG_LOG_DIR=$logDir" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "DIAG_LOG_GLOB=$($logDir.Replace('\', '/'))/tss-*.log" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+          Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+          if (Test-Path -LiteralPath $enable) {
+            Move-Item -LiteralPath $enable -Destination $backup -Force
+            "DIAG_ENABLE_MOVED=1" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          }
+          New-Item -ItemType File -Path $enable | Out-Null
+          "DIAG_ENABLE_CREATED=1" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      - name: Validate VST3 with pluginval (diagnostic log enabled)
+        if: runner.environment == 'github-hosted'
+        # Same run as above, now with the enable file in place: the plug-in writes a diagnostic log.
+        shell: bash
+        run: |
+          temp_dir=$(cygpath -u "$RUNNER_TEMP")
+          log_dir="$temp_dir/pluginval-logs"
+          mkdir -p "$log_dir"
+          "$temp_dir/pluginval/pluginval.exe" --strictness-level 5 --skip-gui-tests --timeout-ms 120000 \
+            --output-dir "$(cygpath -w "$log_dir")" \
+            --validate "$(cygpath -w "$PWD/build/windows-ci/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3")"
+
+      - name: Check the diagnostic log
+        if: runner.environment == 'github-hosted'
+        run: ./tools/ci/check-diag-log.ps1 -LogDir (Join-Path $env:LOCALAPPDATA 'TabScoreSync\diag')
+
+      - name: Upload diagnostic logs
+        # Only when every step before it passed, i.e. the check found no personal text. A failed check leaves the logs
+        # for the cleanup step to delete; they are never uploaded then.
+        if: success() && runner.environment == 'github-hosted' && env.DIAG_PREPARED == '1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostic-logs-windows
+          retention-days: 7
+          path: ${{ env.DIAG_LOG_GLOB }}
+          if-no-files-found: ignore
+
+      - name: Remove the diagnostic log enable file
+        # Deletes the enable file created above and puts back the one that was moved aside, if any.
+        if: always() && runner.environment == 'github-hosted' && env.DIAG_PREPARED == '1'
+        run: |
+          if ($env:DIAG_ENABLE_CREATED -eq '1') {
+            Remove-Item -LiteralPath $env:DIAG_ENABLE_FILE -Force -ErrorAction SilentlyContinue
+          }
+          if ($env:DIAG_ENABLE_MOVED -eq '1' -and (Test-Path -LiteralPath $env:DIAG_ENABLE_BACKUP)) {
+            Move-Item -LiteralPath $env:DIAG_ENABLE_BACKUP -Destination $env:DIAG_ENABLE_FILE -Force
+          }
+
+      - name: Delete the diagnostic logs
+        if: always() && runner.environment == 'github-hosted' && env.DIAG_PREPARED == '1'
+        run: Remove-Item -Path (Join-Path $env:DIAG_LOG_DIR 'tss-*.log') -Force -ErrorAction SilentlyContinue
+
       - name: Build installer (unsigned)
         # Packages the Release artefacts that were just built and validated with Inno Setup 6.
         # build-installer.ps1 finds ISCC.exe (ISCC variable, PATH, %LOCALAPPDATA%\Programs, Program
@@ -341,6 +421,80 @@ jobs:
           "$RUNNER_TEMP/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 5 --skip-gui-tests \
             --timeout-ms 120000 --output-dir "$log_dir" \
             --validate "$PWD/build/macos/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3"
+
+      - name: Check that no diagnostic log is written without the enable file
+        if: runner.environment == 'github-hosted'
+        # The run above had no enable file (diagnostic-log.txt), so the plug-in must not have written a log.
+        # The diagnostic-log steps run on GitHub-hosted runners only: a self-hosted machine may hold a real enable file and
+        # real logs, which these steps must never move, upload or delete.
+        run: |
+          log_dir="$HOME/Library/Logs/TabScoreSync"
+          if [ -d "$log_dir" ] && ls "$log_dir"/tss-*.log >/dev/null 2>&1; then
+            ls -l "$log_dir"/tss-*.log
+            echo "::error::diagnostic log(s) found although the enable file was absent"
+            exit 1
+          fi
+          echo "No diagnostic log without the enable file"
+
+      - name: Prepare the diagnostic log enable file
+        if: runner.environment == 'github-hosted'
+        # Creates the (empty) enable file. An existing one is moved aside first and restored by the cleanup step.
+        run: |
+          enable="$HOME/Library/Application Support/TabScoreSync/diagnostic-log.txt"
+          backup="$RUNNER_TEMP/diagnostic-log-enable.bak"
+          # The cleanup steps are told first, so that nothing done below can leave the machine without them.
+          {
+            echo "DIAG_PREPARED=1"
+            echo "DIAG_ENABLE_FILE=$enable"
+            echo "DIAG_ENABLE_BACKUP=$backup"
+            echo "DIAG_LOG_DIR=$HOME/Library/Logs/TabScoreSync"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$(dirname "$enable")"
+          rm -f "$backup"
+          if [ -e "$enable" ]; then
+            mv "$enable" "$backup"
+            echo "DIAG_ENABLE_MOVED=1" >> "$GITHUB_ENV"
+          fi
+          : > "$enable"
+          echo "DIAG_ENABLE_CREATED=1" >> "$GITHUB_ENV"
+
+      - name: Validate VST3 with pluginval (diagnostic log enabled)
+        if: runner.environment == 'github-hosted'
+        # Same run as above, now with the enable file in place: the plug-in writes a diagnostic log.
+        run: |
+          log_dir="$RUNNER_TEMP/pluginval-logs"
+          mkdir -p "$log_dir"
+          "$RUNNER_TEMP/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 5 --skip-gui-tests \
+            --timeout-ms 120000 --output-dir "$log_dir" \
+            --validate "$PWD/build/macos/src/plugin/TabScoreSync_artefacts/Release/VST3/TabScoreSync.vst3"
+
+      - name: Check the diagnostic log
+        if: runner.environment == 'github-hosted'
+        # pwsh is preinstalled on the GitHub-hosted macOS images; a self-hosted Mac needs it installed.
+        shell: pwsh
+        run: ./tools/ci/check-diag-log.ps1 -LogDir (Join-Path $HOME 'Library/Logs/TabScoreSync')
+
+      - name: Upload diagnostic logs
+        # Only when every step before it passed, i.e. the check found no personal text. A failed check leaves the logs
+        # for the cleanup step to delete; they are never uploaded then.
+        if: success() && runner.environment == 'github-hosted' && env.DIAG_PREPARED == '1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostic-logs-macos
+          retention-days: 7
+          path: ${{ env.DIAG_LOG_DIR }}/tss-*.log
+          if-no-files-found: ignore
+
+      - name: Remove the diagnostic log enable file
+        # Deletes the enable file created above and puts back the one that was moved aside, if any.
+        if: always() && runner.environment == 'github-hosted' && env.DIAG_PREPARED == '1'
+        run: |
+          if [ "${DIAG_ENABLE_CREATED:-}" = "1" ]; then rm -f "$DIAG_ENABLE_FILE"; fi
+          if [ "${DIAG_ENABLE_MOVED:-}" = "1" ] && [ -e "$DIAG_ENABLE_BACKUP" ]; then mv "$DIAG_ENABLE_BACKUP" "$DIAG_ENABLE_FILE"; fi
+
+      - name: Delete the diagnostic logs
+        if: always() && runner.environment == 'github-hosted' && env.DIAG_PREPARED == '1'
+        run: rm -f "$DIAG_LOG_DIR"/tss-*.log
 
       - name: Build installer (unsigned)
         # pkgbuild + productbuild on the Release artefacts that were just built and validated.

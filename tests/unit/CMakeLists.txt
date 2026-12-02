@@ -28,6 +28,9 @@ add_executable(ScoreSyncTests
     ChordLayoutTests.cpp
     CountInTests.cpp
     CursorEstimatorTests.cpp
+    DiagLogFormatTests.cpp
+    DiagLogPathsTests.cpp
+    DiagLogWriterTests.cpp
     DisplayTextTests.cpp
     EditorSizeTests.cpp
     EmbedPolicyTests.cpp

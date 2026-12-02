@@ -5,6 +5,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <iterator>
+#include <set>
+#include <string>
+#include <utility>
+
 using namespace tss::core;
 
 TEST_CASE("identifyHost: a host that JUCE knows", "[host]")
@@ -160,4 +165,28 @@ TEST_CASE("describeHost: the text of the Info panel", "[host]")
     CHECK(describeHost(identifyHost("", "")) == "Unknown");
     CHECK(describeHost(identifyHost("Unknown", "C:\\dir\\")) == "Unknown");
     CHECK(describeHost(identifyHost("Ardour", "/usr/bin/ardour8")) == "Ardour");
+}
+
+TEST_CASE("shortName: every kind has a distinct, lower-case alphanumeric name", "[host][diag]")
+{
+    const std::pair<HostKind, const char*> expected[] = {
+        {HostKind::Unknown, "unknown"},       {HostKind::AbletonLive, "live"},   {HostKind::Bitwig, "bitwig"},
+        {HostKind::Cubase, "cubase"},         {HostKind::Nuendo, "nuendo"},      {HostKind::FLStudio, "flstudio"},
+        {HostKind::GarageBand, "garageband"}, {HostKind::Logic, "logic"},        {HostKind::Luna, "luna"},
+        {HostKind::ProTools, "protools"},     {HostKind::Reaper, "reaper"},      {HostKind::Sonar, "sonar"},
+        {HostKind::StudioOne, "studioone"},   {HostKind::Waveform, "waveform"},  {HostKind::Pluginval, "pluginval"},
+    };
+    std::set<std::string> seen;
+    for (const auto& [kind, name] : expected)
+    {
+        const std::string actual = shortName(kind);
+        CHECK(actual == name);
+        CHECK_FALSE(actual.empty());
+        for (const char c : actual)
+            CHECK(((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')));
+        seen.insert(actual);
+    }
+    CHECK(seen.size() == std::size(expected));
+    // Every HostKind up to the last one is covered by the table above.
+    CHECK(std::size(expected) == static_cast<std::size_t>(HostKind::Pluginval) + 1);
 }

@@ -140,6 +140,7 @@ ScoreLoadService::Outcome ScoreLoadService::runRestore(const RestoreRequest& req
         if (!result.ok())
         {
             outcome.errorText = friendlyErrorText(name, result);
+            outcome.errorKind = result.error;
             return;
         }
         outcome.score = core::buildLoadedScore(name, std::move(result), &cancel, withTempoMaps, std::move(source));
@@ -148,6 +149,7 @@ ScoreLoadService::Outcome ScoreLoadService::runRestore(const RestoreRequest& req
             // A cancelled build also returns nullptr; its outcome is dropped as stale anyway.
             outcome.errorText = cancel.isCancelled() ? "Loading " + scoreName(name) + " was cancelled."
                                                      : "Could not open " + scoreName(name) + ": out of memory.";
+            outcome.errorKind = cancel.isCancelled() ? core::LoadError::Cancelled : core::LoadError::OutOfMemory;
         }
     };
 
@@ -200,6 +202,7 @@ ScoreLoadService::Outcome ScoreLoadService::runRestore(const RestoreRequest& req
         break;
     case core::RestoreChoice::ReportFileError:
         outcome.errorText = friendlyErrorText(request.file, fileResult.load);
+        outcome.errorKind = fileResult.load.error;
         break;
     }
     return outcome;
@@ -277,6 +280,7 @@ void ScoreLoadService::startJob(RestoreRequest request)
                     {
                         Outcome failure;
                         failure.errorText = "Could not open the score: out of memory.";
+                        failure.errorKind = core::LoadError::OutOfMemory;
                         post(std::move(failure));
                     }
                     catch (...)
@@ -294,6 +298,8 @@ void ScoreLoadService::startJob(RestoreRequest request)
         try
         {
             errorText = "Could not open the score: out of memory.";
+            errorKind = core::LoadError::OutOfMemory;
+            ++failureCount;
             noticeText = {};
             sendChangeMessage();
         }
@@ -319,6 +325,11 @@ void ScoreLoadService::finishLoad(std::uint64_t generation, Outcome outcome)
     {
         // Keep the previous score, if any, so a mistaken drop does not blank the view.
         errorText = std::move(outcome.errorText);
+        if (errorText.isNotEmpty())
+        {
+            errorKind = outcome.errorKind != core::LoadError::None ? outcome.errorKind : core::LoadError::InternalError;
+            ++failureCount;
+        }
         noticeText = {};
     }
     sendChangeMessage();
@@ -345,6 +356,8 @@ void ScoreLoadService::fail(const juce::String& text)
     cancelRunningLoad();
     score.reset();
     errorText = text;
+    errorKind = core::LoadError::InternalError; // no load result: the path was rejected before any load
+    ++failureCount;
     noticeText = {};
     loading = false;
     sendChangeMessage();

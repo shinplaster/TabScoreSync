@@ -35,6 +35,13 @@ target_sources(ScoreSyncCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/HostIdentity.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Version.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Version.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/diag/DiagBlockRecord.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/diag/DiagLogFormat.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/diag/DiagLogFormat.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/diag/DiagLogPaths.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/diag/DiagLogPaths.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/diag/DiagLogWriter.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/diag/DiagLogWriter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpArchiveReader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpArchiveReader.h
     ${CMAKE_CURRENT_SOURCE_DIR}/gpif/GpifParser.cpp

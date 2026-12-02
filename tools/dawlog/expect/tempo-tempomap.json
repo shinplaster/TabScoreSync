@@ -1,0 +1,7 @@
+[
+  {"bar": 1, "beat": 1, "bpm": 100},
+  {"bar": 4, "beat": 1, "bpm": 140},
+  {"bar": 6, "beat": 3, "bpm": 80},
+  {"bar": 7, "beat": 1, "bpm": 80, "ramp": true},
+  {"bar": 9, "beat": 1, "bpm": 160}
+]

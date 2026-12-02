@@ -4,11 +4,13 @@
 #
 # What it does (nothing is started in -DryRun mode, nothing is written either):
 #   1. copies the portable REAPER install once into <TestRoot>\reaper (isolated; the owner's install is never touched)
-#   2. points the copy's VST path at -Vst3Folder only, forces a plugin rescan, writes [audioconfig] (never ASIO)
+#   2. points the copy's VST path at -Vst3Folder only, forces a plugin rescan, removes every ASIO key and the device
+#      mode from the copy's [audioconfig] and writes the verified (never ASIO) mode number
 #   3. creates the TSS diagnostic-log enable file (restored/deleted in a finally block)
 #   4. per scene: writes a config, starts reaper.exe -nosplash -newinst <scene.rpp> <scene.lua>, waits for the done
-#      marker written by the Lua scene (or the timeout), stops ONLY the process it started (by PID), collects the
-#      new tss-*.log files and the harness CSV into -OutDir
+#      marker written by the Lua scene (or the timeout), stops ONLY the process it started (by PID, not its process
+#      tree), collects the new tss-*.log files and the harness CSV into -OutDir (existing tss-*.log files are copied
+#      to <OutDir>\preexisting-logs first, because TSS prunes old logs)
 #   5. prints a summary
 #
 # Owner approval is required before every real run (REAPER opens windows and uses the audio subsystem). Run it
@@ -38,6 +40,13 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Resolve every path parameter once (relative paths are relative to the PowerShell location, not the process one).
+$ReaperSource = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($ReaperSource)
+$TestRoot = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($TestRoot)
+$Vst3Folder = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Vst3Folder)
+if (-not $OutDir) { $OutDir = Join-Path 'D:\TabScoreSync-diag\reaper-auto' (Get-Date -Format 'yyyyMMdd-HHmmss') }
+$OutDir = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutDir)
 
 $script:Dry = [bool]$DryRun
 $ScriptDir = $PSScriptRoot
@@ -114,6 +123,23 @@ function Set-IniValue {
   $Lines.Insert($ins, "$Key=$Value")
 }
 
+# Removes every key of a section for which the predicate (param $key) is true. Returns the removed key names.
+function Remove-IniKeys {
+  param([System.Collections.Generic.List[string]]$Lines, [string]$Section, [scriptblock]$Match)
+  $removed = [System.Collections.Generic.List[string]]::new()
+  $drop = [System.Collections.Generic.List[int]]::new()
+  $in = $false
+  for ($i = 0; $i -lt $Lines.Count; $i++) {
+    if ($Lines[$i] -match '^\s*\[(.+?)\]\s*$') { $in = ($Matches[1] -ieq $Section); continue }
+    if ($in -and $Lines[$i] -match '^\s*([^=;\[]+?)\s*=') {
+      $k = $Matches[1]
+      if (& $Match $k) { $drop.Add($i); $removed.Add($k) }
+    }
+  }
+  for ($j = $drop.Count - 1; $j -ge 0; $j--) { $Lines.RemoveAt($drop[$j]) }
+  return , $removed
+}
+
 function Get-IniValue {
   param([System.Collections.Generic.List[string]]$Lines, [string]$Section, [string]$Key)
   $in = $false
@@ -134,9 +160,15 @@ function Get-ConfiguredIni {
   # vstpath64 contains %COMMONPROGRAMFILES%\VST3). UNVERIFIED that no separate vst3 path key exists in 7.86.
   Set-IniValue $lines 'REAPER' 'vstpath64' $VstFolder
 
-  # Audio. UNVERIFIED keys: only the "mode" numbers are unknown (see audio-modes.json); dummy_srate and
-  # dummy_blocksize exist in the owner's ini. The WASAPI keys wasapi_srate / wasapi_bs are inferred from the same ini.
-  # A negative ModeValue (setup run with -PrepareCopyOnly) leaves the audio settings alone.
+  # Audio. The owner's ini selects ASIO (mode=3, asio_driver=0, asio_driver_name=...). The copy must never be able
+  # to reopen that driver, so EVERY asio_* key and the mode key are removed from the copy's [audioconfig]; the mode
+  # is written back only when a verified number is known (audio-modes.json). Without it (setup run with
+  # -PrepareCopyOnly) REAPER falls back to its own default device: UNVERIFIED which one, the owner must check
+  # Preferences > Audio > Device as soon as the copy opens (see README).
+  # UNVERIFIED keys: only the "mode" numbers are unknown; dummy_srate and dummy_blocksize exist in the owner's ini.
+  # The WASAPI keys wasapi_srate / wasapi_bs are inferred from the same ini.
+  $removed = Remove-IniKeys $lines 'audioconfig' { param($k) ($k -ieq 'mode') -or ($k -like 'asio_*') }
+  Write-Host ("  ini: removed {0} [audioconfig] key(s) (mode and asio_*)" -f $removed.Count)
   if ($ModeValue -ge 0) {
     Set-IniValue $lines 'audioconfig' 'mode' "$ModeValue"
     switch ($Mode) {
@@ -150,8 +182,11 @@ function Get-ConfiguredIni {
       }
     }
   }
-  # Belt and braces: even a wrong mode number cannot open the owner's ASIO interface.
-  Set-IniValue $lines 'audioconfig' 'asio_driver_name' ''
+  # Belt and braces: the result must contain no asio_* key and no mode=3.
+  $modeNow = Get-IniValue $lines 'audioconfig' 'mode'
+  if ($null -ne $modeNow -and $modeNow.Trim() -eq '3') { throw 'Refusing: the configured ini would select mode=3 (ASIO).' }
+  $left = Remove-IniKeys ([System.Collections.Generic.List[string]]::new($lines)) 'audioconfig' { param($k) $k -like 'asio_*' }
+  if ($left.Count -gt 0) { throw "Refusing: asio_* keys remain in the configured ini: $($left -join ', ')" }
   return , $lines
 }
 
@@ -233,7 +268,8 @@ function Stop-OwnProcess {
   if ($null -eq $Proc) { return $false }
   if ($Proc.HasExited) { return $false }
   Write-Warning "Stopping REAPER PID $($Proc.Id) ($Why)"
-  try { $Proc.Kill($true) } catch { Write-Warning "Kill failed: $($_.Exception.Message)" }
+  # Kill() without the tree argument: this PID only, never its process tree.
+  try { $Proc.Kill() } catch { Write-Warning "Kill failed: $($_.Exception.Message)" }
   [void]$Proc.WaitForExit(15000)
   return $true
 }
@@ -243,12 +279,14 @@ function Stop-OwnProcess {
 # ----------------------------------------------------------------------------------------------------------------
 if ($script:Dry) { Write-Dry 'dry run: no file is written, no process is started' }
 
-if (-not $OutDir) { $OutDir = Join-Path 'D:\TabScoreSync-diag\reaper-auto' (Get-Date -Format 'yyyyMMdd-HHmmss') }
 $Scenes = @($Scenes | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
-# Safety: the copy must never be, or contain, the owner's install.
-if ((Test-IsUnder $TestRoot $ReaperSource) -or (Test-IsUnder $ReaperSource $TestRoot)) {
-  throw "TestRoot ($TestRoot) and ReaperSource ($ReaperSource) must not contain each other."
+# Safety: nothing the script writes (copy, scene projects, output) may be, or contain, the owner's install; the
+# VST3 folder must not be the install either.
+foreach ($pair in @(@('TestRoot', $TestRoot), @('OutDir', $OutDir), @('Vst3Folder', $Vst3Folder))) {
+  if ((Test-IsUnder $pair[1] $ReaperSource) -or (Test-IsUnder $ReaperSource $pair[1])) {
+    throw "$($pair[0]) ($($pair[1])) and ReaperSource ($ReaperSource) must not be equal or contain each other."
+  }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $ReaperSource 'reaper.exe'))) { throw "reaper.exe not found in $ReaperSource" }
 if (-not (Test-Path -LiteralPath (Join-Path $ReaperSource 'reaper.ini'))) { throw "reaper.ini not found next to reaper.exe in $ReaperSource (not a portable install?)" }
@@ -337,8 +375,9 @@ Invoke-Mutation "write $CopyDir\reaper.ini (vstpath64 + [audioconfig])" {
 if ($script:Dry) {
   Write-Dry 'resulting key lines of the configured reaper.ini:'
   Write-Dry ("  [REAPER] vstpath64=" + (Get-IniValue $newIni 'REAPER' 'vstpath64'))
-  foreach ($k in 'mode', 'dummy_srate', 'dummy_blocksize', 'wasapi_srate', 'wasapi_bs', 'asio_driver_name') {
-    Write-Dry ("  [audioconfig] $k=" + (Get-IniValue $newIni 'audioconfig' $k))
+  foreach ($k in 'mode', 'dummy_srate', 'dummy_blocksize', 'wasapi_srate', 'wasapi_bs', 'asio_driver', 'asio_driver_name') {
+    $v = Get-IniValue $newIni 'audioconfig' $k
+    Write-Dry ("  [audioconfig] $k=" + $(if ($null -eq $v) { '(absent)' } else { $v }))
   }
 }
 
@@ -351,9 +390,17 @@ Invoke-Mutation "reset $CopyDir\reaper-vstplugins64.ini (empty plugin cache => r
 if ($PrepareCopyOnly) {
   Write-Info ''
   Write-Info "Isolated copy is ready: $CopyExe"
+  Write-Info 'The copy has NO audio mode and NO asio_* key (removed), so it cannot reopen the ASIO driver. Whether REAPER'
+  Write-Info 'then defaults to a non-ASIO device is UNVERIFIED: check Options > Preferences > Audio > Device IMMEDIATELY when'
+  Write-Info 'the copy opens (unplugging the audio interface first is the safe option).'
   Write-Info 'Setup step (owner, once): start it, choose Dummy Audio (and WASAPI) in Options > Preferences > Audio > Device,'
   Write-Info "close REAPER, read '[audioconfig] mode=' from $CopyDir\reaper.ini and put the number into audio-modes.json."
   exit 0
+}
+
+# Never run a scene without a verified, non-ASIO mode number (a dry run only reports it).
+if ($modeValue -lt 0 -and -not $script:Dry) {
+  throw "Refusing to run scenes: no verified audio mode number for '$AudioMode' (audio-modes.json / -AudioModeValue)."
 }
 
 # Optional fallback: run the scene from Scripts\__startup.lua (only inside the copy).
@@ -395,6 +442,9 @@ function Invoke-ReaperPhase {
     render = Join-Path $sceneOut 'render'
     logs   = Join-Path $sceneOut 'tss-logs'
   }
+  # Written by the Lua harness next to the config when it fails before it has a CSV (config/CSV cannot be opened).
+  $paths.fatal = "$($paths.config).fatal.txt"
+
   $argv = @('-nosplash', '-newinst', $ProjectPath)
   if (-not $LuaViaStartupScript) { $argv += $LuaPath }
   $argv += $ExtraReaperArgs
@@ -407,9 +457,13 @@ function Invoke-ReaperPhase {
   }
 
   New-Item -ItemType Directory -Force -Path $sceneOut, $paths.render, $paths.logs | Out-Null
-  foreach ($p in @($paths.csv, $paths.marker)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+  foreach ($p in @($paths.csv, $paths.marker, $paths.fatal)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
 
   $maxRuntime = [Math]::Max(20, $TimeoutSec - 20)
+  # Names of the tss-*.log files that exist BEFORE REAPER starts (the Lua side must not list them later: by then
+  # the first log of this phase may already exist, e.g. in phase 2 of save_reopen).
+  $before = @(Get-DiagLogNames)
+  $beforeLua = ($before | ForEach-Object { ConvertTo-LuaString $_ }) -join ', '
   $cfg = @(
     'return {'
     "  scene = $(ConvertTo-LuaString $Scene),"
@@ -425,6 +479,7 @@ function Invoke-ReaperPhase {
     "  block_size = $BlockSize,"
     "  audio_mode = $(ConvertTo-LuaString $AudioMode),"
     "  log_wait_sec = $LogWaitSec,"
+    "  logs_before = { $beforeLua },"
     "  max_runtime_s = $maxRuntime,"
     "  quit_on_finish = true,"
     "  tss_names = { $(($TssNames | ForEach-Object { ConvertTo-LuaString $_ }) -join ', ') },"
@@ -432,7 +487,6 @@ function Invoke-ReaperPhase {
   )
   Set-Content -LiteralPath $paths.config -Value $cfg -Encoding utf8NoBOM
 
-  $before = @(Get-DiagLogNames)
   $psi = [System.Diagnostics.ProcessStartInfo]::new($CopyExe)
   $psi.UseShellExecute = $false
   $psi.WorkingDirectory = $CopyDir
@@ -450,6 +504,7 @@ function Invoke-ReaperPhase {
   try {
     while ($true) {
       if (Test-Path -LiteralPath $paths.marker) { break }
+      if (Test-Path -LiteralPath $paths.fatal) { break }
       if ($proc.HasExited) { break }
       if ($sw.Elapsed.TotalSeconds -ge $TimeoutSec) { break }
       if ($AutoClickNag -and $sw.Elapsed.TotalSeconds -lt 90 -and ($sw.Elapsed.TotalSeconds - $lastNag) -ge 2) {
@@ -464,6 +519,10 @@ function Invoke-ReaperPhase {
       $message = [string]$m.message
       # REAPER should quit on its own now; give it time, then stop only this PID.
       if (-not $proc.WaitForExit(20000)) { $killed = Stop-OwnProcess $proc 'did not exit after the done marker' }
+    } elseif (Test-Path -LiteralPath $paths.fatal) {
+      $result = 'FATAL'
+      $message = ((Get-Content -LiteralPath $paths.fatal -Raw) -replace '\s+', ' ').Trim()
+      if (-not $proc.WaitForExit(20000)) { $killed = Stop-OwnProcess $proc 'did not exit after the fatal marker' }
     } elseif ($proc.HasExited) {
       $result = 'FAIL'
       $message = "REAPER exited (code $($proc.ExitCode)) without a done marker (forwarded to another instance? script not run? crash?)"
@@ -498,6 +557,17 @@ function Invoke-ReaperPhase {
 $summary = [System.Collections.Generic.List[object]]::new()
 try {
   if (-not $script:Dry) { New-Item -ItemType Directory -Force -Path $OutDir | Out-Null }
+  # TSS keeps only the newest 20 logs (plus files changed in the last 10 minutes) and a full run creates ~18, so the
+  # owner's older logs could be pruned: copy (never move) every existing log before the first phase.
+  $existingLogs = @(if (Test-Path -LiteralPath $DiagDir) { Get-ChildItem -LiteralPath $DiagDir -Filter 'tss-*.log' -File })
+  if ($script:Dry) {
+    Write-Dry "would copy $($existingLogs.Count) existing tss-*.log file(s) from $DiagDir to $OutDir\preexisting-logs"
+  } else {
+    $preDir = Join-Path $OutDir 'preexisting-logs'
+    New-Item -ItemType Directory -Force -Path $preDir | Out-Null
+    foreach ($f in $existingLogs) { Copy-Item -LiteralPath $f.FullName -Destination $preDir -Force }
+    Write-Info "Copied $($existingLogs.Count) existing tss-*.log file(s) to $preDir (TSS prunes old logs)"
+  }
   Enable-DiagLog -BackupDir $OutDir
 
   if (-not $script:Dry) {

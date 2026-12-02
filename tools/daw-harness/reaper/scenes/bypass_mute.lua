@@ -6,7 +6,7 @@ local dir = (debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$")) or "."
 local H = dofile((os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
 
 local model = {
-  description = "play bars 1-9; bypass TSS bars 3-5; mute track bars 7-9",
+  description = "play from bar 1 to the start of bar 10 (bars 1-9); bypass TSS from the start of bar 3 to the start of bar 5 (bars 3-4); mute the track from the start of bar 7 to the start of bar 9 (bars 7-8)",
   tempo_map = { { bar = 1, beat = 1, bpm = 120, num = 4, den = 4, from_project = true } },
   events = { bypass_on_bar = 3, bypass_off_bar = 5, mute_on_bar = 7, mute_off_bar = 9, end_bar = 10 },
 }

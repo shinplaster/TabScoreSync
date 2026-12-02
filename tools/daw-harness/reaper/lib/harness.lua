@@ -36,7 +36,7 @@ local S = {
   wraps = 0,
   tss_instances = 0,      -- TSS instances this scene inserted (or found after a reopen)
   logs_checked = 0,       -- instance count for which the log self-check already passed
-  logs_before = {},       -- set of tss-*.log names present before the scene started
+  logs_before = {},       -- set of tss-*.log names present before REAPER started (listed by the runner, cfg.logs_before)
   co = nil,
   wake_at = 0,
   pred = nil,
@@ -263,11 +263,19 @@ function H.abort(msg)
 end
 
 local function fatal_before_init(msg)
-  -- No cfg/csv yet. Leave a trace that the runner can find, and a console message.
+  -- No cfg/csv yet. The runner watches for "<TSS_HARNESS_CONFIG>.fatal.txt" and prints the message instead of
+  -- waiting for the timeout. A trace in %TEMP% and a console message are left as well. REAPER is then quit.
   r.ShowConsoleMsg("tss harness fatal: " .. tostring(msg) .. "\n")
+  local text = os.date("%Y-%m-%d %H:%M:%S ") .. tostring(msg) .. "\n"
+  local cfgpath = os.getenv("TSS_HARNESS_CONFIG")
+  if cfgpath and cfgpath ~= "" then
+    local mf = io.open(cfgpath .. ".fatal.txt", "wb")
+    if mf then mf:write(text) mf:close() end
+  end
   local base = os.getenv("TEMP") or "."
   local f = io.open(base .. "/tss-harness-fatal.txt", "ab")
-  if f then f:write(os.date("%Y-%m-%d %H:%M:%S "), tostring(msg), "\n") f:close() end
+  if f then f:write(text) f:close() end
+  pcall(H.quit)
 end
 
 ---------------------------------------------------------------------------------------------------------------
@@ -337,12 +345,12 @@ function H.wait(seconds)
 end
 
 -- Waits until pred() is true or timeout_s elapsed. Returns true/false.
-function H.wait_until(pred, timeout_s, label)
+function H.wait_until(pred, timeout_s, label, quiet)
   S.pred = pred
   S.deadline = r.time_precise() + (timeout_s or 60)
   S.pred_label = label or ""
   coroutine.yield()
-  if not S.pred_ok then row("warn", "wait_timeout", label or "") S.warnings = S.warnings + 1 end
+  if not S.pred_ok and not quiet then row("warn", "wait_timeout", label or "") S.warnings = S.warnings + 1 end
   return S.pred_ok
 end
 
@@ -401,9 +409,12 @@ local function count_new_logs()
   return c
 end
 
--- Self-check: at least n new tss-*.log files appeared since the scene started. Aborts the scene otherwise.
+-- Self-check: at least n new tss-*.log files appeared since REAPER started. Aborts the scene otherwise. Returns the
+-- seconds waited (the caller records a "late" warning when this blocked a timed action).
 function H.expect_logs(n, timeout_s)
+  local t_start = r.time_precise()
   local ok = H.wait_until(function() return count_new_logs() >= n end, timeout_s or cfg.log_wait_sec or 15, "tss_log")
+  local waited = r.time_precise() - t_start
   local found = count_new_logs()
   row("check", "tss_log_created", string.format("expected=%d found=%d ok=%s", n, found, tostring(ok)))
   if not ok then
@@ -413,14 +424,30 @@ function H.expect_logs(n, timeout_s)
       tostring(cfg.diag_dir), tostring(timeout_s or cfg.log_wait_sec or 15), n, found))
   end
   S.logs_checked = math.max(S.logs_checked, n)
+  return waited
 end
 
+-- The log self-check must not delay playback timing. Normally the floating editor window (shown by add_tss) makes
+-- TSS create its log file while the transport is still stopped, so the check is done here BEFORE the play action
+-- (short, quiet wait). Only if the file is not there yet does the check run after the play action (the "B" rows
+-- may be what creates it); that wait is recorded as a "tss_log_wait_after_play_late" warning when it exceeded 0.2 s.
 function H.play()
+  local need = S.tss_instances
+  if need > S.logs_checked then
+    local ok = H.wait_until(function() return count_new_logs() >= need end, 1.0, "tss_log_before_play", true)
+    if ok then
+      row("check", "tss_log_created", string.format("expected=%d found=%d ok=true phase=before_play", need, count_new_logs()))
+      S.logs_checked = need
+    end
+  end
   act("play")
   r.OnPlayButton()
   S.ignore_decrease_until = r.time_precise() + 0.3
-  if S.tss_instances > S.logs_checked then
-    H.expect_logs(S.tss_instances)
+  if need > S.logs_checked then
+    local waited = H.expect_logs(need)
+    if waited > 0.2 then
+      warn("tss_log_wait_after_play_late", string.format("log self-check blocked the scene for %.3f s after play", waited))
+    end
   end
 end
 
@@ -478,6 +505,7 @@ function H.set_project_tempo(bpm)
   r.UpdateTimeline()
   local _, _, _, _, _, tempo = r.TimeMap_GetMeasureInfo(0, 0)
   row("check", "project_tempo_readback", fnum(tempo, 6))
+  if tempo and math.abs(tempo - bpm) > 1e-6 then warn("project_tempo_readback_mismatch", string.format("set=%s read=%s", tostring(bpm), fnum(tempo, 6))) end
 end
 
 -- Inserts a tempo/time-signature marker at bar/beat (1-based). linear=true means "gradually transition to the next
@@ -498,6 +526,21 @@ function H.check_initial(e)
   if math.abs(tempo - e.bpm) > 1e-6 or num ~= e.num or den ~= e.den then
     H.abort(string.format("project initial tempo/signature (%s %s/%s) differs from the scene model (%s %s/%s). Regenerate the .rpp with Make-SceneProjects.ps1 (the '--@project' header of the scene).",
       fnum(tempo, 4), tostring(num), tostring(den), tostring(e.bpm), tostring(e.num), tostring(e.den)))
+  end
+end
+
+-- Applies one entry of model.tempo_changes (changes that are not tempo-map markers). Supported:
+--   { name=, project_bpm=<bpm>, while_stopped=true }  sets the project tempo (SetCurrentBPM) while the transport is
+--   stopped. The analyser applies the change to every later play of the scene.
+function H.apply_tempo_change(ch)
+  if ch.while_stopped and math.floor(r.GetPlayStateEx(0)) % 2 == 1 then
+    H.abort("tempo change '" .. tostring(ch.name) .. "' must be applied while stopped, but the transport is playing")
+  end
+  if ch.project_bpm then
+    row("note", "tempo_change", tostring(ch.name))
+    H.set_project_tempo(ch.project_bpm)
+  else
+    H.abort("unsupported tempo change entry '" .. tostring(ch.name) .. "'")
   end
 end
 
@@ -601,8 +644,8 @@ end
 
 -- Offline render of bars [start_bar, end_bar) to cfg.render_dir/<basename>.wav using custom time bounds (an empty
 -- project has length 0, so "entire project" would render nothing). Uses the action "File: Render project, using
--- the most recent render settings, auto-close render dialog" (looked up by name; numeric fallback 41824 only if the
--- text matches). UNVERIFIED: that the action blocks the script until the render is done, that the speed comes from
+-- the most recent render settings, auto-close render dialog" (looked up by name; numeric fallback 42230 only if the
+-- text matches; UNVERIFIED id). UNVERIFIED: that the action blocks the script until the render is done, that the speed comes from
 -- the template's RENDER_1X (0 = full-speed offline is assumed; check TSS log flag 4096 = isNonRealtime), and the
 -- RENDER_* keys below (documented in GetSetProjectInfo/_String).
 function H.render_offline(start_bar, end_bar, basename)
@@ -619,7 +662,7 @@ function H.render_offline(start_bar, end_bar, basename)
   r.GetSetProjectInfo_String(0, "RENDER_PATTERN", basename, true)
   r.GetSetProjectInfo_String(0, "RENDER_FORMAT", "evaw", true) -- 4-byte string = default WAV settings
   os.remove(cfg.render_dir .. "/" .. basename .. ".wav")        -- avoid an overwrite prompt
-  local id = action_id("render_auto_close", "using the most recent render settings, auto-close render dialog", 41824)
+  local id = action_id("render_auto_close", "using the most recent render settings, auto-close render dialog", 42230)
   if not id then H.abort("render action not found (File: Render project, using the most recent render settings, auto-close render dialog)") end
   local _, targets = r.GetSetProjectInfo_String(0, "RENDER_TARGETS", "", false)
   act("render_begin", string.format("bars %s..%s t=%s..%s targets=%s", start_bar, end_bar, fnum(s, 6), fnum(e, 6), tostring(targets)))
@@ -665,8 +708,6 @@ local function check_environment()
   if bsize and tonumber(bsize) and cfg.block_size and tonumber(bsize) ~= cfg.block_size then
     warn("block_size_differs", string.format("device=%s requested=%s", tostring(bsize), tostring(cfg.block_size)))
   end
-
-  S.logs_before = list_tss_logs()
 end
 
 -- def = { name = "...", model = {...}, body = function() ... end }
@@ -687,7 +728,17 @@ function H.run_scene(def)
   if not csv then fatal_before_init("cannot open CSV " .. tostring(cfg.csv_path)) return end
   csv:write(table.concat(COLS, ","), "\n")
 
+  -- Logs that existed before REAPER started come from the runner. The fallback (listing now) is wrong whenever this
+  -- scene's own log already exists, so it is only used when the runner did not pass the list.
+  if type(cfg.logs_before) == "table" then
+    S.logs_before = {}
+    for _, name in ipairs(cfg.logs_before) do S.logs_before[name] = true end
+  else
+    S.logs_before = list_tss_logs()
+  end
+
   S.model = def.model or {}
+  S.model.tempo_changes = S.model.tempo_changes or {}
   S.model.scene = def.name
   S.model.phase = cfg.phase
   S.model.sample_rate = cfg.sample_rate

@@ -16,20 +16,26 @@ first supervised run.
   owner is not using the PC. `-DryRun` is always safe: it prints what would happen and writes nothing.
 - A REAPER evaluation licence is fine (60 days). The start-up nag ("Still evaluating") may need one click per start,
   see below. Do not use tricks to suppress it.
-- **No ASIO, ever.** The runner uses Dummy Audio or WASAPI, refuses the ASIO mode number, blanks the ASIO driver name
-  in the copy, and the Lua harness aborts when the open device reports ASIO.
+- **No ASIO, ever.** The runner uses Dummy Audio or WASAPI, refuses the ASIO mode number (3), removes **every
+  `asio_*` key and the `mode` key** from the copy's `[audioconfig]` (so REAPER cannot reopen the owner's ASIO
+  driver), refuses to run any scene while `audio-modes.json` has no verified mode number, and the Lua harness aborts
+  when the open device reports ASIO.
 - The tested build must be a TSS build that contains the diagnostic log (docs/design/diagnostic-log-plan.md).
 - PowerShell 7, `robocopy`, a portable REAPER install (`reaper.ini` next to `reaper.exe`, default `D:\REAPER`).
 - Free disk space: the logs go to `%LOCALAPPDATA%\TabScoreSync\diag` on C: (the runner stops below 3 GB free).
-  TSS keeps only the newest 20 logs there, so collect results soon after a run.
+  TSS keeps only the newest 20 logs there (plus files changed in the last 10 minutes) and a full run creates about 18,
+  so the runner first **copies** (never moves) every existing `tss-*.log` to `<OutDir>\preexisting-logs\` and prints
+  how many. Collect results soon after a run anyway.
 
 ## One-time setup
 
 1. Capture the audio mode number (never guessed, a wrong value could pick ASIO). Create the isolated copy with
    `pwsh .\Run-ReaperScenes.ps1 -Vst3Folder <folder> -PrepareCopyOnly` (copy and ini only; no scene, no enable
-   file). Then the owner starts `D:\TabScoreSync-reaper-test\reaper\reaper.exe` once (its ASIO driver name is
-   blanked, so it cannot grab the interface), chooses Dummy Audio (and/or WASAPI) in
-   Options > Preferences > Audio > Device and closes REAPER. Read `[audioconfig] mode=` from the copy's
+   file). The copy's `[audioconfig]` has no `mode` and no `asio_*` key, so it cannot reopen the ASIO driver.
+   **Whether REAPER then defaults to a non-ASIO device is unverified.** The owner must look at
+   Options > Preferences > Audio > Device immediately when the copy opens (and may unplug the audio interface before
+   starting it, to be safe). The owner starts `D:\TabScoreSync-reaper-test\reaper\reaper.exe` once, chooses Dummy
+   Audio (and/or WASAPI) in that dialog and closes REAPER. Read `[audioconfig] mode=` from the copy's
    `reaper.ini` and write the number into `audio-modes.json` (or pass `-AudioModeValue`). Also note the keys REAPER
    wrote for the chosen device (`dummy_srate`, `dummy_blocksize`, `wasapi_*`) and fix `Get-ConfiguredIni` if they
    differ.
@@ -58,25 +64,30 @@ What the runner does:
 1. Copies the portable install once to `<TestRoot>\reaper` (robocopy; excludes `REAPER Media`, `Docs`,
    `QueuedRenders`, `MetadataCaches`, backups, logs, window positions and recent lists). `reaper.ini` is rewritten
    from a pristine copy at every run, so runs are idempotent.
-2. Sets `[REAPER] vstpath64` to `-Vst3Folder` only, empties `reaper-vstplugins64.ini` (forces a rescan), writes
-   `[audioconfig]` for the chosen mode, rate and block size.
+2. Sets `[REAPER] vstpath64` to `-Vst3Folder` only, empties `reaper-vstplugins64.ini` (forces a rescan), removes
+   `mode` and all `asio_*` keys from `[audioconfig]` and writes the verified mode, rate and block size. All path
+   parameters are resolved once at the start (relative paths are relative to the PowerShell location).
 3. Creates the TSS enable file `%LOCALAPPDATA%\TabScoreSync\diagnostic-log.txt` if it does not exist. An existing
    one is left as it is (a safety copy goes to `OutDir`). A `finally` block deletes only a file this run created.
 4. Generates one `.rpp` per scene from `scenes/template.rpp` (`Make-SceneProjects.ps1`; tempo and signature from
    the scene's `--@project` header line).
 5. Per scene and phase: writes `config.phaseN.lua`, starts
    `reaper.exe -nosplash -newinst <scene.rpp> <scene.lua>` with the environment variables
-   `TSS_HARNESS_CONFIG` and `TSS_HARNESS_LIB`, waits for the done marker or `-TimeoutSec`, then stops **only that
-   PID** if REAPER is still running, and copies the `tss-*.log` files that appeared during the phase.
+   `TSS_HARNESS_CONFIG` and `TSS_HARNESS_LIB`, waits for the done marker, a fatal marker or `-TimeoutSec`, then stops
+   **only that PID** (not its process tree) if REAPER is still running, and copies the `tss-*.log` files that appeared
+   during the phase. The config carries `logs_before` (the log names that existed before REAPER started).
    `save_reopen.phase2.lua` is run as a second launch of the saved project after phase 1 succeeded.
-6. Prints a summary table (OK / ABORT / TIMEOUT / FAIL / ERROR); exit code 1 if any phase did not end OK.
+6. Prints a summary table (OK / ABORT / TIMEOUT / FAIL / FATAL / ERROR); exit code 1 if any phase did not end OK.
 
 ## Outputs (`OutDir`)
 
 ```
 run-info.json                 REAPER version, TSS binary SHA-256, parameters, harness commit
 <scene>/<scene>.csv           harness CSV (see below); phase 2: <scene>.phase2.csv
-<scene>/<scene>.model.json    the scene's expected model (tempo map, loops, seeks, plays)
+<scene>/<scene>.model.json    the scene's expected model (tempo map, tempo changes, loops, seeks, plays);
+                              phase 2: <scene>.model.phase2.json
+<scene>/config.phaseN.lua.fatal.txt  only if the Lua harness failed before it had a CSV (message for the runner)
+preexisting-logs/tss-*.log    copies of the tss-*.log files that existed before the run
 <scene>/done.phaseN.json      status ok|abort|error|timeout, message, row count, warnings
 <scene>/config.phaseN.lua     config handed to Lua
 <scene>/tss-logs/tss-*.log    TSS diagnostic logs written during the phase
@@ -98,8 +109,11 @@ from the defer loop). Clocks are aligned by events (play start, seek, loop on), 
 `timesig_mismatch`, `timesig_change`, `two_instances`, `bypass_mute`, `remove_fx_while_playing`, `offline_render`,
 `save_reopen` (two phases), and `_warmup` (not in `all`). No score is needed in TSS: the `B` rows of the log
 record the transport regardless. Each scene declares its model once (`model` table) and uses the same table to
-drive the actions. Self-check: after the first `play` (and after each added instance) the harness waits up to
-`-LogWaitSec` for new `tss-*.log` files and aborts the scene with a clear message if none appear.
+drive the actions. Self-check: before each `play` that follows `add_tss` the harness waits up to 1 s (transport stopped; the floating
+editor normally creates the log file) for new `tss-*.log` files; only if none exist it waits up to `-LogWaitSec`
+after the play action (warning row `tss_log_wait_after_play_late` if that wait exceeded 0.2 s) and aborts the scene
+with a clear message if none appear. Changes that are not tempo-map markers (project tempo while stopped, in
+`tempo_extremes`) are listed in `model.tempo_changes` and applied from it by `H.apply_tempo_change`.
 
 Adding a scene: copy a small one, change the `--@project` header and the model; `Make-SceneProjects.ps1` picks it
 up by file name. Planned, not implemented: scenes that need a score open in TSS use a "chunk template" (the
@@ -109,10 +123,10 @@ cut out of the saved `.rpp` and substituted for the `{{TRACK_FXCHAIN}}` placehol
 
 ## Safety rules
 
-- Isolated copy only: the owner's `D:\REAPER` is read, never written. The runner refuses a `TestRoot` that contains
-  or is inside `ReaperSource`, and the Lua harness aborts if the running REAPER's `reaper.ini` is not the copy's.
-- Only the process the script started is stopped, by PID (`Process.Kill` on the object it created). Nothing is ever
-  stopped by image name. The script refuses to start while another `reaper.exe` runs (override: `-AllowOtherReaper`;
+- Isolated copy only: the owner's `D:\REAPER` is read, never written. The runner refuses a `TestRoot`, `OutDir` or `Vst3Folder` that equals,
+  contains or is inside `ReaperSource`, and the Lua harness aborts if the running REAPER's `reaper.ini` is not the copy's.
+- Only the process the script started is stopped, by PID (`Process.Kill()` on the object it created, without its
+  process tree). Nothing is ever stopped by image name. The script refuses to start while another `reaper.exe` runs (override: `-AllowOtherReaper`;
   it never stops that one).
 - The enable file is restored/deleted in a `finally` block, and only if this run created it.
 - The Lua scenes save the (copied) project before quitting, so no "save changes?" prompt blocks REAPER.
@@ -135,8 +149,10 @@ Launch and environment
 5. **Excluded folders** in the copy are assumed not to be needed.
 
 Audio
-6. `[audioconfig] mode=` numbers for Dummy/WASAPI are unknown (`audio-modes.json`, null until captured; the owner's
-   ini has `mode=3` with an ASIO driver, which is refused). The keys `dummy_srate`, `dummy_blocksize` exist in the
+6. **ASIO / default device.** `[audioconfig] mode=` numbers for Dummy/WASAPI are unknown (`audio-modes.json`, null
+   until captured; the owner's ini has `mode=3` with an ASIO driver, which is refused). With `mode` and `asio_*`
+   removed from the copy, what REAPER opens by default is unverified (it must not be the owner's interface). First
+   run: look at Preferences > Audio > Device the moment the copy opens, and at the `info audio_device` row. The keys `dummy_srate`, `dummy_blocksize` exist in the
    owner's ini; `wasapi_srate`, `wasapi_bs` are inferred. The harness logs `GetAudioDeviceInfo` (MODE/SRATE/BSIZE)
    and warns on a rate/block mismatch. What MODE returns for Dummy Audio is unknown.
 
@@ -148,7 +164,7 @@ ReaScript
 8. `GetSet_LoopTimeRange` (both the loop points and the time selection are set), `GetSetRepeat`, `SetEditCurPos`
    (`seekplay=true`) behave as documented; read-backs are logged as `check` rows.
 9. **Action ids** are looked up by name at run time (`kbd_enumerateActions`): "Quit REAPER" (fallback 40004) and
-   "...most recent render settings, auto-close render dialog" (fallback 41824). A numeric fallback is used only
+   "...most recent render settings, auto-close render dialog" (fallback 42230, unverified id). A numeric fallback is used only
    if `kbd_getTextFromCmd` confirms the text. The exact texts are unverified; the lookup result is logged
    (`info action_lookup`). If no quit action is found the runner stops the PID after a 20 s grace period.
 10. **Offline render**: uses `RENDER_SETTINGS`, `RENDER_BOUNDSFLAG=0` (custom bounds, because an empty project has
@@ -164,3 +180,16 @@ ReaScript
     is possible; run unattended.
 13. Run-as / dedicated process, "Run FX when stopped", "Anticipative FX" and other REAPER settings are left at the
     copy's values (the owner's). Changing them from scripts is not implemented.
+14. **Run FX when stopped.** Unknown whether REAPER runs the FX (calls TSS `processBlock`) while the transport is
+    stopped in the copy's settings. Look for: `B` rows in the TSS log between `stop` and the next `play` in the CSV.
+    If there are none, stopped-state scenes (`stopped_seek`) only test what TSS does on the next play.
+15. **Bypass.** Unknown whether a bypassed FX in REAPER gets `processBlockBypassed` or is skipped entirely. Look for:
+    `B` rows during the bypass interval of `bypass_mute` (bars 3-4); none means skipped, rows means TSS keeps
+    following (and the flags in the rows should show it).
+16. **Muted tracks.** Unknown whether a muted track still runs its FX. Look for: `B` rows during the mute interval
+    of `bypass_mute` (bars 7-8).
+17. **Floating FX windows after reopen.** Unknown whether REAPER reopens the floating TSS window when the saved
+    project is loaded (`save_reopen` phase 2 shows it explicitly with `show_tss`). Look for: `D` rows before the
+    `show_tss` action in the phase 2 CSV/log.
+18. **Render action id and blocking.** Fallback id 42230 for the auto-close render action is unverified; check the
+    `info action_lookup` row says `enumerated` (or `fallback-confirmed`) and that `render/offline_render.wav` exists.

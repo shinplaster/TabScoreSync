@@ -7,11 +7,14 @@ local dir = (debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$")) or "."
 local H = dofile((os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
 
 local model = {
-  description = "40 BPM bars 1-2, then project tempo 240 (while stopped), bars 1-8",
+  description = "40 BPM bars 1-2, then project tempo 240 (change applied while stopped), bars 1-8",
   tempo_map = { { bar = 1, beat = 1, bpm = 40, num = 4, den = 4, from_project = true } },
-  phases = {
+  -- Changes that are not tempo-map markers: applied by H.apply_tempo_change in order; "plays" after the change
+  -- (here the "fast" play) use the new tempo for the whole play.
+  tempo_changes = { { name = "to_fast", project_bpm = 240, while_stopped = true } },
+  plays = {
     { name = "slow", bpm = 40, from_bar = 1, to_bar = 3 },
-    { name = "fast", bpm = 240, from_bar = 1, to_bar = 9 },
+    { name = "fast", bpm = 240, after_change = "to_fast", from_bar = 1, to_bar = 9 },
   },
 }
 
@@ -23,15 +26,15 @@ H.run_scene{ name = "tempo_extremes", model = model, body = function()
   H.seek_bar(1, 1)
   H.wait(0.5)
   H.play()
-  H.wait_bar(3, 1, 30)
+  H.wait_bar(model.plays[1].to_bar, 1, 30)
   H.stop()
   H.wait(1.5)
-  H.set_project_tempo(240)
+  H.apply_tempo_change(model.tempo_changes[1])
   H.wait(1.0)
   H.seek_bar(1, 1)
   H.wait(0.5)
   H.play()
-  H.wait_bar(9, 1, 30)
+  H.wait_bar(model.plays[2].to_bar, 1, 30)
   H.stop()
   H.wait(2.0)
 end }

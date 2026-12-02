@@ -8,7 +8,7 @@ them. Only the build output is published; nothing else in the repository is.
 | --- | --- |
 | `build.py` | The generator: renders the pages and the manual, copies the assets, checks every internal link and anchor |
 | `requirements.txt` | The Markdown renderer (markdown-it-py, CommonMark like GitHub), pinned with hashes |
-| `site.json` | Links and values used by the pages (store links, prices, support address), the texts of the frame, `manual_nav`, the tree of the manual (see below), and the values for search engines (`og_image`, `google_site_verification`, `bing_site_verification`; see "Search engines") |
+| `site.json` | Links and values used by the pages (store links, prices, support address), the texts of the frame, `manual_nav`, the tree of the manual (see below), the values for search engines (`og_image`, `google_site_verification`, `bing_site_verification`; see "Search engines"), and `release_version` (see "The Download buttons") |
 | `template.html` | The frame of every page (header, navigation, footer) |
 | `pages/` | The home, privacy, thank-you and 404 pages in English, and in Japanese under `pages/ja/` |
 | `assets/` | The stylesheet, the logos (`assets/brand/`) and images (see `assets/images/README.md`). The favicon is copied from `resources/icon/svg/` and the VST Compatible logo from `resources/vst/` |
@@ -17,6 +17,14 @@ Output layout: `index.html` and `ja/index.html` (home, with the sections `#featu
 `#support`, `#legal`), `privacy.html`, `thanks.html` (the success page of the Polar checkout), the same under `ja/`,
 `manual/en/*.html` and `manual/ja/*.html` (one page per Markdown file), `404.html` and `sitemap.xml`. The app's **Buy...** opens
 `https://shinplaster.github.io/TabScoreSync/#buy`, so keep that section.
+
+## The Download buttons
+
+The Download buttons (home and thank-you pages) link the Windows installer itself, not the release page.
+`build.py` makes `{{installer_url}}` and `{{installer_file}}` from `release_version` in `site.json`
+(`releases/download/vX.Y.Z/TabScoreSync-X.Y.Z-Windows-x64-Setup.exe`). The file name has the version in it, so
+GitHub's `releases/latest/download/<file>` address cannot be used. After a new release is published, change
+`release_version` in a pull request of its own, and not before: until the release exists the link is broken.
 
 ## The structure of the manual
 

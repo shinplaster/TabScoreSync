@@ -41,7 +41,10 @@ STATUS_LABELS = {
 }
 SYNC_LABELS = {0: "NoScore", 1: "BeforeStart", 2: "Inside", 3: "AfterEnd"}
 
-GAP_NS = 200_000_000          # a silence between two blocks longer than this is reported
+GAP_NS = 200_000_000          # a silence between two blocks longer than this is reported (at least; see gap_limit_ns)
+GAP_BLOCKS = 2.5              # ... or longer than this many block durations, when that is more (large blocks)
+SETTLE_NS = 100_000_000       # D rows this soon after a seek / anchor change / score load are not judged by check 2
+MIN_BAD_BAR_SHARE = 0.05      # check 2: bad rows / compared rows above this (and at least 2 rows) is a difference
 BPM_TOL = 0.5                 # BPM change threshold of the markers
 DEFAULT_PPQ_TOL = 0.01        # steady advance tolerance (PPQ)
 DEFAULT_DISC_PPQ = 0.05       # error above this is a discontinuity (PPQ)
@@ -52,6 +55,12 @@ MIN_COVERAGE = 0.5            # compared pairs / playing pairs (check 1), checke
 MIN_BAR_ROWS = 5              # fewest D rows check 2 needs for a verified verdict
 MAX_SEEK_SHARE = 0.02         # non-loop seeks / playing pairs above this: check 1 needs review
 STALL_FRACTION = 0.1          # an advance below this fraction of the expected one is a stalled PPQ
+
+
+def gap_limit_ns(b: "Block") -> int:
+    """A wall-clock silence after block b longer than this is a gap: 200 ms, or 2.5 block durations if more."""
+    dur = b.samples / b.sr if b.sr > 0 else 0.0
+    return max(GAP_NS, int(GAP_BLOCKS * dur * 1e9))
 
 
 # --------------------------------------------------------------------------------------
@@ -391,6 +400,7 @@ class PairResult:
     n_unclassified: int = 0   # backward jumps with the loop flag on that are not a loop wrap
     formulas: collections.Counter = dataclasses.field(default_factory=collections.Counter)
     # which expected-advance formula matched each compared pair: start | trapezoid | end
+    n_over: int = 0           # compared pairs (not stalled) whose error exceeds the tolerance
 
 
 def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
@@ -400,6 +410,7 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
     max_err, max_err_idx = 0.0, None
     max_cum, max_cum_idx, cum = 0.0, None, 0.0
     n_tempo, n_derived, n_playing, n_stalled, n_unclassified = 0, 0, 0, 0, 0
+    n_over = 0
     formulas: collections.Counter = collections.Counter()
     exclude = 0
     for i in range(1, len(blocks)):
@@ -431,7 +442,7 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
             skipped["bpm not reported by host"] += 1
             cum, exclude = 0.0, 0
             continue
-        if c.ns - p.ns > GAP_NS and not (p.offline and c.offline):
+        if c.ns - p.ns > gap_limit_ns(p) and not (p.offline and c.offline):
             skipped["wall-clock gap (see check 4)"] += 1
             cum, exclude = 0.0, 0
             continue
@@ -506,6 +517,8 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
         errs.append(abs(err))
         if kind != "ppq-stalled":
             formulas["trapezoid" if used == "ramp" else used] += 1
+            if abs(err) > tol:
+                n_over += 1
         if abs(err) > max_err:
             max_err, max_err_idx = abs(err), i
         cum += err
@@ -513,7 +526,7 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
             max_cum, max_cum_idx = abs(cum), i
     return PairResult(pairs, skipped, max_err, max_err_idx, sum(errs) / len(errs) if errs else 0.0,
                       len(errs), max_cum, max_cum_idx, n_tempo, n_derived, n_playing, n_stalled, n_unclassified,
-                      formulas)
+                      formulas, n_over)
 
 
 @dataclasses.dataclass
@@ -522,7 +535,7 @@ class Gap:
     seconds: float
     text: str
     host_silent: bool   # block counter continuous across the gap (host did not call us)
-    playing_both: bool = False   # the DAW was playing before and after the gap
+    playing_both: bool = False   # the DAW kept playing: PPQ advanced with the wall clock across the gap
 
 
 def find_gaps(blocks: list[Block]) -> list[Gap]:
@@ -530,16 +543,18 @@ def find_gaps(blocks: list[Block]) -> list[Gap]:
     for i in range(1, len(blocks)):
         p, c = blocks[i - 1], blocks[i]
         dt = c.ns - p.ns
-        if dt <= GAP_NS or (p.offline and c.offline):
+        if dt <= gap_limit_ns(p) or (p.offline and c.offline):
             continue
         sec = dt / 1e9
         continuous = c.block == p.block + 1
+        kept = False
         if p.playing and c.playing:
             if p.ppq is not None and c.ppq is not None and p.bpm_known:
                 adv = c.ppq - p.ppq
                 exp = sec * p.bpm / 60.0
                 if abs(adv - exp) <= 0.1 + 0.03 * exp:
                     what = "DAW kept playing (PPQ followed the wall clock)"
+                    kept = True
                 else:
                     what = f"playing before and after, PPQ moved {adv:g} (wall clock predicts {exp:.3g}): seek or loop"
             else:
@@ -550,7 +565,7 @@ def find_gaps(blocks: list[Block]) -> list[Gap]:
             what = "stopped, then playing after the gap"
         else:
             what = "stopped (host did not call the plugin while stopped)"
-        gaps.append(Gap(i, sec, what, continuous, p.playing and c.playing))
+        gaps.append(Gap(i, sec, what, continuous, kept))
     return gaps
 
 
@@ -631,6 +646,7 @@ class Analysis:
         self.markers: list[Marker] = []
         self._build_markers()
         self.barmap_problem: Optional[str] = None
+        self.barmap_bad_from: Optional[int] = None   # D rows at or after this time cannot be judged by the bar map
         self.barmap = self._observed_barmap()
         self.lifecycle = self._lifecycle_summary()
         self._index_events()
@@ -748,23 +764,27 @@ class Analysis:
         first = first_blk.sig if first_blk else next((b.sig for b in self.blocks if b.sig), None)
         if first is None:
             return BarMap([])
+        problems: list[tuple[int, str]] = []    # (D rows from this time on are not judged, why)
         if first_blk is not None and first_blk.ppq > bar_len(*first_blk.sig) + 1e-6:
-            self.barmap_problem = (f"the first observed position is PPQ {first_blk.ppq:g}, not near 0, "
-                                   "so the signatures before it are unknown")
+            problems.append((0, f"the first observed position is PPQ {first_blk.ppq:g}, not near 0, "
+                                "so the signatures before it are unknown"))
         loose = [m for m in self.markers if m.feature == "sig" and not m.boundary]
-        if loose and self.barmap_problem is None:
-            self.barmap_problem = (f"{len(loose)} signature change(s) were not seen during steady play "
-                                   f"(first at {self.rel(loose[0].ns):.3f} s), so their bar position is unknown")
+        if loose:
+            problems.append((loose[0].ns, f"{len(loose)} signature change(s) were not seen during steady play "
+                                          f"(first at {self.rel(loose[0].ns):.3f} s), so their bar position is unknown"))
         sigs = {0.0: first}
         for m in sorted((m for m in self.markers if m.feature == "sig" and m.boundary and m.ppq is not None),
                         key=lambda m: m.ns):
             sigs[round(m.ppq, 3)] = m.new
         bm = BarMap([(k, v[0], v[1]) for k, v in sorted(sigs.items())])
-        if self.barmap_problem is None:
-            self.barmap_problem = self._barmap_conflict(bm)
+        conflict = self._barmap_conflict(bm)
+        if conflict is not None:
+            problems.append(conflict)
+        if problems:
+            self.barmap_bad_from, self.barmap_problem = min(problems, key=lambda p: p[0])
         return bm
 
-    def _barmap_conflict(self, bm: BarMap) -> Optional[str]:
+    def _barmap_conflict(self, bm: BarMap) -> Optional[tuple[int, str]]:
         """The map is keyed by PPQ, so it ignores when a signature was seen: replaying the same PPQ range after the
         meter changed would judge the earlier pass against the later map. Every playing block must agree with the map
         at its position (signature and bar start); the first one that does not makes the map unreliable."""
@@ -784,9 +804,9 @@ class Analysis:
                 ok = True
                 break
             if not ok:
-                return (f"signature map changed during the log (at {self.rel(b.ns):.3f} s the host reported "
-                        f"{b.num}/{b.den}, bar start {_fmt(b.bar_start, 3)} at PPQ {b.ppq:g}, which the signatures seen "
-                        "elsewhere in the log do not match)")
+                return (b.ns, f"signature map changed during the log (at {self.rel(b.ns):.3f} s the host reported "
+                              f"{b.num}/{b.den}, bar start {_fmt(b.bar_start, 3)} at PPQ {b.ppq:g}, which the signatures "
+                              "seen elsewhere in the log do not match)")
         return None
 
 
@@ -939,9 +959,14 @@ def check_ppq(a: Analysis, limit: int) -> Check:
     n_seeks = sum(1 for p in pr.pairs.values() if p.kind in ("seek-forward", "seek-back")) - pr.n_unclassified
     seek_share = n_seeks / pr.n_playing if pr.n_playing else 0.0
     problems = []
-    if pr.max_err > a.tol or pr.max_cum > 2 * a.tol or pr.n_stalled:
+    # One pair over the tolerance is a hiccup (REVIEW); a difference needs 2, or a drift beyond one outlier's share.
+    drift = pr.max_cum > 2 * a.tol and (pr.n_over != 1 or pr.max_cum > pr.max_err + 2 * a.tol)
+    if pr.n_over >= 2 or drift or pr.n_stalled:
         verdict = DIFF
     else:
+        if pr.n_over == 1:
+            problems.append(f"a single block pair with an error of {pr.max_err:.5f} PPQ over the tolerance "
+                            "(at least 2 are needed to call it a difference)")
         verdict = OK
         if pr.n_steady < MIN_COMPARED_PAIRS:
             problems.append(f"only {pr.n_steady} compared pair(s) (at least {MIN_COMPARED_PAIRS} needed)")
@@ -1054,6 +1079,14 @@ def check_bars(a: Analysis, limit: int) -> Check:
         skip["no D rows (editor was never open)"] += 1
     if not scored:
         skip["no score-loaded event"] += 1
+    # Moments after which a D row is still settling: a seek or loop wrap, an anchor change, a score load. A row within
+    # SETTLE_NS after one of them can show the old position (the editor catches up on its next timer tick).
+    settle = [a.blocks[i].ns for i, p in a.pr.pairs.items() if p.kind in DISCONTINUITIES]
+    settle += [e.ns for e in scored]
+    settle += [t for k, t in enumerate(a.anchor_times) if k == 0 or a.anchor_values[k] != a.anchor_values[k - 1]]
+    settle.sort()
+    bad_from = a.barmap_bad_from
+    tail_excluded = 0         # D rows after the bar map became unreliable (not judged)
     sig_warned = False        # a time-signature warning was shown since the last anchor change
     last_anchor: Any = object()
     late_ids: set[int] = set()   # rows after such a warning: their bar numbers are shifted by the signature mismatch
@@ -1075,6 +1108,14 @@ def check_bars(a: Analysis, limit: int) -> Check:
             continue
         if d.status != 7 or d.bar is None:
             skip["status is not Following"] += 1
+            continue
+        if bad_from is not None and d.ns >= bad_from:
+            skip["bar map unreliable from this row on"] += 1
+            tail_excluded += 1
+            continue
+        k = bisect.bisect_right(settle, d.ns) - 1
+        if k >= 0 and d.ns - settle[k] < SETTLE_NS:
+            skip[f"within {SETTLE_NS // 1_000_000} ms after a seek, anchor change or score load"] += 1
             continue
         eligible += 1
         anchor = _anchor_at(a, d.ns)
@@ -1117,18 +1158,19 @@ def check_bars(a: Analysis, limit: int) -> Check:
         explained = [r for r in bad if r[0].warn_timesig]
         late = [r for r in bad if not r[0].warn_timesig and id(r[0]) in late_ids]
         real = [r for r in bad if not r[0].warn_timesig and id(r[0]) not in late_ids]
-        coverage = len(results) / eligible if eligible else 0.0
+        coverage = len(results) / (eligible + tail_excluded) if eligible + tail_excluded else 0.0
         body.append(f"- TSS bar vs DAW bar: {len(results) - len(bad)}/{len(results)} D rows match; "
                     f"{len(explained)} mismatch(es) while the time-signature warning was on; {len(late)} after such a warning "
                     f"(since the last anchor change); {len(real)} other")
-        body.append(f"- coverage: {len(results)} of {eligible} eligible D rows (Following, linear score) compared "
-                    f"({coverage:.0%})")
-        if problem:
-            body.append(f"- bar map unreliable: {problem}")
+        body.append(f"- coverage: {len(results)} of {eligible + tail_excluded} eligible D rows (Following, linear score) "
+                    f"compared ({coverage:.0%})")
+        if problem and tail_excluded:
+            body.append(f"- bar map unreliable from t={a.rel(bad_from):.3f} s: {problem}; the {tail_excluded} D row(s) "
+                        "from then on are excluded, the rows before it are judged")
         if real:
             rows = [[f"{a.rel(d.ns):.3f}", daw, exp, alt if alt is not None else "", d.bar, f"{b.num}/{b.den}"]
                     for d, b, daw, exp, alt, _ in real]
-            body += ["", "Mismatches" + (" (not verified: the bar map is unreliable)" if problem else "") + ":", ""]
+            body += ["", "Mismatches:", ""]
             body += capped_table(["t (s)", "DAW bar", "expected TSS bar", "from display ppq", "TSS bar", "sig"], rows, limit)
         if late:
             rows = [[f"{a.rel(d.ns):.3f}", daw, exp, alt if alt is not None else "", d.bar, f"{b.num}/{b.den}"]
@@ -1137,15 +1179,19 @@ def check_bars(a: Analysis, limit: int) -> Check:
                          "numbers; observed, not a difference):", ""]
             body += capped_table(["t (s)", "DAW bar", "expected TSS bar", "from display ppq", "TSS bar", "sig"], rows, limit)
         shifts = {d.bar - exp for d, _b, _daw, exp, _alt, _m in real}
-        if problem:
-            verdict_b = REVIEW
-        elif real and len(shifts) == 1 and shifts <= {1, -1}:
+        n_real_min = max(2, math.floor(MIN_BAD_BAR_SHARE * len(results)) + 1)   # at least 2 and above the share
+        if real and len(shifts) == 1 and shifts <= {1, -1}:
             verdict_b = REVIEW
             body.append(f"- every mismatch is the same shift of exactly one bar ({next(iter(shifts)):+d}): the score may "
                         "have a pickup bar numbered 0, or the anchor may be off by one bar; check by eye before "
                         "calling it a difference")
-        elif real:
+        elif len(real) >= n_real_min:
             verdict_b = DIFF
+        elif real:
+            verdict_b = REVIEW
+            body.append(f"- not verified: {len(real)} mismatching D row(s) of {len(results)} compared; a difference needs "
+                        f"at least 2 and more than {MIN_BAD_BAR_SHARE:.0%} of the compared rows (one stray row can be "
+                        "the editor catching up)")
         elif len(results) < MIN_BAR_ROWS or coverage < MIN_COVERAGE:
             verdict_b = REVIEW
             body.append(f"- not verified: too few D rows compared (need {MIN_BAR_ROWS} and {MIN_COVERAGE:.0%} of the eligible rows)")
@@ -1157,11 +1203,13 @@ def check_bars(a: Analysis, limit: int) -> Check:
         else:
             verdict_b = OK
         summary = (f"bar start consistent {tested - len(bad_start)}/{tested}; TSS bar matched "
-                   f"{len(results) - len(bad)}/{len(results)} of {eligible} eligible"
-                   + ("; bar map unreliable" if problem else ""))
+                   f"{len(results) - len(bad)}/{len(results)} of {eligible + tail_excluded} eligible"
+                   + (f"; {tail_excluded} row(s) after the bar map became unreliable excluded" if tail_excluded else ""))
     else:
         verdict_b = REVIEW
         body.append("- TSS bar vs DAW bar: not applicable: " + "; ".join(f"{k} ({v})" for k, v in skip.items()))
+        if problem and tail_excluded:
+            body.append(f"- bar map unreliable: {problem}")
         summary = "TSS bar comparison not applicable (" + "; ".join(skip) + ")"
     if results and skip:
         body.append("- skipped D rows: " + "; ".join(f"{k} ({v})" for k, v in skip.items()))
@@ -1264,7 +1312,7 @@ def check_silence(a: Analysis, limit: int) -> Check:
     title = TITLES["4"]
     byp = _runs(a.blocks, lambda b: b.bypass)
     hint_rows = [d for d in a.log.displays if d.hint_silence]
-    if a.log.blocks and a.log.last_ns - a.log.blocks[-1].ns > GAP_NS and a.log.footer:
+    if a.log.blocks and a.log.last_ns - a.log.blocks[-1].ns > gap_limit_ns(a.log.blocks[-1]) and a.log.footer:
         body.append(f"- tail: no block in the last {(a.log.last_ns - a.log.blocks[-1].ns) / 1e9:.3f} s before the end of the log")
     # TSS's response: status 3 "Host is not processing audio" (blocks stale for HOST_STALE_S) or the silence hint.
     responded = unresponded = unobserved = 0
@@ -1290,7 +1338,8 @@ def check_silence(a: Analysis, limit: int) -> Check:
                          "yes (host did not call)" if g.host_silent else "no (counter jumped: records dropped)",
                          verdict_text])
     if a.gaps:
-        body += [f"- {len(a.gaps)} gap(s) longer than {GAP_NS // 1_000_000} ms between blocks", ""]
+        body += [f"- {len(a.gaps)} gap(s) longer than {GAP_NS // 1_000_000} ms "
+                f"(or {GAP_BLOCKS:g} block durations) between blocks", ""]
         body += capped_table(["gap starts (s)", "length (s)", "what happened", "block counter continuous",
                               "TSS response (status 3 / hint)"], gap_rows, limit)
         body.append(f"- assessed gaps (host silent for more than {HOST_STALE_S + 0.5:g} s): "

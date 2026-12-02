@@ -1470,6 +1470,116 @@ class RoundFourTests(unittest.TestCase):
         self.assertEqual(checks(a)["1"].verdict, dawlog.OK, "\n".join(checks(a)["1"].body))
 
 
+class RoundFiveTests(unittest.TestCase):
+    def test_seek_while_the_host_idled_cannot_confirm_the_silence_handling(self):
+        def run(advance):
+            s = Sim()
+            s.playing = True
+            s.ppq = 50.0
+            s.blocks(50)
+            s.skip_time(1.3, advance_ppq=advance)
+            if not advance:
+                s.ppq -= 10.0                     # play, stop, seek back, play: PPQ jumped while the host did not call
+            s.display(status=3)
+            s.skip_time(0.5, advance_ppq=advance)
+            s.blocks(50)
+            a = analyze(s.text())
+            return a, checks(a)["4"]
+        a, c = run(False)
+        self.assertEqual([g.playing_both for g in a.gaps], [False], "\n".join(c.body))
+        self.assertEqual(c.verdict, dawlog.OBSERVED, "\n".join(c.body))
+        a, c = run(True)           # the DAW really kept playing through the silence
+        self.assertEqual([g.playing_both for g in a.gaps], [True])
+        self.assertEqual(c.verdict, dawlog.OK, "\n".join(c.body))
+
+    @staticmethod
+    def _bar_session(bad=(), seek_row=None, n_rows=352):
+        """D rows every 6th block (anchor 4.0). Rows listed in `bad` show a wrong bar; at row `seek_row` the host seeks
+        forward by 5 bars and the row right after the seek still shows the old bar."""
+        s = Sim()
+        s.playing = True
+        s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+        s.event("settings", 4.0, 1, 0, 1)
+        row = 0
+        while row < n_rows:
+            s.blocks(1)
+            if s.block_no % 6 == 0:
+                bar = int(s.ppq // 4)
+                if row == seek_row:
+                    s.ppq += 20.0
+                    s.blocks(1)
+                    s.display(bar=bar, ppq=s.ppq)       # stale: the editor has not caught up yet
+                    row += 1
+                    continue
+                s.display(bar=bar + (7 if row in bad else 0), ppq=s.ppq)
+                row += 1
+        return s
+
+    def test_one_stale_row_right_after_a_seek_is_not_a_difference(self):
+        c = checks(analyze(self._bar_session(seek_row=100).text()))["2"]
+        self.assertNotEqual(c.verdict, dawlog.DIFF, "\n".join(c.body))
+        self.assertEqual(c.verdict, dawlog.OK, "\n".join(c.body))
+        self.assertIn("after a seek", " ".join(c.body))
+
+    def test_a_bar_difference_needs_two_rows_and_a_share(self):
+        self.assertEqual(checks(analyze(self._bar_session(bad={150}).text()))["2"].verdict, dawlog.REVIEW)
+        self.assertEqual(checks(analyze(self._bar_session(bad={150, 200}).text()))["2"].verdict, dawlog.REVIEW)
+        c = checks(analyze(self._bar_session(bad=set(range(100, 125))).text()))["2"]
+        self.assertEqual(c.verdict, dawlog.DIFF, "\n".join(c.body))
+
+    def test_rows_before_an_unreliable_bar_map_are_still_judged(self):
+        def run(early_bad):
+            s = Sim()
+            s.playing = True
+            s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+            s.event("settings", 0.0, 1, 0, 1)
+            row = 0
+            while s.ppq < 80.0:                     # 20 bars of 4/4
+                s.blocks(1)
+                if s.block_no % 6 == 0:
+                    s.display(bar=int(s.ppq // 4) + 1 + (3 if early_bad and 300 <= row < 400 else 0), ppq=s.ppq)
+                    row += 1
+            s.playing = False
+            s.blocks(5)
+            s.change_sig((3, 4), origin=80.0)       # the meter changes while stopped: its bar position is unknown
+            s.blocks(5)
+            s.playing = True
+            while s.ppq < 104.0:
+                s.blocks(1)
+                if s.block_no % 6 == 0:
+                    s.display(bar=21 + int((s.ppq - 80.0) // 3), ppq=s.ppq)
+            return analyze(s.text())
+        a = run(False)
+        self.assertIsNotNone(a.barmap_problem)
+        c = checks(a)["2"]
+        self.assertEqual(c.verdict, dawlog.OK, "\n".join(c.body))
+        self.assertIn("excluded", " ".join(c.body))
+        c = checks(run(True))["2"]
+        self.assertEqual(c.verdict, dawlog.DIFF, "\n".join(c.body))
+
+    def test_a_single_jitter_pair_is_review_two_are_a_difference(self):
+        def run(n_jumps):
+            s = Sim()
+            s.playing = True
+            for _ in range(n_jumps):
+                s.blocks(100)
+                s.ppq += 0.03                       # above the tolerance, below the discontinuity threshold
+            s.blocks(100)
+            return checks(analyze(s.text()))["1"]
+        self.assertEqual(run(1).verdict, dawlog.REVIEW)
+        self.assertEqual(run(2).verdict, dawlog.DIFF)
+
+    def test_the_gap_limit_scales_with_the_block_length(self):
+        def gaps(wall_ms):
+            s = Sim(sr=44100.0, samples=8192)       # a 186 ms block
+            s.playing = True
+            s.wall_ns = wall_ms * 1_000_000
+            s.blocks(50)
+            return analyze(s.text()).gaps
+        self.assertEqual(gaps(300), [])             # 300 ms between blocks is normal for 186 ms blocks
+        self.assertEqual(len(gaps(600)), 49)
+
+
 class ReportTests(unittest.TestCase):
     def test_cli_end_to_end(self):
         s = Sim()

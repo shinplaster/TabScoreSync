@@ -58,18 +58,21 @@ the analysis of one log, is reported as `要確認` with the error text; the res
    tempo-change. A block where the tempo changes is judged against the tempo at its start, the trapezoid
    `(bpm before + bpm after) / 2` (a ramp) and the tempo at the next block, whichever fits best. A playing
    pair whose PPQ does not advance is `ppq-stalled` (`差あり`). A backward jump with the loop flag on that
-   is not a loop wrap makes the verdict `要確認`.
+   is not a loop wrap makes the verdict `要確認`. One pair over the tolerance is `要確認`; `差あり` needs two.
 2. DAW bar (from `bar_start_ppq` and the signature) against the TSS bar in `D` rows, using the anchor
    from the latest `settings` / `state-applied` event; plus a consistency check of `bar_start_ppq`.
-   The bar map is unreliable (the check is `要確認`, never `差あり`) when the first observed position is not
-   near PPQ 0 or when a signature change was not seen during steady play.
+   The bar map is unreliable from the first signature change that was not seen during steady play (or
+   from the start when the first observed position is not near PPQ 0): `D` rows from then on are excluded,
+   earlier rows are still judged. `D` rows within 100 ms after a seek, anchor change or score load are not
+   judged. `差あり` needs at least 2 mismatching rows and more than 5% of the compared rows; fewer is `要確認`.
 3. Stopped behaviour: do blocks keep arriving (block rate over the stopped spans), does PPQ change while
    stopped (stopped seek). `確認済み` only when a `D` row within 1 s shows the moved position; `観測`
    when no `D` row could show it; `要確認` when the display did not move or no seek was seen.
-4. Gaps longer than 200 ms between blocks (host not calling: mute, suspend, silence), told apart from
+4. Gaps longer than 200 ms (or 2.5 block durations, if more) between blocks (host not calling: mute, suspend, silence), told apart from
    dropped records by the block counter; bypass periods (listed only); silence hints. `確認済み` only
    when a `D` row during a host-silent gap (longer than 1.5 s) shows status 3 ("Host is not
-   processing audio") or the silence hint; `要確認` when the display stayed on another state; otherwise `観測`.
+   processing audio") or the silence hint, and the PPQ advance across the gap matched the wall clock (the DAW
+   kept playing; a stop and seek while the host idled cannot confirm it); `要確認` when the display stayed on another state; otherwise `観測`.
 5. Offline (`isNonRealtime`) spans: speed relative to real time, missing blocks, state afterwards.
    `確認済み` when no block is missing, the log is not gappy and at least 20 pairs advanced PPQ correctly;
    `要確認` for missing blocks, a gappy log or a discontinuity inside a span; `観測` with fewer pairs.
@@ -100,5 +103,5 @@ the values can be mixed). A score loaded as `ok-embedded` counts as loaded.
 - A seek to exactly the loop start while the loop is on looks the same as a loop wrap, so the report
   cannot tell them apart.
 - The block-size marker needs five consecutive blocks of the new size.
-- The 200 ms gap, 0.01 PPQ steady tolerance and 0.05 PPQ discontinuity threshold are heuristics.
+- The 200 ms gap (2.5 block durations for large blocks), 0.01 PPQ steady tolerance and 0.05 PPQ discontinuity threshold are heuristics.
 - The tool never edits logs and ignores personal data (the format contains none).

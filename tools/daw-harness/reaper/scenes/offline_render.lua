@@ -6,7 +6,17 @@
 -- The rendered WAV is written to <OutDir>/offline_render/render/. TSS log flag 4096 (isNonRealtime) tells whether
 -- REAPER really rendered offline. The scene blocks (no CSV samples) while the render runs.
 local dir = (debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$")) or "."
-local H = dofile((os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+local okLib, H = pcall(dofile, (os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+if not okLib then
+  -- The library did not load: leave a fatal marker for the runner (only when a config path is known) and return
+  -- without touching the project or REAPER (this may not be the test copy's REAPER).
+  local cp = os.getenv("TSS_HARNESS_CONFIG")
+  if cp and cp ~= "" then
+    local f = io.open(cp .. ".fatal.txt", "wb")
+    if f then f:write("harness library failed to load: " .. tostring(H) .. "\n") f:close() end
+  end
+  return
+end
 
 local model = {
   description = "realtime play bar 1 (to bar 2); offline render of bars 1-4 (custom bounds [1,5)); realtime play bars 1-2 (to bar 3)",

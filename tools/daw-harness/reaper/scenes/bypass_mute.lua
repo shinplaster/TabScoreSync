@@ -3,7 +3,17 @@
 --@project tempo=120 sig=4/4
 -- Bypass TSS (processBlockBypassed path), then un-bypass, then mute the track, then unmute, while playing.
 local dir = (debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$")) or "."
-local H = dofile((os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+local okLib, H = pcall(dofile, (os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+if not okLib then
+  -- The library did not load: leave a fatal marker for the runner (only when a config path is known) and return
+  -- without touching the project or REAPER (this may not be the test copy's REAPER).
+  local cp = os.getenv("TSS_HARNESS_CONFIG")
+  if cp and cp ~= "" then
+    local f = io.open(cp .. ".fatal.txt", "wb")
+    if f then f:write("harness library failed to load: " .. tostring(H) .. "\n") f:close() end
+  end
+  return
+end
 
 local model = {
   description = "play from bar 1 to the start of bar 10 (bars 1-9); bypass TSS from the start of bar 3 to the start of bar 5 (bars 3-4); mute the track from the start of bar 7 to the start of bar 9 (bars 7-8)",

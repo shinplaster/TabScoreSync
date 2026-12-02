@@ -4,7 +4,17 @@
 -- Basic play: bars 1-10 at 120 BPM 4/4 (1 bar = 2 s, expected PPQ = 2 * seconds since play start), then stop.
 -- No score is needed in TSS: the B rows of the diagnostic log record the transport regardless.
 local dir = (debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$")) or "."
-local H = dofile((os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+local okLib, H = pcall(dofile, (os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+if not okLib then
+  -- The library did not load: leave a fatal marker for the runner (only when a config path is known) and return
+  -- without touching the project or REAPER (this may not be the test copy's REAPER).
+  local cp = os.getenv("TSS_HARNESS_CONFIG")
+  if cp and cp ~= "" then
+    local f = io.open(cp .. ".fatal.txt", "wb")
+    if f then f:write("harness library failed to load: " .. tostring(H) .. "\n") f:close() end
+  end
+  return
+end
 
 local model = {
   description = "play 10 bars at 120 4/4, stop",

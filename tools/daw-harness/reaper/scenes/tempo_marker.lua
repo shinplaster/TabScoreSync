@@ -3,7 +3,17 @@
 --@project tempo=100 sig=4/4
 -- Tempo change 100 -> 140 at bar 3 (marker), played through, then looped across the change.
 local dir = (debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$")) or "."
-local H = dofile((os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+local okLib, H = pcall(dofile, (os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+if not okLib then
+  -- The library did not load: leave a fatal marker for the runner (only when a config path is known) and return
+  -- without touching the project or REAPER (this may not be the test copy's REAPER).
+  local cp = os.getenv("TSS_HARNESS_CONFIG")
+  if cp and cp ~= "" then
+    local f = io.open(cp .. ".fatal.txt", "wb")
+    if f then f:write("harness library failed to load: " .. tostring(H) .. "\n") f:close() end
+  end
+  return
+end
 
 local model = {
   description = "100 BPM, 140 BPM from bar 3; play 1-5; loop bars 2-3 across the change x3",

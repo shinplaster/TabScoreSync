@@ -4,7 +4,17 @@
 -- Linear tempo ramp: the marker at bar 3 (100 BPM) has "gradually transition to next marker" set, the marker at
 -- bar 5 is 160 BPM. The expected PPQ(t) must be integrated over the ramp by the analyser (see model.tempo_map).
 local dir = (debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$")) or "."
-local H = dofile((os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+local okLib, H = pcall(dofile, (os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+if not okLib then
+  -- The library did not load: leave a fatal marker for the runner (only when a config path is known) and return
+  -- without touching the project or REAPER (this may not be the test copy's REAPER).
+  local cp = os.getenv("TSS_HARNESS_CONFIG")
+  if cp and cp ~= "" then
+    local f = io.open(cp .. ".fatal.txt", "wb")
+    if f then f:write("harness library failed to load: " .. tostring(H) .. "\n") f:close() end
+  end
+  return
+end
 
 local model = {
   description = "100 BPM; linear ramp 100 -> 160 between bar 3 and bar 5; play bars 1-7",

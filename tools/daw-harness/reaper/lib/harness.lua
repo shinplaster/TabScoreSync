@@ -29,6 +29,7 @@ local S = {
   rows = 0,
   warnings = 0,
   finished = false,
+  verified = false,       -- true only after the config is present AND the running REAPER uses the test copy's ini
   last_sample = -1,
   last_flush = 0,
   last_pos = nil,
@@ -192,41 +193,54 @@ function H.note(msg) row("note", "note", msg) end
 ---------------------------------------------------------------------------------------------------------------
 -- Finishing, aborting
 ---------------------------------------------------------------------------------------------------------------
--- Find a main-section action by (part of) its displayed name. Falls back to a numeric id, but only when
--- kbd_getTextFromCmd confirms that the id has the expected text. UNVERIFIED: the exact action texts.
-local function action_id(key, substr, fallback_id)
+-- Find a main-section action by its displayed name. `substr` is matched as a substring unless `exact` is true (then
+-- the whole text must be equal). A numeric fallback id is accepted only when kbd_getTextFromCmd confirms that the id
+-- has the expected text (same rule). UNVERIFIED: the exact action texts.
+local function action_id(key, substr, fallback_id, exact)
   if S.actions[key] ~= nil then return S.actions[key] or nil end
   local sec = r.SectionFromUniqueID(0)
-  local found, fname = nil, nil
-  local i = 0
-  while true do
-    local cmd, name = r.kbd_enumerateActions(sec, i)
-    if not cmd or cmd == 0 then break end
-    if name and name:find(substr, 1, true) then found, fname = cmd, name break end
-    i = i + 1
+  local function matches(text)
+    if not text then return false end
+    if exact then return text == substr end
+    return text:find(substr, 1, true) ~= nil
   end
-  local how = "enumerated"
-  if not found and fallback_id then
+  local found, fname, how = nil, nil, "enumerated"
+  local function try_fallback()
     local text = r.kbd_getTextFromCmd(fallback_id, sec) or ""
-    if text:find(substr, 1, true) then
+    if matches(text) then
       found, fname, how = fallback_id, text, "fallback-confirmed"
     else
       row("warn", "action_lookup_failed", string.format("%s: id %d has text '%s'", key, fallback_id, text))
     end
   end
+  -- An exact match checks the numeric id first (its text must be exactly the expected one), then the action list.
+  if exact and fallback_id then try_fallback() end
+  if not found then
+    local i = 0
+    while true do
+      local cmd, name = r.kbd_enumerateActions(sec, i)
+      if not cmd or cmd == 0 then break end
+      if matches(name) then found, fname, how = cmd, name, "enumerated" break end
+      i = i + 1
+    end
+  end
+  if not found and not exact and fallback_id then try_fallback() end
   S.actions[key] = found or false
   row("info", "action_lookup", string.format("%s -> %s (%s) '%s'", key, tostring(found), how, tostring(fname)))
   return found
 end
 
--- Save (if dirty) and ask REAPER to quit. Lookup of "File: Quit REAPER"; numeric fallback 40004 only when its
--- text matches. If nothing works the runner stops the process by PID after a grace period.
+-- Save (if dirty) and ask REAPER to quit. ONLY when the environment was verified (S.verified: the config is present
+-- and the running REAPER uses the test copy's ini); otherwise this REAPER may be the owner's and nothing is saved or
+-- quit. The quit action must have exactly the text "File: Quit REAPER" (id 40004 is checked first, then the action
+-- list; never a substring match). If nothing works the runner stops the process by PID after a grace period.
 function H.quit()
+  if not S.verified then return end
   if r.IsProjectDirty(0) ~= 0 then
     row("action", "save_before_quit")
     r.Main_SaveProject(0, false)
   end
-  local id = action_id("quit", "Quit REAPER", 40004)
+  local id = action_id("quit", "File: Quit REAPER", 40004, true)
   if id then
     r.Main_OnCommand(id, 0)
   else
@@ -237,10 +251,12 @@ end
 local function finish(status, message)
   if S.finished then return end
   S.finished = true
-  pcall(function()
-    local ps = math.floor(r.GetPlayStateEx(0))
-    if ps % 2 == 1 then r.OnStopButton() end
-  end)
+  if S.verified then
+    pcall(function()
+      local ps = math.floor(r.GetPlayStateEx(0))
+      if ps % 2 == 1 then r.OnStopButton() end
+    end)
+  end
   pcall(row, "event", "finish", tostring(status) .. ": " .. tostring(message or ""))
   pcall(H.dump_tempo_map)
   local elapsed = r.time_precise() - S.t0
@@ -254,7 +270,7 @@ local function finish(status, message)
   }
   if csv then csv:close() csv = nil end
   if cfg and cfg.marker_path then write_file_atomic(cfg.marker_path, json_encode(marker) .. "\n") end
-  if cfg and cfg.quit_on_finish ~= false then pcall(H.quit) end
+  if S.verified and cfg and cfg.quit_on_finish ~= false then pcall(H.quit) end
 end
 
 -- Abort the scene from inside the body with a clear message. The done marker records status "abort".
@@ -263,8 +279,10 @@ function H.abort(msg)
 end
 
 local function fatal_before_init(msg)
-  -- No cfg/csv yet. The runner watches for "<TSS_HARNESS_CONFIG>.fatal.txt" and prints the message instead of
-  -- waiting for the timeout. A trace in %TEMP% and a console message are left as well. REAPER is then quit.
+  -- No csv yet. The runner watches for "<TSS_HARNESS_CONFIG>.fatal.txt" and prints the message instead of waiting for
+  -- the timeout (it then stops its own REAPER PID). A trace in %TEMP% and a console message are left as well. REAPER
+  -- is quit (and the project saved) ONLY when the environment is verified (S.verified); before that this may be some
+  -- other REAPER (e.g. the owner's), so nothing but these marker files is written.
   r.ShowConsoleMsg("tss harness fatal: " .. tostring(msg) .. "\n")
   local text = os.date("%Y-%m-%d %H:%M:%S ") .. tostring(msg) .. "\n"
   local cfgpath = os.getenv("TSS_HARNESS_CONFIG")
@@ -275,7 +293,7 @@ local function fatal_before_init(msg)
   local base = os.getenv("TEMP") or "."
   local f = io.open(base .. "/tss-harness-fatal.txt", "ab")
   if f then f:write(text) f:close() end
-  pcall(H.quit)
+  if S.verified then pcall(H.quit) end
 end
 
 ---------------------------------------------------------------------------------------------------------------
@@ -720,6 +738,15 @@ function H.run_scene(def)
     return chunk()
   end)
   if not ok_cfg then fatal_before_init(cfg_or_err) return end
+  if type(cfg_or_err) ~= "table" then fatal_before_init("config did not return a table") return end
+  -- Verify BEFORE anything can save, stop or quit: the running REAPER must use the test copy's reaper.ini.
+  local ini = r.get_ini_file()
+  if not cfg_or_err.ini_path or norm_path(ini) ~= norm_path(cfg_or_err.ini_path) then
+    fatal_before_init("running REAPER uses an unexpected reaper.ini: " .. tostring(ini) .. " (expected " ..
+      tostring(cfg_or_err.ini_path) .. "); refusing to run (nothing was saved, stopped or quit).")
+    return
+  end
+  S.verified = true
   cfg = cfg_or_err
   S.t0 = r.time_precise()
   S.last_flush = S.t0

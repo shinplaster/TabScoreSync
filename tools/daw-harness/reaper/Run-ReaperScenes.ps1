@@ -4,8 +4,9 @@
 #
 # What it does (nothing is started in -DryRun mode, nothing is written either):
 #   1. copies the portable REAPER install once into <TestRoot>\reaper (isolated; the owner's install is never touched)
-#   2. points the copy's VST path at -Vst3Folder only, forces a plugin rescan, removes every ASIO key and the device
-#      mode from the copy's [audioconfig] and writes the verified (never ASIO) mode number
+#   2. points the copy's VST path at -Vst3Folder only, forces a plugin rescan, removes every ASIO key (and the
+#      [asiochan] section) and the device mode from the copy's ini and writes the verified (never ASIO) mode number
+#      (for WASAPI also an explicit, verified wasapi_mode)
 #   3. creates the TSS diagnostic-log enable file (restored/deleted in a finally block)
 #   4. per scene: writes a config, starts reaper.exe -nosplash -newinst <scene.rpp> <scene.lua>, waits for the done
 #      marker written by the Lua scene (or the timeout), stops ONLY the process it started (by PID, not its process
@@ -28,9 +29,11 @@ param(
   [int]$SampleRate = 48000,
   [int]$BlockSize = 256,
   [int]$AudioModeValue = -1,                           # [audioconfig] mode= value; default: audio-modes.json
+  [int]$WasapiModeValue = -1,                          # [audioconfig] wasapi_mode= (shared mode) for -AudioMode WASAPI; default: audio-modes.json
   [int]$LogWaitSec = 15,                               # TSS log must appear this long after play starts
   [switch]$RefreshCopy,                                # redo the robocopy of the portable install
   [switch]$PrepareCopyOnly,                            # only create/configure the isolated copy, then exit (setup)
+  [switch]$IHaveDisconnectedTheAudioInterface,         # required by -PrepareCopyOnly (the copy may default to ASIO)
   [switch]$LuaViaStartupScript,                        # fallback: run the scene from Scripts\__startup.lua
   [switch]$AutoClickNag,                               # try to click the evaluation nag (UI Automation; UNVERIFIED)
   [switch]$AllowOtherReaper,                           # do not abort when another reaper.exe is running
@@ -140,6 +143,22 @@ function Remove-IniKeys {
   return , $removed
 }
 
+# Removes a whole section (header line and its keys). Returns the number of removed lines.
+function Remove-IniSection {
+  param([System.Collections.Generic.List[string]]$Lines, [string]$Section)
+  $start = -1; $end = $Lines.Count
+  for ($i = 0; $i -lt $Lines.Count; $i++) {
+    if ($Lines[$i] -match '^\s*\[(.+?)\]\s*$') {
+      if ($start -ge 0) { $end = $i; break }
+      if ($Matches[1] -ieq $Section) { $start = $i }
+    }
+  }
+  if ($start -lt 0) { return 0 }
+  $n = $end - $start
+  $Lines.RemoveRange($start, $n)
+  return $n
+}
+
 function Get-IniValue {
   param([System.Collections.Generic.List[string]]$Lines, [string]$Section, [string]$Key)
   $in = $false
@@ -153,7 +172,7 @@ function Get-IniValue {
 # Builds the configured reaper.ini text (list of lines) from a pristine ini. Pure function: used by the real run
 # and by -DryRun (which prints the resulting key lines).
 function Get-ConfiguredIni {
-  param([string]$PristinePath, [string]$VstFolder, [string]$Mode, [int]$ModeValue, [int]$Rate, [int]$Block)
+  param([string]$PristinePath, [string]$VstFolder, [string]$Mode, [int]$ModeValue, [int]$WasapiMode, [int]$Rate, [int]$Block)
   $lines = Read-IniLines $PristinePath
 
   # VST paths: REAPER 7 scans VST2 and VST3 from the same list (inferred from the owner's reaper.ini, whose
@@ -169,6 +188,10 @@ function Get-ConfiguredIni {
   # The WASAPI keys wasapi_srate / wasapi_bs are inferred from the same ini.
   $removed = Remove-IniKeys $lines 'audioconfig' { param($k) ($k -ieq 'mode') -or ($k -like 'asio_*') }
   Write-Host ("  ini: removed {0} [audioconfig] key(s) (mode and asio_*)" -f $removed.Count)
+  # The [asiochan] section (ASIO channel selection) is of no use in the copy and refers to the owner's interface.
+  $asioLines = Remove-IniSection $lines 'asiochan'
+  if ($asioLines -gt 0) { Write-Host ("  ini: removed the [asiochan] section ({0} line(s))" -f $asioLines) }
+  Remove-IniKeys $lines 'audioconfig' { param($k) $k -ieq 'wasapi_mode' } | Out-Null
   if ($ModeValue -ge 0) {
     Set-IniValue $lines 'audioconfig' 'mode' "$ModeValue"
     switch ($Mode) {
@@ -179,6 +202,8 @@ function Get-ConfiguredIni {
       'WASAPI' {
         Set-IniValue $lines 'audioconfig' 'wasapi_srate' "$Rate"
         Set-IniValue $lines 'audioconfig' 'wasapi_bs' "$Block"
+        # Explicit shared-mode value (verified, from audio-modes.json); never left to REAPER's default (exclusive).
+        if ($WasapiMode -ge 0) { Set-IniValue $lines 'audioconfig' 'wasapi_mode' "$WasapiMode" }
       }
     }
   }
@@ -318,6 +343,23 @@ if ($modeValue -lt 0 -and -not $PrepareCopyOnly) {
   $m = "Audio mode number for '$AudioMode' is unknown (TODO: capture it once from the UI, see audio-modes.json, or pass -AudioModeValue)."
   if ($script:Dry) { Write-Warning $m } else { throw $m }
 }
+# WASAPI additionally needs a verified shared-mode value (REAPER's default may be exclusive mode, which could grab
+# the owner's interface). Never guessed: only from audio-modes.json (key WASAPI_wasapi_mode) or -WasapiModeValue.
+$wasapiModeValue = $WasapiModeValue
+if ($wasapiModeValue -lt 0 -and (Test-Path -LiteralPath $audioModesFile)) {
+  $j = Get-Content -LiteralPath $audioModesFile -Raw | ConvertFrom-Json
+  if ($null -ne $j.PSObject.Properties['WASAPI_wasapi_mode'] -and $null -ne $j.WASAPI_wasapi_mode) { $wasapiModeValue = [int]$j.WASAPI_wasapi_mode }
+}
+if ($AudioMode -eq 'WASAPI' -and $wasapiModeValue -lt 0 -and -not $PrepareCopyOnly) {
+  $m = "Refusing -AudioMode WASAPI: no verified shared-mode value for wasapi_mode (record it in audio-modes.json as WASAPI_wasapi_mode, or pass -WasapiModeValue). Use -AudioMode Dummy meanwhile."
+  if ($script:Dry) { Write-Warning $m } else { throw $m }
+}
+# Setup of the isolated copy: REAPER with no asio keys may still default to ASIO device 0 (the owner's interface),
+# so the owner must have unplugged it (or disabled its driver) before ever starting the copy.
+if ($PrepareCopyOnly -and -not $IHaveDisconnectedTheAudioInterface) {
+  $m = '-PrepareCopyOnly requires -IHaveDisconnectedTheAudioInterface: unplug the audio interface (or disable its driver) first, because REAPER with no asio keys may still default to ASIO device 0. See README One-time setup.'
+  if ($script:Dry) { Write-Warning $m } else { throw $m }
+}
 
 # Disk space: diag logs go to C: (guard from CLAUDE.md: stop below 3 GB), copies and output to D:
 foreach ($d in @('C', (Split-Path -Qualifier $TestRoot).TrimEnd(':'), (Split-Path -Qualifier $OutDir).TrimEnd(':')) | Select-Object -Unique) {
@@ -332,6 +374,15 @@ $others = @(Get-Process -Name reaper -ErrorAction SilentlyContinue | Where-Objec
 if ($others.Count -gt 0) {
   $m = "Another reaper.exe is running (PIDs: $($others.Id -join ', ')). Close it first (this script never stops it) or pass -AllowOtherReaper."
   if ($AllowOtherReaper -or $script:Dry) { Write-Warning $m } else { throw $m }
+}
+
+# A reaper.exe already running from the copy's own path (e.g. an earlier run that was left open): refuse, never stop it.
+$mine = @(Get-Process -Name reaper -ErrorAction SilentlyContinue | Where-Object {
+    -not $_.HasExited -and $_.Path -and ((Get-FullPath $_.Path) -ieq (Get-FullPath $CopyExe))
+  })
+if ($mine.Count -gt 0) {
+  $m = "A reaper.exe is already running from the isolated copy ($CopyExe; PIDs: $($mine.Id -join ', ')). Close it yourself first (this script never stops a process it did not start)."
+  if ($script:Dry) { Write-Warning $m } else { throw $m }
 }
 
 Write-Info "ReaperSource : $ReaperSource"
@@ -368,14 +419,15 @@ if ($needCopy) {
 # reaper.ini edits always start from the pristine copy so the run is idempotent.
 $pristineIni = Join-Path $CopyDir 'reaper.ini.pristine'
 $iniSource = if (Test-Path -LiteralPath $pristineIni) { $pristineIni } else { Join-Path $ReaperSource 'reaper.ini' }
-$newIni = Get-ConfiguredIni -PristinePath $iniSource -VstFolder $Vst3Folder -Mode $AudioMode -ModeValue $modeValue -Rate $SampleRate -Block $BlockSize
+$newIni = Get-ConfiguredIni -PristinePath $iniSource -VstFolder $Vst3Folder -Mode $AudioMode -ModeValue $modeValue -WasapiMode $wasapiModeValue -Rate $SampleRate -Block $BlockSize
 Invoke-Mutation "write $CopyDir\reaper.ini (vstpath64 + [audioconfig])" {
   Write-IniLines (Join-Path $CopyDir 'reaper.ini') $newIni
 }
 if ($script:Dry) {
   Write-Dry 'resulting key lines of the configured reaper.ini:'
   Write-Dry ("  [REAPER] vstpath64=" + (Get-IniValue $newIni 'REAPER' 'vstpath64'))
-  foreach ($k in 'mode', 'dummy_srate', 'dummy_blocksize', 'wasapi_srate', 'wasapi_bs', 'asio_driver', 'asio_driver_name') {
+  Write-Dry ("  [asiochan] section " + $(if ($newIni -match '^\s*\[asiochan\]') { 'PRESENT (unexpected)' } else { 'absent' }))
+  foreach ($k in 'mode', 'dummy_srate', 'dummy_blocksize', 'wasapi_srate', 'wasapi_bs', 'wasapi_mode', 'asio_driver', 'asio_driver_name') {
     $v = Get-IniValue $newIni 'audioconfig' $k
     Write-Dry ("  [audioconfig] $k=" + $(if ($null -eq $v) { '(absent)' } else { $v }))
   }
@@ -390,9 +442,9 @@ Invoke-Mutation "reset $CopyDir\reaper-vstplugins64.ini (empty plugin cache => r
 if ($PrepareCopyOnly) {
   Write-Info ''
   Write-Info "Isolated copy is ready: $CopyExe"
-  Write-Info 'The copy has NO audio mode and NO asio_* key (removed), so it cannot reopen the ASIO driver. Whether REAPER'
+  Write-Info 'The copy has NO audio mode, NO asio_* key and NO [asiochan] section (removed). Whether REAPER'
   Write-Info 'then defaults to a non-ASIO device is UNVERIFIED: check Options > Preferences > Audio > Device IMMEDIATELY when'
-  Write-Info 'the copy opens (unplugging the audio interface first is the safe option).'
+  Write-Info 'the copy opens. The audio interface must be unplugged (or its driver disabled) before you start the copy.'
   Write-Info 'Setup step (owner, once): start it, choose Dummy Audio (and WASAPI) in Options > Preferences > Audio > Device,'
   Write-Info "close REAPER, read '[audioconfig] mode=' from $CopyDir\reaper.ini and put the number into audio-modes.json."
   exit 0

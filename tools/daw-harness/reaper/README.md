@@ -17,9 +17,13 @@ first supervised run.
 - A REAPER evaluation licence is fine (60 days). The start-up nag ("Still evaluating") may need one click per start,
   see below. Do not use tricks to suppress it.
 - **No ASIO, ever.** The runner uses Dummy Audio or WASAPI, refuses the ASIO mode number (3), removes **every
-  `asio_*` key and the `mode` key** from the copy's `[audioconfig]` (so REAPER cannot reopen the owner's ASIO
-  driver), refuses to run any scene while `audio-modes.json` has no verified mode number, and the Lua harness aborts
+  `asio_*` key, the `mode` key and the `[asiochan]` section** from the copy's `reaper.ini` (so REAPER is not told to
+  reopen the owner's ASIO driver), refuses to run any scene while `audio-modes.json` has no verified mode number
+  (and `-AudioMode WASAPI` also while there is no verified shared-mode `wasapi_mode`), and the Lua harness aborts
   when the open device reports ASIO.
+- **Close every other program that uses TabScoreSync during a run** (other DAWs, a standalone TSS). Their diagnostic
+  logs would be collected as if the harness had written them, and TSS prunes old logs, which can delete the owner's.
+  Existing logs are copied to `<OutDir>\preexisting-logs` first, but the collected `tss-logs` would still be mixed.
 - The tested build must be a TSS build that contains the diagnostic log (docs/design/diagnostic-log-plan.md).
 - PowerShell 7, `robocopy`, a portable REAPER install (`reaper.ini` next to `reaper.exe`, default `D:\REAPER`).
 - Free disk space: the logs go to `%LOCALAPPDATA%\TabScoreSync\diag` on C: (the runner stops below 3 GB free).
@@ -29,16 +33,20 @@ first supervised run.
 
 ## One-time setup
 
-1. Capture the audio mode number (never guessed, a wrong value could pick ASIO). Create the isolated copy with
-   `pwsh .\Run-ReaperScenes.ps1 -Vst3Folder <folder> -PrepareCopyOnly` (copy and ini only; no scene, no enable
-   file). The copy's `[audioconfig]` has no `mode` and no `asio_*` key, so it cannot reopen the ASIO driver.
-   **Whether REAPER then defaults to a non-ASIO device is unverified.** The owner must look at
-   Options > Preferences > Audio > Device immediately when the copy opens (and may unplug the audio interface before
-   starting it, to be safe). The owner starts `D:\TabScoreSync-reaper-test\reaper\reaper.exe` once, chooses Dummy
+1. Capture the audio mode number (never guessed, a wrong value could pick ASIO). **Required first step: unplug the
+   audio interface (or disable its driver in Windows).** REAPER with no `asio_*` keys may still default to ASIO
+   device index 0, which would be the owner's interface. The runner therefore refuses `-PrepareCopyOnly` unless
+   `-IHaveDisconnectedTheAudioInterface` is passed. Create the isolated copy with
+   `pwsh .\Run-ReaperScenes.ps1 -Vst3Folder <folder> -PrepareCopyOnly -IHaveDisconnectedTheAudioInterface` (copy and
+   ini only; no scene, no enable file). The copy's `reaper.ini` has no `mode`, no `asio_*` key and no `[asiochan]`
+   section. **What REAPER then defaults to is unverified.** The owner must look at
+   Options > Preferences > Audio > Device immediately when the copy opens. The owner starts `D:\TabScoreSync-reaper-test\reaper\reaper.exe` once, chooses Dummy
    Audio (and/or WASAPI) in that dialog and closes REAPER. Read `[audioconfig] mode=` from the copy's
-   `reaper.ini` and write the number into `audio-modes.json` (or pass `-AudioModeValue`). Also note the keys REAPER
+   `reaper.ini` and write the number into `audio-modes.json` (or pass `-AudioModeValue`). For WASAPI also choose
+   shared mode and record the resulting `wasapi_mode=` as `WASAPI_wasapi_mode` (or pass `-WasapiModeValue`);
+   `-AudioMode WASAPI` is refused until that is done. Also note the keys REAPER
    wrote for the chosen device (`dummy_srate`, `dummy_blocksize`, `wasapi_*`) and fix `Get-ConfiguredIni` if they
-   differ.
+   differ. Plug the interface back in only after REAPER is closed.
 2. First real run: `-Scenes _warmup` (inserts TSS, waits, checks that a log appears) to let REAPER scan the plugin
    folder and to see whether the evaluation dialog blocks scripts.
 
@@ -56,8 +64,8 @@ pwsh .\Run-ReaperScenes.ps1 -Vst3Folder <folder containing TabScoreSync.vst3> -S
 Main parameters: `-ReaperSource` (default `D:\REAPER`), `-TestRoot` (default `D:\TabScoreSync-reaper-test`),
 `-Vst3Folder` (required), `-Scenes` (names or `all`), `-OutDir` (default
 `D:\TabScoreSync-diag\reaper-auto\<timestamp>`), `-TimeoutSec`, `-AudioMode Dummy|WASAPI`, `-SampleRate`,
-`-BlockSize`, `-RefreshCopy` (redo the robocopy), `-PrepareCopyOnly` (setup), `-LuaViaStartupScript` (fallback launch method),
-`-AutoClickNag` (UI Automation click, off by default), `-AllowOtherReaper`, `-DryRun`.
+`-BlockSize`, `-RefreshCopy` (redo the robocopy), `-PrepareCopyOnly` with `-IHaveDisconnectedTheAudioInterface` (setup), `-LuaViaStartupScript` (fallback launch method),
+`-AutoClickNag` (UI Automation click, off by default), `-AllowOtherReaper`, `-WasapiModeValue`, `-DryRun`.
 
 What the runner does:
 
@@ -65,7 +73,7 @@ What the runner does:
    `QueuedRenders`, `MetadataCaches`, backups, logs, window positions and recent lists). `reaper.ini` is rewritten
    from a pristine copy at every run, so runs are idempotent.
 2. Sets `[REAPER] vstpath64` to `-Vst3Folder` only, empties `reaper-vstplugins64.ini` (forces a rescan), removes
-   `mode` and all `asio_*` keys from `[audioconfig]` and writes the verified mode, rate and block size. All path
+   `mode` and all `asio_*` keys from `[audioconfig]`, drops the `[asiochan]` section and writes the verified mode, rate and block size. All path
    parameters are resolved once at the start (relative paths are relative to the PowerShell location).
 3. Creates the TSS enable file `%LOCALAPPDATA%\TabScoreSync\diagnostic-log.txt` if it does not exist. An existing
    one is left as it is (a safety copy goes to `OutDir`). A `finally` block deletes only a file this run created.
@@ -124,10 +132,13 @@ cut out of the saved `.rpp` and substituted for the `{{TRACK_FXCHAIN}}` placehol
 ## Safety rules
 
 - Isolated copy only: the owner's `D:\REAPER` is read, never written. The runner refuses a `TestRoot`, `OutDir` or `Vst3Folder` that equals,
-  contains or is inside `ReaperSource`, and the Lua harness aborts if the running REAPER's `reaper.ini` is not the copy's.
+  contains or is inside `ReaperSource`. The Lua harness first checks that the running REAPER's `reaper.ini` is the
+  copy's; **only after that** does it ever save the project, stop the transport or quit REAPER. If the config is
+  missing or the ini differs (e.g. a scene loaded in the owner's own REAPER), it only writes the fatal marker and
+  returns; a failing library load in a scene does the same.
 - Only the process the script started is stopped, by PID (`Process.Kill()` on the object it created, without its
   process tree). Nothing is ever stopped by image name. The script refuses to start while another `reaper.exe` runs (override: `-AllowOtherReaper`;
-  it never stops that one).
+  it never stops that one) and always refuses while a `reaper.exe` runs from the copy's own path (close it yourself).
 - The enable file is restored/deleted in a `finally` block, and only if this run created it.
 - The Lua scenes save the (copied) project before quitting, so no "save changes?" prompt blocks REAPER.
 - Not for CI: GitHub runners have no REAPER; run it locally. Results can later be turned into replay fixtures
@@ -163,9 +174,9 @@ ReaScript
    and writes a `beatsToTime_mismatch` warning (and uses the measure-info value) on a mismatch.
 8. `GetSet_LoopTimeRange` (both the loop points and the time selection are set), `GetSetRepeat`, `SetEditCurPos`
    (`seekplay=true`) behave as documented; read-backs are logged as `check` rows.
-9. **Action ids** are looked up by name at run time (`kbd_enumerateActions`): "Quit REAPER" (fallback 40004) and
+9. **Action ids** are looked up by name at run time (`kbd_enumerateActions`): the exact text "File: Quit REAPER" (id 40004 is checked first; never a substring match) and
    "...most recent render settings, auto-close render dialog" (fallback 42230, unverified id). A numeric fallback is used only
-   if `kbd_getTextFromCmd` confirms the text. The exact texts are unverified; the lookup result is logged
+   if `kbd_getTextFromCmd` confirms the text (exactly, for the quit action). The exact texts are unverified; the lookup result is logged
    (`info action_lookup`). If no quit action is found the runner stops the PID after a 20 s grace period.
 10. **Offline render**: uses `RENDER_SETTINGS`, `RENDER_BOUNDSFLAG=0` (custom bounds, because an empty project has
     length 0), `RENDER_STARTPOS/ENDPOS`, `RENDER_SRATE`, `RENDER_CHANNELS`, `RENDER_FILE/PATTERN/FORMAT`

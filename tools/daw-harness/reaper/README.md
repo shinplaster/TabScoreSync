@@ -78,7 +78,8 @@ What the runner does:
    `QueuedRenders`, `MetadataCaches`, backups, logs, window positions and recent lists). `reaper.ini` is **not**
    copied by robocopy: the owner's ini goes directly to `reaper.ini.pristine`, and the cleaned `reaper.ini` is
    written in the same step, so the owner's raw ini (ASIO settings, recent list) never exists as `reaper.ini` in the
-   copy. `reaper.ini` is rewritten from the pristine copy at every run, so runs are idempotent. Before every launch
+   copy. `reaper.ini` is rewritten from the pristine copy at every run **and again just before every launch
+   (every phase)**, because REAPER rewrites its whole config on quit (device keys, `[Recent]`). Right after that, before every launch
    the copy's `reaper.ini` is verified again (no `asio_*`/`ks_*`, no `mode=3`, no `[asiochan]`, no `[Recent]` keys).
 2. Sets `[REAPER] vstpath64` to `-Vst3Folder` only, empties `reaper-vstplugins64.ini` (forces a rescan), removes
    `mode` and all `asio_*` keys from `[audioconfig]`, drops the `[asiochan]` section and writes the verified mode, rate and block size. All path
@@ -149,8 +150,10 @@ cut out of the saved `.rpp` and substituted for the `{{TRACK_FXCHAIN}}` placehol
   An existing, non-empty folder without the marker is never written into (delete it yourself). The copy's
   `reaper.ini` has `[Recent]`, `lastproj*` and `projecttab*` removed, so it cannot reopen the owner's projects, and
   the Lua harness saves only when the current project is the scene's own `.rpp` (otherwise the save is skipped). The runner refuses a `TestRoot`, `OutDir` or `Vst3Folder` that equals,
-  contains or is inside `ReaperSource` or the fixed owner install `D:\REAPER`. A run holds an exclusive lock file
-  (`<TestRoot>\.tss-harness.lock`) for its whole duration; a second run on the same `TestRoot` is refused. The Lua harness first checks that the running REAPER's `reaper.ini` is the
+  contains or is inside `ReaperSource` or the fixed owner install `D:\REAPER`. The check compares the real targets of every
+  parent folder (junctions and symlinks are resolved). A run holds an exclusive per-user lock file
+  (`%LOCALAPPDATA%\TabScoreSync\.tss-harness.lock`, because the enable file and the diag folder are shared by all runs) for its whole
+  duration, released last in a single `finally` (after REAPER is stopped and the enable file is restored); a second run is refused. The Lua harness first checks that the running REAPER's `reaper.ini` is the
   copy's; **only after that** does it ever save the project, stop the transport or quit REAPER. If the config is
   missing or the ini differs (e.g. a scene loaded in the owner's own REAPER), it only writes the fatal marker and
   returns; a failing library load in a scene does the same.

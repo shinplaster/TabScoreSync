@@ -91,39 +91,71 @@ function Test-IsUnder([string]$Child, [string]$Parent) {
   return $c.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
-# --- run lock: only one harness run per TestRoot (held open exclusively for the whole run) -------------------------
+# --- run lock: only one harness run per user (held open exclusively for the whole run) ---------------------------
+# The TSS enable file and the diag folder are shared by all runs, so the lock is per user, not per TestRoot.
+# Released by the single try/finally around the run body (after REAPER is stopped and Restore-DiagLog has run).
+$LockPath = Join-Path $TssAppData '.tss-harness.lock'
 $script:RunLock = $null
+$script:LockDirCreated = $false
 function Open-RunLock {
-  $lockPath = Join-Path $TestRoot '.tss-harness.lock'
-  New-Item -ItemType Directory -Force -Path $TestRoot | Out-Null
+  if (-not (Test-Path -LiteralPath $TssAppData)) {
+    New-Item -ItemType Directory -Force -Path $TssAppData | Out-Null
+    $script:LockDirCreated = $true
+  }
   try {
-    $script:RunLock = [System.IO.FileStream]::new($lockPath, [System.IO.FileMode]::OpenOrCreate,
+    $script:RunLock = [System.IO.FileStream]::new($LockPath, [System.IO.FileMode]::OpenOrCreate,
       [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 16, [System.IO.FileOptions]::DeleteOnClose)
   } catch [System.IO.IOException] {
-    throw "Another harness run holds the lock $lockPath (or it cannot be opened); refusing to run two at once. $($_.Exception.Message)"
+    throw "Another harness run holds the lock $LockPath (or it cannot be opened); refusing to run two at once. $($_.Exception.Message)"
   }
 }
 function Close-RunLock {
-  if ($null -ne $script:RunLock) { try { $script:RunLock.Dispose() } catch { }; $script:RunLock = $null }
+  if ($null -ne $script:RunLock) {
+    try { $script:RunLock.Dispose() } catch { }
+    $script:RunLock = $null
+    # DeleteOnClose does not always remove the file; the lock is the open handle, so a leftover file is harmless, but tidy up.
+    # (If another run has already opened it, the delete fails and is ignored.)
+    Remove-Item -LiteralPath $LockPath -Force -ErrorAction SilentlyContinue
+  }
+  # Remove the app-data folder again only when this run created it and nothing else is in it.
+  if ($script:LockDirCreated -and (Test-Path -LiteralPath $TssAppData) -and -not (Get-ChildItem -LiteralPath $TssAppData -Force -ErrorAction SilentlyContinue)) {
+    Remove-Item -LiteralPath $TssAppData -Force -ErrorAction SilentlyContinue
+  }
 }
-# Release the lock on any terminating error (the main try/finally below covers the normal path).
-trap { Close-RunLock; break }
 
 # --- the isolated copy must be a harness-made copy (never the owner's install) ----------------------------------
 $OwnerReaper = 'D:\REAPER'          # the owner's portable install: never a valid copy directory
 $CopyMarkerName = '.tss-harness-copy'
 $script:MarkerPending = $false      # dry run only: the copy does not exist yet, so its marker cannot exist either
 
-function Get-RealPath([string]$Path) {
+# Resolves junctions / symlinks in EVERY component of a path (not only the last one). Components that do not exist
+# yet are appended as they are. Returns a full path without a trailing backslash.
+function Get-RealPath([string]$Path, [int]$Depth = 0) {
   $full = Get-FullPath $Path
-  try {
-    $item = Get-Item -LiteralPath $full -Force -ErrorAction Stop
-    if ($item.LinkType -and $item.Target) {
-      $t = @($item.Target)[0]
-      if ($t) { return (Get-FullPath (Join-Path (Split-Path -Parent $full) $t)) }
-    }
-  } catch { }
-  return $full
+  if ($Depth -gt 16) { return $full }
+  $root = [System.IO.Path]::GetPathRoot($full)
+  if (-not $root) { return $full }
+  $current = $root.TrimEnd('\')
+  $rest = $full.Substring($root.Length)
+  foreach ($part in ($rest -split '\\' | Where-Object { $_ })) {
+    $next = "$current\$part"
+    $resolved = $next
+    try {
+      $item = Get-Item -LiteralPath $next -Force -ErrorAction Stop
+      if ($item.LinkType) {
+        $t = $item.ResolveLinkTarget($true)
+        if ($null -ne $t) { $resolved = Get-RealPath $t.FullName ($Depth + 1) }
+      }
+    } catch { }
+    $current = $resolved
+  }
+  if ($current.EndsWith(':')) { $current += '\' }
+  return (Get-FullPath $current)
+}
+
+# Containment test on the real (link-resolved) paths of both sides.
+function Test-IsUnderReal([string]$Child, [string]$Parent) {
+  return Test-IsUnder (Get-RealPath $Child) (Get-RealPath $Parent)
 }
 
 # Refuses (throws) unless $CopyDir is safe to write to / launch from. With -WillCreate the directory may be missing
@@ -133,7 +165,7 @@ function Assert-HarnessCopy {
   $dir = Get-RealPath $CopyDir
   $why = $null
   foreach ($other in @($OwnerReaper, $ReaperSource)) {
-    if ((Test-IsUnder $dir $other) -or (Test-IsUnder $other $dir)) { $why = "the copy directory '$dir' equals, contains or is inside '$other'" }
+    if ((Test-IsUnderReal $dir $other) -or (Test-IsUnderReal $other $dir)) { $why = "the copy directory '$dir' equals, contains or is inside '$other'" }
   }
   if (-not $why) {
     $ini = Join-Path $dir 'reaper.ini'
@@ -272,7 +304,7 @@ function Get-IniProblems([System.Collections.Generic.List[string]]$Lines) {
 # Builds the configured reaper.ini text (list of lines) from a pristine ini. Pure function: used by the real run
 # and by -DryRun (which prints the resulting key lines).
 function Get-ConfiguredIni {
-  param([string]$PristinePath, [string]$VstFolder, [string]$Mode, [int]$ModeValue, [int]$WasapiMode, [int]$Rate, [int]$Block)
+  param([string]$PristinePath, [string]$VstFolder, [string]$Mode, [int]$ModeValue, [int]$WasapiMode, [int]$Rate, [int]$Block, [switch]$Quiet)
   $lines = Read-IniLines $PristinePath
 
   # VST paths: REAPER 7 scans VST2 and VST3 from the same list (inferred from the owner's reaper.ini, whose
@@ -288,14 +320,14 @@ function Get-ConfiguredIni {
   # The WASAPI keys wasapi_srate / wasapi_bs are inferred from the same ini.
   # ks_* (kernel streaming) keys name a device as well and are removed too.
   $removed = Remove-IniKeys $lines 'audioconfig' { param($k) ($k -ieq 'mode') -or ($k -like 'asio_*') -or ($k -like 'ks_*') }
-  Write-Host ("  ini: removed {0} [audioconfig] key(s) (mode, asio_*, ks_*)" -f $removed.Count)
+  if (-not $Quiet) { Write-Host ("  ini: removed {0} [audioconfig] key(s) (mode, asio_*, ks_*)" -f $removed.Count) }
   # The copy must not be able to reopen the owner's projects: no recent list, no last-project / project-tab keys.
   $recent = Remove-IniKeys $lines 'Recent' { param($k) $true }
   $tabs = Remove-IniKeys $lines 'REAPER' { param($k) ($k -like 'lastproj*') -or ($k -like 'projecttab*') }
-  Write-Host ("  ini: removed {0} [Recent] key(s) and {1} lastproj*/projecttab* key(s)" -f $recent.Count, $tabs.Count)
+  if (-not $Quiet) { Write-Host ("  ini: removed {0} [Recent] key(s) and {1} lastproj*/projecttab* key(s)" -f $recent.Count, $tabs.Count) }
   # The [asiochan] section (ASIO channel selection) is of no use in the copy and refers to the owner's interface.
   $asioLines = Remove-IniSection $lines 'asiochan'
-  if ($asioLines -gt 0) { Write-Host ("  ini: removed the [asiochan] section ({0} line(s))" -f $asioLines) }
+  if (($asioLines -gt 0) -and -not $Quiet) { Write-Host ("  ini: removed the [asiochan] section ({0} line(s))" -f $asioLines) }
   Remove-IniKeys $lines 'audioconfig' { param($k) $k -ieq 'wasapi_mode' } | Out-Null
   if ($ModeValue -ge 0) {
     Set-IniValue $lines 'audioconfig' 'mode' "$ModeValue"
@@ -444,7 +476,7 @@ $Scenes = @($Scenes | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Tri
 # Both -ReaperSource and the fixed owner install path ($OwnerReaper) count.
 foreach ($pair in @(@('TestRoot', $TestRoot), @('OutDir', $OutDir), @('Vst3Folder', $Vst3Folder))) {
   foreach ($other in @($ReaperSource, $OwnerReaper) | Select-Object -Unique) {
-    if ((Test-IsUnder $pair[1] $other) -or (Test-IsUnder $other $pair[1])) {
+    if ((Test-IsUnderReal $pair[1] $other) -or (Test-IsUnderReal $other $pair[1])) {
       throw "$($pair[0]) ($($pair[1])) and the REAPER install ($other) must not be equal or contain each other."
     }
   }
@@ -559,16 +591,23 @@ Write-Info "Output       : $OutDir"
 Write-Info "Audio        : $AudioMode mode=$modeValue ${SampleRate} Hz block $BlockSize"
 Write-Info "TSS enable   : $EnableFile  -> diag folder $DiagDir"
 Write-Info "If this window is closed mid-run, delete the leftover enable file with:"
-Write-Info "  if ((Get-Content -LiteralPath '$EnableFile' -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape('$EnableMarker')) { Remove-Item -LiteralPath '$EnableFile' -Force }"
+$enableFileQ = $EnableFile.Replace("'", "''")
+$enableMarkerQ = $EnableMarker.Replace("'", "''")
+Write-Info "  `$c = Get-Content -LiteralPath '$enableFileQ' -Raw -ErrorAction SilentlyContinue; if (`$c -and `$c.Trim() -ceq '$enableMarkerQ') { Remove-Item -LiteralPath '$enableFileQ' -Force }"
 
 # ----------------------------------------------------------------------------------------------------------------
 # Isolated copy and configuration
 # ----------------------------------------------------------------------------------------------------------------
+# One try/finally around the whole run body: the lock is released last, after REAPER is stopped (Invoke-ReaperPhase)
+# and Restore-DiagLog has run.
+$summary = [System.Collections.Generic.List[object]]::new()
+$startupLua = Join-Path $CopyDir 'Scripts\__startup.lua'
+$startupMarker = '-- generated by tools/daw-harness/reaper/Run-ReaperScenes.ps1'
+try {
 if ($script:Dry) {
-  $lp = Join-Path $TestRoot '.tss-harness.lock'
-  Write-Dry "take an exclusive run lock on $lp (held for the whole run)"
-  if (Test-Path -LiteralPath $lp) {
-    try { $t = [System.IO.File]::Open($lp, 'Open', 'Read', 'None'); $t.Dispose() } catch { Write-Warning "run lock $lp is held by another process" }
+  Write-Dry "take an exclusive per-user run lock on $LockPath (held for the whole run)"
+  if (Test-Path -LiteralPath $LockPath) {
+    try { $lk = [System.IO.File]::Open($LockPath, 'Open', 'Read', 'None'); $lk.Dispose() } catch { Write-Warning "run lock $LockPath is held by another process" }
   }
 } else { Open-RunLock }
 $needCopy = $RefreshCopy -or -not (Test-Path -LiteralPath $CopyExe)
@@ -653,8 +692,6 @@ if ($modeValue -lt 0 -and -not $script:Dry) {
 }
 
 # Optional fallback: run the scene from Scripts\__startup.lua (only inside the copy).
-$startupLua = Join-Path $CopyDir 'Scripts\__startup.lua'
-$startupMarker = '-- generated by tools/daw-harness/reaper/Run-ReaperScenes.ps1'
 Assert-HarnessCopy -Action 'touch the copy''s Scripts folder'
 if ($LuaViaStartupScript) {
   Invoke-Mutation "write $startupLua (runs the scene named in TSS_HARNESS_SCENE_LUA)" {
@@ -706,6 +743,15 @@ function Invoke-ReaperPhase {
     return [pscustomobject]@{ Scene = $Scene; Phase = $Phase; Result = 'DRY-RUN'; Message = ''; Seconds = 0; CsvRows = 0; TssLogs = 0; LogKB = 0; Killed = $false }
   }
 
+  # REAPER rewrites its whole config on quit (device keys such as ks_*/asio_*, [Recent], ...), so the ini written once
+  # at the start of the run is no longer clean in the next phase. Regenerate it from the pristine copy before EVERY
+  # launch (temp file in the copy folder, then move over reaper.ini), and only then run the launch check.
+  Assert-HarnessCopy -Action 'rewrite the copy''s reaper.ini before a launch' -SkipIniCheck
+  $phaseSource = if (Test-Path -LiteralPath $pristineIni) { $pristineIni } else { Join-Path $ReaperSource 'reaper.ini' }
+  $phaseIni = Get-ConfiguredIni -PristinePath $phaseSource -VstFolder $Vst3Folder -Mode $AudioMode -ModeValue $modeValue -WasapiMode $wasapiModeValue -Rate $SampleRate -Block $BlockSize -Quiet
+  $phaseTmp = Join-Path $CopyDir 'reaper.ini.tmp'
+  Write-IniLines $phaseTmp $phaseIni
+  Move-Item -LiteralPath $phaseTmp -Destination (Join-Path $CopyDir 'reaper.ini') -Force
   Assert-HarnessCopy -Action 'launch REAPER' -RequireIni
   New-Item -ItemType Directory -Force -Path $sceneOut, $paths.render, $paths.logs | Out-Null
   foreach ($p in @($paths.csv, $paths.marker, $paths.fatal)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
@@ -806,8 +852,6 @@ function Invoke-ReaperPhase {
   }
 }
 
-$summary = [System.Collections.Generic.List[object]]::new()
-try {
   if (-not $script:Dry) { New-Item -ItemType Directory -Force -Path $OutDir | Out-Null }
   # TSS keeps only the newest 20 logs (plus files changed in the last 10 minutes) and a full run creates ~18, so the
   # owner's older logs could be pruned: copy (never move) every existing log before the first phase.
@@ -846,11 +890,12 @@ try {
     }
   }
 } finally {
+  # Order matters: REAPER is already stopped (Invoke-ReaperPhase), then the enable file, then the lock.
   Restore-DiagLog
-  Close-RunLock
   if ($LuaViaStartupScript -and -not $script:Dry -and (Test-Path -LiteralPath $startupLua)) {
     Remove-Item -LiteralPath $startupLua -Force -ErrorAction SilentlyContinue
   }
+  Close-RunLock
 }
 
 # ----------------------------------------------------------------------------------------------------------------

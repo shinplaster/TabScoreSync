@@ -376,7 +376,7 @@ def page_url(config: dict[str, str], rel: PurePosixPath) -> str:
 
 def png_size(path: Path) -> tuple[int, int]:
     data = path.read_bytes()[:24]
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
         raise BuildError(f"{path}: not a PNG file")
     width, height = struct.unpack(">II", data[16:24])
     return width, height
@@ -387,6 +387,8 @@ def prepare_og_image(config: dict[str, str], out_dir: Path) -> OgImage:
     exists, the square app icon is used with the small card (and the build warns)."""
     alt = "TabScoreSync"
     configured = config.get("og_image", "")
+    if configured and not configured.startswith("assets/"):
+        raise BuildError(f"og_image {configured!r} must be under assets/ (only site/assets/ is published)")
     if configured and (SITE_DIR / configured).is_file():
         width, height = png_size(SITE_DIR / configured)
         if (width, height) != (1200, 630):

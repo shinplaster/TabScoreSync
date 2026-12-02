@@ -28,10 +28,16 @@ bar shows a warning such as "Time signature: DAW 3/4, score 4/4". (6/8 against 3
 The anchor tells TabScoreSync which DAW bar is bar 1 of the score: "score bar 1 = DAW bar N".
 
 - Type the DAW bar number into the **DAW bar** field and press Enter (or click **Apply**, the check mark
-  next to the field). Negative numbers and 0 are accepted for DAWs that count bars that way. The bar
-  number is converted with the DAW's current time signature.
+  next to the field). The bar number is converted with the DAW's current time signature.
 - Or move the DAW's playhead into the bar where the song starts and click **Set bar 1** (the button with
   a flag and "1"; it makes the bar where the DAW's playhead is now bar 1 of the score).
+
+TabScoreSync always counts the bar at the very start of the DAW's timeline as bar 1. If the DAW is set
+to number its bars differently (for example *Project start measure* in REAPER's project settings), the
+numbers on the DAW's ruler differ from TabScoreSync's, because the plug-in cannot see that setting. In
+that case use **Set bar 1**, or add the difference yourself (with REAPER counting from 0, type the
+ruler's bar number + 1). 0 and negative numbers are accepted too; they point to bars before the start of
+the timeline.
 
 The message next to the toolbar confirms the result, for example "Score bar 1 = DAW bar 5". The anchor
 is saved in the DAW project.

@@ -1,0 +1,34 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- Copyright (C) 2026 Shin-plaster
+--@project tempo=120 sig=4/4
+-- Bypass TSS (processBlockBypassed path), then un-bypass, then mute the track, then unmute, while playing.
+local dir = (debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$")) or "."
+local H = dofile((os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+
+local model = {
+  description = "play bars 1-9; bypass TSS bars 3-5; mute track bars 7-9",
+  tempo_map = { { bar = 1, beat = 1, bpm = 120, num = 4, den = 4, from_project = true } },
+  events = { bypass_on_bar = 3, bypass_off_bar = 5, mute_on_bar = 7, mute_off_bar = 9, end_bar = 10 },
+}
+
+H.run_scene{ name = "bypass_mute", model = model, body = function()
+  local E = model.events
+  H.apply_tempo_map(model.tempo_map)
+  local tr = H.get_track(1)
+  local fx = H.add_tss(tr)
+  H.wait(2.0)
+  H.seek_bar(1, 1)
+  H.wait(0.5)
+  H.play()
+  H.wait_bar(E.bypass_on_bar, 1, 30)
+  H.set_bypass(tr, fx, true)
+  H.wait_bar(E.bypass_off_bar, 1, 30)
+  H.set_bypass(tr, fx, false)
+  H.wait_bar(E.mute_on_bar, 1, 30)
+  H.set_mute(tr, true)
+  H.wait_bar(E.mute_off_bar, 1, 30)
+  H.set_mute(tr, false)
+  H.wait_bar(E.end_bar, 1, 30)
+  H.stop()
+  H.wait(2.0)
+end }

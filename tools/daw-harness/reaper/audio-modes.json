@@ -1,0 +1,5 @@
+{
+  "_note": "Value of [audioconfig] mode= in reaper.ini for each AudioMode. TODO (owner, once): in a REAPER started from the isolated copy, pick the device type in Options > Preferences > Audio > Device (Dummy Audio / WASAPI), close REAPER, read mode= from the copy's reaper.ini, and write the number here. Never use the value of ASIO (the owner's ini has mode=3 with an ASIO driver); the runner refuses 3.",
+  "Dummy": null,
+  "WASAPI": null
+}

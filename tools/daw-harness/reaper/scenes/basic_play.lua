@@ -1,0 +1,26 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- Copyright (C) 2026 Shin-plaster
+--@project tempo=120 sig=4/4
+-- Basic play: bars 1-10 at 120 BPM 4/4 (1 bar = 2 s, expected PPQ = 2 * seconds since play start), then stop.
+-- No score is needed in TSS: the B rows of the diagnostic log record the transport regardless.
+local dir = (debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$")) or "."
+local H = dofile((os.getenv("TSS_HARNESS_LIB") or (dir .. "/../lib")) .. "/harness.lua")
+
+local model = {
+  description = "play 10 bars at 120 4/4, stop",
+  tempo_map = { { bar = 1, beat = 1, bpm = 120, num = 4, den = 4, from_project = true } },
+  plays = { { name = "main", from_bar = 1, to_bar = 11 } },
+}
+
+H.run_scene{ name = "basic_play", model = model, body = function()
+  H.apply_tempo_map(model.tempo_map)
+  local tr = H.get_track(1)
+  H.add_tss(tr)
+  H.wait(2.0)
+  H.seek_bar(1, 1)
+  H.wait(0.5)
+  H.play()
+  H.wait_bar(11, 1, 40)
+  H.stop()
+  H.wait(2.0)
+end }

@@ -1,0 +1,541 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Shin-plaster
+# Unattended REAPER scene runner for TabScoreSync (see README.md in this folder).
+#
+# What it does (nothing is started in -DryRun mode, nothing is written either):
+#   1. copies the portable REAPER install once into <TestRoot>\reaper (isolated; the owner's install is never touched)
+#   2. points the copy's VST path at -Vst3Folder only, forces a plugin rescan, writes [audioconfig] (never ASIO)
+#   3. creates the TSS diagnostic-log enable file (restored/deleted in a finally block)
+#   4. per scene: writes a config, starts reaper.exe -nosplash -newinst <scene.rpp> <scene.lua>, waits for the done
+#      marker written by the Lua scene (or the timeout), stops ONLY the process it started (by PID), collects the
+#      new tss-*.log files and the harness CSV into -OutDir
+#   5. prints a summary
+#
+# Owner approval is required before every real run (REAPER opens windows and uses the audio subsystem). Run it
+# when the PC is not being used.
+#Requires -Version 7.0
+[CmdletBinding()]
+param(
+  [string]$ReaperSource = 'D:\REAPER',
+  [string]$TestRoot = 'D:\TabScoreSync-reaper-test',
+  [Parameter(Mandatory)][string]$Vst3Folder,          # folder that CONTAINS TabScoreSync.vst3
+  [string[]]$Scenes = @('all'),                        # scene names (comma separated or list) or 'all'
+  [string]$OutDir = '',                                # default D:\TabScoreSync-diag\reaper-auto\<timestamp>
+  [int]$TimeoutSec = 180,                              # per phase
+  [ValidateSet('Dummy', 'WASAPI')][string]$AudioMode = 'Dummy',   # never ASIO
+  [int]$SampleRate = 48000,
+  [int]$BlockSize = 256,
+  [int]$AudioModeValue = -1,                           # [audioconfig] mode= value; default: audio-modes.json
+  [int]$LogWaitSec = 15,                               # TSS log must appear this long after play starts
+  [switch]$RefreshCopy,                                # redo the robocopy of the portable install
+  [switch]$PrepareCopyOnly,                            # only create/configure the isolated copy, then exit (setup)
+  [switch]$LuaViaStartupScript,                        # fallback: run the scene from Scripts\__startup.lua
+  [switch]$AutoClickNag,                               # try to click the evaluation nag (UI Automation; UNVERIFIED)
+  [switch]$AllowOtherReaper,                           # do not abort when another reaper.exe is running
+  [string[]]$ExtraReaperArgs = @(),
+  [switch]$DryRun
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$script:Dry = [bool]$DryRun
+$ScriptDir = $PSScriptRoot
+$SceneDir = Join-Path $ScriptDir 'scenes'
+$LibDir = Join-Path $ScriptDir 'lib'
+$MakeScript = Join-Path $ScriptDir 'Make-SceneProjects.ps1'
+$TssNames = @('VST3:TabScoreSync (Shin-plaster)', 'VST3:TabScoreSync')
+
+# TSS diagnostic log locations (docs/design/diagnostic-log-plan.md 3.1 and 3.2). Only the existence of the enable
+# file matters (its content is not read).
+$TssAppData = Join-Path $env:LOCALAPPDATA 'TabScoreSync'
+$EnableFile = Join-Path $TssAppData 'diagnostic-log.txt'
+$DiagDir = Join-Path $TssAppData 'diag'
+
+$CopyDir = Join-Path $TestRoot 'reaper'
+$CopyExe = Join-Path $CopyDir 'reaper.exe'
+$ProjDir = Join-Path $TestRoot 'scenes'
+
+# ----------------------------------------------------------------------------------------------------------------
+# Small helpers
+# ----------------------------------------------------------------------------------------------------------------
+function Write-Info([string]$Message) { Write-Host $Message }
+function Write-Dry([string]$Message) { Write-Host "[DRY-RUN] $Message" -ForegroundColor Yellow }
+
+# Runs a mutating step, or only prints it in -DryRun mode.
+function Invoke-Mutation {
+  param([string]$Description, [scriptblock]$Action)
+  if ($script:Dry) { Write-Dry $Description; return }
+  Write-Info "  > $Description"
+  & $Action
+}
+
+function Get-FullPath([string]$Path) { [System.IO.Path]::GetFullPath($Path).TrimEnd('\') }
+
+function Test-IsUnder([string]$Child, [string]$Parent) {
+  $c = (Get-FullPath $Child) + '\'
+  $p = (Get-FullPath $Parent) + '\'
+  return $c.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+# Lua string literal for paths and plain text (paths use forward slashes, which Windows accepts).
+function ConvertTo-LuaString([string]$Text) {
+  $t = $Text.Replace('\', '/').Replace('"', '\"')
+  return '"' + $t + '"'
+}
+
+# --- ini editing (reaper.ini is plain "key=value" under [sections]; Latin1 round-trips any byte) ---------------
+function Read-IniLines([string]$Path) {
+  $list = [System.Collections.Generic.List[string]]::new()
+  foreach ($l in [System.IO.File]::ReadAllLines($Path, [System.Text.Encoding]::Latin1)) { $list.Add($l) }
+  return , $list
+}
+
+function Write-IniLines([string]$Path, [System.Collections.Generic.List[string]]$Lines) {
+  [System.IO.File]::WriteAllLines($Path, $Lines, [System.Text.Encoding]::Latin1)
+}
+
+function Set-IniValue {
+  param([System.Collections.Generic.List[string]]$Lines, [string]$Section, [string]$Key, [string]$Value)
+  $secIdx = -1
+  for ($i = 0; $i -lt $Lines.Count; $i++) {
+    if ($Lines[$i] -match '^\s*\[(.+?)\]\s*$' -and $Matches[1] -ieq $Section) { $secIdx = $i; break }
+  }
+  if ($secIdx -lt 0) { $Lines.Add("[$Section]"); $Lines.Add("$Key=$Value"); return }
+  $end = $Lines.Count
+  for ($i = $secIdx + 1; $i -lt $Lines.Count; $i++) {
+    if ($Lines[$i] -match '^\s*\[.+\]\s*$') { $end = $i; break }
+  }
+  for ($i = $secIdx + 1; $i -lt $end; $i++) {
+    if ($Lines[$i] -match '^\s*([^=;\[]+?)\s*=' -and $Matches[1] -ieq $Key) { $Lines[$i] = "$Key=$Value"; return }
+  }
+  $ins = $end
+  while ($ins -gt $secIdx + 1 -and [string]::IsNullOrWhiteSpace($Lines[$ins - 1])) { $ins-- }
+  $Lines.Insert($ins, "$Key=$Value")
+}
+
+function Get-IniValue {
+  param([System.Collections.Generic.List[string]]$Lines, [string]$Section, [string]$Key)
+  $in = $false
+  foreach ($l in $Lines) {
+    if ($l -match '^\s*\[(.+?)\]\s*$') { $in = ($Matches[1] -ieq $Section); continue }
+    if ($in -and $l -match '^\s*([^=;\[]+?)\s*=(.*)$' -and $Matches[1] -ieq $Key) { return $Matches[2] }
+  }
+  return $null
+}
+
+# Builds the configured reaper.ini text (list of lines) from a pristine ini. Pure function: used by the real run
+# and by -DryRun (which prints the resulting key lines).
+function Get-ConfiguredIni {
+  param([string]$PristinePath, [string]$VstFolder, [string]$Mode, [int]$ModeValue, [int]$Rate, [int]$Block)
+  $lines = Read-IniLines $PristinePath
+
+  # VST paths: REAPER 7 scans VST2 and VST3 from the same list (inferred from the owner's reaper.ini, whose
+  # vstpath64 contains %COMMONPROGRAMFILES%\VST3). UNVERIFIED that no separate vst3 path key exists in 7.86.
+  Set-IniValue $lines 'REAPER' 'vstpath64' $VstFolder
+
+  # Audio. UNVERIFIED keys: only the "mode" numbers are unknown (see audio-modes.json); dummy_srate and
+  # dummy_blocksize exist in the owner's ini. The WASAPI keys wasapi_srate / wasapi_bs are inferred from the same ini.
+  # A negative ModeValue (setup run with -PrepareCopyOnly) leaves the audio settings alone.
+  if ($ModeValue -ge 0) {
+    Set-IniValue $lines 'audioconfig' 'mode' "$ModeValue"
+    switch ($Mode) {
+      'Dummy' {
+        Set-IniValue $lines 'audioconfig' 'dummy_srate' "$Rate"
+        Set-IniValue $lines 'audioconfig' 'dummy_blocksize' "$Block"
+      }
+      'WASAPI' {
+        Set-IniValue $lines 'audioconfig' 'wasapi_srate' "$Rate"
+        Set-IniValue $lines 'audioconfig' 'wasapi_bs' "$Block"
+      }
+    }
+  }
+  # Belt and braces: even a wrong mode number cannot open the owner's ASIO interface.
+  Set-IniValue $lines 'audioconfig' 'asio_driver_name' ''
+  return , $lines
+}
+
+# --- TSS diagnostic log enable file ------------------------------------------------------------------------------
+$script:EnableState = [pscustomobject]@{ Existed = $false; Created = $false; DirCreated = $false; Backup = '' }
+
+function Enable-DiagLog {
+  param([string]$BackupDir)
+  $script:EnableState.Existed = Test-Path -LiteralPath $EnableFile
+  if ($script:EnableState.Existed) {
+    # Already enabled by someone/something: leave it alone, keep a safety copy of its content.
+    Invoke-Mutation "enable file already exists, keep it; copy to $BackupDir\diagnostic-log.txt.backup" {
+      Copy-Item -LiteralPath $EnableFile -Destination (Join-Path $BackupDir 'diagnostic-log.txt.backup') -Force
+      $script:EnableState.Backup = Join-Path $BackupDir 'diagnostic-log.txt.backup'
+    }
+    return
+  }
+  Invoke-Mutation "create TSS enable file $EnableFile" {
+    if (-not (Test-Path -LiteralPath $TssAppData)) {
+      New-Item -ItemType Directory -Force -Path $TssAppData | Out-Null
+      $script:EnableState.DirCreated = $true
+    }
+    Set-Content -LiteralPath $EnableFile -Value '# created by tools/daw-harness/reaper (REAPER test harness); safe to delete' -Encoding utf8NoBOM
+    $script:EnableState.Created = $true
+  }
+}
+
+function Restore-DiagLog {
+  if ($script:EnableState.Created) {
+    Invoke-Mutation "delete enable file $EnableFile (created by this run)" {
+      Remove-Item -LiteralPath $EnableFile -Force -ErrorAction SilentlyContinue
+      if ($script:EnableState.DirCreated -and -not (Get-ChildItem -LiteralPath $TssAppData -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $TssAppData -Force -ErrorAction SilentlyContinue
+      }
+    }
+  } elseif ($script:EnableState.Existed -and $script:EnableState.Backup -and (Test-Path -LiteralPath $script:EnableState.Backup)) {
+    # Existing file: it was not modified; restore content only if it changed (defensive).
+    $before = Get-Content -LiteralPath $script:EnableState.Backup -Raw
+    $now = if (Test-Path -LiteralPath $EnableFile) { Get-Content -LiteralPath $EnableFile -Raw } else { $null }
+    if ($before -ne $now) { Copy-Item -LiteralPath $script:EnableState.Backup -Destination $EnableFile -Force }
+  }
+}
+
+function Get-DiagLogNames {
+  if (Test-Path -LiteralPath $DiagDir) {
+    return @(Get-ChildItem -LiteralPath $DiagDir -Filter 'tss-*.log' -File | ForEach-Object { $_.Name })
+  }
+  return @()
+}
+
+# --- evaluation nag --------------------------------------------------------------------------------------------
+# UNVERIFIED and disabled unless -AutoClickNag. The REAPER evaluation licence shows a start-up dialog with a
+# "Still evaluating" button. If it blocks scripts, this tries to press it with UI Automation (only windows of the
+# given PID). If it does not work, the owner has to click it once per start. Do NOT use tricks to suppress the
+# dialog (against the licence).
+function Invoke-NagClick {
+  param([int]$TargetPid, [string]$NamePattern = 'Still evaluating')
+  try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $byPid = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $TargetPid)
+    $isBtn = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $byPid)) {
+      foreach ($b in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isBtn)) {
+        if ($b.Current.Name -match $NamePattern -and $b.Current.IsEnabled) {
+          $pattern = $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+          $pattern.Invoke()
+          return $true
+        }
+      }
+    }
+  } catch { Write-Verbose "nag click failed: $($_.Exception.Message)" }
+  return $false
+}
+
+# --- process handling (PID only; never by image name) ---------------------------------------------------------
+function Stop-OwnProcess {
+  param([System.Diagnostics.Process]$Proc, [string]$Why)
+  if ($null -eq $Proc) { return $false }
+  if ($Proc.HasExited) { return $false }
+  Write-Warning "Stopping REAPER PID $($Proc.Id) ($Why)"
+  try { $Proc.Kill($true) } catch { Write-Warning "Kill failed: $($_.Exception.Message)" }
+  [void]$Proc.WaitForExit(15000)
+  return $true
+}
+
+# ----------------------------------------------------------------------------------------------------------------
+# Preflight
+# ----------------------------------------------------------------------------------------------------------------
+if ($script:Dry) { Write-Dry 'dry run: no file is written, no process is started' }
+
+if (-not $OutDir) { $OutDir = Join-Path 'D:\TabScoreSync-diag\reaper-auto' (Get-Date -Format 'yyyyMMdd-HHmmss') }
+$Scenes = @($Scenes | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+# Safety: the copy must never be, or contain, the owner's install.
+if ((Test-IsUnder $TestRoot $ReaperSource) -or (Test-IsUnder $ReaperSource $TestRoot)) {
+  throw "TestRoot ($TestRoot) and ReaperSource ($ReaperSource) must not contain each other."
+}
+if (-not (Test-Path -LiteralPath (Join-Path $ReaperSource 'reaper.exe'))) { throw "reaper.exe not found in $ReaperSource" }
+if (-not (Test-Path -LiteralPath (Join-Path $ReaperSource 'reaper.ini'))) { throw "reaper.ini not found next to reaper.exe in $ReaperSource (not a portable install?)" }
+
+$vst3Bundle = Join-Path $Vst3Folder 'TabScoreSync.vst3'
+if (-not (Test-Path -LiteralPath $vst3Bundle)) {
+  $m = "TabScoreSync.vst3 not found in $Vst3Folder"
+  if ($script:Dry) { Write-Warning $m } else { throw $m }
+}
+
+# Scenes
+$allScenes = @(Get-ChildItem -LiteralPath $SceneDir -Filter '*.lua' -File |
+  Where-Object { $_.Name -notlike '*.phase2.lua' } | ForEach-Object { $_.BaseName } | Sort-Object)
+if ($Scenes -contains 'all') { $selected = @($allScenes | Where-Object { $_ -notlike '_*' }) }
+else {
+  foreach ($s in $Scenes) { if ($allScenes -notcontains $s) { throw "Unknown scene '$s'. Available: $($allScenes -join ', ')" } }
+  $selected = @($Scenes)
+}
+
+# Audio mode number (never guessed: a wrong guess could select ASIO).
+$modeValue = $AudioModeValue
+$audioModesFile = Join-Path $ScriptDir 'audio-modes.json'
+if ($modeValue -lt 0 -and (Test-Path -LiteralPath $audioModesFile)) {
+  $j = Get-Content -LiteralPath $audioModesFile -Raw | ConvertFrom-Json
+  if ($null -ne $j.$AudioMode) { $modeValue = [int]$j.$AudioMode }
+}
+if ($modeValue -eq 3) { throw 'Audio mode value 3 is ASIO in the owner''s reaper.ini; refusing (the harness never uses ASIO).' }
+if ($modeValue -lt 0 -and -not $PrepareCopyOnly) {
+  $m = "Audio mode number for '$AudioMode' is unknown (TODO: capture it once from the UI, see audio-modes.json, or pass -AudioModeValue)."
+  if ($script:Dry) { Write-Warning $m } else { throw $m }
+}
+
+# Disk space: diag logs go to C: (guard from CLAUDE.md: stop below 3 GB), copies and output to D:
+foreach ($d in @('C', (Split-Path -Qualifier $TestRoot).TrimEnd(':'), (Split-Path -Qualifier $OutDir).TrimEnd(':')) | Select-Object -Unique) {
+  $drive = Get-PSDrive -Name $d -ErrorAction SilentlyContinue
+  if ($drive -and $drive.Free -lt 3GB) { throw "Less than 3 GB free on $d`:" }
+}
+
+# Another REAPER running (the owner's)?
+$others = @(Get-Process -Name reaper -ErrorAction SilentlyContinue | Where-Object {
+    -not $_.HasExited -and ((-not $_.Path) -or ((Get-FullPath $_.Path) -ine (Get-FullPath $CopyExe)))
+  })
+if ($others.Count -gt 0) {
+  $m = "Another reaper.exe is running (PIDs: $($others.Id -join ', ')). Close it first (this script never stops it) or pass -AllowOtherReaper."
+  if ($AllowOtherReaper -or $script:Dry) { Write-Warning $m } else { throw $m }
+}
+
+Write-Info "ReaperSource : $ReaperSource"
+Write-Info "Isolated copy: $CopyDir"
+Write-Info "VST3 folder  : $Vst3Folder"
+Write-Info "Scenes       : $($selected -join ', ')"
+Write-Info "Output       : $OutDir"
+Write-Info "Audio        : $AudioMode mode=$modeValue ${SampleRate} Hz block $BlockSize"
+Write-Info "TSS enable   : $EnableFile  -> diag folder $DiagDir"
+
+# ----------------------------------------------------------------------------------------------------------------
+# Isolated copy and configuration
+# ----------------------------------------------------------------------------------------------------------------
+$needCopy = $RefreshCopy -or -not (Test-Path -LiteralPath $CopyExe)
+if ($needCopy) {
+  # Excluded: recorded media/backups, docs, render queue, caches, window positions and recent lists (not needed).
+  # Kept on purpose: ColorThemes and Data (REAPER may need its default theme), reaper.ini (evaluation state),
+  # reaper-reginfo2.ini. UNVERIFIED that nothing excluded is needed.
+  $xd = @('REAPER Media', 'Docs', 'QueuedRenders', 'MetadataCaches', 'Backups')
+  $xf = @('*.log', '*.rpp-bak', 'REAPER-wndpos.ini', 'reaper-recentfx.ini')
+  $roboArgs = @($ReaperSource, $CopyDir, '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NP', '/NJH', '/NJS', '/XD') + $xd + @('/XF') + $xf
+  Invoke-Mutation ("robocopy " + ($roboArgs -join ' ')) {
+    New-Item -ItemType Directory -Force -Path $TestRoot | Out-Null
+    & robocopy @roboArgs | Out-Host
+    if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+    $global:LASTEXITCODE = 0
+    foreach ($f in @('reaper.ini', 'reaper-vstplugins64.ini')) {
+      $src = Join-Path $CopyDir $f
+      if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination "$src.pristine" -Force }
+    }
+  }
+}
+
+# reaper.ini edits always start from the pristine copy so the run is idempotent.
+$pristineIni = Join-Path $CopyDir 'reaper.ini.pristine'
+$iniSource = if (Test-Path -LiteralPath $pristineIni) { $pristineIni } else { Join-Path $ReaperSource 'reaper.ini' }
+$newIni = Get-ConfiguredIni -PristinePath $iniSource -VstFolder $Vst3Folder -Mode $AudioMode -ModeValue $modeValue -Rate $SampleRate -Block $BlockSize
+Invoke-Mutation "write $CopyDir\reaper.ini (vstpath64 + [audioconfig])" {
+  Write-IniLines (Join-Path $CopyDir 'reaper.ini') $newIni
+}
+if ($script:Dry) {
+  Write-Dry 'resulting key lines of the configured reaper.ini:'
+  Write-Dry ("  [REAPER] vstpath64=" + (Get-IniValue $newIni 'REAPER' 'vstpath64'))
+  foreach ($k in 'mode', 'dummy_srate', 'dummy_blocksize', 'wasapi_srate', 'wasapi_bs', 'asio_driver_name') {
+    Write-Dry ("  [audioconfig] $k=" + (Get-IniValue $newIni 'audioconfig' $k))
+  }
+}
+
+# Force a plugin rescan: an empty cache. UNVERIFIED that REAPER 7.86 rescans the VST paths at start-up when the
+# cache has no entries (otherwise run the _warmup scene, or press Re-scan once in the copy's preferences).
+Invoke-Mutation "reset $CopyDir\reaper-vstplugins64.ini (empty plugin cache => rescan)" {
+  [System.IO.File]::WriteAllLines((Join-Path $CopyDir 'reaper-vstplugins64.ini'), @('[vstcache]'), [System.Text.Encoding]::Latin1)
+}
+
+if ($PrepareCopyOnly) {
+  Write-Info ''
+  Write-Info "Isolated copy is ready: $CopyExe"
+  Write-Info 'Setup step (owner, once): start it, choose Dummy Audio (and WASAPI) in Options > Preferences > Audio > Device,'
+  Write-Info "close REAPER, read '[audioconfig] mode=' from $CopyDir\reaper.ini and put the number into audio-modes.json."
+  exit 0
+}
+
+# Optional fallback: run the scene from Scripts\__startup.lua (only inside the copy).
+$startupLua = Join-Path $CopyDir 'Scripts\__startup.lua'
+$startupMarker = '-- generated by tools/daw-harness/reaper/Run-ReaperScenes.ps1'
+if ($LuaViaStartupScript) {
+  Invoke-Mutation "write $startupLua (runs the scene named in TSS_HARNESS_SCENE_LUA)" {
+    New-Item -ItemType Directory -Force -Path (Split-Path $startupLua) | Out-Null
+    Set-Content -LiteralPath $startupLua -Encoding utf8NoBOM -Value @(
+      $startupMarker,
+      'local p = os.getenv("TSS_HARNESS_SCENE_LUA")',
+      'if p and p ~= "" then dofile(p) end')
+  }
+} elseif ((Test-Path -LiteralPath $startupLua) -and ((Get-Content -LiteralPath $startupLua -TotalCount 1) -eq $startupMarker)) {
+  Invoke-Mutation "remove stale $startupLua (generated by an earlier run)" { Remove-Item -LiteralPath $startupLua -Force }
+}
+
+# Scene projects (.rpp) from the template
+if ($script:Dry) {
+  & $MakeScript -SceneDir $SceneDir -OutDir $ProjDir -Scenes $selected -SampleRate $SampleRate -DryRun | Out-Null
+} else {
+  New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+  & $MakeScript -SceneDir $SceneDir -OutDir $ProjDir -Scenes $selected -SampleRate $SampleRate | Out-Null
+}
+
+# ----------------------------------------------------------------------------------------------------------------
+# Run
+# ----------------------------------------------------------------------------------------------------------------
+function Invoke-ReaperPhase {
+  param([string]$Scene, [int]$Phase, [string]$ProjectPath, [string]$LuaPath)
+
+  $sceneOut = Join-Path $OutDir $Scene
+  $suffix = if ($Phase -eq 1) { '' } else { ".phase$Phase" }
+  $paths = [ordered]@{
+    csv    = Join-Path $sceneOut "$Scene$suffix.csv"
+    model  = Join-Path $sceneOut "$Scene.model$suffix.json"
+    marker = Join-Path $sceneOut "done.phase$Phase.json"
+    config = Join-Path $sceneOut "config.phase$Phase.lua"
+    render = Join-Path $sceneOut 'render'
+    logs   = Join-Path $sceneOut 'tss-logs'
+  }
+  $argv = @('-nosplash', '-newinst', $ProjectPath)
+  if (-not $LuaViaStartupScript) { $argv += $LuaPath }
+  $argv += $ExtraReaperArgs
+
+  if ($script:Dry) {
+    Write-Dry "scene '$Scene' phase ${Phase}: write $($paths.config), start: $CopyExe $($argv -join ' ')"
+    Write-Dry "  env TSS_HARNESS_CONFIG=$($paths.config) TSS_HARNESS_LIB=$LibDir; wait for $($paths.marker) (timeout ${TimeoutSec}s)"
+    Write-Dry "  then stop only that PID if still running; copy new $DiagDir\tss-*.log and the CSV to $sceneOut"
+    return [pscustomobject]@{ Scene = $Scene; Phase = $Phase; Result = 'DRY-RUN'; Message = ''; Seconds = 0; CsvRows = 0; TssLogs = 0; LogKB = 0; Killed = $false }
+  }
+
+  New-Item -ItemType Directory -Force -Path $sceneOut, $paths.render, $paths.logs | Out-Null
+  foreach ($p in @($paths.csv, $paths.marker)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+
+  $maxRuntime = [Math]::Max(20, $TimeoutSec - 20)
+  $cfg = @(
+    'return {'
+    "  scene = $(ConvertTo-LuaString $Scene),"
+    "  phase = $Phase,"
+    "  project_path = $(ConvertTo-LuaString $ProjectPath),"
+    "  ini_path = $(ConvertTo-LuaString (Join-Path $CopyDir 'reaper.ini')),"
+    "  csv_path = $(ConvertTo-LuaString $paths.csv),"
+    "  model_path = $(ConvertTo-LuaString $paths.model),"
+    "  marker_path = $(ConvertTo-LuaString $paths.marker),"
+    "  render_dir = $(ConvertTo-LuaString $paths.render),"
+    "  diag_dir = $(ConvertTo-LuaString $DiagDir),"
+    "  sample_rate = $SampleRate,"
+    "  block_size = $BlockSize,"
+    "  audio_mode = $(ConvertTo-LuaString $AudioMode),"
+    "  log_wait_sec = $LogWaitSec,"
+    "  max_runtime_s = $maxRuntime,"
+    "  quit_on_finish = true,"
+    "  tss_names = { $(($TssNames | ForEach-Object { ConvertTo-LuaString $_ }) -join ', ') },"
+    '}'
+  )
+  Set-Content -LiteralPath $paths.config -Value $cfg -Encoding utf8NoBOM
+
+  $before = @(Get-DiagLogNames)
+  $psi = [System.Diagnostics.ProcessStartInfo]::new($CopyExe)
+  $psi.UseShellExecute = $false
+  $psi.WorkingDirectory = $CopyDir
+  foreach ($a in $argv) { $psi.ArgumentList.Add($a) }
+  $psi.Environment['TSS_HARNESS_CONFIG'] = $paths.config
+  $psi.Environment['TSS_HARNESS_LIB'] = $LibDir
+  $psi.Environment['TSS_HARNESS_SCENE_LUA'] = $LuaPath
+
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $proc = [System.Diagnostics.Process]::Start($psi)
+  Write-Info "  started REAPER PID $($proc.Id) for '$Scene' phase $Phase"
+  $killed = $false
+  $result = 'TIMEOUT'; $message = "no done marker within ${TimeoutSec}s"
+  $lastNag = 0.0
+  try {
+    while ($true) {
+      if (Test-Path -LiteralPath $paths.marker) { break }
+      if ($proc.HasExited) { break }
+      if ($sw.Elapsed.TotalSeconds -ge $TimeoutSec) { break }
+      if ($AutoClickNag -and $sw.Elapsed.TotalSeconds -lt 90 -and ($sw.Elapsed.TotalSeconds - $lastNag) -ge 2) {
+        $lastNag = $sw.Elapsed.TotalSeconds
+        if (Invoke-NagClick -TargetPid $proc.Id) { Write-Info '  clicked the evaluation dialog' }
+      }
+      Start-Sleep -Milliseconds 500
+    }
+    if (Test-Path -LiteralPath $paths.marker) {
+      $m = Get-Content -LiteralPath $paths.marker -Raw | ConvertFrom-Json
+      $result = switch ($m.status) { 'ok' { 'OK' } 'abort' { 'ABORT' } 'timeout' { 'TIMEOUT' } default { 'ERROR' } }
+      $message = [string]$m.message
+      # REAPER should quit on its own now; give it time, then stop only this PID.
+      if (-not $proc.WaitForExit(20000)) { $killed = Stop-OwnProcess $proc 'did not exit after the done marker' }
+    } elseif ($proc.HasExited) {
+      $result = 'FAIL'
+      $message = "REAPER exited (code $($proc.ExitCode)) without a done marker (forwarded to another instance? script not run? crash?)"
+    } else {
+      $killed = Stop-OwnProcess $proc "timeout ${TimeoutSec}s"
+    }
+  } finally {
+    # Always make sure our own process is gone, whatever happened above.
+    if (-not $proc.HasExited) { $killed = (Stop-OwnProcess $proc 'cleanup') -or $killed }
+  }
+  $sw.Stop()
+  Start-Sleep -Seconds 1   # let TSS flush and close its log file
+
+  # Collect new TSS logs (names not present before the phase) and the render output.
+  $newNames = @(Get-DiagLogNames | Where-Object { $before -notcontains $_ })
+  $bytes = 0
+  foreach ($n in $newNames) {
+    $src = Join-Path $DiagDir $n
+    Copy-Item -LiteralPath $src -Destination $paths.logs -Force
+    $bytes += (Get-Item -LiteralPath $src).Length
+  }
+  $rows = 0
+  if (Test-Path -LiteralPath $paths.csv) { $rows = @([System.IO.File]::ReadLines($paths.csv)).Count - 1 }
+
+  [pscustomobject]@{
+    Scene = $Scene; Phase = $Phase; Result = $result; Message = $message
+    Seconds = [Math]::Round($sw.Elapsed.TotalSeconds, 1); CsvRows = $rows
+    TssLogs = $newNames.Count; LogKB = [Math]::Round($bytes / 1KB); Killed = $killed
+  }
+}
+
+$summary = [System.Collections.Generic.List[object]]::new()
+try {
+  if (-not $script:Dry) { New-Item -ItemType Directory -Force -Path $OutDir | Out-Null }
+  Enable-DiagLog -BackupDir $OutDir
+
+  if (-not $script:Dry) {
+    $tssBinary = Get-ChildItem -LiteralPath $vst3Bundle -Recurse -File -Filter '*.vst3' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $tssBinary -and (Test-Path -LiteralPath $vst3Bundle -PathType Leaf)) { $tssBinary = Get-Item -LiteralPath $vst3Bundle }
+    $git = try { (& git -C $ScriptDir rev-parse --short HEAD 2>$null) } catch { '' }
+    [pscustomobject]@{
+      started = (Get-Date).ToString('s'); reaper_version = (Get-Item $CopyExe).VersionInfo.FileVersion
+      vst3_folder = $Vst3Folder; vst3_sha256 = if ($tssBinary) { (Get-FileHash -LiteralPath $tssBinary.FullName -Algorithm SHA256).Hash } else { '' }
+      harness_commit = "$git"; audio_mode = $AudioMode; audio_mode_value = $modeValue; sample_rate = $SampleRate; block_size = $BlockSize
+      scenes = $selected; timeout_sec = $TimeoutSec; lua_via_startup = [bool]$LuaViaStartupScript
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutDir 'run-info.json') -Encoding utf8NoBOM
+  }
+
+  foreach ($scene in $selected) {
+    Write-Info "== scene $scene"
+    $rpp = Join-Path $ProjDir "$scene.rpp"
+    $r1 = Invoke-ReaperPhase -Scene $scene -Phase 1 -ProjectPath $rpp -LuaPath (Join-Path $SceneDir "$scene.lua")
+    $summary.Add($r1)
+    $phase2 = Join-Path $SceneDir "$scene.phase2.lua"
+    if ((Test-Path -LiteralPath $phase2) -and ($r1.Result -in @('OK', 'DRY-RUN'))) {
+      # Second phase: relaunch the project the first phase saved.
+      $summary.Add((Invoke-ReaperPhase -Scene $scene -Phase 2 -ProjectPath $rpp -LuaPath $phase2))
+    }
+  }
+} finally {
+  Restore-DiagLog
+  if ($LuaViaStartupScript -and -not $script:Dry -and (Test-Path -LiteralPath $startupLua)) {
+    Remove-Item -LiteralPath $startupLua -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# ----------------------------------------------------------------------------------------------------------------
+# Summary
+# ----------------------------------------------------------------------------------------------------------------
+Write-Info ''
+Write-Info "Summary (output: $OutDir)"
+$summary | Format-Table Scene, Phase, Result, Seconds, CsvRows, TssLogs, LogKB, Killed, Message -AutoSize -Wrap | Out-Host
+$bad = @($summary | Where-Object { $_.Result -notin @('OK', 'DRY-RUN') })
+if ($bad.Count -gt 0) { Write-Warning "$($bad.Count) phase(s) did not finish OK."; exit 1 }
+exit 0

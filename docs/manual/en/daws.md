@@ -13,6 +13,7 @@ This page is about the plug-in. The standalone app needs no DAW ([The standalone
 |---|---|---|
 | Cakewalk Sonar | Tested | See below |
 | Universal Audio LUNA | Tested | Turn on Input Monitoring on the track (see below) |
+| REAPER (7.86) | Tested | Works with the default settings, also on an empty track (see below) |
 | *(other hosts)* | *to be added after testing* | |
 
 If your DAW is not listed, it may still work: TabScoreSync uses only the standard VST3 transport
@@ -67,6 +68,27 @@ the keyboard while you type in them; press Enter or Esc to give it back.
 2. Turn on **Input Monitoring** for that track (LUNA otherwise stops running plug-ins on silent tracks;
    turning on Input Monitoring lets TabScoreSync follow playback).
 3. Open a `.gp` file, set the anchor (see [Following the DAW](sync.md)), and press play.
+
+## REAPER
+
+1. Insert TabScoreSync on an audio track: click the track's **FX** button, and in **Add FX** double-click
+   **VST3: TabScoreSync (Shin-plaster)**. If it is not in the list, check that
+   `C:\Program Files\Common Files\VST3` is in Options > Preferences > Plug-ins > VST and click
+   **Re-scan**.
+2. Open a `.gp` file, set the anchor (see [Following the DAW](sync.md)), and press play.
+
+Notes:
+
+- With REAPER's default settings (**Run FX when stopped** and **Do not process muted tracks** on), the
+  cursor follows on an empty track without clips, with record arm and record monitoring off, and on a
+  track that is muted. You do not need to turn on input monitoring.
+- If you bypass TabScoreSync in the FX chain, the cursor stops (the plug-in is no longer run).
+- If you set the plug-in to **Run as > Dedicated process**, the DAW's keyboard shortcuts (such as the
+  space bar for play and stop) no longer work while the TabScoreSync window is in front. Keep the
+  default (**Automatic**).
+- If you number the bars from 0 (**Project start measure** in File > Project settings), the bar numbers
+  on REAPER's ruler are one lower than TabScoreSync's: type the ruler's bar number + 1 into **DAW bar**,
+  or use **Set bar 1** (see [The anchor](sync.md#the-anchor-where-the-score-starts)).
 
 ## Other hosts
 

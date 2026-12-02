@@ -42,6 +42,10 @@ cursor**.
 ## The cursor is in the wrong bar
 
 - Check the anchor ("score bar 1 = DAW bar N", see [Following the DAW](sync.md#the-anchor-where-the-score-starts)).
+- **Everything is one bar off, and the DAW numbers its bars from 0** (or with another offset):
+  TabScoreSync counts the first bar of the DAW's timeline as bar 1, whatever the DAW's ruler shows. Use
+  **Set bar 1**, or add the difference to the **DAW bar** number
+  ([details](sync.md#the-anchor-where-the-score-starts)).
 - Check that the DAW's tempo map and time signatures match the song. TabScoreSync follows the DAW's
   bars, so a song with a tempo change needs the same tempo change in the DAW project.
 - **The score has a pickup bar and everything is one bar off**: bar 1 is the first full bar, and the

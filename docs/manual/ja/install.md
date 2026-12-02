@@ -29,14 +29,16 @@ TabScoreSync のインストーラにはまだコード署名の証明書が付�
 **実行するとき**: Windows SmartScreen の「Windows によって PC が保護されました」が表示されます。
 **詳細情報** を押し、アプリ名が TabScoreSync のインストーラであることを確かめてから **実行** を押します。
 
-**ファイルを確かめる（任意）**: ダウンロードのページに各ファイルの SHA-256 のハッシュを載せています。
+**ファイルを確かめる（任意）**:
+[GitHub のリリースの一覧](https://github.com/shinplaster/TabScoreSync/releases)で、お使いの版のリリースを
+開いてください。各ファイルの SHA-256 のハッシュを載せています（**Assets** の各ファイルの横と、`SHA256SUMS.txt`）。
 PowerShell で次のように確かめられます。
 
 ```powershell
 Get-FileHash .\TabScoreSync-1.0.0-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
-表示されたハッシュがダウンロードのページのものと一致しない場合は、ファイルを実行せず、公式のページから
+表示されたハッシュがリリースのページのもの（大文字と小文字の違いは問いません）と一致しない場合は、ファイルを実行せず、公式のページから
 ダウンロードし直してください。
 
 TabScoreSync は、[問い合わせ](support.md)に載せている公式のページからだけダウンロードしてください。

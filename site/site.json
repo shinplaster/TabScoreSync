@@ -1,9 +1,10 @@
 {
-  "_comment": "Values used by site/build.py. An empty link makes the page show its fallback text and the build warn. og_image is a 1200x630 PNG in site/ for link previews (the app icon is used until it exists); the two verification values are the content of the meta tag that Google Search Console and Bing Webmaster Tools give (empty = no tag).",
+  "_comment": "Values used by site/build.py. An empty link makes the page show its fallback text and the build warn. og_image is a 1200x630 PNG in site/ for link previews (the app icon is used until it exists); the two verification values are the content of the meta tag that Google Search Console and Bing Webmaster Tools give (empty = no tag). release_version is the newest published release; the Download buttons link its Windows installer, so change it only after that GitHub release is published (before that the link does not exist).",
   "base_url": "https://shinplaster.github.io/TabScoreSync/",
   "base_path": "/TabScoreSync/",
   "repo_url": "https://github.com/shinplaster/TabScoreSync",
   "releases_url": "https://github.com/shinplaster/TabScoreSync/releases/latest",
+  "release_version": "1.0.0",
   "issues_url": "https://github.com/shinplaster/TabScoreSync/issues",
   "security_url": "https://github.com/shinplaster/TabScoreSync/security/policy",
   "polar_checkout_url": "https://buy.polar.sh/polar_cl_Z0TCwES6UtdQAAkGAevJKPn1OHjHDxCF8XXSZ1lUCFw",

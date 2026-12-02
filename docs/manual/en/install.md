@@ -29,14 +29,15 @@ Open the downloads list, click **…** (More actions) next to the file, choose *
 **When you run it**: Windows SmartScreen shows "Windows protected your PC". Click **More info**, check
 that the file name is the TabScoreSync installer, then click **Run anyway**.
 
-**Check the file (optional)**: the download page lists the SHA-256 checksum of each file. In
-PowerShell:
+**Check the file (optional)**: open the release of your version on the
+[releases page on GitHub](https://github.com/shinplaster/TabScoreSync/releases). It lists the SHA-256
+checksum of each file (next to the file under **Assets**, and in `SHA256SUMS.txt`). In PowerShell:
 
 ```powershell
 Get-FileHash .\TabScoreSync-1.0.0-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
-The printed hash must be the same as the one on the download page. If it is not, do not run the file,
+The printed hash must be the same as the one on the release page (upper or lower case does not matter). If it is not, do not run the file,
 and download it again from the official page.
 
 Only download TabScoreSync from the official pages listed in [Getting help](support.md).

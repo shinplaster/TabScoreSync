@@ -559,6 +559,14 @@ def load_config() -> tuple[dict[str, str], dict[str, dict[str, str]], list[dict[
     strings = data.pop("strings")
     manual_nav = data.pop("manual_nav")
     config = {key: str(value) for key, value in data.items() if not key.startswith("_")}
+    # The Download buttons link the installer of one release directly. The file name is the one that
+    # packaging/windows/build-installer.ps1 gives it; it has the version in it, so releases/latest/download/ would
+    # break with the next release.
+    version = config.get("release_version", "")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise BuildError(f"site.json: release_version must be x.y.z, not {version!r}")
+    config["installer_file"] = f"TabScoreSync-{version}-Windows-x64-Setup.exe"
+    config["installer_url"] = f"{config['repo_url']}/releases/download/v{version}/{config['installer_file']}"
     return config, strings, manual_nav
 
 

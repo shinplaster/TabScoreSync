@@ -94,9 +94,11 @@ class: home
 <section id="download">
   <h2>ダウンロード</h2>
   <div class="download-card">
-    <p>Windows のインストーラー（VST3 プラグインとスタンドアロン版）は GitHub Releases からダウンロードできます。体験版と
-    製品版は同じインストーラーで、有効化すると製品版になります。</p>
-    <p class="actions"><a class="button primary" href="{{releases_url}}">GitHub Releases からダウンロード</a></p>
+    <p>Windows のインストーラー 1 つで、VST3 プラグインとスタンドアロン版が入ります。体験版と製品版は同じインストーラーで、
+    有効化すると製品版になります。</p>
+    <p class="actions"><a class="button primary" href="{{installer_url}}">Windows 版をダウンロード</a></p>
+    <p class="note"><code>{{installer_file}}</code>（GitHub からダウンロードします）。
+    <a href="{{releases_url}}">リリースノートとほかのファイル</a></p>
     <ul>
       <li>インストーラーにはまだコード署名がないため、ブラウザーと Windows の SmartScreen が警告を出します。通し方と、
         リリースのページにある SHA-256 のチェックサムの確かめ方は

@@ -978,6 +978,28 @@ class ExactPpqTests(unittest.TestCase):
         self.assertIn("ppq-stalled", " ".join(c.body) + c.summary + "Stalled PPQ")
         self.assertEqual(kinds(a), [])           # not a seek: no discontinuity is reported
 
+    def test_single_outlier_block_is_review(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(100)
+        s.ppq += 0.03                            # one block reports a position 0.03 PPQ ahead, then recovers
+        s.blocks(1)
+        s.ppq -= 0.03
+        s.blocks(100)
+        a = analyze(s.text())
+        self.assertEqual(a.pr.n_over, 1)
+        self.assertEqual(checks(a)["1"].verdict, dawlog.REVIEW)
+
+    def test_single_stalled_pair_is_review(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(40)
+        s.blocks(1, advance=False)
+        s.blocks(40)
+        a = analyze(s.text())
+        self.assertEqual(a.pr.n_stalled, 1)
+        self.assertEqual(checks(a)["1"].verdict, dawlog.REVIEW)
+
     @staticmethod
     def _seeky(n, every):
         s = Sim()

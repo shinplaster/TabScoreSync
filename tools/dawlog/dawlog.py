@@ -411,6 +411,7 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
     max_cum, max_cum_idx, cum = 0.0, None, 0.0
     n_tempo, n_derived, n_playing, n_stalled, n_unclassified = 0, 0, 0, 0, 0
     n_over = 0
+    prev_over: Optional[tuple[int, float]] = None   # (pair index, error) of the last over-tolerance pair
     formulas: collections.Counter = collections.Counter()
     exclude = 0
     for i in range(1, len(blocks)):
@@ -518,7 +519,13 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
         if kind != "ppq-stalled":
             formulas["trapezoid" if used == "ramp" else used] += 1
             if abs(err) > tol:
-                n_over += 1
+                # One outlier block gives two adjacent errors of opposite sign (+d then -d): count them as one event.
+                if (prev_over is not None and prev_over[0] == i - 1 and prev_over[1] * err < 0
+                        and abs(prev_over[1] + err) <= tol):
+                    prev_over = None
+                else:
+                    n_over += 1
+                    prev_over = (i, err)
         if abs(err) > max_err:
             max_err, max_err_idx = abs(err), i
         cum += err
@@ -961,12 +968,15 @@ def check_ppq(a: Analysis, limit: int) -> Check:
     problems = []
     # One pair over the tolerance is a hiccup (REVIEW); a difference needs 2, or a drift beyond one outlier's share.
     drift = pr.max_cum > 2 * a.tol and (pr.n_over != 1 or pr.max_cum > pr.max_err + 2 * a.tol)
-    if pr.n_over >= 2 or drift or pr.n_stalled:
+    if pr.n_over >= 2 or drift or pr.n_stalled >= 2:
         verdict = DIFF
     else:
         if pr.n_over == 1:
             problems.append(f"a single block pair with an error of {pr.max_err:.5f} PPQ over the tolerance "
                             "(at least 2 are needed to call it a difference)")
+        if pr.n_stalled == 1:
+            problems.append("a single block pair whose PPQ did not advance (at least 2 are needed to call it a "
+                            "difference)")
         verdict = OK
         if pr.n_steady < MIN_COMPARED_PAIRS:
             problems.append(f"only {pr.n_steady} compared pair(s) (at least {MIN_COMPARED_PAIRS} needed)")

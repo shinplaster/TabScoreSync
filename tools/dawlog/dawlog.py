@@ -23,10 +23,11 @@ from typing import Any, Callable, Optional
 FORMAT_VERSION = "1"
 
 # Verdict labels (kept in Japanese because the owner reads the report).
-OK = "確認済み"      # verified from the log
+OK = "確認済み"      # verified from the log against a stated criterion
+OBSERVED = "観測"    # measured and listed, but no pass/fail criterion applies
 REVIEW = "要確認"    # needs eyes (or more data)
 DIFF = "差あり"      # difference found
-_SEVERITY = {OK: 0, REVIEW: 1, DIFF: 2}
+_SEVERITY = {OK: 0, OBSERVED: 1, REVIEW: 2, DIFF: 3}
 
 # B row flag bits.
 F_PLAYHEAD, F_POSITION, F_PPQ, F_PPQ_DERIVED, F_BARSTART = 1, 2, 4, 8, 16
@@ -45,6 +46,11 @@ BPM_TOL = 0.5                 # BPM change threshold of the markers
 DEFAULT_PPQ_TOL = 0.01        # steady advance tolerance (PPQ)
 DEFAULT_DISC_PPQ = 0.05       # error above this is a discontinuity (PPQ)
 STALE_GAP_S = 1.0             # D rows are written at least every 100 ms; a longer gap = editor closed
+HOST_STALE_S = 1.0            # TSS shows "Host is not processing audio" after this long without blocks
+MIN_COMPARED_PAIRS = 20       # fewer compared block pairs cannot give a verified verdict
+MIN_COVERAGE = 0.5            # compared pairs / playing pairs (check 1), checked D rows / eligible (check 2)
+MIN_BAR_ROWS = 5              # fewest D rows check 2 needs for a verified verdict
+STALL_FRACTION = 0.1          # an advance below this fraction of the expected one is a stalled PPQ
 
 
 # --------------------------------------------------------------------------------------
@@ -112,6 +118,14 @@ class Event:
     args: list[str]
 
 
+LOAD_OK_RESULTS = ("ok", "ok-embedded")   # ok-embedded: the embedded copy was shown (design 6.8)
+
+
+def loaded_ok(ev: Event) -> bool:
+    """True for a score-loaded event whose result is a success (ok or ok-embedded)."""
+    return ev.name == "score-loaded" and bool(ev.args) and ev.args[0] in LOAD_OK_RESULTS
+
+
 @dataclasses.dataclass
 class ParsedLog:
     name: str
@@ -165,8 +179,8 @@ def _parse_block(c: list[str], ns: int) -> Block:
     if len(c) < 16:
         raise ValueError("B row needs 16 columns")
     sr = _f(c[4])
-    if sr is None:
-        raise ValueError("B row without sample rate")
+    if sr is None or not math.isfinite(sr):
+        raise ValueError("B row without a finite sample rate")
     return Block(
         ns=ns, block=int(c[2]), samples=int(c[3]), sr=sr, flags=int(c[5]),
         ppq=_finite(_f(c[6])), bar_start=_finite(_f(c[7])), bpm=_finite(_f(c[8])),
@@ -348,7 +362,7 @@ class BarMap:
 @dataclasses.dataclass
 class Pair:
     idx: int                 # index of the current block
-    kind: str                # steady | jitter | tempo-change | seek-forward | seek-back | loop-wrap
+    kind: str                # steady | jitter | tempo-change | ppq-stalled | seek-forward | seek-back | loop-wrap
     expected: float
     actual: float
     err: float
@@ -371,6 +385,9 @@ class PairResult:
     max_cum_idx: Optional[int]
     n_tempo_change: int
     n_derived: int
+    n_playing: int = 0        # consecutive block pairs with both blocks playing
+    n_stalled: int = 0        # playing pairs whose PPQ did not advance
+    n_unclassified: int = 0   # backward jumps with the loop flag on that are not a loop wrap
 
 
 def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
@@ -379,10 +396,12 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
     errs: list[float] = []
     max_err, max_err_idx = 0.0, None
     max_cum, max_cum_idx, cum = 0.0, None, 0.0
-    n_tempo, n_derived = 0, 0
+    n_tempo, n_derived, n_playing, n_stalled, n_unclassified = 0, 0, 0, 0, 0
     exclude = 0
     for i in range(1, len(blocks)):
         p, c = blocks[i - 1], blocks[i]
+        if p.playing and c.playing:
+            n_playing += 1
         if c.block != p.block + 1:
             skipped["block counter gap"] += 1
             cum, exclude = 0.0, 0
@@ -400,7 +419,11 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
             skipped["ppq derived from seconds and bpm"] += 1
             cum, exclude = 0.0, 0
             continue
-        if not p.bpm_known or p.sr <= 0:
+        if p.sr <= 0:
+            skipped["sample rate not positive"] += 1
+            cum, exclude = 0.0, 0
+            continue
+        if not p.bpm_known:
             skipped["bpm not reported by host"] += 1
             cum, exclude = 0.0, 0
             continue
@@ -411,17 +434,28 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
         dur = p.samples / p.sr
         expected = dur * p.bpm / 60.0
         actual = c.ppq - p.ppq
-        err = actual - expected
+        # Hypotheses for the advance: the tempo at the block start; for a block where the tempo changes, also the
+        # trapezoid (a ramp: the tempo moves linearly across the block) and the tempo at the next block.
+        cands = [("start", expected)]
+        bpm_differs = c.bpm_known and c.bpm != p.bpm
+        if bpm_differs:
+            cands += [("ramp", dur * (p.bpm + c.bpm) / 120.0), ("end", dur * c.bpm / 60.0)]
+        best_name, best_exp = min(cands, key=lambda ce: abs(actual - ce[1]))
+        err = actual - best_exp
         kind, note = "steady", ""
         if abs(err) <= tol:
-            pass
+            if best_name != "start" and abs(c.bpm - p.bpm) > BPM_TOL:
+                kind, note = "tempo-change", f"bpm {p.bpm:g} -> {c.bpm:g}"
         else:
+            err = actual - expected
             bpm_changed = c.bpm_known and abs(c.bpm - p.bpm) > BPM_TOL
-            exp_cur = dur * c.bpm / 60.0 if bpm_changed else expected
-            lo, hi = min(expected, exp_cur) - tol, max(expected, exp_cur) + tol
-            if bpm_changed and lo <= actual <= hi:
+            lo, hi = min(e for _, e in cands) - tol, max(e for _, e in cands) + tol
+            if expected > tol and abs(actual) <= STALL_FRACTION * expected:
+                kind = "ppq-stalled"
+                note = f"advanced {actual:+.5f} PPQ, expected {expected:.5f}"
+            elif bpm_changed and lo <= actual <= hi:
                 kind = "tempo-change"
-                err = min(actual - expected, actual - exp_cur, key=abs)
+                err = actual - best_exp
                 note = f"bpm {p.bpm:g} -> {c.bpm:g}"
             elif abs(err) <= disc:
                 kind = "jitter"
@@ -437,8 +471,12 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
                             note = (f"landed {c.ppq - ls:+.4f} PPQ from loop start; "
                                     f"previous block ended {end_gap:+.4f} PPQ before loop end")
                         else:
+                            n_unclassified += 1
                             note = (f"loop flag on, landed {c.ppq - ls:+.3f} PPQ from loop start "
                                     f"({ls:g}..{le:g})")
+                    else:
+                        n_unclassified += 1
+                        note = "loop flag on but the host gave no loop points"
         pair = Pair(i, kind, expected, actual, err, False, note)
         if kind in DISCONTINUITIES:
             pairs[i] = pair
@@ -452,6 +490,8 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
         pairs[i] = pair
         if kind == "tempo-change":
             n_tempo += 1
+        if kind == "ppq-stalled":
+            n_stalled += 1
         errs.append(abs(err))
         if abs(err) > max_err:
             max_err, max_err_idx = abs(err), i
@@ -459,7 +499,7 @@ def analyze_pairs(blocks: list[Block], tol: float, disc: float) -> PairResult:
         if abs(cum) > max_cum:
             max_cum, max_cum_idx = abs(cum), i
     return PairResult(pairs, skipped, max_err, max_err_idx, sum(errs) / len(errs) if errs else 0.0,
-                      len(errs), max_cum, max_cum_idx, n_tempo, n_derived)
+                      len(errs), max_cum, max_cum_idx, n_tempo, n_derived, n_playing, n_stalled, n_unclassified)
 
 
 @dataclasses.dataclass
@@ -566,6 +606,7 @@ class Analysis:
         self.blocks = log.blocks
         self.t0 = log.first_ns
         self.bns = [b.ns for b in self.blocks]
+        self.dns = [d.ns for d in log.displays]
         self.pr = analyze_pairs(self.blocks, tol, disc)
         self.gaps = find_gaps(self.blocks)
         self.cgaps = counter_gaps(self.blocks)
@@ -574,7 +615,9 @@ class Analysis:
         self.gappy = bool(self.ring_drops) or bool(self.cgaps)
         self.markers: list[Marker] = []
         self._build_markers()
+        self.barmap_problem: Optional[str] = None
         self.barmap = self._observed_barmap()
+        self.lifecycle = self._lifecycle_summary()
 
     # -- helpers
     def rel(self, ns: int) -> float:
@@ -602,12 +645,15 @@ class Analysis:
             if ev.name == "score-loaded":
                 result = ev.args[0] if ev.args else ""
                 h12 = ev.args[4] if len(ev.args) > 4 else ""
-                if result == "ok":
+                if loaded_ok(ev):
                     name = self.score_name(h12)
                     bars = ev.args[1] if len(ev.args) > 1 else "?"
-                    mk.append(Marker(ev.ns, "score", f"score loaded: {name} ({bars} bars)", name))
+                    how = " from the embedded copy" if result == "ok-embedded" else ""
+                    mk.append(Marker(ev.ns, "score", f"score loaded{how}: {name} ({bars} bars)", name))
                 else:
                     mk.append(Marker(ev.ns, "score", f"score load failed: {result}", f"failed:{result}"))
+            elif ev.name in ("prepare", "release", "set-state-offthread"):
+                mk.append(Marker(ev.ns, "event", _lifecycle_text(ev), segmenting=False))
             else:
                 mk.append(Marker(ev.ns, "event", f"E {ev.name} {' '.join(ev.args)}".strip(), segmenting=False))
 
@@ -645,15 +691,48 @@ class Analysis:
                                      boundary=steady(idx)))
         mk.sort(key=lambda m: m.ns)
 
+    def _lifecycle_summary(self) -> dict[str, int]:
+        out = {"prepare": 0, "release": 0, "lost": 0}
+        for ev in self.log.events:
+            if ev.name in ("prepare", "release"):
+                out[ev.name] += 1
+                idx = 2 if ev.name == "prepare" else 0
+                if len(ev.args) > idx:
+                    out["lost"] += _int_or(ev.args[idx])
+        return out
+
     def _observed_barmap(self) -> BarMap:
-        first = next((b.sig for b in self.blocks if b.sig), None)
+        """Bars assume the first observed signature from PPQ 0 and every change seen while playing steadily.
+        When that cannot be trusted, self.barmap_problem says why (check 2 then cannot report a difference)."""
+        first_blk = next((b for b in self.blocks if b.sig and b.ppq is not None), None)
+        first = first_blk.sig if first_blk else next((b.sig for b in self.blocks if b.sig), None)
         if first is None:
             return BarMap([])
+        if first_blk is not None and first_blk.ppq > bar_len(*first_blk.sig) + 1e-6:
+            self.barmap_problem = (f"the first observed position is PPQ {first_blk.ppq:g}, not near 0, "
+                                   "so the signatures before it are unknown")
+        loose = [m for m in self.markers if m.feature == "sig" and not m.boundary]
+        if loose and self.barmap_problem is None:
+            self.barmap_problem = (f"{len(loose)} signature change(s) were not seen during steady play "
+                                   f"(first at {self.rel(loose[0].ns):.3f} s), so their bar position is unknown")
         sigs = {0.0: first}
         for m in sorted((m for m in self.markers if m.feature == "sig" and m.boundary and m.ppq is not None),
                         key=lambda m: m.ns):
             sigs[round(m.ppq, 3)] = m.new
         return BarMap([(k, v[0], v[1]) for k, v in sorted(sigs.items())])
+
+
+def _lifecycle_text(ev: Event) -> str:
+    """Readable text for prepare / release / set-state-offthread rows (columns per the plan, 3.5)."""
+    a = ev.args
+    if ev.name == "prepare":
+        sr = a[0] if len(a) > 0 else "?"
+        mb = a[1] if len(a) > 1 else "?"
+        lost = a[2] if len(a) > 2 else "?"
+        return f"prepare: sample rate {sr} Hz, max block {mb}, calls lost to overlap {lost}"
+    if ev.name == "release":
+        return f"release: calls lost to overlap {a[0] if a else '?'}"
+    return f"set-state-offthread: count {a[0] if a else '?'}, last size {a[1] if len(a) > 1 else '?'} bytes"
 
 
 def _int_or(s: Optional[str]) -> int:
@@ -695,6 +774,32 @@ def _cap(rows: list, limit: int) -> tuple[list, int]:
     return (rows[:limit], len(rows) - limit) if len(rows) > limit else (rows, 0)
 
 
+def capped_table(headers: list[str], rows: list[list[Any]], limit: int) -> list[str]:
+    """A table of at most `limit` rows, followed by '... N more' when rows were left out."""
+    shown, more = _cap(rows, limit)
+    out = md_table(headers, shown)
+    if more:
+        out.append(f"... {more} more")
+    return out
+
+
+TITLES = {
+    "0": "ログの健全性 / log integrity",
+    "1": "PPQ の進み / PPQ advance",
+    "2": "DAW の小節と TSS の小節 / DAW bar vs TSS bar",
+    "3": "停止中の動き / stopped behaviour",
+    "4": "無音・ミュート・バイパス / silence, mute, bypass",
+    "5": "オフラインの書き出し / offline render",
+    "6": "拍子の警告 / time-signature warning",
+    "7": "テンポマップ / tempo map (S9)",
+    "8": "表示の状態 / status transitions",
+}
+
+
+def _worst(*verdicts: str) -> str:
+    return max(verdicts, key=lambda v: _SEVERITY[v])
+
+
 # --------------------------------------------------------------------------------------
 # Checks
 # --------------------------------------------------------------------------------------
@@ -727,16 +832,18 @@ def check_integrity(a: Analysis) -> Check:
     info = []
     if log.out_of_order_rows:
         info.append(f"{log.out_of_order_rows} row(s) were out of order in the file (sorted by ns)")
+    lc = a.lifecycle
+    if lc["prepare"] or lc["release"]:
+        info.append(f"prepare x {lc['prepare']}, release x {lc['release']}; calls lost to overlap (rows keep only the last "
+                    f"call, values may be mixed): {lc['lost']}")
     body = [f"- {n}" for n in notes + info] or ["- no problems found"]
     if log.malformed_examples:
         body += ["", "Malformed examples:"] + [f"- `{e}`" for e in log.malformed_examples]
     if a.cgaps:
-        rows, more = _cap([[f"{a.rel(a.blocks[i].ns):.3f}", f"{p}", f"{n}", f"{n - p - 1}"] for i, p, n in a.cgaps], 20)
+        rows = [[f"{a.rel(a.blocks[i].ns):.3f}", f"{p}", f"{n}", f"{n - p - 1}"] for i, p, n in a.cgaps]
         body += ["", "Block-counter gaps (the log is gappy across these spans):", ""]
-        body += md_table(["t (s)", "block before", "block after", "missing"], rows)
-        if more:
-            body.append(f"... {more} more")
-    return Check("0", "ログの健全性 / log integrity", verdict,
+        body += capped_table(["t (s)", "block before", "block after", "missing"], rows, 20)
+    return Check("0", TITLES["0"], verdict,
                  "; ".join(notes[:2]) if notes else "complete", body)  # info notes stay out of the summary
 
 
@@ -744,48 +851,77 @@ def check_ppq(a: Analysis, limit: int) -> Check:
     pr = a.pr
     body = []
     if pr.n_steady == 0:
-        reason = ", ".join(f"{k}: {v}" for k, v in pr.skipped.items()) or "no playing blocks"
-        return Check("1", "PPQ の進み / PPQ advance", REVIEW, f"no comparable block pairs ({reason})",
+        if pr.skipped:
+            reason = ", ".join(f"{k}: {v}" for k, v in pr.skipped.items())
+        elif len(a.blocks) < 2:
+            reason = "fewer than 2 blocks"
+        elif not any(b.playing for b in a.blocks):
+            reason = "no playing blocks"
+        else:
+            reason = "every pair was a discontinuity or followed one"
+        return Check("1", TITLES["1"], REVIEW, f"no comparable block pairs ({reason})",
                      [f"- skipped pairs: {reason}"])
-    verdict = OK
-    if pr.max_err > a.tol or pr.max_cum > 2 * a.tol:
+    evaluated = len(pr.pairs)
+    coverage = evaluated / pr.n_playing if pr.n_playing else 0.0
+    problems = []
+    if pr.max_err > a.tol or pr.max_cum > 2 * a.tol or pr.n_stalled:
         verdict = DIFF
+    else:
+        verdict = OK
+        if pr.n_steady < MIN_COMPARED_PAIRS:
+            problems.append(f"only {pr.n_steady} compared pair(s) (at least {MIN_COMPARED_PAIRS} needed)")
+        if coverage < MIN_COVERAGE:
+            problems.append(f"only {evaluated}/{pr.n_playing} playing pairs could be compared ({coverage:.0%}; "
+                            f"at least {MIN_COVERAGE:.0%} needed)")
+        if pr.n_unclassified:
+            problems.append(f"{pr.n_unclassified} backward jump(s) with the loop flag on are not a loop wrap")
+        if problems:
+            verdict = REVIEW
     disc = [p for p in pr.pairs.values() if p.kind in DISCONTINUITIES]
     counts = collections.Counter(p.kind for p in disc)
     body.append(f"- compared pairs: {pr.n_steady}; max |error| {pr.max_err:.6f} PPQ"
                 f"{' at t=%.3f s' % a.rel(a.blocks[pr.max_err_idx].ns) if pr.max_err_idx else ''}; "
                 f"mean {pr.mean_err:.6f}; tolerance {a.tol:g}")
+    body.append(f"- coverage: {evaluated} of {pr.n_playing} playing pairs evaluated ({coverage:.0%})")
     body.append(f"- max cumulative drift over steady runs: {pr.max_cum:.6f} PPQ (tolerance {2 * a.tol:g})")
     body.append(f"- tempo-change blocks (advance consistent with the new tempo): {pr.n_tempo_change}")
+    if pr.n_stalled:
+        body.append(f"- STALLED: PPQ did not advance in {pr.n_stalled} playing block pair(s) (class ppq-stalled)")
     body.append("- discontinuities: " + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "none"))
     if pr.skipped:
         body.append("- pairs not compared: " + ", ".join(f"{k} {v}" for k, v in pr.skipped.items()))
     body.append("- the block right after each discontinuity is excluded from the error statistics")
+    body += [f"- not verified: {p}" for p in problems]
     if disc:
         rows = [[f"{a.rel(a.blocks[p.idx].ns):.3f}", p.kind, _fmt(a.blocks[p.idx - 1].ppq), _fmt(a.blocks[p.idx].ppq),
                  f"{p.actual - p.expected:+.4f}", p.note] for p in disc]
-        rows, more = _cap(rows, limit)
         body += ["", "Discontinuities:", ""]
-        body += md_table(["t (s)", "class", "ppq before", "ppq after", "jump vs expected", "note"], rows)
-        if more:
-            body.append(f"... {more} more")
-    return Check("1", "PPQ の進み / PPQ advance", verdict,
+        body += capped_table(["t (s)", "class", "ppq before", "ppq after", "jump vs expected", "note"], rows, limit)
+    stalls = [p for p in pr.pairs.values() if p.kind == "ppq-stalled"]
+    if stalls:
+        rows = [[f"{a.rel(a.blocks[p.idx].ns):.3f}", _fmt(a.blocks[p.idx].ppq), p.note] for p in stalls]
+        body += ["", "Stalled PPQ:", ""] + capped_table(["t (s)", "ppq", "note"], rows, limit)
+    return Check("1", TITLES["1"], verdict,
                  f"{pr.n_steady} pairs, max error {pr.max_err:.5f} PPQ, discontinuities: "
-                 + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "none"), body)
+                 + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "none")
+                 + (f", stalled {pr.n_stalled}" if pr.n_stalled else "")
+                 + (f"; not verified: {'; '.join(problems)}" if problems else ""), body)
 
 
 def _anchor_at(a: Analysis, ns: int) -> Optional[float]:
     if a.anchor_override is not None:
-        return a.anchor_override
+        return a.anchor_override if math.isfinite(a.anchor_override) else None
     anchor = None
     for ev in a.log.events:
         if ev.ns > ns:
             break
         if ev.name in ("settings", "state-applied") and ev.args:
             try:
-                anchor = float(ev.args[0])
+                v = float(ev.args[0])
             except ValueError:
-                pass
+                continue
+            if math.isfinite(v):
+                anchor = v
     return anchor
 
 
@@ -801,7 +937,7 @@ def check_bars(a: Analysis, limit: int) -> Check:
         if not (-a.tol <= rel < bar_len(*b.sig) + a.tol):
             bad_start.append(i)
     body.append(f"- bar start consistency (0 <= ppq - bar_start_ppq < bar length): {tested - len(bad_start)}/{tested} blocks")
-    verdict = DIFF if bad_start else OK
+    verdict_a = DIFF if bad_start else OK
     for i in bad_start[:3]:
         b = a.blocks[i]
         body.append(f"  - t={a.rel(b.ns):.3f}: ppq {b.ppq:g}, bar_start {b.bar_start:g}, sig {b.num}/{b.den}")
@@ -809,8 +945,8 @@ def check_bars(a: Analysis, limit: int) -> Check:
     # Part B: TSS bar (D rows) vs DAW bar (B rows).
     displays = a.log.displays
     skip: collections.Counter = collections.Counter()
-    loaded: dict[str, str] = {}
     results = []
+    eligible = 0
     scored = [e for e in a.log.events if e.name == "score-loaded"]
     if not displays:
         skip["no D rows (editor was never open)"] += 1
@@ -821,7 +957,7 @@ def check_bars(a: Analysis, limit: int) -> Check:
             skip["no score loaded yet"] += 1
             continue
         ev = [e for e in scored if e.ns <= d.ns][-1]
-        if not (ev.args and ev.args[0] == "ok" and len(ev.args) >= 4):
+        if not (loaded_ok(ev) and len(ev.args) >= 4):
             skip["score load failed"] += 1
             continue
         if ev.args[2] != ev.args[3]:
@@ -830,6 +966,7 @@ def check_bars(a: Analysis, limit: int) -> Check:
         if d.status != 7 or d.bar is None:
             skip["status is not Following"] += 1
             continue
+        eligible += 1
         anchor = _anchor_at(a, d.ns)
         if anchor is None:
             skip["no settings/state-applied anchor before the row (use --anchor-ppq)"] += 1
@@ -850,32 +987,42 @@ def check_bars(a: Analysis, limit: int) -> Check:
             alt = a.barmap.bar_of(d.display_ppq + 1e-3) - anchor_bar + 1
         match = d.bar == expected or (alt is not None and d.bar == alt)
         results.append((d, b, daw_bar, expected, alt, match))
+    problem = a.barmap_problem
     if results:
         bad = [r for r in results if not r[5]]
         explained = [r for r in bad if r[0].warn_timesig]
         real = [r for r in bad if not r[0].warn_timesig]
+        coverage = len(results) / eligible if eligible else 0.0
         body.append(f"- TSS bar vs DAW bar: {len(results) - len(bad)}/{len(results)} D rows match; "
                     f"{len(explained)} mismatch(es) while the time-signature warning was on; {len(real)} other")
+        body.append(f"- coverage: {len(results)} of {eligible} eligible D rows (Following, linear score) compared "
+                    f"({coverage:.0%})")
+        if problem:
+            body.append(f"- bar map unreliable: {problem}")
         if real:
-            verdict = DIFF
             rows = [[f"{a.rel(d.ns):.3f}", daw, exp, alt if alt is not None else "", d.bar, f"{b.num}/{b.den}"]
                     for d, b, daw, exp, alt, _ in real]
-            rows, more = _cap(rows, limit)
-            body += ["", "Mismatches:", ""]
-            body += md_table(["t (s)", "DAW bar", "expected TSS bar", "from display ppq", "TSS bar", "sig"], rows)
-            if more:
-                body.append(f"... {more} more")
-        elif verdict == OK:
-            pass
-        summary = f"bar start consistent {tested - len(bad_start)}/{tested}; TSS bar matched {len(results) - len(bad)}/{len(results)}"
+            body += ["", "Mismatches" + (" (not verified: the bar map is unreliable)" if problem else "") + ":", ""]
+            body += capped_table(["t (s)", "DAW bar", "expected TSS bar", "from display ppq", "TSS bar", "sig"], rows, limit)
+        if problem:
+            verdict_b = REVIEW
+        elif real:
+            verdict_b = DIFF
+        elif len(results) < MIN_BAR_ROWS or coverage < MIN_COVERAGE:
+            verdict_b = REVIEW
+            body.append(f"- not verified: too few D rows compared (need {MIN_BAR_ROWS} and {MIN_COVERAGE:.0%} of the eligible rows)")
+        else:
+            verdict_b = OK
+        summary = (f"bar start consistent {tested - len(bad_start)}/{tested}; TSS bar matched "
+                   f"{len(results) - len(bad)}/{len(results)} of {eligible} eligible"
+                   + ("; bar map unreliable" if problem else ""))
     else:
-        if verdict == OK:
-            verdict = REVIEW
+        verdict_b = REVIEW
         body.append("- TSS bar vs DAW bar: not applicable: " + "; ".join(f"{k} ({v})" for k, v in skip.items()))
         summary = "TSS bar comparison not applicable (" + "; ".join(skip) + ")"
     if results and skip:
         body.append("- skipped D rows: " + "; ".join(f"{k} ({v})" for k, v in skip.items()))
-    return Check("2", "DAW の小節と TSS の小節 / DAW bar vs TSS bar", verdict, summary, body)
+    return Check("2", TITLES["2"], _worst(verdict_a, verdict_b), summary, body)
 
 
 def _runs(blocks: list[Block], pred: Callable[[Block], bool]) -> list[tuple[int, int]]:
@@ -892,15 +1039,25 @@ def _runs(blocks: list[Block], pred: Callable[[Block], bool]) -> list[tuple[int,
     return runs
 
 
+def _display_response(a: Analysis, t0: int, t1: int, pred: Callable[[Display], bool]) -> tuple[int, int]:
+    """(D rows in [t0, t1], rows among them satisfying pred)."""
+    lo = bisect.bisect_left(a.dns, t0)
+    hi = bisect.bisect_right(a.dns, t1)
+    rows = a.log.displays[lo:hi]
+    return len(rows), sum(1 for d in rows if pred(d))
+
+
 def check_stopped(a: Analysis, limit: int) -> Check:
     runs = _runs(a.blocks, lambda b: not b.playing and not b.offline)
     if not runs:
-        return Check("3", "停止中の動き / stopped behaviour", REVIEW, "no blocks while stopped", ["- no stopped blocks in the log"])
-    rows, seeks, total_blocks = [], [], 0
+        return Check("3", TITLES["3"], REVIEW, "no blocks while stopped", ["- no stopped blocks in the log"])
+    rows, seeks, total_blocks, total_dur, intervals = [], [], 0, 0.0, 0
     for s, e in runs:
         bl = a.blocks[s:e + 1]
         total_blocks += len(bl)
         dur = (bl[-1].ns - bl[0].ns) / 1e9
+        total_dur += dur
+        intervals += len(bl) - 1
         rate = (len(bl) - 1) / dur if dur > 0 and len(bl) > 1 else None
         ppqs = [b.ppq for b in bl if b.ppq is not None]
         run_seeks = 0
@@ -915,43 +1072,88 @@ def check_stopped(a: Analysis, limit: int) -> Check:
         big_gaps = sum(1 for g in a.gaps if s < g.idx <= e)
         rows.append([f"{a.rel(bl[0].ns):.3f}", f"{dur:.3f}", len(bl), f"{rate:.1f}" if rate else "",
                      f"{min(ppqs):g}..{max(ppqs):g}" if ppqs else "", run_seeks, big_gaps])
-    body = [f"- {len(runs)} stopped run(s), {total_blocks} blocks. "
-            + ("Blocks keep arriving while stopped." if total_blocks > len(runs) else
-               "Only isolated blocks arrive while stopped."),
+    rate_all = intervals / total_dur if total_dur > 0 else 0.0
+    keep_arriving = intervals >= 5 and rate_all >= 5.0
+    body = [f"- {len(runs)} stopped run(s), {total_blocks} blocks, {rate_all:.1f} blocks/s over the stopped spans. "
+            + ("Blocks keep arriving while stopped." if keep_arriving else "Only isolated blocks arrive while stopped."),
             f"- PPQ changes while stopped (stopped seek): {len(seeks)}", ""]
-    body += md_table(["start t (s)", "span (s)", "blocks", "blocks/s", "ppq range", "ppq changes", ">200 ms gaps"],
-                     _cap(rows, limit)[0])
+    body += capped_table(["start t (s)", "span (s)", "blocks", "blocks/s", "ppq range", "ppq changes", ">200 ms gaps"],
+                         rows, limit)
+    confirmed = missed = unobserved = 0
+    seek_rows = []
+    for ns, x, y in seeks:
+        n_d, n_ok = _display_response(
+            a, ns, ns + 1_000_000_000,
+            lambda d, x=x, y=y: d.display_ppq is not None and abs(d.display_ppq - y) <= 1.0
+            and abs(d.display_ppq - y) < abs(d.display_ppq - x))
+        if n_ok:
+            confirmed += 1
+            what = "TSS display moved"
+        elif n_d:
+            missed += 1
+            what = "TSS display did not move"
+        else:
+            unobserved += 1
+            what = "no D row within 1 s"
+        seek_rows.append([f"{a.rel(ns):.3f}", f"{x:g}", f"{y:g}", what])
     if seeks:
-        body += ["", "Stopped seeks:", ""]
-        body += md_table(["t (s)", "from ppq", "to ppq"],
-                         [[f"{a.rel(ns):.3f}", f"{x:g}", f"{y:g}"] for ns, x, y in _cap(seeks, limit)[0]])
-    verdict = OK
+        body += ["", "Stopped seeks (display: a D row within 1 s whose display_ppq is within 1 PPQ of the new position "
+                     "and closer to it than to the old one):", ""]
+        body += capped_table(["t (s)", "from ppq", "to ppq", "display"], seek_rows, limit)
     summary = f"{len(runs)} stopped run(s), {total_blocks} blocks, {len(seeks)} PPQ change(s) while stopped"
     if not seeks:
         verdict = REVIEW
         body.append("- no PPQ change while stopped: either no seek was made, or the host does not report it (check the script step)")
-    return Check("3", "停止中の動き / stopped behaviour", verdict, summary, body)
+    elif missed:
+        verdict = REVIEW
+        summary += f"; the display did not show {missed} of them"
+    elif unobserved:
+        verdict = OBSERVED
+        summary += f"; display not observed for {unobserved} of them (editor closed?)"
+    else:
+        verdict = OK
+        summary += f"; the display moved for all {confirmed}"
+    return Check("3", TITLES["3"], verdict, summary, body)
 
 
 def check_silence(a: Analysis, limit: int) -> Check:
     body = []
+    title = TITLES["4"]
     byp = _runs(a.blocks, lambda b: b.bypass)
     hint_rows = [d for d in a.log.displays if d.hint_silence]
     if a.log.blocks and a.log.last_ns - a.log.blocks[-1].ns > GAP_NS and a.log.footer:
         body.append(f"- tail: no block in the last {(a.log.last_ns - a.log.blocks[-1].ns) / 1e9:.3f} s before the end of the log")
+    # TSS's response: status 3 "Host is not processing audio" (blocks stale for HOST_STALE_S) or the silence hint.
+    responded = unresponded = unobserved = 0
+    gap_rows = []
+    for g in a.gaps:
+        t0, t1 = a.blocks[g.idx - 1].ns, a.blocks[g.idx].ns
+        verdict_text = "not assessed"
+        if g.host_silent and g.seconds > HOST_STALE_S + 0.5:
+            n_d, n_ok = _display_response(a, t0 + int(HOST_STALE_S * 1e9), t1 + 100_000_000,
+                                          lambda d: d.status == 3 or d.hint_silence)
+            if n_ok:
+                responded += 1
+                verdict_text = "TSS showed the silence state"
+            elif n_d:
+                unresponded += 1
+                verdict_text = "TSS did not show it"
+            else:
+                unobserved += 1
+                verdict_text = "no D row (editor closed?)"
+        gap_rows.append([f"{a.rel(t0):.3f}", f"{g.seconds:.3f}", g.text,
+                         "yes (host did not call)" if g.host_silent else "no (counter jumped: records dropped)",
+                         verdict_text])
     if a.gaps:
         body += [f"- {len(a.gaps)} gap(s) longer than {GAP_NS // 1_000_000} ms between blocks", ""]
-        rows = [[f"{a.rel(a.blocks[g.idx - 1].ns):.3f}", f"{g.seconds:.3f}", g.text,
-                 "yes (host did not call)" if g.host_silent else "no (counter jumped: records dropped)"]
-                for g in a.gaps]
-        rows, more = _cap(rows, limit)
-        body += md_table(["gap starts (s)", "length (s)", "what happened", "block counter continuous"], rows)
-        if more:
-            body.append(f"... {more} more")
+        body += capped_table(["gap starts (s)", "length (s)", "what happened", "block counter continuous",
+                              "TSS response (status 3 / hint)"], gap_rows, limit)
+        body.append(f"- assessed gaps (host silent for more than {HOST_STALE_S + 0.5:g} s): "
+                    f"{responded} responded, {unresponded} not, {unobserved} without D rows")
     else:
         body.append("- no gaps longer than 200 ms between blocks")
     if byp:
-        body += ["", "Bypass periods (B flag 2048):", ""]
+        body += ["", "Bypass periods (B flag 2048; listed, no criterion):", ""]
         rows = []
         for s, e in byp:
             bl = a.blocks[s:e + 1]
@@ -961,24 +1163,30 @@ def check_silence(a: Analysis, limit: int) -> Check:
                     and a.pr.pairs[i].kind in ("steady", "jitter") and not a.pr.pairs[i].excluded]
             rows.append([f"{a.rel(bl[0].ns):.3f}", f"{(bl[-1].ns - bl[0].ns) / 1e9:.3f}", len(bl),
                          f"{play}/{len(bl)}", f"{have}/{len(bl)}", f"{max(errs):.6f}" if errs else ""])
-        body += md_table(["start t (s)", "span (s)", "blocks", "playing", "with ppq", "max ppq error"], _cap(rows, limit)[0])
+        body += capped_table(["start t (s)", "span (s)", "blocks", "playing", "with ppq", "max ppq error"], rows, limit)
     else:
         body.append("- no bypass periods")
     if hint_rows:
         body.append(f"- D rows with the silence hint on: {len(hint_rows)} (first at {a.rel(hint_rows[0].ns):.3f} s)")
     if not a.gaps and not byp and not hint_rows:
-        return Check("4", "無音・ミュート・バイパス / silence, mute, bypass", REVIEW,
-                     "no gaps, bypass periods or silence hints in this log", body)
+        return Check("4", title, REVIEW, "no gaps, bypass periods or silence hints in this log", body)
     played = sum(1 for g in a.gaps if g.text.startswith("DAW kept playing"))
-    return Check("4", "無音・ミュート・バイパス / silence, mute, bypass", OK,
-                 f"{len(a.gaps)} gap(s) ({played} while the DAW kept playing), {len(byp)} bypass period(s)", body)
+    summary = (f"{len(a.gaps)} gap(s) ({played} while the DAW kept playing), {len(byp)} bypass period(s); "
+               f"TSS responded to {responded} of {responded + unresponded + unobserved} assessed gap(s)")
+    if unresponded:
+        return Check("4", title, REVIEW, summary + f", did not respond to {unresponded}", body)
+    if responded:
+        return Check("4", title, OK, summary, body)
+    return Check("4", title, OBSERVED, summary + " (no gap with a D-row response to judge)", body)
 
 
 def check_offline(a: Analysis, limit: int) -> Check:
+    title = TITLES["5"]
     runs = _runs(a.blocks, lambda b: b.offline)
     if not runs:
-        return Check("5", "オフラインの書き出し / offline render", REVIEW, "no offline (isNonRealtime) blocks", ["- no offline blocks in the log"])
+        return Check("5", title, REVIEW, "no offline (isNonRealtime) blocks", ["- no offline blocks in the log"])
     rows = []
+    total_missing = total_disc = compared = total_bad = 0
     for s, e in runs:
         bl = a.blocks[s:e + 1]
         audio = sum(b.samples / b.sr for b in bl if b.sr > 0)
@@ -986,6 +1194,17 @@ def check_offline(a: Analysis, limit: int) -> Check:
         ratio = f"{audio / wall:.2f}x" if wall > 0 else "n/a"
         ppqs = [b.ppq for b in bl if b.ppq is not None]
         miss = sum(1 for i in range(s + 1, e + 1) if a.blocks[i].block != a.blocks[i - 1].block + 1)
+        total_missing += miss
+        for i in range(s + 1, e + 1):
+            p = a.pr.pairs.get(i)
+            if p is None:
+                continue
+            if p.kind in DISCONTINUITIES:
+                total_disc += 1
+            elif not p.excluded:
+                compared += 1
+                if abs(p.err) > a.tol:
+                    total_bad += 1
         after = ""
         if e + 1 < len(a.blocks):
             nb = a.blocks[e + 1]
@@ -997,19 +1216,33 @@ def check_offline(a: Analysis, limit: int) -> Check:
             after = "end of log"
         rows.append([f"{a.rel(bl[0].ns):.3f}", f"{wall:.3f}", len(bl), f"{audio:.3f}", ratio,
                      f"{ppqs[0]:g}..{ppqs[-1]:g}" if ppqs else "", miss, after])
-    body = md_table(["start t (s)", "wall (s)", "blocks", "audio (s)", "speed vs real time", "ppq", "missing blocks",
-                     "state after"], _cap(rows, limit)[0])
-    verdict = OK
+    body = capped_table(["start t (s)", "wall (s)", "blocks", "audio (s)", "speed vs real time", "ppq", "missing blocks",
+                         "state after"], rows, limit)
+    body.append(f"- inside offline spans: {total_missing} missing block(s), {total_disc} discontinuity(ies), "
+                f"{compared} PPQ pair(s) compared")
+    summary = f"{len(runs)} offline span(s), {sum(e - s + 1 for s, e in runs)} blocks"
+    reasons = []
     if a.gappy:
         body.append("- the log is gappy: fast offline blocks can overflow the ring (see check 0)")
-    return Check("5", "オフラインの書き出し / offline render", verdict,
-                 f"{len(runs)} offline span(s), {sum(e - s + 1 for s, e in runs)} blocks", body)
+        reasons.append("the log is gappy")
+    if total_missing:
+        reasons.append(f"{total_missing} block(s) missing inside offline spans")
+    if total_disc:
+        reasons.append(f"{total_disc} PPQ discontinuity(ies) inside offline spans")
+    if total_bad:
+        reasons.append(f"{total_bad} offline pair(s) with a PPQ error above {a.tol:g}")
+    if reasons:
+        return Check("5", title, REVIEW, summary + "; " + "; ".join(reasons), body)
+    if compared < MIN_COMPARED_PAIRS:
+        return Check("5", title, OBSERVED, summary + f"; only {compared} PPQ pair(s) to compare (speed is listed, "
+                                                     "no criterion)", body)
+    return Check("5", title, OK, summary + f"; no missing block, PPQ advanced consistently over {compared} pairs", body)
 
 
 def check_timesig(a: Analysis, limit: int) -> Check:
     ds = a.log.displays
     if not ds:
-        return Check("6", "拍子の警告 / time-signature warning", REVIEW, "no D rows (editor was never open)", ["- no D rows"])
+        return Check("6", TITLES["6"], REVIEW, "no D rows (editor was never open)", ["- no D rows"])
     sig_with: dict[bool, collections.Counter] = {True: collections.Counter(), False: collections.Counter()}
     for d in ds:
         bi = a.block_at(d.ns)
@@ -1044,12 +1277,12 @@ def check_timesig(a: Analysis, limit: int) -> Check:
         rows.append([f"{a.rel(s):.3f}", f"{(e - s) / 1e9:.3f}", f"{on_sig[0]}/{on_sig[1]}" if on_sig else "", delay, clear])
     if rows:
         body += ["", "Warning spans (delays are observations; the fake-host tests expect about 0.5 s on, 0.25 s off):", ""]
-        body += md_table(["on at (s)", "length (s)", "host sig", "s since last sig change", "s from sig change to clear"],
-                         _cap(rows, limit)[0])
+        body += capped_table(["on at (s)", "length (s)", "host sig", "s since last sig change",
+                              "s from sig change to clear"], rows, limit)
     if not spans and len(sig_with[False]) <= 1:
-        return Check("6", "拍子の警告 / time-signature warning", OK, "no warning and a constant signature", body)
+        return Check("6", TITLES["6"], OK, "no warning and a constant signature", body)
     seen = sorted({f"{n}/{d}" for c in sig_with.values() for (n, d) in c})
-    return Check("6", "拍子の警告 / time-signature warning", REVIEW,
+    return Check("6", TITLES["6"], REVIEW,
                  f"{len(spans)} warning span(s), host signatures seen: {', '.join(seen) or '-'}; "
                  "compare with the score's signature by eye", body)
 
@@ -1057,7 +1290,7 @@ def check_timesig(a: Analysis, limit: int) -> Check:
 def check_status(a: Analysis, limit: int) -> Check:
     ds = a.log.displays
     if not ds:
-        return Check("8", "表示の状態 / status transitions", REVIEW, "no D rows (editor was never open)", ["- no D rows"])
+        return Check("8", TITLES["8"], REVIEW, "no D rows (editor was never open)", ["- no D rows"])
     counts: collections.Counter = collections.Counter(d.status for d in ds)
     spent: collections.Counter = collections.Counter()
     closed = 0.0
@@ -1077,17 +1310,22 @@ def check_status(a: Analysis, limit: int) -> Check:
     body = md_table(["status", "D rows", "time (s)"],
                     [[lab(k), counts[k], f"{spent[k]:.2f}"] for k in sorted(counts, key=lambda x: (x is None, x))])
     body.append(f"- time without D rows longer than {STALE_GAP_S:g} s (editor closed): {closed:.2f} s")
-    rows, more = _cap([[f"{a.rel(ns):.3f}", lab(f), lab(t)] for ns, f, t in trans], limit)
-    body += ["", "Transitions:", ""] + md_table(["t (s)", "from", "to"], rows)
-    if more:
-        body.append(f"... {more} more")
-    verdict = OK
+    body += ["", "Transitions:", ""] + capped_table(
+        ["t (s)", "from", "to"], [[f"{a.rel(ns):.3f}", lab(f), lab(t)] for ns, f, t in trans], limit)
     summary = f"{len(trans) - 1} transition(s); " + ", ".join(f"{STATUS_LABELS.get(k, k)} x{v}" for k, v in counts.most_common(3))
-    if 7 not in counts and any(b.playing for b in a.blocks) and any(
-            e.name == "score-loaded" and e.args and e.args[0] == "ok" for e in a.log.events):
-        verdict = DIFF
-        body.append("- Following (7) never appeared although a score was loaded and the DAW played")
-    return Check("8", "表示の状態 / status transitions", verdict, summary, body)
+    scored = any(loaded_ok(e) for e in a.log.events)
+    played = any(b.playing for b in a.blocks)
+    if scored and played:
+        if 7 in counts:
+            verdict = OK
+        else:
+            verdict = DIFF
+            body.append("- Following (7) never appeared although a score was loaded and the DAW played")
+    else:
+        verdict = OBSERVED
+        body.append("- no criterion: " + ("no score was loaded" if not scored else "the DAW never played")
+                    + " in this log, so the transitions are only listed")
+    return Check("8", TITLES["8"], verdict, summary, body)
 
 
 # -- expectations (check 7)
@@ -1112,9 +1350,9 @@ def load_expectations(path: Path) -> dict[str, list]:
 
 
 def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Check:
-    title = "テンポマップ / tempo map (S9)"
+    title = TITLES["7"]
     if exp is None:
-        return Check("7", title, REVIEW, "not checked (no --expect-tempo file)", ["- no expectation file given"])
+        return Check("7", TITLES["7"], REVIEW, "not checked (no --expect-tempo file)", ["- no expectation file given"])
     emap = BarMap.from_bar_sigs(exp["sigs"]) if exp["sigs"] else BarMap([(0.0, 4, 4)])
     pos = [(b.ppq, b) for b in a.blocks if b.ppq is not None]
     body, worst = [], OK
@@ -1175,11 +1413,11 @@ def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Che
             obs = f"observed change at {emap.label(near[0].ppq)} ({near[0].ppq - start:+.3f} PPQ)" if near else ""
             rows.append([f"{t['bar']}.{t['beat']:g}", desc, verdict, note, obs])
         body += ["Tempo (tolerance: 1 beat in position, 0.5 BPM):", ""]
-        body += md_table(["DAW bar.beat", "expected bpm", "verdict", "evidence", "boundary"], _cap(rows, limit)[0]) + [""]
+        body += capped_table(["DAW bar.beat", "expected bpm", "verdict", "evidence", "boundary"], rows, limit) + [""]
         changes = [[f"{a.rel(m.ns):.3f}", emap.label(m.ppq) if m.ppq is not None else "", m.text]
                    for m in a.markers if m.feature == "bpm"]
         if changes:
-            body += ["Observed tempo changes:", ""] + md_table(["t (s)", "DAW bar.beat", "change"], _cap(changes, limit)[0]) + [""]
+            body += ["Observed tempo changes:", ""] + capped_table(["t (s)", "DAW bar.beat", "change"], changes, limit) + [""]
         else:
             body += ["Observed tempo changes: none", ""]
     if exp["sigs"]:
@@ -1206,7 +1444,7 @@ def check_expect(a: Analysis, exp: Optional[dict[str, list]], limit: int) -> Che
             obs = f"observed change at ppq {near[0].ppq:g} ({near[0].ppq - start:+.3f})" if near else ""
             rows.append([bar, f"{num}/{den}", verdict, note, obs])
         body += ["Time signature (tolerance: 1 beat in position):", ""]
-        body += md_table(["DAW bar", "expected", "verdict", "evidence", "boundary"], _cap(rows, limit)[0]) + [""]
+        body += capped_table(["DAW bar", "expected", "verdict", "evidence", "boundary"], rows, limit) + [""]
     if not covered_any and worst == OK:
         worst = REVIEW
     return Check("7", title, worst, f"{sum(len(v) for v in exp.values())} expectation entries, overall {worst}", body)
@@ -1268,12 +1506,25 @@ def build_timeline(a: Analysis) -> list[tuple[int, str, str]]:
     return items
 
 
+def run_check(num: str, fn: Callable[[], Check]) -> Check:
+    """Runs one check; an unexpected exception becomes a REVIEW verdict with the error text."""
+    try:
+        return fn()
+    except Exception as exc:  # noqa: BLE001 - a broken check must not abort the report
+        text = f"{type(exc).__name__}: {exc}"
+        return Check(num, TITLES[num], REVIEW, f"check failed ({text})",
+                     [f"- internal error while running this check: {text}", "- the check is not evaluated; "
+                      "please report the log"])
+
+
 def render_log(log: ParsedLog, scores: dict[str, str], exp: Optional[dict[str, list]], limit: int,
                tol: float, disc: float, anchor: Optional[float]) -> tuple[list[str], list[Check], Analysis]:
     a = Analysis(log, scores, tol, disc, anchor)
-    checks = [check_integrity(a), check_ppq(a, limit), check_bars(a, limit), check_stopped(a, limit),
-              check_silence(a, limit), check_offline(a, limit), check_timesig(a, limit),
-              check_expect(a, exp, limit), check_status(a, limit)]
+    checks = [run_check("0", lambda: check_integrity(a)), run_check("1", lambda: check_ppq(a, limit)),
+              run_check("2", lambda: check_bars(a, limit)), run_check("3", lambda: check_stopped(a, limit)),
+              run_check("4", lambda: check_silence(a, limit)), run_check("5", lambda: check_offline(a, limit)),
+              run_check("6", lambda: check_timesig(a, limit)), run_check("7", lambda: check_expect(a, exp, limit)),
+              run_check("8", lambda: check_status(a, limit))]
     h, x = log.header, log.footer
     lic = [e for e in log.events if e.name == "license"]
     lic_text = "not recorded (editor never open)"
@@ -1283,8 +1534,8 @@ def render_log(log: ParsedLog, scores: dict[str, str], exp: Optional[dict[str, l
         days = lic[-1].args[1] if len(lic[-1].args) > 1 else ""
         lic_text = f"{mode}" + (f" ({days} days left)" if days else "")
         if mode in ("Trial", "Limited"):
-            bars = [int(e.args[2]) for e in log.events if e.name == "score-loaded" and len(e.args) > 3
-                    and e.args[0] == "ok" and e.args[2].isdigit()]
+            bars = [int(e.args[2]) for e in log.events if loaded_ok(e) and len(e.args) > 3
+                    and e.args[2].isascii() and e.args[2].isdigit()]
             if mode == "Limited" or any(n > 32 for n in bars):
                 trial_warn = "Trial/Limited licence: the 32-bar limit may affect this log (cursor stops at bar 32)."
     out = [f"## {log.name}", ""]
@@ -1298,12 +1549,16 @@ def render_log(log: ParsedLog, scores: dict[str, str], exp: Optional[dict[str, l
         ("end of log", (f"X {x.get('reason')}: {x.get('rows')} rows written, ring drops {x.get('ring_drops')}, "
                         f"queue drops {x.get('queue_drops')}, shutdown {x.get('shutdown_ms') or '-'} ms") if x else "no X row"),
         ("licence", lic_text),
+        ("prepare / release", f"prepare x {a.lifecycle['prepare']}, release x {a.lifecycle['release']}, "
+                              f"calls lost to overlap {a.lifecycle['lost']}"),
         ("completeness", ("GAPPY (欠けあり): " + f"ring drops {a.ring_drops}, {len(a.cgaps)} block-counter gap(s)") if a.gappy else "complete (no ring drops, no counter gaps)"),
     ]
     out += md_table(["item", "value"], [list(p) for p in kv]) + [""]
     if trial_warn:
         out += [f"> **警告**: {trial_warn}", ""]
-    out += ["### 判定の一覧 / verdicts", ""]
+    out += ["### 判定の一覧 / verdicts", "",
+            f"{OK} = verified against a stated criterion; {OBSERVED} = measured and listed, no criterion applies; "
+            f"{REVIEW} = needs eyes or more data; {DIFF} = difference found.", ""]
     out += md_table(["#", "check", "verdict", "summary"], [[c.num, c.title, c.verdict, c.summary] for c in checks]) + [""]
     segs = build_segments(a)
     out += ["### セグメント / segments", ""]
@@ -1333,13 +1588,46 @@ def build_report(paths: list[Path], scores: dict[str, str], exp: Optional[dict[s
     sections, summary = [], []
     for p in paths:
         log = parse_file(p)
-        lines, checks, a = render_log(log, scores, exp, limit, tol, disc, anchor)
+        try:
+            lines, checks, a = render_log(log, scores, exp, limit, tol, disc, anchor)
+        except Exception as exc:  # noqa: BLE001 - one broken log must not abort the others
+            text = f"{type(exc).__name__}: {exc}"
+            sections += [f"## {log.name}", "", f"> **解析に失敗 / analysis failed**: {text}", ""]
+            summary.append([log.name, log.header.get("host_kind", "?"), log.header.get("instance", "?"), "?", REVIEW])
+            continue
         sections += lines
-        worst = max((c.verdict for c in checks), key=lambda v: _SEVERITY[v])
+        worst = _worst(*(c.verdict for c in checks))
         summary.append([log.name, log.header.get("host_kind", "?"), log.header.get("instance", "?"),
                         "gappy" if a.gappy else "complete", worst])
     out += md_table(["log", "host", "instance", "completeness", "worst verdict"], summary) + [""]
     return "\n".join(out + sections) + "\n"
+
+
+def _finite_float(text: str) -> float:
+    try:
+        v = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not math.isfinite(v):
+        raise argparse.ArgumentTypeError(f"must be a finite number: {text!r}")
+    return v
+
+
+def _positive_float(text: str) -> float:
+    v = _finite_float(text)
+    if v <= 0:
+        raise argparse.ArgumentTypeError(f"must be positive: {text!r}")
+    return v
+
+
+def _positive_int(text: str) -> int:
+    try:
+        v = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an integer: {text!r}") from None
+    if v < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1: {text!r}")
+    return v
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -1350,10 +1638,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     rp.add_argument("-o", "--output", type=Path, help="output .md (default: stdout)")
     rp.add_argument("--scores", type=Path, help="JSON mapping 12-char score hash -> fixture name")
     rp.add_argument("--expect-tempo", type=Path, help="JSON tempo/time-signature expectations (DAW bars)")
-    rp.add_argument("--anchor-ppq", type=float, help="anchor PPQ to use when the log has no settings/state-applied row")
-    rp.add_argument("--max-rows", type=int, default=400, help="rows per table before truncating (default 400)")
-    rp.add_argument("--ppq-tol", type=float, default=DEFAULT_PPQ_TOL, help="steady PPQ error tolerance")
-    rp.add_argument("--disc-ppq", type=float, default=DEFAULT_DISC_PPQ, help="PPQ error that counts as a discontinuity")
+    rp.add_argument("--anchor-ppq", type=_finite_float, help="anchor PPQ to use when the log has no settings/state-applied row")
+    rp.add_argument("--max-rows", type=_positive_int, default=400, help="rows per table before truncating (default 400)")
+    rp.add_argument("--ppq-tol", type=_positive_float, default=DEFAULT_PPQ_TOL, help="steady PPQ error tolerance")
+    rp.add_argument("--disc-ppq", type=_positive_float, default=DEFAULT_DISC_PPQ, help="PPQ error that counts as a discontinuity")
     args = ap.parse_args(argv)
     try:
         scores = {}

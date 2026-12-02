@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dawlog  # noqa: E402
@@ -33,10 +34,15 @@ class Sim:
         self.wall_ns = None         # override of the wall time per block (offline speed)
         self.lines = []
         self.sig_known = True
+        self.bar_origin = 0.0       # PPQ where the current signature started (a bar line)
+
+    def change_sig(self, sig, origin=None):
+        """The host switches to a new signature at a bar line (`origin`, default: the current position)."""
+        self.sig, self.bar_origin = sig, self.ppq if origin is None else origin
 
     def bar_start(self):
         bl = 4.0 * self.sig[0] / self.sig[1]
-        return (self.ppq // bl) * bl
+        return self.bar_origin + ((self.ppq - self.bar_origin) // bl) * bl
 
     def flags(self):
         f = BASE_FLAGS
@@ -254,7 +260,7 @@ class PpqTests(unittest.TestCase):
         s = Sim()
         s.playing = True
         s.blocks(30)
-        text = s.text().replace("\t247\t", "\t247\t")   # no-op safeguard for readability
+        text = s.text()
         rows = []
         for line in text.split("\n"):
             c = line.split("\t")
@@ -274,7 +280,9 @@ class StateTests(unittest.TestCase):
         s.playing = False
         s.blocks(100)
         s.ppq = 16.0                             # seek while stopped
-        s.blocks(100)
+        s.blocks(20)
+        s.display(status=7, ppq=16.0)            # TSS shows the new position
+        s.blocks(80)
         s.playing = True
         s.blocks(50)
         a = analyze(s.text())
@@ -282,9 +290,38 @@ class StateTests(unittest.TestCase):
         self.assertEqual(c.verdict, dawlog.OK)
         self.assertIn("Blocks keep arriving while stopped", " ".join(c.body))
         self.assertIn("PPQ changes while stopped (stopped seek): 1", " ".join(c.body))
-        self.assertEqual([m.text for m in a.markers if m.feature == "playing"], ["play", "stop", "play"][1:] + [])\
-            if False else None
         self.assertEqual([m.text for m in a.markers if m.feature == "playing"], ["stop", "play"])
+
+    def _stopped_seek(self, display_ppq=None):
+        s = Sim()
+        s.playing = True
+        s.blocks(20)
+        s.playing = False
+        s.blocks(100)
+        s.ppq = 16.0
+        s.blocks(20)
+        if display_ppq is not None:
+            s.display(status=7, ppq=display_ppq)
+        s.blocks(80)
+        return checks(analyze(s.text()))["3"]
+
+    def test_stopped_seek_verdict_needs_the_display(self):
+        self.assertEqual(self._stopped_seek(16.0).verdict, dawlog.OK)
+        self.assertEqual(self._stopped_seek(None).verdict, dawlog.OBSERVED)        # no D row: nothing to compare
+        self.assertEqual(self._stopped_seek(0.5).verdict, dawlog.REVIEW)           # D row still shows the old position
+
+    def test_isolated_stopped_blocks_are_not_a_stream(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(30)
+        s.playing = False
+        s.blocks(1)
+        s.skip_time(5.0)
+        s.blocks(1)
+        s.playing = True
+        s.blocks(30)
+        c = checks(analyze(s.text()))["3"]
+        self.assertIn("Only isolated blocks arrive while stopped", " ".join(c.body))
 
     def test_no_stopped_blocks_needs_review(self):
         s = Sim()
@@ -305,8 +342,34 @@ class StateTests(unittest.TestCase):
         self.assertTrue(g.text.startswith("DAW kept playing"))
         self.assertAlmostEqual(g.seconds, 1.5, delta=0.02)
         self.assertFalse(a.gappy)
-        c = checks(a)["4"]
-        self.assertEqual(c.verdict, dawlog.OK)
+        # No D row: TSS's response cannot be judged.
+        self.assertEqual(checks(a)["4"].verdict, dawlog.OBSERVED)
+
+    def _silent_gap(self, status=None, hint=0):
+        s = Sim()
+        s.playing = True
+        s.blocks(100)
+        s.skip_time(1.3, advance_ppq=True)
+        if status is not None:
+            s.display(status=status, hint=hint)
+        s.skip_time(0.5, advance_ppq=True)
+        s.blocks(100)
+        return checks(analyze(s.text()))["4"]
+
+    def test_silence_needs_the_tss_response(self):
+        self.assertEqual(self._silent_gap(status=3).verdict, dawlog.OK)               # "Host is not processing audio"
+        self.assertEqual(self._silent_gap(status=7, hint=1).verdict, dawlog.OK)       # the silence hint
+        self.assertEqual(self._silent_gap(status=7).verdict, dawlog.REVIEW)           # TSS kept showing Following
+        self.assertEqual(self._silent_gap().verdict, dawlog.OBSERVED)                 # editor closed
+
+    def test_short_gap_is_not_assessed(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(100)
+        s.skip_time(0.5, advance_ppq=True)
+        s.display(status=7)
+        s.blocks(100)
+        self.assertEqual(checks(analyze(s.text()))["4"].verdict, dawlog.OBSERVED)
 
     def test_gap_while_stopped(self):
         s = Sim()
@@ -348,7 +411,7 @@ class StateTests(unittest.TestCase):
         self.assertEqual([m.text for m in a.markers if m.feature == "bypass"], ["bypass on", "bypass off"])
         c = checks(a)["4"]
         self.assertIn("Bypass periods", " ".join(c.body))
-        self.assertEqual(c.verdict, dawlog.OK)
+        self.assertEqual(c.verdict, dawlog.OBSERVED)       # bypass has no criterion: listed only
 
     def test_offline_render_speed(self):
         s = Sim()
@@ -580,6 +643,423 @@ class ExpectTests(unittest.TestCase):
         r = dawlog.load_expectations(d / "rhythm-tempomap.json")
         self.assertEqual(r["sigs"], [(1, 4, 4), (4, 3, 4), (5, 6, 8), (6, 7, 8), (7, 4, 4), (9, 2, 4), (10, 4, 4)])
         self.assertEqual(r["tempo"][0]["bpm"], 120.0)
+
+
+class ExactPpqTests(unittest.TestCase):
+    def test_ramp_with_large_blocks_uses_the_trapezoid(self):
+        s = Sim(samples=2048, bpm=60.0)
+        s.playing = True
+        s.blocks(20)
+        for i in range(100):                     # the tempo moves 2.4 BPM per block: 60 -> 300
+            nxt = 60.0 + 2.4 * (i + 1)
+            s.blocks(1, advance=False)
+            s.ppq += s.samples / s.sr * (s.bpm + nxt) / 120.0   # the host integrates the ramp
+            s.bpm = nxt
+        s.blocks(20)
+        a = analyze(s.text())
+        self.assertEqual(kinds(a), [])
+        self.assertLess(a.pr.max_err, 1e-6)
+        self.assertEqual(checks(a)["1"].verdict, dawlog.OK, checks(a)["1"].body)
+        # The same ramp judged at the block-start tempo alone would drift past the tolerance.
+        start_only = sum(0.5 * 2.4 * (2048 / 48000.0) / 60.0 for _ in range(100))
+        self.assertGreater(start_only, 2 * dawlog.DEFAULT_PPQ_TOL)
+
+    def test_loop_wrap_with_overshoot_and_large_blocks(self):
+        s = Sim(samples=4096)
+        s.playing = True
+        s.ppq = 8.0
+        s.loop = (8.0, 12.0)
+        s.seconds(20)
+        a = analyze(s.text())
+        wraps = [p for p in a.pr.pairs.values() if p.kind == "loop-wrap"]
+        self.assertGreaterEqual(len(wraps), 8)
+        self.assertEqual(kinds(a), ["loop-wrap"] * len(wraps))
+        self.assertEqual(checks(a)["1"].verdict, dawlog.OK)
+
+    def test_loop_flag_without_points_is_unclassified(self):
+        s = Sim()
+        s.playing = True
+        s.ppq = 9.0
+        s.blocks(60)
+        s.ppq = 1.0
+        s.blocks(60)
+        rows = []
+        for line in s.text().split("\n"):
+            c = line.split("\t")
+            if c[0] == "B":
+                c[5] = str(int(c[5]) | 256)       # loop flag on, no loop points
+            rows.append("\t".join(c))
+        a = analyze("\n".join(rows))
+        self.assertEqual(a.pr.n_unclassified, 1)
+        self.assertEqual(checks(a)["1"].verdict, dawlog.REVIEW)
+
+    def test_stalled_ppq_is_a_difference(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(40)
+        s.blocks(30, advance=False)              # playing, but the position stays put
+        s.blocks(40)
+        a = analyze(s.text())
+        self.assertEqual(a.pr.n_stalled, 30)
+        c = checks(a)["1"]
+        self.assertEqual(c.verdict, dawlog.DIFF)
+        self.assertIn("ppq-stalled", " ".join(c.body) + c.summary + "Stalled PPQ")
+        self.assertEqual(kinds(a), [])           # not a seek: no discontinuity is reported
+
+    def test_few_pairs_cannot_be_verified(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(10)
+        c = checks(analyze(s.text()))["1"]
+        self.assertEqual(c.verdict, dawlog.REVIEW)
+        self.assertIn("not verified", c.summary)
+
+    def test_low_coverage_cannot_be_verified(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(120)
+        rows = []
+        for i, line in enumerate(s.text().split("\n")):
+            c = line.split("\t")
+            if c[0] == "B" and i % 3 == 0:
+                c[5] = str(int(c[5]) | 8)         # every third block has a derived PPQ: two thirds of the pairs skip
+            rows.append("\t".join(c))
+        c = checks(analyze("\n".join(rows)))["1"]
+        self.assertEqual(c.verdict, dawlog.REVIEW)
+        self.assertIn("playing pairs", " ".join(c.body))
+
+    def test_skip_reasons(self):
+        one = checks(analyze(Sim().blocks(1).text()))["1"]
+        self.assertIn("fewer than 2 blocks", one.summary)
+        s = Sim()
+        s.blocks(5)
+        stopped = checks(analyze(s.text()))["1"]
+        self.assertIn("not playing", stopped.summary)
+        t = Sim()
+        t.playing = True
+        t.blocks(5)
+        rows = []
+        for line in t.text().split("\n"):
+            c = line.split("\t")
+            if c[0] == "B":
+                c[4] = "0.0"
+            rows.append("\t".join(c))
+        a = analyze("\n".join(rows))
+        self.assertIn("sample rate not positive", a.pr.skipped)
+        self.assertNotIn("bpm not reported by host", a.pr.skipped)
+
+
+class RobustnessTests(unittest.TestCase):
+    def test_non_finite_values_in_rows(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(30)
+        lines = s.text().split("\n")
+        lines.insert(3, "B\t5\t1\t256\tnan\t135\t0\t0\t120\t4\t4\t\t\t\t\t")        # nan sample rate: malformed
+        lines.insert(4, "B\t6\t2\t256\tinf\t135\t0\t0\t120\t4\t4\t\t\t\t\t")        # inf sample rate: malformed
+        lines.insert(5, "B\t7\t3\t256\t48000\t135\tinf\t-inf\tnan\t4\t4\tnan\t\t\t\t")
+        lines.insert(6, "D\t8\t7\t2\t1\t8\t1\t1\t1\tnan\tinf\tnan\t0\t0\t1")
+        a = analyze("\n".join(lines))
+        self.assertEqual(a.log.malformed, 2)
+        for c in checks(a).values():
+            self.assertIn(c.verdict, (dawlog.OK, dawlog.OBSERVED, dawlog.REVIEW, dawlog.DIFF))
+
+    def test_non_finite_anchor_is_ignored(self):
+        for bad in ("nan", "inf", "-inf"):
+            s = Sim()
+            s.playing = True
+            s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+            s.event("settings", bad, 1, 0, 1)
+            for _ in range(60):
+                s.blocks(1)
+                s.display(bar=1)
+            c = checks(analyze(s.text()))["2"]
+            self.assertEqual(c.verdict, dawlog.REVIEW, bad)
+            self.assertIn("anchor", " ".join(c.body))
+        # An earlier finite anchor survives a later broken one.
+        s = Sim()
+        s.playing = True
+        s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+        s.event("settings", 0.0, 1, 0, 1)
+        s.blocks(5)
+        s.event("settings", "nan", 1, 0, 1)
+        a = analyze(s.text())
+        self.assertEqual(dawlog._anchor_at(a, s.t), 0.0)
+        self.assertIsNone(dawlog._anchor_at(analyze(s.text(), anchor_override=float("inf")), s.t))
+
+    def test_cli_rejects_non_finite_numbers(self):
+        for flag, value in (("--anchor-ppq", "nan"), ("--anchor-ppq", "inf"), ("--ppq-tol", "nan"),
+                            ("--disc-ppq", "-1"), ("--max-rows", "0")):
+            with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr"):
+                dawlog.main(["report", "x.log", flag, value])
+            self.assertEqual(cm.exception.code, 2, (flag, value))
+
+    def test_log_starting_with_display_rows_and_without_x(self):
+        s = Sim()
+        s.display(status=2)                      # D rows before any block, event or header
+        s.display(status=2)
+        s.playing = True
+        s.blocks(40)
+        s.display(status=7)
+        text = s.text(header=False, footer=False)
+        self.assertTrue(text.startswith("D\t"))
+        a = analyze(text)
+        cs = checks(a)
+        self.assertEqual(cs["0"].verdict, dawlog.REVIEW)           # no X row
+        self.assertIn("no X row", cs["0"].summary)
+        self.assertEqual(len(dawlog.build_timeline(a)) >= 0, True)
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "d-first.log"
+            log.write_text(text, encoding="utf-8", newline="\n")
+            self.assertIn("d-first.log", dawlog.build_report([log], {}, None))
+
+    def test_a_failing_check_becomes_review(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(60)
+        a = analyze(s.text())
+        with mock.patch.object(dawlog, "check_stopped", side_effect=RuntimeError("boom")):
+            lines, cs, _ = dawlog.render_log(a.log, {}, None, 50, 0.01, 0.05, None)
+        by = {c.num: c for c in cs}
+        self.assertEqual(by["3"].verdict, dawlog.REVIEW)
+        self.assertIn("boom", by["3"].summary)
+        self.assertEqual(by["1"].verdict, dawlog.OK)               # the other checks still ran
+        self.assertIn("RuntimeError: boom", "\n".join(lines))
+
+    def test_a_failing_log_does_not_abort_the_others(self):
+        s = Sim()
+        s.playing = True
+        s.blocks(60)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            one, two = td / "one.log", td / "two.log"
+            for f in (one, two):
+                f.write_text(s.text(), encoding="utf-8", newline="\n")
+            real = dawlog.Analysis.__init__
+            calls = []
+
+            def flaky(self, *args, **kw):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise RuntimeError("analysis broke")
+                real(self, *args, **kw)
+            with mock.patch.object(dawlog.Analysis, "__init__", flaky):
+                text = dawlog.build_report([one, two], {}, None)
+        self.assertIn("analysis broke", text)
+        self.assertIn("## two.log", text)
+        self.assertIn("### 1.", text)
+
+
+class ScoreLoadedTests(unittest.TestCase):
+    def test_ok_embedded_counts_as_loaded(self):
+        s = Sim()
+        s.playing = True
+        s.event("score-loaded", "ok-embedded", 8, 8, 8, "0123456789ab")
+        s.event("settings", 4.0, 1, 0, 1)
+        for _ in range(240):
+            s.blocks(1)
+            if s.block_no % 6 == 0:
+                s.display(bar=int(s.ppq // 4))
+        a = analyze(s.text(), scores={"0123456789ab": "simple_44"})
+        score = [m for m in a.markers if m.feature == "score"]
+        self.assertEqual(score[0].new, "simple_44")
+        self.assertIn("embedded", score[0].text)
+        c = checks(a)
+        self.assertEqual(c["2"].verdict, dawlog.OK, c["2"].body)
+        self.assertEqual(c["8"].verdict, dawlog.OK)
+        self.assertEqual(dawlog.build_segments(a)[-1][5], "simple_44")
+
+    def test_failed_load_is_still_a_failure(self):
+        s = Sim()
+        s.playing = True
+        s.event("score-loaded", "FileNotFound", "", "", "", "")
+        for _ in range(10):
+            s.blocks(20)
+            s.display(status=5)
+        a = analyze(s.text())
+        self.assertTrue(str([m.new for m in a.markers if m.feature == "score"][0]).startswith("failed:"))
+        self.assertEqual(checks(a)["8"].verdict, dawlog.OBSERVED)   # no score: no criterion for Following
+
+    def test_loaded_ok_helper_and_trial_warning(self):
+        self.assertTrue(dawlog.loaded_ok(dawlog.Event(1, "score-loaded", ["ok-embedded"])))
+        self.assertFalse(dawlog.loaded_ok(dawlog.Event(1, "score-loaded", ["ok-embedded-x"])))
+        self.assertFalse(dawlog.loaded_ok(dawlog.Event(1, "score-loaded", [])))
+        s = Sim()
+        s.playing = True
+        s.event("license", "Trial", 5)
+        s.event("score-loaded", "ok-embedded", 40, 40, 40, "")
+        s.blocks(30)
+        log = dawlog.parse_text(s.text())
+        lines, _, _ = dawlog.render_log(log, {}, None, 50, 0.01, 0.05, None)
+        self.assertIn("32-bar limit", "\n".join(lines))
+
+
+class BarMapTests(unittest.TestCase):
+    def _play(self, s, until, bars):
+        """Plays to PPQ `until`; `bars(ppq)` gives the true DAW bar. Writes a D row every 6th block."""
+        while s.ppq < until:
+            s.blocks(1)
+            if s.block_no % 6 == 0:
+                s.display(bar=bars(s.ppq) - 1, ppq=s.ppq)
+
+    @staticmethod
+    def _bars_44_then_34(ppq):
+        return int(ppq // 4) + 1 if ppq < 8 else 3 + int((ppq - 8) // 3)
+
+    def test_signature_change_seen_during_steady_play(self):
+        s = Sim()
+        s.playing = True
+        s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+        s.event("settings", 4.0, 1, 0, 1)         # score bar 1 = DAW bar 2
+        while s.ppq < 8.0:
+            s.blocks(1)
+            if s.block_no % 6 == 0:
+                s.display(bar=int(s.ppq // 4), ppq=s.ppq)
+        s.change_sig((3, 4), origin=8.0)
+        self._play(s, 30.0, self._bars_44_then_34)
+        a = analyze(s.text())
+        self.assertIsNone(a.barmap_problem)
+        self.assertEqual(a.barmap.bar_of(7.9), 2)
+        self.assertEqual(a.barmap.bar_of(8.1), 3)
+        self.assertEqual(a.barmap.bar_of(11.1), 4)
+        c = checks(a)["2"]
+        self.assertEqual(c.verdict, dawlog.OK, "\n".join(c.body))
+
+    def test_change_not_seen_in_steady_play_is_review_not_a_difference(self):
+        s = Sim()
+        s.playing = True
+        s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+        s.event("settings", 8.0, 1, 0, 1)          # score bar 1 = DAW bar 3
+        s.blocks(60)
+        s.ppq = 12.0                               # seek into the 3/4 part; the host's 3/4 starts at 12 here
+        s.change_sig((3, 4))
+        self._play(s, 40.0, lambda ppq: 4 + int((ppq - 12.0) // 3))
+        a = analyze(s.text())
+        self.assertIsNotNone(a.barmap_problem)
+        c = checks(a)["2"]
+        self.assertEqual(c.verdict, dawlog.REVIEW, "\n".join(c.body))
+        self.assertIn("bar map unreliable", " ".join(c.body))
+
+    def test_first_observation_away_from_zero_is_review(self):
+        s = Sim()
+        s.playing = True
+        s.ppq = 12.0
+        s.change_sig((3, 4))
+        s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+        s.event("settings", 8.0, 1, 0, 1)
+        self._play(s, 40.0, lambda ppq: 4 + int((ppq - 12.0) // 3))
+        a = analyze(s.text())
+        self.assertIn("not near 0", a.barmap_problem)
+        self.assertEqual(checks(a)["2"].verdict, dawlog.REVIEW)
+
+    def test_too_few_rows_cannot_be_verified(self):
+        s = Sim()
+        s.playing = True
+        s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+        s.event("settings", 0.0, 1, 0, 1)
+        s.blocks(30)
+        s.display(bar=1)
+        s.display(bar=1)
+        c = checks(analyze(s.text()))["2"]
+        self.assertEqual(c.verdict, dawlog.REVIEW)
+        self.assertIn("too few", " ".join(c.body))
+
+    def test_low_share_of_eligible_rows_cannot_be_verified(self):
+        s = Sim()
+        s.playing = True
+        s.event("score-loaded", "ok", 8, 8, 8, "0123456789ab")
+        s.event("settings", 0.0, 1, 0, 1)
+        for i in range(60):
+            s.blocks(1)
+            s.display(bar=1)
+        for i in range(120):                       # many Following rows with no block within 200 ms
+            s.skip_time(0.3)
+            s.display(bar=1)
+        c = checks(analyze(s.text()))["2"]
+        self.assertEqual(c.verdict, dawlog.REVIEW)
+
+
+class OfflineTests(unittest.TestCase):
+    def _offline(self, missing=0, ring=0):
+        s = Sim()
+        s.playing = True
+        s.blocks(50)
+        s.offline = True
+        s.wall_ns = 1_000_000
+        s.blocks(100)
+        if missing:
+            s.block_no += missing
+        s.blocks(100)
+        s.offline = False
+        s.wall_ns = None
+        s.blocks(20)
+        return checks(analyze(s.text(ring=ring)))["5"]
+
+    def test_offline_needs_a_complete_log(self):
+        self.assertEqual(self._offline().verdict, dawlog.OK)
+        self.assertEqual(self._offline(missing=5).verdict, dawlog.REVIEW)
+        self.assertEqual(self._offline(ring=3).verdict, dawlog.REVIEW)
+
+    def test_offline_with_few_pairs_is_only_observed(self):
+        s = Sim()
+        s.offline = True
+        s.wall_ns = 1_000_000
+        s.blocks(8)
+        self.assertEqual(checks(analyze(s.text()))["5"].verdict, dawlog.OBSERVED)
+
+
+class RenderingTests(unittest.TestCase):
+    def test_tables_say_how_many_rows_were_left_out(self):
+        s = Sim()
+        s.playing = True
+        for _ in range(6):
+            s.blocks(20)
+            s.skip_time(1.0, advance_ppq=True)     # six gaps
+        a = analyze(s.text())
+        c = dawlog.check_silence(a, 2)
+        self.assertIn("... 3 more", c.body)
+        lines = dawlog.capped_table(["a"], [[i] for i in range(5)], 3)
+        self.assertEqual(lines[-1], "... 2 more")
+        self.assertEqual(dawlog.capped_table(["a"], [[1]], 3)[-1], "| 1 |")
+
+    def test_stopped_and_bypass_tables_are_capped(self):
+        s = Sim()
+        s.playing = True
+        for _ in range(5):
+            s.blocks(10)
+            s.playing = False
+            s.ppq += 8.0
+            s.blocks(10)
+            s.ppq += 8.0
+            s.blocks(10)
+            s.playing = True
+        a = analyze(s.text())
+        c = dawlog.check_stopped(a, 2)
+        self.assertIn("... 3 more", c.body)
+
+    def test_prepare_events_are_shown(self):
+        s = Sim()
+        s.event("prepare", 96000, 1024, 32)
+        s.event("release", 2)
+        s.event("prepare", 48000, 512, 0)
+        s.blocks(10)
+        a = analyze(s.text())
+        timeline = " ".join(t for _, _, t in dawlog.build_timeline(a))
+        self.assertIn("prepare: sample rate 96000 Hz, max block 1024, calls lost to overlap 32", timeline)
+        self.assertEqual(a.lifecycle, {"prepare": 2, "release": 1, "lost": 34})
+        self.assertIn("calls lost to overlap", " ".join(checks(a)["0"].body))
+        lines, _, _ = dawlog.render_log(a.log, {}, None, 50, 0.01, 0.05, None)
+        self.assertIn("prepare x 2, release x 1, calls lost to overlap 34", "\n".join(lines))
+
+    def test_legend_lists_the_four_verdicts(self):
+        s = Sim()
+        s.blocks(5)
+        a = analyze(s.text())
+        lines, _, _ = dawlog.render_log(a.log, {}, None, 50, 0.01, 0.05, None)
+        text = "\n".join(lines)
+        for label in (dawlog.OK, dawlog.OBSERVED, dawlog.REVIEW, dawlog.DIFF):
+            self.assertIn(label, text)
+        self.assertEqual(dawlog.OBSERVED, "観測")
 
 
 class ReportTests(unittest.TestCase):

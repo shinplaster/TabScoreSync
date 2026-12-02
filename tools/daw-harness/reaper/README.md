@@ -7,8 +7,11 @@ bypass, mute, offline render, save/reopen, ...) while TabScoreSync (TSS) runs in
 log enabled. The result is, per scene, a CSV of every action with REAPER's own position, the expected model of the
 scene (JSON), and the `tss-*.log` files TSS wrote. An analyser (`tools/dawlog`, separate PR) compares them.
 
-Status: **written but never run.** Everything listed under "Unverified assumptions" must be checked by the
-first supervised run.
+Status: **first supervised run on 2026-12-03** (REAPER 7.86, Windows 11, Dummy Audio, TabScoreSync main 0d4a5cf): the
+warm-up and all 14 scenes (15 phases) finished OK unattended in about 6 minutes; REAPER quit by itself every time,
+no process had to be stopped, and the enable file was removed afterwards. See "Results of the first run" below.
+The scenes do not open a score in TabScoreSync yet, so bar and display checks in `dawlog` stay "needs review";
+opening a score needs the plug-in state chunk template (future work).
 
 ## Prerequisites
 
@@ -38,10 +41,12 @@ first supervised run.
 
 ## One-time setup
 
-1. Capture the audio mode number (never guessed, a wrong value could pick ASIO). **Required first step: unplug the
-   audio interface (or disable its driver in Windows).** REAPER with no `asio_*` keys may still default to ASIO
-   device index 0, which would be the owner's interface. The runner therefore refuses `-PrepareCopyOnly` unless
-   `-IHaveDisconnectedTheAudioInterface` is passed. Create the isolated copy with
+1. Capture the audio mode number (never guessed, a wrong value could pick ASIO). **First close every application that
+   uses the audio interface** (DAWs, the TabScoreSync standalone app, browsers playing audio); unplugging the
+   interface is the safest option but was not needed on the first run (2026-12-03: with no `asio_*` and no `mode`
+   key the copy did not open ASIO). The runner refuses `-PrepareCopyOnly` unless
+   `-IHaveDisconnectedTheAudioInterface` is passed; the switch confirms that no other application uses the interface
+   (or that it is unplugged). Create the isolated copy with
    `pwsh .\Run-ReaperScenes.ps1 -Vst3Folder <folder> -PrepareCopyOnly -IHaveDisconnectedTheAudioInterface` (copy and
    ini only; no scene, no enable file). The copy's `reaper.ini` has no `mode`, no `asio_*` key and no `[asiochan]`
    section. **What REAPER then defaults to is unverified.** The owner must look at
@@ -167,7 +172,20 @@ cut out of the saved `.rpp` and substituted for the `{{TRACK_FXCHAIN}}` placehol
 - Not for CI: GitHub runners have no REAPER; run it locally. Results can later be turned into replay fixtures
   by `dawlog`.
 
-## Unverified assumptions (check on the first run)
+## Results of the first run (2026-12-03)
+
+- Evaluation dialog: did not block the unattended start (no click needed).
+- Argument order `-nosplash -newinst <rpp> <lua>`: the scene ran after the project loaded; `__startup.lua` was not needed.
+- Default device with no ASIO keys: not ASIO. Dummy Audio is `mode=4`; `GetAudioDeviceInfo("MODE")` returns `Dummy Audio`
+  (both recorded in `audio-modes.json`). WASAPI was not set up.
+- Quit through "File: Quit REAPER" and the offline render worked; `save_reopen` phase 2 reopened the saved project.
+- REAPER calls the plug-in while the transport is stopped (Run FX when stopped is on by default): blocks kept arriving.
+- A bypassed FX is not called at all (no `processBlockBypassed`): the log shows a gap while the DAW plays, the same as
+  the owner's manual check ("STALE: no processBlock").
+- PPQ advanced exactly (max error 0) in every scene; loop wraps, playing seeks and the offline span were detected by
+  `dawlog`.
+
+## Assumptions not yet checked
 
 Launch and environment
 1. **Evaluation nag**: may block start-up scripts. `-AutoClickNag` presses a button named "Still evaluating"

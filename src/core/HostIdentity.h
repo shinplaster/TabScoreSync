@@ -55,4 +55,10 @@ HostIdentity identifyHost(const juce::String& juceDescription, const juce::Strin
  */
 juce::String describeHost(const HostIdentity& host);
 
+/**
+ * Short, stable name of a kind: lower-case letters and digits only (for log file names and columns), e.g. "sonar",
+ * "flstudio", "unknown". Never empty.
+ */
+const char* shortName(HostKind kind) noexcept;
+
 } // namespace tss::core

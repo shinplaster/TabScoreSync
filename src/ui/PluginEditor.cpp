@@ -2225,6 +2225,8 @@ void PluginEditor::refreshLicense()
     const bool wasLocked = practiceLocked();
     const bool wasEvaluated = licenseEvaluated;
     const bool wasPanelVisible = practicePanelVisible();
+    if (snapshot.evaluated)
+        logLicense(snapshot.status); // diagnostic log: an E row when the mode changed (nothing when the log is off)
     licenseLimited = snapshot.evaluated && !snapshot.status.unlimited();
     licenseEvaluated = snapshot.evaluated;
     // The records were read: what was awaited is decided (the usual notices follow when they apply), so the waiting
@@ -2684,7 +2686,8 @@ void PluginEditor::tick()
     showSilenceHint = !isStandalone && silenceHint.update(haveTransport && transport.blockCounter != 0, nowNs);
     if (flashText.isNotEmpty() && nowNs >= flashUntilNs)
         flashText.clear();
-    statusBar.setModel(buildPositionModel(position));
+    const auto positionModel = buildPositionModel(position);
+    statusBar.setModel(positionModel);
     if (infoShown)
     {
         lastInfoModel = buildInfoModel(position, nowNs);
@@ -2706,6 +2709,7 @@ void PluginEditor::tick()
     if (layout != nullptr && position)
         placement = core::locateCursor(*layout, *position);
     scoreView.update(placement, steadySeconds());
+    logDisplay(positionModel, position, nowNs);
 }
 
 void PluginEditor::updateTimeSigMismatch(bool hasHostPosition, const std::optional<core::ScorePosition>& position,
@@ -2720,6 +2724,98 @@ void PluginEditor::updateTimeSigMismatch(bool hasHostPosition, const std::option
         observed = core::TimeSigObservation{transport.timeSigNum, transport.timeSigDen, position->timeSig.numerator,
                                             position->timeSig.denominator};
     timeSigMismatch = timeSigDetector.update(observed, nowNs);
+}
+
+void PluginEditor::logDisplay(const PositionModel& model, const std::optional<core::ScorePosition>& position,
+                              std::int64_t nowNs)
+{
+    auto* log = processor.getDiagnosticLog(); // null when the log is off (and always in the standalone app)
+    if (log == nullptr)
+        return;
+
+    // Posting rows is the message thread's side of the log; a row that cannot be made (out of memory) is lost.
+    try
+    {
+        core::DiagDisplay row;
+        row.status = core::diagDisplayStatusFromJuceText(model.status);
+        row.follow = settings.followEnabled;
+
+        // "No score" and "Loading" say nothing else: the status alone.
+        if (row.status != core::DiagDisplayStatus::NoScore && row.status != core::DiagDisplayStatus::Loading)
+        {
+            if (score != nullptr)
+                row.entries = static_cast<std::int64_t>(score->timeline(settings.expandRepeats).entries().size());
+            if (position)
+            {
+                row.syncStatus = static_cast<int>(position->status);
+                row.entry = static_cast<std::int64_t>(position->entryIndex) + 1;
+                row.bar = position->barNumber;
+                row.pass = position->pass;
+                if (position->status != core::SyncStatus::BeforeStart) // the status bar shows "Beat -" before the start
+                {
+                    row.beat = position->beatIndex + 1;
+                    row.beatFraction = position->beatFraction;
+                }
+            }
+            if (haveDisplayPpq)
+                row.displayPpq = displayPpq;
+            if (haveTransport)
+                row.staleSeconds = staleSeconds;
+
+            // The two hints share the status bar's detail line with the load error and the flash notice, which win over
+            // them (see buildPositionModel): "shown" means what the user can read.
+            const bool detailFree = loadError.isEmpty() && flashText.isEmpty();
+            row.hintSilence = detailFree && showSilenceHint;
+            row.warnTimeSig = detailFree && !showSilenceHint && timeSigMismatch.has_value();
+        }
+
+        DiagDisplayKey key;
+        key.status = row.status;
+        key.syncStatus = row.syncStatus;
+        key.entry = row.entry;
+        key.entries = row.entries;
+        key.bar = row.bar;
+        key.pass = row.pass;
+        key.beat = row.beat;
+        key.warnTimeSig = row.warnTimeSig;
+        key.hintSilence = row.hintSilence;
+        key.follow = row.follow;
+
+        constexpr std::int64_t kDiagRowIntervalNs = 100'000'000; // 100 ms
+        if (lastDiagKey && *lastDiagKey == key && nowNs - lastDiagRowNs < kDiagRowIntervalNs)
+            return;
+        lastDiagKey = key;
+        lastDiagRowNs = nowNs;
+        log->postTimedLine([&row](std::int64_t ns) { return core::formatDisplayRow(ns, row); });
+    }
+    catch (...)
+    {
+    }
+}
+
+void PluginEditor::logLicense(const core::license::LicenseStatus& status)
+{
+    auto* log = processor.getDiagnosticLog();
+    if (log == nullptr)
+        return;
+
+    try
+    {
+        const bool trial = status.mode == core::license::LicenseMode::Trial;
+        const std::pair<int, int> key{static_cast<int>(status.mode), trial ? static_cast<int>(status.trial.daysLeft) : -1};
+        if (lastLoggedLicense == key)
+            return;
+        lastLoggedLicense = key;
+
+        const char* name = status.mode == core::license::LicenseMode::Licensed ? "Licensed"
+                           : trial                                              ? "Trial"
+                                                                                : "Limited";
+        const std::optional<int> daysLeft = trial ? std::optional<int>(key.second) : std::nullopt;
+        log->postTimedLine([name, daysLeft](std::int64_t ns) { return core::formatLicenseEvent(ns, name, daysLeft); });
+    }
+    catch (...)
+    {
+    }
 }
 
 PositionModel PluginEditor::buildPositionModel(const std::optional<core::ScorePosition>& position) const
@@ -3143,6 +3239,9 @@ InfoModel PluginEditor::buildInfoModel(const std::optional<core::ScorePosition>&
     add("Host", hostDescription);
     add("Plugin", pluginDescription);
     add("Build", buildLine);
+    // Only when the log is on (never in the standalone app): the row count of the plugin build stays at most 20.
+    if (const auto* diagLog = processor.getDiagnosticLog())
+        add("Diagnostic log", juce::String(core::describeDiagLogStatus(diagLog->status())));
 
     const auto dropped = processor.getDroppedStateCount();
     if (dropped > 0)

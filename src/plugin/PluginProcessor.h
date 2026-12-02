@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/HostIdentity.h"
+#include "core/diag/DiagLogWriter.h"
 #include "core/layout/EditorSize.h"
 #include "core/state/EmbedPolicy.h"
 #include "core/state/PluginState.h"
@@ -54,8 +55,11 @@ namespace tss::plugin
 
     Threading. The audio thread touches only `transportSnapshot`, `blockCounter`, the audio side of
     `standaloneTransport`, of `metronome` and of `audioTrack`, `deviceSampleRate` (and, through setStateInformation, the
-    lock-free StateHandoff). Everything
-   else below "message thread" is for the message thread; `stateLock` guards `currentState` because hosts may call
+    lock-free StateHandoff). When the diagnostic log is on (`diagLog`, plugin build only; see core::DiagLogWriter), the
+    audio thread also copies one fixed-size record per block into the log's pre-allocated ring (pushBlock) and, in
+    prepareToPlay, releaseResources and a setStateInformation call from a thread other than the message thread, writes a
+    few atomics (notePrepare, noteRelease, noteSetStateOffThread); the log's own thread does all the file I/O. Everything
+    else below "message thread" is for the message thread; `stateLock` guards `currentState` because hosts may call
     getStateInformation on other threads.
 
     The processor is a ChangeBroadcaster: it sends a change message whenever the score, the load
@@ -253,6 +257,13 @@ public:
     /** Host text for the Info panel, e.g. "Cakewalk Sonar" or "Bitwig Studio (identified from BitwigPluginHost64.exe)". */
     static juce::String getHostDescription();
 
+    /** The diagnostic log of this instance, or null when it is off (no enable file when the processor was created, or the
+        standalone app). Message thread callers post rows to it (core::DiagLogWriter::postLine); never the audio thread. */
+    core::DiagLogWriter* getDiagnosticLog() const noexcept
+    {
+        return diagLog.get();
+    }
+
     /** Number of states that setStateInformation had to drop (busy slot or too large). */
     std::uint64_t getDroppedStateCount() const noexcept
     {
@@ -300,8 +311,13 @@ private:
     void markRestored(const std::shared_ptr<const core::LoadedScore>& score);
     /** Makes the payload of the state the bytes of `score` (a file). stateLock held. */
     void adoptPayloadLocked(const core::LoadedScore& score);
-    /** Publishes the host transport to transportSnapshot. Audio thread only; no allocation or locks. */
-    void publishTransport(int numSamples) noexcept;
+    /**
+     * Publishes the host transport to transportSnapshot and, when the diagnostic log is on, one record of the block to its
+     * ring (`bypassed`: called from processBlockBypassed). Audio thread only; no allocation, locks or I/O.
+     */
+    void publishTransport(int numSamples, bool bypassed) noexcept;
+    /** Posts the score-loaded row for a newly adopted score or a load that failed for good (message thread). */
+    void logScoreOutcome();
     /** Standalone app only: adds the click of the block that publishTransport() has just advanced. Audio thread. */
     void addMetronome(juce::AudioBuffer<float>& buffer) noexcept;
     /** Standalone app only: adds the audio track of that block, then limits the output to [-1, 1]. Audio thread. */
@@ -360,6 +376,14 @@ private:
     // Standalone app only (the plugin build gets no extra thread). After audioTrack: it hands buffers to it, and its
     // jobs end in its destructor, before audioTrack is destroyed.
     std::unique_ptr<AudioTrackService> audioService;
+
+    // The diagnostic log (plugin build only, and only when the enable file existed when the processor was created; else
+    // null, and never changed afterwards because the audio thread reads it without synchronisation). After loadService
+    // and licenseService; the destructor resets it first of all (after stopping the timer and the load notifications).
+    std::unique_ptr<core::DiagLogWriter> diagLog;
+    // What logScoreOutcome() has reported (message thread): the loadId of the last adopted score and the failure count.
+    std::uint64_t loggedLoadId = 0;
+    std::uint64_t loggedFailureCount = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginProcessor)
 };

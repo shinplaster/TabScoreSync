@@ -12,6 +12,7 @@ standalone app, then the installer:
 - **Standalone app**: [the sound is late or crackles](#the-standalone-app-sounds-late-or-crackles),
   [the audio track does not play](#the-audio-track-of-a-score-does-not-play)
 - **Installer**: [in use](#the-installer-says-the-plug-in-is-in-use), [Windows warns](#windows-warns-about-the-installer)
+- **For support**: [the diagnostic log](#diagnostic-log-for-support)
 
 ## The plug-in does not appear in my DAW
 
@@ -108,6 +109,53 @@ installer.
 ## Windows warns about the installer
 
 The installer is not code-signed yet. See [Installing](install.md#the-installer-is-not-code-signed-yet).
+
+## Diagnostic log (for support)
+
+Available from version 1.0.1, in the plug-in (VST3 and AU) only. It is off by default. Turn it on only when support
+asks you for a log: it writes a text file that shows what the DAW sent to TabScoreSync and what TabScoreSync showed.
+
+**Turn it on**
+
+1. Create an **empty** file named `diagnostic-log.txt` in this folder (create the folder if it is not there):
+   - Windows: `%LOCALAPPDATA%\TabScoreSync\` (paste it into the File Explorer address bar)
+   - macOS: `~/Library/Application Support/TabScoreSync/`
+2. Insert TabScoreSync on a track again, or reopen the project. TabScoreSync looks for the file once, when the plug-in
+   is created, so a plug-in that is already open is not affected.
+3. Open the **Info** panel. When the log is on, it shows a line **Diagnostic log: ON ...**.
+4. Do in the DAW what support asked you to do (for example, play the song from the start).
+
+**Where the logs go**
+
+- Windows: `%LOCALAPPDATA%\TabScoreSync\diag\`
+- macOS: `~/Library/Logs/TabScoreSync/`
+
+Each plug-in instance writes its own file, `tss-<date>-<time>-<DAW>-<id>.log`. The file is created when the first
+audio block arrives. TabScoreSync keeps the newest 20 files in this folder and deletes older ones. A file stops
+growing at 100 MB, and nothing is written when the disk has less than 2 GB free.
+
+**What is written**
+
+- For each audio block, what the DAW sent to the plug-in: the playhead position, tempo, time signature, whether it is
+  playing or looping, the block size and the sample rate.
+- What TabScoreSync showed: its status, and the bar and beat of the cursor.
+- Changes of settings (anchor, Expand repeats, Offset, Follow), and when a score was loaded.
+- For a score: the number of bars and a 12-character fingerprint of the file contents. Two files with the same
+  fingerprint are the same file, so support can tell whether you and the maker have the same file. The fingerprint
+  does not show the song, but anyone who has the same file can compute the same fingerprint.
+- The DAW's name and version, the TabScoreSync version and build, and the name of the operating system.
+
+**What is not written**: file names and paths, song or track titles, any text from the score, the license key, your
+email address, and the name of your computer or user account.
+
+**The log is never sent anywhere.** TabScoreSync only writes the file on your computer. If you choose to share it,
+send the file yourself (see [Getting help](support.md)). You can open it in a text editor first.
+
+**Turn it off**: delete `diagnostic-log.txt`, then insert the plug-in again or reopen the project. You can delete the
+log files at any time. Please turn the log off when you are done: it writes continuously while the DAW plays.
+
+The diagnostic log is not available in the standalone app. It is also not available in AU hosts that run plug-ins in a
+sandbox (GarageBand and Logic): there, the plug-in cannot see the folders above.
 
 ## Still stuck?
 

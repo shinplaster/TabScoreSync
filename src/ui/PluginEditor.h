@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/diag/DiagLogFormat.h"
 #include "core/layout/EditorSize.h"
 #include "core/layout/LayoutResult.h"
 #include "core/license/PracticeLock.h"
@@ -211,6 +212,14 @@ private:
                                std::int64_t nowNs);
 
     PositionModel buildPositionModel(const std::optional<core::ScorePosition>& position) const;
+    /**
+     * Diagnostic log (plugin build; does nothing when the log is off): posts a D row when what the editor shows changed or
+     * 100 ms have passed since the last one. `model` is what the status bar gets this frame. Message thread; the editor
+     * is the only caller, so nothing is posted while it is closed.
+     */
+    void logDisplay(const PositionModel& model, const std::optional<core::ScorePosition>& position, std::int64_t nowNs);
+    /** Diagnostic log: posts an E license row when the license mode (or the days of a trial left) changed. */
+    void logLicense(const core::license::LicenseStatus& status);
     InfoModel buildInfoModel(const std::optional<core::ScorePosition>& position, std::int64_t nowNs);
     /** The plain-text block that "Copy diagnostics" puts on the clipboard (English, no file paths). */
     juce::String diagnosticsText() const;
@@ -577,6 +586,27 @@ private:
     juce::String licenseMessage;      // the result of the last activation or deactivation
     Tone licenseMessageTone = Tone::Neutral;
     InfoModel lastInfoModel;   // what the info panel shows now (for "Copy diagnostics")
+
+    // Diagnostic log: the values that make a D row necessary (the others, such as the beat fraction, change every frame),
+    // when the last D row was posted, and the license state of the last E row (mode, days left; -1 without days).
+    struct DiagDisplayKey
+    {
+        core::DiagDisplayStatus status = core::DiagDisplayStatus::NoScore;
+        std::optional<int> syncStatus;
+        std::optional<std::int64_t> entry;
+        std::int64_t entries = 0;
+        std::optional<int> bar;
+        std::optional<int> pass;
+        std::optional<int> beat;
+        bool warnTimeSig = false;
+        bool hintSilence = false;
+        bool follow = true;
+
+        bool operator==(const DiagDisplayKey& other) const = default;
+    };
+    std::optional<DiagDisplayKey> lastDiagKey;
+    std::int64_t lastDiagRowNs = 0;
+    std::optional<std::pair<int, int>> lastLoggedLicense;
 
     // Last: it must be destroyed first so that no frame runs on half-destroyed members.
     juce::VBlankAttachment vblank;

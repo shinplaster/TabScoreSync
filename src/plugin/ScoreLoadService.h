@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/CancellationToken.h"
+#include "core/gpif/LoadResult.h"
 #include "core/score/LoadedScore.h"
 
 #include <atomic>
@@ -102,6 +103,22 @@ public:
     }
 
     /**
+     * How many loads have failed for good so far (counts up; message thread). With getErrorKind() it lets a listener (the
+     * diagnostic log) report each failure exactly once, however many change messages the broadcaster folds into one.
+     */
+    std::uint64_t getFailureCount() const noexcept
+    {
+        return failureCount;
+    }
+
+    /** The kind of the last failure counted by getFailureCount() (LoadError::InternalError for one without a load result,
+        such as a rejected path). Only the kind: it never carries a file name or the text of an error message. */
+    core::LoadError getErrorKind() const noexcept
+    {
+        return errorKind;
+    }
+
+    /**
      * Informational text about the last restore ("The score file has changed since the project was saved.", "Score
      * file not found: ... Showing the copy saved in the project."); empty when there is none. Not an error: a score
      * is shown.
@@ -116,6 +133,7 @@ private:
     {
         std::shared_ptr<const core::LoadedScore> score;
         juce::String errorText;
+        core::LoadError errorKind = core::LoadError::None; // meaningful when score is null and errorText is set
         juce::String noticeText;
     };
 
@@ -130,6 +148,8 @@ private:
     std::shared_ptr<core::CancellationToken> runningToken; // message thread; shared with the job
     std::shared_ptr<const core::LoadedScore> score;
     juce::String errorText;
+    core::LoadError errorKind = core::LoadError::None;
+    std::uint64_t failureCount = 0;
     juce::String noticeText;
     bool loading = false;
     const bool buildTempoMaps;

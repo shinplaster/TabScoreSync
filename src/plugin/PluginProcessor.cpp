@@ -4,6 +4,10 @@
 #include "plugin/PluginProcessor.h"
 
 #include "core/HostIdentity.h"
+#include "core/Version.h"
+#include "core/diag/DiagLogFormat.h"
+#include "core/diag/DiagLogPaths.h"
+#include "core/gpif/LoadResult.h"
 #include "core/state/PluginStateBytes.h"
 #include "core/state/RestoreDecision.h"
 #include "core/state/RestorePathPolicy.h"
@@ -41,6 +45,33 @@ constexpr const char* kShowingSavedCopy = " Showing the copy saved in the projec
 /** The text of the notice about a score that is too large to be saved in the project. */
 constexpr const char* kTooLargeToEmbedNotice = "The score file is larger than 64 MiB and is not saved in the project.";
 
+/**
+ * The diagnostic log of a plugin instance (design 6.8), or null when it cannot be made. Called from the constructor only,
+ * and only when the enable file exists. Nothing here may throw: a failure just leaves the log off.
+ */
+std::unique_ptr<core::DiagLogWriter> makeDiagnosticLog(juce::AudioProcessor::WrapperType wrapper) noexcept
+{
+    try
+    {
+        core::DiagLogOptions options;
+        options.pluginVersion = core::versionString().toStdString();
+        options.buildLine = core::formatBuildLine(core::buildStamp()).toStdString();
+        options.wrapper = wrapper == juce::AudioProcessor::wrapperType_VST3        ? "VST3"
+                          : wrapper == juce::AudioProcessor::wrapperType_AudioUnit ? "AU"
+                                                                                    : juce::AudioProcessor::getWrapperTypeDescription(wrapper);
+        options.hostDescription = juce::PluginHostType().getHostDescription();
+        options.hostKind = core::shortName(PluginProcessor::getHostIdentity().kind);
+        options.os = juce::SystemStats::getOperatingSystemName().toStdString();
+        options.startedLocal = juce::Time::getCurrentTime();
+        options.outputFolder = core::diagLogOutputFolder();
+        return std::make_unique<core::DiagLogWriter>(std::move(options));
+    }
+    catch (...)
+    {
+        return nullptr;
+    }
+}
+
 } // namespace
 
 /**
@@ -66,6 +97,9 @@ PluginProcessor::PluginProcessor()
     , isStandaloneWrapper(wrapperType == wrapperType_Standalone)
 {
     getHostIdentity(); // resolve the host early (the function-local static is initialised once, thread-safely)
+    // The enable file is looked at once, here; the audio thread reads `diagLog` without synchronisation, so it never changes.
+    if (!isStandaloneWrapper && core::isDiagLogEnabled())
+        diagLog = makeDiagnosticLog(wrapperType);
     metronome.setAudioRunning(false); // until the first prepareToPlay()
     audioTrack.setAudioRunning(false);
     if (isStandaloneWrapper)
@@ -78,10 +112,14 @@ PluginProcessor::~PluginProcessor()
 {
     stopTimer();
     loadService.removeChangeListener(this);
+    // Last: the timer and the load notifications, which post rows to the log, have stopped.
+    diagLog.reset();
 }
 
-void PluginProcessor::prepareToPlay(double sampleRate, int)
+void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    if (diagLog != nullptr)
+        diagLog->notePrepare(sampleRate, samplesPerBlock); // atomics only (any thread)
     // Before any processBlock() of this run (the standalone player calls this under the lock of its audio callback).
     metronome.setAudioRunning(true);
     audioTrack.setAudioRunning(true);
@@ -91,6 +129,8 @@ void PluginProcessor::prepareToPlay(double sampleRate, int)
 
 void PluginProcessor::releaseResources()
 {
+    if (diagLog != nullptr)
+        diagLog->noteRelease(); // atomics only (any thread)
     // No processBlock() runs until the next prepareToPlay(): the metronome may release its retired click arrays.
     metronome.setAudioRunning(false);
     audioTrack.setAudioRunning(false);
@@ -112,11 +152,14 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
     return mainOutput == layouts.getMainInputChannelSet();
 }
 
-void PluginProcessor::publishTransport(int numSamples) noexcept
+void PluginProcessor::publishTransport(int numSamples, bool bypassed) noexcept
 {
     // Everything here is allocation-free, lock-free and does not touch the score: PositionInfo and
-    // its juce::Optional members are plain values.
+    // its juce::Optional members are plain values. The diagnostic log (only when it is on) adds reads of a few more
+    // PositionInfo fields into the plain-value record below and one copy into the log's pre-allocated ring.
     core::TransportState transport;
+    const bool logging = diagLog != nullptr;
+    core::DiagBlockRecord record;
     if (isStandaloneWrapper)
     {
         // No host: move the internal play head (score seconds) along. The JUCE standalone play head is ignored: it
@@ -126,15 +169,27 @@ void PluginProcessor::publishTransport(int numSamples) noexcept
     }
     else if (auto* hostPlayHead = getPlayHead())
     {
+        if (logging)
+            record.flags |= core::DiagFlags::kHasPlayHead;
+
         if (const auto position = hostPlayHead->getPosition())
         {
+            if (logging)
+                record.flags |= core::DiagFlags::kHasPositionInfo;
+
             if (const auto bpm = position->getBpm())
+            {
                 transport.bpm = *bpm;
+                if (logging)
+                    record.flags |= core::DiagFlags::kHostGaveBpm;
+            }
 
             if (const auto timeSignature = position->getTimeSignature())
             {
                 transport.timeSigNum = timeSignature->numerator;
                 transport.timeSigDen = timeSignature->denominator;
+                if (logging)
+                    record.flags |= core::DiagFlags::kHostGaveTimeSig;
             }
 
             if (const auto ppq = position->getPpqPosition())
@@ -147,6 +202,8 @@ void PluginProcessor::publishTransport(int numSamples) noexcept
                 // The host gives no PPQ: derive it from the time and the tempo.
                 transport.ppq = *seconds * transport.bpm / 60.0;
                 transport.hasPosition = true;
+                if (logging)
+                    record.flags |= core::DiagFlags::kPpqFromSeconds;
             }
 
             if (const auto lastBarStart = position->getPpqPositionOfLastBarStart())
@@ -159,7 +216,37 @@ void PluginProcessor::publishTransport(int numSamples) noexcept
             transport.isLooping = position->getIsLooping();
 
             if (const auto hostTime = position->getHostTimeNs())
+            {
                 transport.hostTimeNs = static_cast<std::int64_t>(*hostTime);
+                if (logging)
+                {
+                    record.hostTimeNs = transport.hostTimeNs;
+                    record.present |= core::DiagPresent::kHostTimeNs;
+                }
+            }
+
+            if (logging)
+            {
+                if (position->getIsRecording())
+                    record.flags |= core::DiagFlags::kRecording;
+                if (const auto timeInSamples = position->getTimeInSamples())
+                {
+                    record.timeSamples = static_cast<std::int64_t>(*timeInSamples);
+                    record.present |= core::DiagPresent::kTimeSamples;
+                }
+                if (const auto timeInSeconds = position->getTimeInSeconds())
+                {
+                    record.timeSeconds = *timeInSeconds;
+                    record.present |= core::DiagPresent::kTimeSeconds;
+                }
+                if (const auto loopPoints = position->getLoopPoints())
+                {
+                    record.loopStartPpq = loopPoints->ppqStart;
+                    record.loopEndPpq = loopPoints->ppqEnd;
+                    record.flags |= core::DiagFlags::kHasLoopPoints;
+                    record.present |= core::DiagPresent::kLoopPoints;
+                }
+            }
         }
     }
 
@@ -168,13 +255,46 @@ void PluginProcessor::publishTransport(int numSamples) noexcept
             .count();
     transport.blockCounter = ++blockCounter;
     transportSnapshot.write(transport);
+
+    if (logging)
+    {
+        // One record per call, also without a play head or a position (the flags say what the host gave).
+        record.wallNs = transport.wallTimeNs;
+        record.block = transport.blockCounter;
+        record.samples = numSamples;
+        record.sampleRate = getSampleRate();
+        if (transport.hasPosition)
+        {
+            record.flags |= core::DiagFlags::kHasPpq;
+            record.present |= core::DiagPresent::kPpq;
+            record.ppq = transport.ppq;
+        }
+        if (transport.hasLastBarStart)
+        {
+            record.flags |= core::DiagFlags::kHasBarStart;
+            record.present |= core::DiagPresent::kBarStartPpq;
+            record.barStartPpq = transport.ppqLastBarStart;
+        }
+        record.bpm = transport.bpm;
+        record.sigNum = transport.timeSigNum;
+        record.sigDen = transport.timeSigDen;
+        if (transport.isPlaying)
+            record.flags |= core::DiagFlags::kPlaying;
+        if (transport.isLooping)
+            record.flags |= core::DiagFlags::kLooping;
+        if (bypassed)
+            record.flags |= core::DiagFlags::kBypassed;
+        if (isNonRealtime())
+            record.flags |= core::DiagFlags::kOffline;
+        diagLog->pushBlock(record); // copies into the ring, or counts a drop; never blocks
+    }
 }
 
 void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
 
-    publishTransport(buffer.getNumSamples());
+    publishTransport(buffer.getNumSamples(), false);
 
     // The host hands us one buffer that holds the input and is used as the output (in-place), so
     // pass-through needs no work. Only channels that have no matching input must be silenced (in the standalone
@@ -223,7 +343,7 @@ void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juc
     // bypass pass-through exactly as JUCE expects; it neither allocates nor locks.
     juce::ScopedNoDenormals noDenormals;
 
-    publishTransport(buffer.getNumSamples());
+    publishTransport(buffer.getNumSamples(), true);
     juce::AudioProcessor::processBlockBypassed(buffer, midiMessages);
 }
 
@@ -369,6 +489,8 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
     // Any other thread may be the audio thread: no parsing, no allocation, no locks. Copy the bytes
     // into the pre-allocated slot; the timer applies them on the message thread. A block that does
     // not fit or arrives while the slot is busy is dropped and counted (getDroppedStateCount()).
+    if (diagLog != nullptr)
+        diagLog->noteSetStateOffThread(size); // atomics only
     stateHandoff.offer(data, size);
 }
 
@@ -526,7 +648,8 @@ void PluginProcessor::applyRuntimeState(const core::PluginState& state)
     const auto current = loadService.getScore();
     const bool currentIsFile = current != nullptr && current->origin == core::ScoreOrigin::File;
 
-    switch (core::planRestoreStart(checked.pathClass, pathIsEmpty, hasEmbedded))
+    const auto restoreStart = core::planRestoreStart(checked.pathClass, pathIsEmpty, hasEmbedded);
+    switch (restoreStart)
     {
     case core::RestoreStart::Clear:
         if (pathIsEmpty)
@@ -591,6 +714,22 @@ void PluginProcessor::applyRuntimeState(const core::PluginState& state)
 
     if (isStandaloneWrapper)
         metronome.setSettings(state.metronome);
+
+    if (diagLog != nullptr)
+    {
+        // The enum order is the number in the log (Clear 0, LoadFile 1, LoadFileOrEmbedded 2, ShowEmbedded 3).
+        core::DiagStateApplied applied;
+        applied.anchorPpq = state.sync.anchorDawPpq;
+        applied.expandRepeats = state.sync.expandRepeats;
+        applied.offsetMs = state.sync.displayOffsetMs;
+        applied.follow = state.sync.followEnabled;
+        applied.restoreStart = static_cast<int>(restoreStart);
+        applied.visibleTracks = static_cast<int>(std::max<std::size_t>(1, state.view.shownTracks.size()));
+        applied.zoom = state.view.zoom;
+        applied.paper = state.view.paper == core::PaperMode::Dark ? "dark" : "light";
+        applied.stateDrops = stateHandoff.droppedCount();
+        diagLog->postTimedLine([&applied](std::int64_t ns) { return core::formatStateAppliedEvent(ns, applied); });
+    }
 
     sendChangeMessage();
 }
@@ -705,6 +844,7 @@ void PluginProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
     // Remember a successfully loaded file in the state (usually done already by getScore() or here, whichever
     // came first).
     adoptLoadedScore();
+    logScoreOutcome();
     refreshAudioTrack(); // a new score (or none): its audio track
     bool pathChanged = false;
     {
@@ -722,6 +862,41 @@ void PluginProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
     }
     catch (...)
     {
+    }
+}
+
+void PluginProcessor::logScoreOutcome()
+{
+    if (diagLog == nullptr)
+        return;
+
+    try
+    {
+    // The broadcaster folds change messages together, so each outcome is recognised by what it changed: a score with a
+    // loadId not reported yet, or a failure count that went up. Each is reported once.
+    if (const auto score = loadService.getScore(); score != nullptr && score->loadId != loggedLoadId)
+    {
+        loggedLoadId = score->loadId;
+        core::DiagScoreLoaded loaded;
+        loaded.result = "ok";
+        loaded.bars = static_cast<int>(score->model.masterBars.size());
+        loaded.expandedBars = static_cast<int>(score->expandedTimeline.entries().size());
+        loaded.unexpandedBars = static_cast<int>(score->flatTimeline.entries().size());
+        loaded.sha12 = score->fileSha256.substring(0, 12).toStdString(); // the digest that the load already made
+        diagLog->postTimedLine([&loaded](std::int64_t ns) { return core::formatScoreLoadedEvent(ns, loaded); });
+    }
+
+    if (const auto failures = loadService.getFailureCount(); failures != loggedFailureCount)
+    {
+        loggedFailureCount = failures;
+        core::DiagScoreLoaded failed;
+        failed.result = core::toString(loadService.getErrorKind()); // the name only, never the text of the error
+        diagLog->postTimedLine([&failed](std::int64_t ns) { return core::formatScoreLoadedEvent(ns, failed); });
+    }
+    }
+    catch (...)
+    {
+        // Out of memory while making a row: the row is lost, nothing else changes.
     }
 }
 
@@ -991,6 +1166,13 @@ void PluginProcessor::setSyncSettings(const core::SyncSettings& requested)
             return;
         currentState.sync = settings;
     }
+
+    if (diagLog != nullptr)
+        diagLog->postTimedLine(
+            [&settings](std::int64_t ns) {
+                return core::formatSettingsEvent(ns, settings.anchorDawPpq, settings.expandRepeats, settings.displayOffsetMs,
+                                                 settings.followEnabled);
+            });
 
     sendChangeMessage();
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));

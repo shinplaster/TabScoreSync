@@ -392,6 +392,96 @@ TEST_CASE("DiagLogWriter: low free space on the disk means no file", "[diag]")
     CHECK(filesIn(scratch.folder).isEmpty());
 }
 
+namespace
+{
+std::atomic<std::int64_t> fakeFreeBytes{0};
+
+std::int64_t fakeFree(const juce::File&) noexcept
+{
+    return fakeFreeBytes.load();
+}
+} // namespace
+
+TEST_CASE("DiagLogWriter: the free space is looked at again at every flush", "[diag]")
+{
+    ScratchFolder scratch;
+    auto options = testOptions(scratch.folder);
+    options.freeBytes = &fakeFree;
+    options.minFreeBytes = 1000;
+    fakeFreeBytes = 5000;
+    juce::File logFile;
+    {
+        DiagLogWriter writer(options);
+        logFile = writer.logFile();
+        writer.pushBlock(block(1));
+        writer.drainOnce();
+        CHECK(writer.status().state == DiagLogState::Writing);
+
+        fakeFreeBytes = 999; // the disk filled up meanwhile
+        writer.pushBlock(block(2));
+        writer.drainOnce();
+        CHECK(writer.status().state == DiagLogState::Stopped);
+        CHECK(writer.status().reason == DiagStopReason::LowDisk);
+
+        // Everything after it is drained and thrown away.
+        writer.pushBlock(block(3));
+        writer.drainOnce();
+        CHECK(writer.ringDrops() == 0);
+    }
+    const auto rows = readRows(logFile);
+    CHECK(countKind(rows, 'B') == 2);
+    CHECK(countKind(rows, 'X') == 1);
+    const auto end = split(rows.back());
+    REQUIRE(end.size() == 8);
+    CHECK(end[0] == "X");
+    CHECK(end[2] == "low-disk");
+}
+
+TEST_CASE("DiagLogWriter: an injected free space decides about making the file", "[diag]")
+{
+    ScratchFolder scratch;
+    auto options = testOptions(scratch.folder);
+    options.freeBytes = &fakeFree;
+    options.minFreeBytes = 1000;
+    fakeFreeBytes = 999;
+    {
+        DiagLogWriter writer(options);
+        writer.pushBlock(block(1));
+        writer.drainOnce();
+        CHECK(writer.status().reason == DiagStopReason::LowDisk);
+    }
+    CHECK(filesIn(scratch.folder).isEmpty());
+}
+
+TEST_CASE("DiagLogWriter: an output folder that is a symbolic link means create-failed", "[diag]")
+{
+    ScratchFolder scratch;
+    REQUIRE(scratch.folder.createDirectory().wasOk());
+    const auto target = scratch.folder.getChildFile("target");
+    REQUIRE(target.createDirectory().wasOk());
+    const auto link = scratch.folder.getChildFile("link");
+    bool linked = juce::File::createSymbolicLink(link, target.getFullPathName(), false);
+#if JUCE_WINDOWS
+    if (!linked) // a junction needs no privilege
+    {
+        juce::ChildProcess process;
+        linked = process.start(juce::StringArray{"cmd.exe", "/c", "mklink", "/J", link.getFullPathName(), target.getFullPathName()}) &&
+                 process.waitForProcessToFinish(10000) && process.getExitCode() == 0;
+    }
+#endif
+    if (!linked || !link.isSymbolicLink())
+    {
+        WARN("a symbolic link cannot be made here; the test is skipped");
+        return;
+    }
+    DiagLogWriter writer(testOptions(link));
+    writer.pushBlock(block(1));
+    writer.drainOnce();
+    CHECK(writer.status().state == DiagLogState::Stopped);
+    CHECK(writer.status().reason == DiagStopReason::CreateFailed);
+    CHECK(filesIn(target).isEmpty());
+}
+
 TEST_CASE("DiagLogWriter: an output folder that cannot be made means create-failed", "[diag]")
 {
     ScratchFolder scratch;
@@ -500,6 +590,39 @@ TEST_CASE("DiagLogWriter: events kept before the first block are limited", "[dia
     // The ones kept are the first ones, and they come right after the H row.
     CHECK(split(rows[1])[1] == "0");
     CHECK(split(rows[2])[1] == "1");
+}
+
+TEST_CASE("DiagLogWriter: a D row alone makes the file; D rows do not use up the room for events", "[diag]")
+{
+    ScratchFolder scratch;
+    auto options = testOptions(scratch.folder);
+    options.pendingCapacity = 2;
+    juce::File logFile;
+    {
+        DiagLogWriter writer(options);
+        logFile = writer.logFile();
+        CHECK(writer.status().state == DiagLogState::WaitingForAudio);
+        // An event first: it waits (there is no block and no D row yet).
+        writer.postLine(1, formatReleaseEvent(1, 0));
+        writer.drainOnce();
+        CHECK(filesIn(scratch.folder).isEmpty());
+        CHECK(writer.status().state == DiagLogState::WaitingForAudio);
+
+        // Many D rows and one more event, with no block at all: the file is made and nothing is dropped.
+        for (int i = 0; i < 10; ++i)
+            writer.postLine(10 + i, formatDisplayRow(10 + i, DiagDisplay{}));
+        writer.postLine(30, formatReleaseEvent(30, 0));
+        writer.drainOnce();
+        CHECK(writer.status().state == DiagLogState::Writing);
+        CHECK(writer.queueDrops() == 0);
+    }
+    const auto rows = readRows(logFile);
+    CHECK(countKind(rows, 'H') == 1);
+    CHECK(countKind(rows, 'D') == 10);
+    CHECK(countKind(rows, 'E') == 2); // the one that waited and the one after the D rows
+    CHECK(countKind(rows, 'B') == 0);
+    CHECK(split(rows[1])[1] == "1"); // what waited comes right after the H row
+    CHECK(countKind(rows, 'X') == 1);
 }
 
 TEST_CASE("DiagLogWriter: a row whose text has a tab or newline cannot split a row of its own events", "[diag]")

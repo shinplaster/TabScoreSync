@@ -91,6 +91,19 @@ struct DiagLogWriter::State
         return opts.clockNs != nullptr ? opts.clockNs() : DiagLogWriter::steadyNowNs();
     }
 
+    /** The free space of the output folder's volume (options.freeBytes, or the real one). */
+    std::int64_t freeBytes() const
+    {
+        return opts.freeBytes != nullptr ? opts.freeBytes(opts.outputFolder) : opts.outputFolder.getBytesFreeOnVolume();
+    }
+
+    // The audio-thread-facing note* functions and pushBlock must never take a lock, even in a library that emulates atomics.
+    static_assert(std::atomic<std::int64_t>::is_always_lock_free);
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+    static_assert(std::atomic<int>::is_always_lock_free);
+    static_assert(std::atomic<double>::is_always_lock_free);
+
     // ---- shared with the audio thread ----
 
     void setStatus(DiagLogState state, DiagStopReason reason) noexcept
@@ -178,13 +191,30 @@ struct DiagLogWriter::State
         stopQuietly(reason);
     }
 
-    /** A write failed (or something threw): close without ceremony. */
+    /** A write failed (or something threw): a best-effort X row (it may fail too, for the same reason), then close. */
     void failFile() noexcept
     {
         try
         {
             if (fileOpen)
+            {
+                if (!stopped)
+                {
+                    try
+                    {
+                        file.clear();
+                        const auto row = formatEndRow(now(), DiagStopReason::WriteError, linesWritten,
+                                                      ringDrops.load(std::memory_order_relaxed),
+                                                      queueDrops.load(std::memory_order_relaxed), std::nullopt, opts.instanceId);
+                        file.write(row.data(), static_cast<std::streamsize>(row.size()));
+                        file.flush();
+                    }
+                    catch (...)
+                    {
+                    }
+                }
                 file.close();
+            }
         }
         catch (...)
         {
@@ -257,7 +287,15 @@ struct DiagLogWriter::State
             stopQuietly(DiagStopReason::CreateFailed);
             return false;
         }
-        if (folder.getBytesFreeOnVolume() < opts.minFreeBytes)
+        // A folder that is a symbolic link or a junction could send the log anywhere: no log then.
+        std::error_code linkError;
+        if (folder.isSymbolicLink() || std::filesystem::is_symlink(std::filesystem::symlink_status(toPath(folder), linkError)) ||
+            linkError)
+        {
+            stopQuietly(DiagStopReason::CreateFailed);
+            return false;
+        }
+        if (freeBytes() < opts.minFreeBytes)
         {
             stopQuietly(DiagStopReason::LowDisk);
             return false;
@@ -344,7 +382,12 @@ struct DiagLogWriter::State
         }
         if (!fileOpen)
         {
-            if (ready == 0)
+            // The file is made by the first block or by the first D row (only an open editor posts those, so an instance
+            // that nobody looks at, such as one in a plugin scan, still makes no file). D rows therefore never wait in
+            // `pending`: they are written right after the H row.
+            const bool hasDisplayRow = std::any_of(rows.begin(), rows.end(),
+                                                   [](const std::string& row) { return !row.empty() && row[0] == 'D'; });
+            if (ready == 0 && !hasDisplayRow)
             {
                 stashPending(rows);
                 return;
@@ -404,8 +447,14 @@ struct DiagLogWriter::State
         {
             file.flush();
             if (!file)
+            {
                 failFile();
+                return;
+            }
             lastFlush = Clock::now();
+            // The space is looked at again with every flush: a log that fills the disk stops with an X row.
+            if (freeBytes() < opts.minFreeBytes)
+                finishFile(DiagStopReason::LowDisk, std::nullopt);
         }
     }
 

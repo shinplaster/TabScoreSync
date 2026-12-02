@@ -6,10 +6,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -42,10 +43,13 @@ std::vector<std::string> columns(const std::string& row)
 
 double parseReal(const std::string& text)
 {
+    // The same reading as the writer's check (floating-point std::from_chars is missing from some libraries).
+    std::istringstream in(text);
+    in.imbue(std::locale::classic());
     double value = 0.0;
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
-    REQUIRE(result.ec == std::errc());
-    REQUIRE(result.ptr == text.data() + text.size());
+    in >> value;
+    REQUIRE_FALSE(in.fail());
+    REQUIRE(in.peek() == std::istringstream::traits_type::eof()); // the whole text was read
     return value;
 }
 
@@ -212,10 +216,16 @@ TEST_CASE("formatEvent rows: golden", "[diag]")
     loaded.unexpandedBars = 100;
     loaded.sha12 = "0123456789abcdef"; // longer than 12: cut
     CHECK(formatScoreLoadedEvent(15, loaded) == "E\t15\tscore-loaded\tok\t100\t140\t100\t0123456789ab\n");
-    loaded.result = "FileNotFound";
-    loaded.bars = loaded.expandedBars = loaded.unexpandedBars = 0;
-    loaded.sha12.clear();
-    CHECK(formatScoreLoadedEvent(16, loaded) == "E\t16\tscore-loaded\tFileNotFound\t0\t0\t0\t\n");
+    loaded.result = "ok-embedded";
+    CHECK(formatScoreLoadedEvent(15, loaded) == "E\t15\tscore-loaded\tok-embedded\t100\t140\t100\t0123456789ab\n");
+    // A failure has no bar counts: the columns are empty, not 0.
+    DiagScoreLoaded failed;
+    failed.result = "FileNotFound";
+    CHECK(formatScoreLoadedEvent(16, failed) == "E\t16\tscore-loaded\tFileNotFound\t\t\t\t\n");
+
+    // The saved number of shown tracks is written as it is (0: the default track).
+    s.visibleTracks = 0;
+    CHECK(formatStateAppliedEvent(13, s) == "E\t13\tstate-applied\t8\t1\t-25\t0\t2\t0\t1.25\tdark\t4\n");
 
     CHECK(formatLicenseEvent(17, "Trial", 12) == "E\t17\tlicense\tTrial\t12\n");
     CHECK(formatLicenseEvent(18, "Licensed", std::nullopt) == "E\t18\tlicense\tLicensed\t\n");
@@ -259,10 +269,11 @@ TEST_CASE("formatEndRow: golden rows", "[diag]")
 
 TEST_CASE("sanitizeText", "[diag]")
 {
-    CHECK(sanitizeText("Cakewalk Sonar 1.2-3_(x)+y/z") == "Cakewalk Sonar 1.2-3_(x)+y/z");
+    CHECK(sanitizeText("Cakewalk Sonar 1.2-3_(x)+y") == "Cakewalk Sonar 1.2-3_(x)+y");
     CHECK(sanitizeText("a\tb\nc\rd") == "a?b?c?d");
     CHECK(sanitizeText("C:\\Users\\name\\file.gp") == "C??Users?name?file.gp");
     CHECK(sanitizeText("a:b;c,d'e\"f*g") == "a?b?c?d?e?f?g");
+    CHECK(sanitizeText("a/b") == "a?b"); // a slash is not kept: it could not be told from a path
     // One '?' for a whole multi-byte character (U+00B7, U+2026, U+3042, U+1F600).
     CHECK(sanitizeText("\xC2\xB7") == "?");
     CHECK(sanitizeText("x\xE2\x80\xA6y") == "x?y");

@@ -131,8 +131,9 @@ asks you for a log: it writes a text file that shows what the DAW sent to TabSco
 - macOS: `~/Library/Logs/TabScoreSync/`
 
 Each plug-in instance writes its own file, `tss-<date>-<time>-<DAW>-<id>.log`. The file is created when the first
-audio block arrives. TabScoreSync keeps the newest 20 files in this folder and deletes older ones. A file stops
-growing at 100 MB, and nothing is written when the disk has less than 2 GB free.
+audio block arrives (or when the plug-in window is open and shows its first status). When a new log is created,
+TabScoreSync deletes older ones: it keeps the newest 20 logs, plus any logs that other plug-in instances are still
+writing. A file stops growing at 100 MB. A log is not started, or stops, when less than 2 GB of the disk is free.
 
 **What is written**
 

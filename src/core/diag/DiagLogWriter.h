@@ -20,7 +20,7 @@ namespace tss::core
 /** What the writer is doing, for the Info panel. */
 enum class DiagLogState : std::uint8_t
 {
-    WaitingForAudio, // no block has arrived yet; no file exists
+    WaitingForAudio, // no file exists yet: no block and no display (D) row has arrived
     Writing,
     Stopped, // see DiagLogStatus::reason
 };
@@ -58,8 +58,10 @@ struct DiagLogOptions
     std::int64_t minFreeBytes = 2ll * 1024 * 1024 * 1024;
     /** Lines postLine() keeps for the writer; more are dropped and counted. */
     std::size_t queueCapacity = 10000;
-    /** Lines kept while no file exists yet (no block has arrived). */
+    /** Lines kept while no file exists yet (no block and no D row has arrived). */
     std::size_t pendingCapacity = 1000;
+    /** Free bytes of the volume of the given folder. nullptr: juce::File::getBytesFreeOnVolume(). For tests. */
+    std::int64_t (*freeBytes)(const juce::File& folder) noexcept = nullptr;
     /** How long the destructor waits for the final X row. */
     int shutdownWaitMs = 1000;
 
@@ -78,7 +80,7 @@ struct DiagLogOptions
  *    the constructor, or counted as dropped when the ring is full; the note* functions write atomics.
  *  - The MESSAGE thread calls postLine() with rows built by the format functions. NEVER call it from the audio thread.
  *  - A writer thread (std::thread, normal priority) turns the ring and the atomics into rows, creates the file when the
- *    first block arrives, and writes. The file is only ever created by it.
+ *    first block or the first D row arrives, and writes. The file is only ever created by it.
  *
  * No function throws. The destructor waits up to shutdownWaitMs for the X row and then detaches the thread; the thread
  * keeps the shared state alive, so it is safe either way (it is never terminated).

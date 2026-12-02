@@ -7,6 +7,9 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 
 namespace tss::core
 {
@@ -48,22 +51,46 @@ bool appendNonFinite(std::string& out, double value)
     return false;
 }
 
+// Floating-point std::to_chars is not available in every standard library we build with (libc++ before macOS 13.3), so
+// reals go through a stream that is imbued with the classic locale: the text never depends on the user's locale.
+
+/** True when the classic-locale reading of `text` gives exactly `value`. */
+bool readsBackAs(const std::string& text, double value)
+{
+    std::istringstream in(text);
+    in.imbue(std::locale::classic());
+    double parsed = 0.0;
+    in >> parsed;
+    return !in.fail() && parsed == value;
+}
+
 void appendReal(std::string& out, double value)
 {
     if (appendNonFinite(out, value))
         return;
-    std::array<char, 64> buffer{};
-    const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-    out.append(buffer.data(), result.ptr);
+    // The shortest of 15, 16 and 17 significant digits that reads back to the same value (17 always does).
+    std::string text;
+    for (const int precision : {15, 16, 17})
+    {
+        std::ostringstream stream;
+        stream.imbue(std::locale::classic());
+        stream << std::setprecision(precision) << value;
+        text = stream.str();
+        if (readsBackAs(text, value))
+            break;
+    }
+    out += text;
 }
 
 void appendFixed3(std::string& out, double value)
 {
     if (appendNonFinite(out, value))
         return;
-    std::array<char, 400> buffer{}; // the largest finite double has 309 digits before the point
-    const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::fixed, 3);
-    out.append(buffer.data(), result.ptr);
+    // The largest finite double has 309 digits before the point; the stream grows as needed.
+    std::ostringstream stream;
+    stream.imbue(std::locale::classic());
+    stream << std::fixed << std::setprecision(3) << value;
+    out += stream.str();
 }
 
 void appendBool(std::string& out, bool value)
@@ -112,7 +139,7 @@ std::string startEvent(std::int64_t ns, std::string_view name)
 bool isSafeChar(char c) noexcept
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '.' ||
-           c == '-' || c == '_' || c == '(' || c == ')' || c == '+' || c == '/';
+           c == '-' || c == '_' || c == '(' || c == ')' || c == '+';
 }
 
 std::string safeNamePart(std::string_view text)
@@ -441,11 +468,11 @@ std::string formatScoreLoadedEvent(std::int64_t ns, const DiagScoreLoaded& f)
     appendTab(row);
     appendSanitized(row, f.result);
     appendTab(row);
-    appendInt(row, f.bars);
+    appendOptional(row, f.bars, [](std::string& o, int v) { appendInt(o, v); });
     appendTab(row);
-    appendInt(row, f.expandedBars);
+    appendOptional(row, f.expandedBars, [](std::string& o, int v) { appendInt(o, v); });
     appendTab(row);
-    appendInt(row, f.unexpandedBars);
+    appendOptional(row, f.unexpandedBars, [](std::string& o, int v) { appendInt(o, v); });
     appendTab(row);
     // A fingerprint: at most 12 hex digits. Anything else is cut by the sanitizer.
     appendSanitized(row, std::string_view(f.sha12).substr(0, 12));

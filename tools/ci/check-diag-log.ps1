@@ -5,7 +5,9 @@
 #   - at least one log exists;
 #   - per file: exactly one H row whose 3rd column is the format version 1, exactly one X row, at least one B row;
 #   - no personal or machine-specific text in any file (case-sensitive): the user name, the computer name, the runner
-#     temp folder, a Windows drive path, a UNC prefix, /Users/ and /home/.
+#     temp folder, a Windows drive path, a UNC prefix, /Users/ and /home/. Each literal is searched as it is and in the
+#     form the plug-in's text sanitizer would write it (see sanitizeText in DiagLogFormat.cpp). Literals shorter than
+#     4 characters are not searched (a short user name would match ordinary text).
 # Runs on Windows PowerShell 7 and on macOS / Linux pwsh. Exits non-zero when a check fails.
 
 [CmdletBinding()]
@@ -28,10 +30,26 @@ if (-not (Test-Path -LiteralPath $LogDir -PathType Container)) {
     exit 1
 }
 
-$files = @(Get-ChildItem -LiteralPath $LogDir -Filter 'tss-*.log' -File | Sort-Object Name)
+# -cmatch, not -Filter: a wildcard filter also matches the short (8.3) names of other files.
+$files = @(Get-ChildItem -LiteralPath $LogDir -File | Where-Object { $_.Name -cmatch '^tss-.*\.log$' } | Sort-Object Name)
 if ($files.Count -eq 0) {
     Write-Host "::error::no tss-*.log in $LogDir"
     exit 1
+}
+
+# The sanitized form of a text, as the plug-in writes it: ASCII letters, digits, space and . - _ ( ) + stay, every other
+# character (a surrogate pair counts as one) becomes '?', and the result is cut at 64 characters.
+function Get-SanitizedText([string] $value) {
+    $builder = [System.Text.StringBuilder]::new()
+    foreach ($ch in $value.ToCharArray()) {
+        if ([char]::IsLowSurrogate($ch)) { continue }
+        $code = [int]$ch
+        $keep = ($code -ge 97 -and $code -le 122) -or ($code -ge 65 -and $code -le 90) -or ($code -ge 48 -and $code -le 57) -or
+            $code -eq 32 -or $code -eq 46 -or $code -eq 45 -or $code -eq 95 -or $code -eq 40 -or $code -eq 41 -or $code -eq 43
+        [void]$builder.Append($(if ($keep) { $ch } else { '?' }))
+        if ($builder.Length -ge 64) { break }
+    }
+    return $builder.ToString()
 }
 
 # Literal strings that must not appear (compared ordinally, so case-sensitive). Empty values are skipped.
@@ -39,7 +57,7 @@ $literals = [System.Collections.Generic.List[object]]::new()
 function Add-Literal([string] $label, [string] $value) {
     if ([string]::IsNullOrWhiteSpace($value)) { return }
     $trimmed = $value.TrimEnd('\', '/')
-    if ($trimmed.Length -eq 0) { return }
+    if ($trimmed.Length -lt 4) { return } # too short to search for without false matches
     foreach ($existing in $literals) {
         if ($existing.Value -ceq $trimmed) { return }
     }
@@ -48,6 +66,15 @@ function Add-Literal([string] $label, [string] $value) {
     $swapped = if ($trimmed.Contains('\')) { $trimmed.Replace('\', '/') } else { $trimmed.Replace('/', '\') }
     if ($swapped -cne $trimmed) {
         $literals.Add([pscustomobject]@{ Label = "$label (other separator)"; Value = $swapped })
+    }
+    # What the plug-in's sanitizer would have made of it (':' and '\' become '?').
+    foreach ($candidate in @($trimmed, $swapped)) {
+        $sanitized = Get-SanitizedText $candidate
+        if ($sanitized.Length -ge 4 -and $sanitized.Trim('?').Length -gt 0 -and $sanitized -cne $candidate) {
+            $already = $false
+            foreach ($existing in $literals) { if ($existing.Value -ceq $sanitized) { $already = $true } }
+            if (-not $already) { $literals.Add([pscustomobject]@{ Label = "$label (sanitized)"; Value = $sanitized }) }
+        }
     }
 }
 Add-Literal 'user name (USERNAME)' $env:USERNAME
@@ -62,6 +89,7 @@ Add-Literal 'temp folder' ([System.IO.Path]::GetTempPath())
 # Patterns. No IgnoreCase: the matching is case-sensitive on purpose.
 $patterns = @(
     [pscustomobject]@{ Label = 'Windows drive path'; Regex = [regex]::new('[A-Za-z]:\\', [System.Text.RegularExpressions.RegexOptions]::None) },
+    [pscustomobject]@{ Label = 'Windows drive path (sanitized)'; Regex = [regex]::new('(?<![A-Za-z])[A-Za-z]\?\?', [System.Text.RegularExpressions.RegexOptions]::None) },
     [pscustomobject]@{ Label = 'UNC prefix'; Regex = [regex]::new('(^|[\t ])\\\\', [System.Text.RegularExpressions.RegexOptions]::Multiline) },
     [pscustomobject]@{ Label = '/Users/'; Regex = [regex]::new('/Users/', [System.Text.RegularExpressions.RegexOptions]::None) },
     [pscustomobject]@{ Label = '/home/'; Regex = [regex]::new('/home/', [System.Text.RegularExpressions.RegexOptions]::None) }
@@ -73,7 +101,9 @@ Write-Host ("Forbidden literals: " + (($literals | ForEach-Object { $_.Label }) 
 foreach ($file in $files) {
     $name = $file.Name
     $text = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
-    $counts = @{ H = 0; B = 0; X = 0; E = 0; D = 0; Other = 0 }
+    # An ordinal comparer: the default hashtable of PowerShell ignores case, but 'x' is not an X row.
+    $counts = [hashtable]::new([System.StringComparer]::Ordinal)
+    foreach ($key in 'H', 'B', 'X', 'E', 'D', 'Other') { $counts[$key] = 0 }
     $headerFormat = $null
     $total = 0
 

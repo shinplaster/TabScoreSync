@@ -18,8 +18,9 @@ namespace tss::core
 /*
  * Wire format of the diagnostic log (format version 1). UTF-8, one record per line, columns separated by a tab, lines
  * end with LF. Column 1 is the kind (H, B, E, D, X), column 2 is the time in ns of the steady clock. Integers are
- * decimal; reals use the shortest decimal that reads back to the same value (std::to_chars), except where a fixed number
- * of digits is documented; an absent value is an empty column; non-finite reals are "nan", "inf" and "-inf"; booleans
+ * decimal; reals use the shortest of 15, 16 and 17 significant digits that reads back to the same value (written through
+ * a stream in the classic locale), except where a fixed number of digits is documented; an absent value is an empty
+ * column; non-finite reals are "nan", "inf" and "-inf"; booleans
  * are 0 and 1. Every function here returns a whole row ending with '\n'. None of them touches the disk.
  */
 
@@ -59,7 +60,7 @@ DiagDisplayStatus diagDisplayStatusFromJuceText(const juce::String& text);
 // ---- strings and numbers ----
 
 /**
- * Makes a string safe for a column: ASCII letters and digits, space and . - _ ( ) + / are kept, every other character
+ * Makes a string safe for a column: ASCII letters and digits, space and . - _ ( ) + are kept, every other character
  * (a UTF-8 sequence counts as one character, a tab or a newline as one) becomes '?', and the result is cut at 64
  * characters. Malformed UTF-8 never throws; each stray byte becomes '?'.
  */
@@ -121,7 +122,7 @@ struct DiagStateApplied
     double offsetMs = 0.0;
     bool follow = true;
     int restoreStart = 0; // Clear 0, LoadFile 1, LoadFileOrEmbedded 2, ShowEmbedded 3
-    int visibleTracks = 0;
+    int visibleTracks = 0; // the saved count as is (0: the default track)
     double zoom = 1.0;
     std::string paper; // "light" or "dark"
     std::uint64_t stateDrops = 0;
@@ -134,10 +135,10 @@ std::string formatSettingsEvent(std::int64_t ns, double anchorPpq, bool expandRe
 
 struct DiagScoreLoaded
 {
-    std::string result; // "ok" or core::toString(LoadError); never the text of an error message
-    int bars = 0;
-    int expandedBars = 0;
-    int unexpandedBars = 0;
+    std::string result; // "ok", "ok-embedded" (the saved file was missing, the embedded copy is shown) or core::toString(LoadError); never the text of an error message
+    std::optional<int> bars; // empty for a failure
+    std::optional<int> expandedBars;
+    std::optional<int> unexpandedBars;
     std::string sha12; // first 12 characters of the file's SHA-256, or empty
 };
 /** E score-loaded. */

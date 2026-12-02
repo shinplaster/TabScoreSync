@@ -1,5 +1,5 @@
 {
-  "_comment": "Values used by site/build.py. An empty link makes the page show its fallback text and the build warn.",
+  "_comment": "Values used by site/build.py. An empty link makes the page show its fallback text and the build warn. og_image is a 1200x630 PNG in site/ for link previews (the app icon is used until it exists); the two verification values are the content of the meta tag that Google Search Console and Bing Webmaster Tools give (empty = no tag).",
   "base_url": "https://shinplaster.github.io/TabScoreSync/",
   "base_path": "/TabScoreSync/",
   "repo_url": "https://github.com/shinplaster/TabScoreSync",
@@ -15,6 +15,9 @@
   "price_eur": "€19",
   "price_jpy": "¥2,900",
   "privacy_updated": "2026-11-27",
+  "og_image": "assets/brand/og-image.png",
+  "google_site_verification": "",
+  "bing_site_verification": "",
   "manual_nav": [
     {
       "id": "start",

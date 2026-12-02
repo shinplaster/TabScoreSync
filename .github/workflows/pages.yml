@@ -12,6 +12,7 @@ on:
       - site/**
       - docs/manual/**
       - resources/icon/svg/**
+      - resources/icon/png/**
       - resources/vst/**
       - .github/workflows/pages.yml
   pull_request:
@@ -19,6 +20,7 @@ on:
       - site/**
       - docs/manual/**
       - resources/icon/svg/**
+      - resources/icon/png/**
       - resources/vst/**
       - .github/workflows/pages.yml
   workflow_dispatch:

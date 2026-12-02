@@ -5,7 +5,8 @@
 The output contains only what is meant to be published:
   - the landing, privacy and thank-you pages (site/pages/, English and Japanese),
   - the user manual, rendered from docs/manual/<lang>/*.md,
-  - the files in site/assets/.
+  - the files in site/assets/,
+  - sitemap.xml, listing every page that may be indexed, with the hreflang pairs of the two languages.
 
 Usage:
   python site/build.py [--out build/site] [--draft]
@@ -25,10 +26,13 @@ import posixpath
 import re
 import shutil
 import sys
+import struct
 import unicodedata
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from markdown_it import MarkdownIt
 
@@ -37,6 +41,7 @@ REPO_DIR = SITE_DIR.parent
 MANUAL_DIR = REPO_DIR / "docs" / "manual"
 ICON_DIR = REPO_DIR / "resources" / "icon" / "svg"
 VST_DIR = REPO_DIR / "resources" / "vst"
+ICON_PNG_DIR = REPO_DIR / "resources" / "icon" / "png"
 LANGS = ("en", "ja")
 
 IN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -329,6 +334,223 @@ def manual_nav_html(
 
 
 # --------------------------------------------------------------------------------------------------------------------
+# Search engines: canonical URLs, Open Graph, structured data, sitemap
+
+
+@dataclass
+class PageRecord:
+    """What the head of a page and the sitemap need to know about one built page."""
+
+    rel: PurePosixPath  # path in the output folder, e.g. manual/en/install.html
+    lang: str
+    title: str  # plain text (not HTML-escaped)
+    description: str  # plain text
+    alt: PurePosixPath | None  # the same page in the other language, when there is one
+    indexable: bool  # False for pages marked "robots: noindex" in their front matter
+
+
+@dataclass
+class OgImage:
+    url: str
+    width: int
+    height: int
+    alt: str
+    card: str  # the twitter:card value
+
+
+OG_LOCALES = {"en": "en_US", "ja": "ja_JP"}
+HOME_PAGES = {PurePosixPath("index.html"), PurePosixPath("ja/index.html")}
+LICENSE_URL = "https://www.gnu.org/licenses/agpl-3.0.html"
+OG_FALLBACK = "assets/og-icon.png"  # the app icon, copied from resources/icon/png/ when there is no site/ og_image
+
+
+def page_url(config: dict[str, str], rel: PurePosixPath) -> str:
+    """Absolute URL of a page. A folder's index.html is shown as the folder (the form of the base URL itself)."""
+    path = rel.as_posix()
+    if path == "index.html":
+        path = ""
+    elif path.endswith("/index.html"):
+        path = path[: -len("index.html")]
+    return config["base_url"] + quote(path)
+
+
+def png_size(path: Path) -> tuple[int, int]:
+    data = path.read_bytes()[:24]
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise BuildError(f"{path}: not a PNG file")
+    width, height = struct.unpack(">II", data[16:24])
+    return width, height
+
+
+def prepare_og_image(config: dict[str, str], out_dir: Path) -> OgImage:
+    """The preview image of shared links. A 1200 x 630 PNG named by site.json's og_image gives a large card; until it
+    exists, the square app icon is used with the small card (and the build warns)."""
+    alt = "TabScoreSync"
+    configured = config.get("og_image", "")
+    if configured and not configured.startswith("assets/"):
+        raise BuildError(f"og_image {configured!r} must be under assets/ (only site/assets/ is published)")
+    if configured and (SITE_DIR / configured).is_file():
+        width, height = png_size(SITE_DIR / configured)
+        if (width, height) != (1200, 630):
+            warn(f"{configured} is {width} x {height}; link previews work best at 1200 x 630")
+        return OgImage(config["base_url"] + quote(configured), width, height, alt, "summary_large_image")
+    warn(f"og_image {configured!r} is missing; link previews use the app icon (a 1200 x 630 PNG is needed)")
+    icon = ICON_PNG_DIR / "TabScoreSync-512.png"
+    shutil.copyfile(icon, out_dir / OG_FALLBACK)
+    width, height = png_size(icon)
+    return OgImage(config["base_url"] + OG_FALLBACK, width, height, "TabScoreSync app icon", "summary")
+
+
+def json_ld(data: dict[str, object]) -> str:
+    """A JSON-LD script. "<" is escaped so that no text can close the script element."""
+    text = json.dumps(data, ensure_ascii=False, indent=2).replace("<", "\\u003c")
+    return f'<script type="application/ld+json">\n{text}\n</script>'
+
+
+def software_application(config: dict[str, str], rec: PageRecord, og: OgImage) -> dict[str, object]:
+    # No offers or price: the site deliberately shows no price (the store pages do).
+    return {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "TabScoreSync",
+        "description": rec.description,
+        "url": page_url(config, rec.rel),
+        "inLanguage": rec.lang,
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Windows 10, Windows 11",
+        "downloadUrl": config["releases_url"],
+        "license": LICENSE_URL,
+        "image": og.url,
+        "author": {"@type": "Person", "name": "Shin-plaster", "url": posixpath.dirname(config["repo_url"])},
+    }
+
+
+def seo_head(config: dict[str, str], rec: PageRecord, og: OgImage) -> str:
+    """The head elements for search engines and link previews of one page."""
+    if not rec.indexable:
+        return '<meta name="robots" content="noindex">'
+    esc = lambda text: html.escape(text, quote=True)  # noqa: E731
+    url = page_url(config, rec.rel)
+    lines = [f'<link rel="canonical" href="{esc(url)}">']
+    if rec.alt is not None:
+        by_lang = {rec.lang: url, ("ja" if rec.lang == "en" else "en"): page_url(config, rec.alt)}
+        for lang in LANGS:
+            lines.append(f'<link rel="alternate" hreflang="{lang}" href="{esc(by_lang[lang])}">')
+        lines.append(f'<link rel="alternate" hreflang="x-default" href="{esc(by_lang["en"])}">')
+    og_tags = [
+        ("og:site_name", "TabScoreSync"),
+        ("og:type", "website"),
+        ("og:title", rec.title),
+        ("og:description", rec.description),
+        ("og:url", url),
+        ("og:locale", OG_LOCALES[rec.lang]),
+    ]
+    if rec.alt is not None:
+        og_tags.append(("og:locale:alternate", OG_LOCALES["ja" if rec.lang == "en" else "en"]))
+    og_tags += [
+        ("og:image", og.url),
+        ("og:image:width", str(og.width)),
+        ("og:image:height", str(og.height)),
+        ("og:image:alt", og.alt),
+    ]
+    lines += [f'<meta property="{name}" content="{esc(value)}">' for name, value in og_tags]
+    lines.append(f'<meta name="twitter:card" content="{og.card}">')
+    if rec.rel in HOME_PAGES:
+        # Tokens that prove the ownership of the site to the search engines' webmaster tools (empty = not emitted).
+        for key, name in (("google_site_verification", "google-site-verification"), ("bing_site_verification", "msvalidate.01")):
+            if config.get(key, "").strip():
+                lines.append(f'<meta name="{name}" content="{esc(config[key].strip())}">')
+        lines.append(json_ld(software_application(config, rec, og)))
+    return "\n".join(lines)
+
+
+def build_sitemap(config: dict[str, str], records: list[PageRecord]) -> str:
+    """sitemap.xml: every indexable page, with the hreflang pair of the two languages where there is one."""
+    esc = html.escape
+    entries = []
+    for rec in sorted((r for r in records if r.indexable), key=lambda r: page_url(config, r.rel)):
+        url = page_url(config, rec.rel)
+        lines = [f"  <url>\n    <loc>{esc(url)}</loc>"]
+        if rec.alt is not None:
+            by_lang = {rec.lang: url, ("ja" if rec.lang == "en" else "en"): page_url(config, rec.alt)}
+            for lang in LANGS:
+                lines.append(f'    <xhtml:link rel="alternate" hreflang="{lang}" href="{esc(by_lang[lang])}"/>')
+            lines.append(f'    <xhtml:link rel="alternate" hreflang="x-default" href="{esc(by_lang["en"])}"/>')
+        lines.append("  </url>")
+        entries.append("\n".join(lines))
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n'
+        + "\n".join(entries)
+        + "\n</urlset>\n"
+    )
+
+
+class HeadCollector(HTMLParser):
+    """The canonical URL and the robots directive of a page."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.canonical: list[str] = []
+        self.robots: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = dict(attrs)
+        if tag == "link" and a.get("rel") == "canonical":
+            self.canonical.append(a.get("href") or "")
+        elif tag == "meta" and a.get("name") == "robots":
+            self.robots.append(a.get("content") or "")
+
+
+def check_seo(out_dir: Path, config: dict[str, str], records: list[PageRecord]) -> None:
+    """The language pairs are reciprocal; each indexable page has its own canonical URL and is in the sitemap, and
+    each noindex page is not; every URL of the sitemap is a page of the build."""
+    errors = []
+    by_rel = {rec.rel: rec for rec in records}
+    for rec in records:
+        if not rec.indexable:
+            continue
+        if rec.alt is not None:
+            other = by_rel.get(rec.alt)
+            if other is None or not other.indexable or other.alt != rec.rel or other.lang == rec.lang:
+                errors.append(f"{rec.rel}: its alternate {rec.alt} is not the same page in the other language")
+    base = config["base_url"]
+    sitemap_urls = [
+        loc.text or ""
+        for loc in ET.fromstring((out_dir / "sitemap.xml").read_text(encoding="utf-8")).iter(
+            "{http://www.sitemaps.org/schemas/sitemap/0.9}loc"
+        )
+    ]
+    expected = {page_url(config, rec.rel) for rec in records if rec.indexable}
+    for url in sorted(set(sitemap_urls) ^ expected):
+        errors.append(f"sitemap.xml: {url} {'is not a page that may be indexed' if url in sitemap_urls else 'is missing'}")
+    if len(sitemap_urls) != len(set(sitemap_urls)):
+        errors.append("sitemap.xml: a URL is listed twice")
+    for url in sitemap_urls:
+        if not url.startswith(base):
+            errors.append(f"sitemap.xml: {url} is outside {base}")
+            continue
+        path = unquote(url[len(base) :])
+        if path == "" or path.endswith("/"):
+            path += "index.html"
+        if not (out_dir / path).is_file():
+            errors.append(f"sitemap.xml: {url} is not a file of the build")
+    for rec in records:
+        head = HeadCollector()
+        head.feed((out_dir / rec.rel).read_text(encoding="utf-8"))
+        if rec.indexable:
+            if head.canonical != [page_url(config, rec.rel)]:
+                errors.append(f"{rec.rel}: canonical is {head.canonical}, expected {page_url(config, rec.rel)}")
+            if any("noindex" in value for value in head.robots):
+                errors.append(f"{rec.rel}: is indexable but has a noindex directive")
+        else:
+            if not any("noindex" in value for value in head.robots):
+                errors.append(f"{rec.rel}: has no noindex directive")
+    if errors:
+        raise BuildError("search engine metadata:\n  " + "\n  ".join(errors))
+
+
+# --------------------------------------------------------------------------------------------------------------------
 # Build
 
 
@@ -394,6 +616,8 @@ def build(out_dir: Path, draft: bool) -> int:
     (out_dir / "assets" / "vst").mkdir()
     shutil.copyfile(VST_DIR / VST_LOGO, out_dir / VST_LOGO_SITE_PATH)
 
+    og = prepare_og_image(config, out_dir)
+    records: list[PageRecord] = []
     count = 0
 
     # Site pages (HTML fragments with front matter).
@@ -413,8 +637,18 @@ def build(out_dir: Path, draft: bool) -> int:
         if lang == "ja":
             body = join_cjk_lines(body)
         alt = meta.get("alt", "")
+        robots = meta.get("robots", "")
+        if robots not in ("", "noindex"):
+            raise BuildError(f"{source}: unknown robots value {robots!r}")
+        rec = PageRecord(
+            rel, lang, meta["title"], meta.get("description", ""), PurePosixPath(alt) if alt else None, robots == ""
+        )
+        if rec.indexable and rec.alt is not None and not (pages_dir / rec.alt).is_file():
+            raise BuildError(f"{source}: alt {alt!r} is not a page of the site")
+        records.append(rec)
         page_values = {
             **values,
+            "seo": seo_head(config, rec, og),
             "lang": lang,
             "title": html.escape(meta["title"]),
             "description": html.escape(meta.get("description", "")),
@@ -451,9 +685,19 @@ def build(out_dir: Path, draft: bool) -> int:
                 nav_html = manual_nav_html(manual_nav, rendered[lang], stem, lang, strings[lang])
                 body = re.sub(r"(</h1>)", lambda m: m.group(1) + nav_html, body, count=1)
             alt_exists = stem in rendered[other]
+            rec = PageRecord(
+                rel,
+                lang,
+                title if stem == "index" else f"{title} – {strings[lang]['manual_title_suffix']}",
+                strings[lang]["manual_description"],
+                PurePosixPath("manual", other, stem + ".html") if alt_exists else None,
+                True,
+            )
+            records.append(rec)
             suffix = strings[lang]["manual_title_suffix"]
             page_values = {
                 **values,
+                "seo": seo_head(config, rec, og),
                 "lang": lang,
                 "title": html.escape(title if stem == "index" else f"{title} – {suffix}"),
                 "description": html.escape(strings[lang]["manual_description"]),
@@ -472,14 +716,18 @@ def build(out_dir: Path, draft: bool) -> int:
     # /manual/ itself goes to the English contents.
     redirect = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>TabScoreSync manual</title>'
-        '<meta http-equiv="refresh" content="0; url=en/index.html"><link rel="canonical" href="en/index.html">'
+        '<meta http-equiv="refresh" content="0; url=en/index.html">'
+        f'<link rel="canonical" href="{page_url(config, PurePosixPath("manual/en/index.html"))}">'
         '</head><body><main><p><a href="en/index.html">English</a> · <a href="ja/index.html">日本語</a></p>'
         + vst_logo_html("../", "vst-logo")
         + "</main></body></html>\n"
     )
     (out_dir / "manual" / "index.html").write_text(redirect, encoding="utf-8", newline="\n")
 
+    (out_dir / "sitemap.xml").write_text(build_sitemap(config, records), encoding="utf-8", newline="\n")
+
     check_links(out_dir, skip={"404.html"})
+    check_seo(out_dir, config, records)
     check_vst_logo(out_dir, skip=set())
     print(f"built {count} pages into {out_dir} ({len(warnings)} warning(s))")
     return 0

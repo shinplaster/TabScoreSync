@@ -8,14 +8,14 @@ them. Only the build output is published; nothing else in the repository is.
 | --- | --- |
 | `build.py` | The generator: renders the pages and the manual, copies the assets, checks every internal link and anchor |
 | `requirements.txt` | The Markdown renderer (markdown-it-py, CommonMark like GitHub), pinned with hashes |
-| `site.json` | Links and values used by the pages (store links, prices, support address), the texts of the frame, and `manual_nav`, the tree of the manual (see below) |
+| `site.json` | Links and values used by the pages (store links, prices, support address), the texts of the frame, `manual_nav`, the tree of the manual (see below), and the values for search engines (`og_image`, `google_site_verification`, `bing_site_verification`; see "Search engines") |
 | `template.html` | The frame of every page (header, navigation, footer) |
 | `pages/` | The home, privacy, thank-you and 404 pages in English, and in Japanese under `pages/ja/` |
 | `assets/` | The stylesheet, the logos (`assets/brand/`) and images (see `assets/images/README.md`). The favicon is copied from `resources/icon/svg/` and the VST Compatible logo from `resources/vst/` |
 
 Output layout: `index.html` and `ja/index.html` (home, with the sections `#features` (in three groups: `#features-both`, `#features-plugin`, `#features-standalone`), `#download`, `#buy`,
 `#support`, `#legal`), `privacy.html`, `thanks.html` (the success page of the Polar checkout), the same under `ja/`,
-`manual/en/*.html` and `manual/ja/*.html` (one page per Markdown file), and `404.html`. The app's **Buy...** opens
+`manual/en/*.html` and `manual/ja/*.html` (one page per Markdown file), `404.html` and `sitemap.xml`. The app's **Buy...** opens
 `https://shinplaster.github.io/TabScoreSync/#buy`, so keep that section.
 
 ## The structure of the manual
@@ -27,6 +27,27 @@ shows the pages of the section under the title of each manual page, and stops wi
 section or in two, when a listed page is missing in one language, or when `index.md` (the contents, written by hand)
 does not link to a listed page. A new manual page therefore needs: the Markdown file in `docs/manual/en/` and `ja/`,
 an entry in `manual_nav`, and a line in both `index.md`.
+
+## Search engines
+
+`build.py` gives every page what search engines and link previews need, in the `{{seo}}` place of `template.html`:
+`<link rel="canonical">` (the absolute URL; a folder's `index.html` is written as the folder, as in
+`https://shinplaster.github.io/TabScoreSync/ja/`), `hreflang` alternates for the English/Japanese pair (with `x-default`
+= English) where both exist, Open Graph tags and `twitter:card`. The two home pages also get JSON-LD
+(`SoftwareApplication`; no price, because the site shows none). `sitemap.xml` at the site root lists every page that may
+be indexed, with the same hreflang pairs. A page with `robots: noindex` in its front matter (`404.html`, `thanks.html`)
+gets only that directive and is not in the sitemap. The build checks that the pairs are reciprocal, that every
+indexable page has its own canonical URL and is in the sitemap, and that every URL in the sitemap is a built page.
+
+- `robots.txt` cannot be served: a project site lives under `/TabScoreSync/`, and `robots.txt` only works at the root
+  of the host (`shinplaster.github.io`, which is not ours). The sitemap is submitted in the search engines' webmaster
+  tools instead.
+- `og_image` in `site.json` is the 1200 x 630 PNG shown in link previews (`assets/brand/og-image.png`, under
+  `site/assets/`); the tags carry its real size and `twitter:card` is `summary_large_image`. If the file is missing, the
+  build warns and uses the square app icon with `twitter:card=summary`.
+- `google_site_verification` and `bing_site_verification` hold the `content` value of the verification `<meta>` tag
+  that Google Search Console and Bing Webmaster Tools give. When one is not empty, the home pages emit
+  `<meta name="google-site-verification">` / `<meta name="msvalidate.01">`. Both are empty now.
 
 ## Build locally
 

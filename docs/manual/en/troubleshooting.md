@@ -132,20 +132,28 @@ asks you for a log: it writes a text file that shows what the DAW sent to TabSco
 
 Each plug-in instance writes its own file, `tss-<date>-<time>-<DAW>-<id>.log`. The file is created when the first
 audio block arrives (or when the plug-in window is open and shows its first status). When a new log is created,
-TabScoreSync deletes older ones: it keeps the newest 20 logs. A log that is still being written is never deleted:
-logs changed in the last 10 minutes are kept, even if there are more than 20. A file stops growing at 100 MB. A log
+TabScoreSync deletes older ones: it keeps the newest 20 logs. Logs changed in the last 10 minutes are also kept, even
+if there are more than 20, so a log that another instance is still writing is normally not deleted. A file stops growing at 100 MB. A log
 is not started, or stops, when less than 2 GB of the disk is free.
 
-If the **Info** panel shows **Diagnostic log: ON (stopped: create-failed)**, the log file could not be created. The
-log folder may not be creatable, or it may be a link (a symbolic link or a junction) to another folder, which
-TabScoreSync does not use.
+The **Info** panel shows the state of the log:
+
+- **ON (waiting for audio)**: no file yet. It is created when audio arrives or when the window shows its first status.
+- **ON (writing)**: the log is being written.
+- **ON (stopped: low-disk)**: less than 2 GB of the disk is free.
+- **ON (stopped: file-cap)**: the file reached 100 MB.
+- **ON (stopped: name-collision)** or **write-error**: the file could not be created or written.
+- **ON (stopped: create-failed)**: the log folder could not be created, or it is a link (a symbolic link or a
+  junction) to another folder, which TabScoreSync does not use.
 
 **What is written**
 
 - For each audio block, what the DAW sent to the plug-in: the playhead position, tempo, time signature, whether it is
   playing or looping, the block size and the sample rate.
 - What TabScoreSync showed: its status, and the bar and beat of the cursor.
-- Changes of settings (anchor, Expand repeats, Offset, Follow), and when a score was loaded.
+- Changes of settings (anchor, Expand repeats, Offset, Follow), the settings restored with the project (also zoom,
+  paper color and the number of shown tracks), and when a score was loaded, with the result or the kind of error.
+- The license state (licensed, trial with the days left, or limited), but never the license key.
 - For a score: the number of bars and a 12-character fingerprint of the file contents. Two files with the same
   fingerprint are the same file, so support can tell whether you and the maker have the same file. The fingerprint
   does not show the song, but anyone who has the same file can compute the same fingerprint.
